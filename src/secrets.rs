@@ -110,7 +110,7 @@ fn urls(text: &str) -> String {
 fn named(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?ix)(
+            r#"(?ix)((?-u: # ASCII word boundaries, because Unicode ones are twenty times slower.
               (?: pass(?:word|wd|phrase|code) | pwd | secret | token | authorization | _auth
                 | session_data | connect\.sid | phpsessid | jsessionid
                 | (?:api|access|private|encryption|signing|auth|client|role|account|shared|master)[_\-\ ]?key
@@ -121,8 +121,8 @@ fn named(text: &str) -> String {
               | \bbearer\s+
               | --[\w-]*(?:password|passwd|token|secret|key)\s+
               | \bsshpass\s+-p\s*
-              | \s(?:-u|--user)\s+["']?[^\s:"'$]+:
-            )
+              | \s(?:-u|--user)\s+["']?(?u:[^\s:"'$])+:
+            ))
             (?: \\?"([^"\n]+) | \\?'([^'\n]+) | \\?`([^`\n]+) | ((?:(?:bearer|basic|token|bot)\s+)?{CHAR}+) )"#
         ))
         .unwrap()
