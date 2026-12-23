@@ -1,0 +1,4 @@
+{
+  "description": "Asks AgentMind for the next follow-up when the session is ready",
+  "modules": ["./register.js"]
+}

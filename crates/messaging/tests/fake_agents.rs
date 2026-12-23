@@ -2,7 +2,7 @@
 #![cfg(unix)]
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, deliver, enqueue, live_sessions, queued, start};
+use agentmind_messaging::{Agent, Blocked, deliver, enqueue, live_sessions, queued, start};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use std::time::Duration;
 const CLAUDE: &str = r#"#!/bin/sh
 case "$1" in
 auth) [ ! -e "$FAKE/signed-out" ] ;;
+plugin) echo '[{"id":"agentmind@agentmind","enabled":true}]' ;;
 agents) echo '[{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}]' ;;
 --bg) printf '%s|' "$PWD" "$@" > "$FAKE/claude-start"
   sleep 5 & # Like the background service, this keeps the pipe open.
@@ -78,8 +79,11 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     lock.lock().unwrap();
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, "two").unwrap();
-    enqueue(&store, "7c5dcf5d-full", "waits, that session is busy").unwrap();
-    assert_eq!(live_sessions().len(), 2);
+    enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
+    let blocked = || live_sessions().iter().map(|s| s.blocked).collect::<Vec<_>>();
+    assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
+    fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
+    assert_eq!(blocked(), [None, None]);
     assert_eq!(deliver(&store).unwrap(), 2);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message=two|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));

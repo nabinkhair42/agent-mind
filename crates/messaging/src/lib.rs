@@ -3,8 +3,9 @@
 mod agents;
 
 use agentmind::store::Store;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -23,7 +24,29 @@ pub struct LiveSession {
     pub cwd: String,
     /// None when the agent does not say.
     pub busy: Option<bool>,
+    /// What the session waits for the user to do, when the agent reports it.
+    pub needs_you: Option<String>,
     pub can_send: bool,
+    /// Why `can_send` is false. `to_string()` gives a sentence for the user.
+    pub blocked: Option<Blocked>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Blocked {
+    InstallPlugin,
+    RestartSession,
+    /// A Codex session that was not started in a terminal.
+    TerminalOnly,
+}
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
+            Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
+            Self::TerminalOnly => "Codex sessions can only receive follow-ups when they were started in a terminal.",
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +66,7 @@ CREATE TABLE IF NOT EXISTS follow_up(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session TEXT NOT NULL,
   text TEXT NOT NULL,
+  sender TEXT, -- NULL when this computer's user typed it here
   status TEXT NOT NULL DEFAULT 'waiting',
   claimed_at INTEGER);
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
@@ -54,12 +78,34 @@ pub fn live_sessions() -> Vec<LiveSession> {
     agents::live()
 }
 
-/// Saves a follow-up. It is delivered once the session is free, never as an interrupt.
+/// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
 pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     check(text)?;
+    insert(store, session, text, None)
+}
+
+/// Saves a follow-up from another device or a teammate. The agent is told who sent it, and it never counts
+/// as the words of this computer's user.
+pub fn enqueue_from(store: &Store, session: &str, sender: &str, text: &str) -> Res<i64> {
+    let name: String = sender.chars().filter(|c| !c.is_control()).take(60).collect();
+    if name.trim().is_empty() {
+        return Err("This follow-up does not say who sent it.".into());
+    }
+    check(text)?;
+    let text = format!("Follow-up from {}, sent through AgentMind and not typed by this computer's user:\n\n{text}", name.trim());
+    insert(store, session, &text, Some(name.trim()))
+}
+
+fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
+    // The id becomes part of a file name and can come from another device.
+    if session.is_empty() || session.len() > 64 || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("That session does not exist.".into());
+    }
     store.conn.execute_batch(SCHEMA)?;
-    store.conn.execute("INSERT INTO follow_up(session, text) VALUES (?1, ?2)", params![session, text])?;
-    Ok(store.conn.last_insert_rowid())
+    change(store, session, |db| {
+        db.execute("INSERT INTO follow_up(session, text, sender) VALUES (?1, ?2, ?3)", params![session, text, sender])?;
+        Ok(db.last_insert_rowid())
+    })
 }
 
 /// Every follow-up for one session, oldest first.
@@ -78,7 +124,7 @@ pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
 /// Delivers what can be delivered now and returns how many were sent. Safe to call from several processes.
 pub fn deliver(store: &Store) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
-    fail_abandoned(store)?;
+    fail_abandoned(store, data_folder().as_deref())?;
     let waiting: bool =
         store.conn.query_row("SELECT EXISTS(SELECT 1 FROM follow_up WHERE status = 'waiting')", [], |r| r.get(0))?;
     if !waiting {
@@ -91,11 +137,7 @@ pub fn deliver(store: &Store) -> Res<usize> {
 /// knows, because another device can ask for this.
 pub fn start(agent: Agent, cwd: &str, text: &str) -> Res<String> {
     check(text)?;
-    let data = match std::env::var_os("AGENTMIND_HOME") {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::home_dir().ok_or("cannot find your home folder")?.join(".agentmind"),
-    };
-    let graph = data.join("graph.db");
+    let graph = data_folder().ok_or("cannot find your home folder")?.join("graph.db");
     if !graph.exists() {
         return Err("AgentMind has not found any projects on this computer yet.".into());
     }
@@ -106,12 +148,22 @@ pub fn start(agent: Agent, cwd: &str, text: &str) -> Res<String> {
     }
 }
 
+fn data_folder() -> Option<PathBuf> {
+    let set = std::env::var_os("AGENTMIND_HOME").map(PathBuf::from);
+    set.or_else(|| Some(std::env::home_dir()?.join(".agentmind")))
+}
+
 fn check(text: &str) -> Res<()> {
-    if text.trim().is_empty() {
-        return Err("Write a message first.".into());
+    // The agents trim the text first, some of them also a byte order mark.
+    let start = text.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}');
+    if start.is_empty() {
+        return Err("Write something first.".into());
+    }
+    if start.starts_with(['/', '!']) {
+        return Err("This cannot start with / or !, because an agent can read that as a command. Put a word before it.".into());
     }
     if text.len() > MAX_BYTES {
-        return Err("This message is too long. Keep it under 30,000 characters.".into());
+        return Err("This is too long. Keep it under 30,000 characters.".into());
     }
     Ok(())
 }
@@ -128,48 +180,134 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
     Err("No agent has worked in that folder yet, so AgentMind will not start one there.".into())
 }
 
+/// Claude sessions are left out: the plugin running inside each one collects its own messages.
 fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &str) -> Res<()>) -> Res<usize> {
     let mut sent = 0;
-    for session in live.iter().filter(|s| s.busy != Some(true)) {
-        while let Some((id, text)) = claim(store, &session.session)? {
+    for session in live.iter().filter(|s| s.agent == Agent::Codex && s.can_send && s.busy != Some(true)) {
+        while let Some((id, text, _)) = claim(store, &session.session)? {
             let result = send(session, &text);
             let status = match &result {
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed: {e}"),
             };
-            store.conn.execute("UPDATE follow_up SET status = ?2 WHERE id = ?1", params![id, status])?;
+            set_status(store, &session.session, id, &status)?;
             sent += result.is_ok() as usize;
         }
     }
     Ok(sent)
 }
 
+/// The next message for the Claude plugin in `session`, as JSON. The plugin sends one at a time, so a row still
+/// marked "sending" here was interrupted.
+pub fn claude_next(store: &Store, session: &str) -> Res<Option<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    change(store, session, |db| {
+        db.execute(&format!("UPDATE follow_up SET status = '{UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
+    })?;
+    Ok(claim(store, session)?
+        .map(|(id, text, sender)| serde_json::json!({ "id": id, "text": text, "asUser": sender.is_none() }).to_string()))
+}
+
+/// Records what Claude Code did with a message. Returns true when the plugin should wait for the user's next
+/// turn before it asks again.
+pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<bool> {
+    // Claude Code's documented words for "this never ran, and may be accepted later".
+    const LATER: [&str; 5] = [
+        "the session was stopped and nobody has sent input since",
+        "was removed from the queue before it ran",
+        "the host has ended its input",
+        "--max-turns limit",
+        "--max-budget-usd limit",
+    ];
+    let session: String = store.conn.query_row("SELECT session FROM follow_up WHERE id = ?1", [id], |r| r.get(0))?;
+    let later = outcome == "dropped" && LATER.iter().any(|known| reason.contains(known));
+    let status = match outcome {
+        "sent" => "sent".into(),
+        "dropped" if later => "waiting".into(),
+        "dropped" => format!("failed: Claude Code did not accept this follow-up: {reason}"),
+        _ => UNSURE.into(),
+    };
+    set_status(store, &session, id, &status)?;
+    Ok(later)
+}
+
+/// "sent" always wins, because it is certain. Anything else only replaces "sending": a row that was already
+/// given up on must not go back to waiting after the user has seen it fail.
+fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
+    change(store, session, |db| {
+        db.execute(
+            "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status = 'sending' OR ?2 = 'sent')",
+            params![id, status],
+        )
+    })?;
+    Ok(())
+}
+
+/// Makes a change and then matches the session's `.waiting` file to the table, inside one write transaction,
+/// so a message added at the same moment never loses its file.
+fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Res<T> {
+    let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
+    let result = apply(&tx)?;
+    if let Some(folder) = store.conn.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty()) {
+        let open: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending'))",
+            [session],
+            |r| r.get(0),
+        )?;
+        let file = signal(folder, session, "waiting");
+        if open {
+            std::fs::create_dir_all(folder.join("claude"))?;
+            std::fs::write(file, "")?;
+        } else {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    tx.commit()?;
+    Ok(result)
+}
+
+/// The two files the Claude plugin shares with AgentMind: `.waiting` and `.alive`.
+fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
+    data.join("claude").join(format!("{session}.{name}"))
+}
+
+/// The plugin rewrites this file every ten seconds while it runs.
+fn plugin_alive(data: &Path, session: &str) -> bool {
+    let written = signal(data, session, "alive").metadata().and_then(|m| m.modified());
+    written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
+}
+
 /// Takes the session's oldest waiting row. One statement, so only one process can win it; a session
 /// with a send in progress is skipped, so a later message never overtakes an earlier one.
-fn claim(store: &Store, session: &str) -> Res<Option<(i64, String)>> {
+fn claim(store: &Store, session: &str) -> Res<Option<(i64, String, Option<String>)>> {
     Ok(store
         .conn
         .query_row(
             "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch()
              WHERE id = (SELECT min(id) FROM follow_up WHERE session = ?1 AND status = 'waiting')
                AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')
-             RETURNING id, text",
+             RETURNING id, text, sender",
             [session],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?)
 }
 
+const UNSURE: &str = "failed: Sending was interrupted, so this may have arrived. Check the session before you send it again.";
+
 /// A process that died mid-send may or may not have delivered its row. Sending it again could make an
 /// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the
-/// longest a send can take.
-fn fail_abandoned(store: &Store) -> Res<()> {
-    store.conn.execute(
-        "UPDATE follow_up SET status = 'failed: AgentMind closed while sending this, so it may have arrived. \
-         Check the session before you send it again.'
-         WHERE status = 'sending' AND claimed_at < unixepoch() - 120",
-        [],
-    )?;
+/// longest a send can take, except in a Claude session whose plugin still runs: it can wait for a turn to end.
+fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
+    let mut stmt = store
+        .conn
+        .prepare("SELECT id, session FROM follow_up WHERE status = 'sending' AND claimed_at < unixepoch() - 120")?;
+    let old: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    for (id, session) in old {
+        if !data.is_some_and(|data| plugin_alive(data, &session)) {
+            set_status(store, &session, id, UNSURE)?;
+        }
+    }
     Ok(())
 }
 
@@ -184,7 +322,7 @@ mod tests {
     }
 
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
-        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, can_send: true }
+        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, needs_you: None, can_send: true, blocked: None }
     }
 
     fn statuses(store: &Store, session: &str) -> Vec<String> {
@@ -255,19 +393,78 @@ mod tests {
         enqueue(&store, "a", "one").unwrap();
         enqueue(&store, "a", "two").unwrap();
         claim(&store, "a").unwrap().unwrap();
-        fail_abandoned(&store).unwrap();
+        fail_abandoned(&store, None).unwrap();
         assert!(claim(&store, "a").unwrap().is_none(), "a send in progress holds the session");
         assert_eq!(statuses(&store, "a"), ["waiting", "waiting"]);
         store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 121 WHERE status = 'sending'", []).unwrap();
-        fail_abandoned(&store).unwrap();
-        assert!(statuses(&store, "a")[0].starts_with("failed: AgentMind closed"));
+        fail_abandoned(&store, None).unwrap();
+        assert!(statuses(&store, "a")[0].starts_with("failed: Sending was interrupted"));
         assert_eq!(claim(&store, "a").unwrap().unwrap().1, "two");
     }
 
     #[test]
-    fn empty_and_oversized_messages_are_refused() {
+    fn empty_oversized_and_command_like_text_is_refused() {
         let store = memory();
+        for text in ["/clear", " \u{feff}/clear", "\n!ls"] {
+            assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", "Sam", text).is_err());
+        }
         assert!(enqueue(&store, "a", " \n").is_err());
         assert!(enqueue(&store, "a", &"x".repeat(MAX_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn the_claude_plugin_gets_one_message_at_a_time_and_none_twice() {
+        let dir = std::env::temp_dir().join(format!("agentmind-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("graph.db")).unwrap();
+        let next = || claude_next(&store, "a").unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
+        let waiting = || signal(&dir, "a", "waiting").exists();
+        assert!(next().is_none() && !waiting());
+        for text in ["one", "two", "three", "four"] {
+            enqueue(&store, "a", text).unwrap();
+        }
+        assert!(waiting());
+        assert_eq!(deliver_to(&store, &[LiveSession { agent: Agent::Claude, ..live("a", None) }], |_, _| Ok(())).unwrap(), 0);
+
+        let one = next().unwrap();
+        assert_eq!((one["text"].as_str(), one["asUser"].as_bool()), (Some("one"), Some(true)));
+        let id = one["id"].as_i64().unwrap();
+        let stopped = "the session was stopped and nobody has sent input since";
+        assert!(claude_done(&store, id, "dropped", stopped).unwrap(), "refused for now, so it waits");
+        assert_eq!(next().unwrap()["id"], id);
+        assert!(!claude_done(&store, id, "sent", "").unwrap());
+
+        let two = next().unwrap()["id"].as_i64().unwrap();
+        assert!(!claude_done(&store, two, "dropped", "a hook said no").unwrap());
+        let three = next().unwrap()["id"].as_i64().unwrap();
+        assert_eq!(next().unwrap()["text"], "four", "the plugin restarted while it was sending three");
+        claude_done(&store, three, "dropped", stopped).unwrap();
+        let got = statuses(&store, "a");
+        assert_eq!(got[0], "sent");
+        assert!(got[1].ends_with("a hook said no"));
+        assert_eq!(got[2], UNSURE, "a late answer does not send it again");
+        assert!(waiting(), "four is still on its way");
+        store.conn.execute("UPDATE follow_up SET claimed_at = 0", []).unwrap();
+        std::fs::write(signal(&dir, "a", "alive"), "").unwrap();
+        fail_abandoned(&store, Some(&dir)).unwrap();
+        assert_eq!(statuses(&store, "a")[3], "waiting", "a running plugin can wait for a long turn");
+        std::fs::remove_file(signal(&dir, "a", "alive")).unwrap();
+        fail_abandoned(&store, Some(&dir)).unwrap();
+        assert_eq!(statuses(&store, "a")[3], UNSURE);
+        assert!(!waiting());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_sender_is_named_and_never_speaks_as_the_user() {
+        let store = memory();
+        enqueue_from(&store, "a", "Sam\n/clear", "run !ls").unwrap();
+        let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a").unwrap().unwrap()).unwrap();
+        assert_eq!(next["asUser"], false);
+        assert!(next["text"].as_str().unwrap().starts_with("Follow-up from Sam/clear, sent through AgentMind"));
+        assert!(next["text"].as_str().unwrap().ends_with("\n\nrun !ls"));
+        assert!(enqueue_from(&store, "a", " ", "hi").is_err());
+        assert!(enqueue_from(&store, "../a", "Sam", "hi").is_err());
     }
 }

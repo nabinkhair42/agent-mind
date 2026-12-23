@@ -1,4 +1,5 @@
 use agentmind::{ingest, mcp, store};
+use agentmind_messaging as messaging;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["watch", "scan", "recent", "search", "mcp"].contains(&command) {
+    if !["watch", "scan", "recent", "search", "mcp", "claude-next", "claude-done"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -61,6 +62,12 @@ fn run() -> Res<()> {
             println!("{}", store.recent(arg(1), hours)?)
         }
         "search" => println!("{}", store.search(&args[1..].join(" "), "")?),
+        // The Claude Code plugin in crates/messaging/claude-mod calls these two.
+        "claude-next" => print!("{}", messaging::claude_next(&store, arg(1))?.unwrap_or_default()),
+        "claude-done" => {
+            let id = arg(1).parse().map_err(|_| "the message id must be a number")?;
+            print!("{}", if messaging::claude_done(&store, id, arg(2), arg(3))? { "wait" } else { "" })
+        }
         _ => mcp::serve(&store, std::io::stdin().lock(), std::io::stdout().lock())?,
     }
     Ok(())

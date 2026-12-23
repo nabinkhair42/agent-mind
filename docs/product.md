@@ -45,10 +45,11 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is not sent again | Built |
 | Send to an open Codex session that was started in a terminal | Built |
-| Send to an open Claude Code session | In progress |
+| Send to an open Claude Code session, through a mod the person installs once | Built |
+| Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Start a new task on a chosen computer | In progress |
 
-Tests for sending use stand-in agents. No test has sent a message to a real session.
+Sending was tested with stand-in agents, and with the real Claude Code program connected to a stand-in model. No one has sent a follow-up in everyday use yet.
 
 ### Knowledge graph
 

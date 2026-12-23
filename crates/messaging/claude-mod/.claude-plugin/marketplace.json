@@ -1,0 +1,6 @@
+{
+  "name": "agentmind",
+  "description": "The AgentMind plugin for Claude Code",
+  "owner": { "name": "AgentMind contributors" },
+  "plugins": [{ "name": "agentmind", "source": "./", "description": "Hands follow-ups you queue in AgentMind to this session when it is ready" }]
+}

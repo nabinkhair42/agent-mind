@@ -23,7 +23,7 @@ Things that surprised us in real history:
 
 | Agent | Source | Tells us |
 |---|---|---|
-| Claude Code | `claude agents --json` | open sessions, whether each is busy, and what it waits for |
+| Claude Code | `claude agents --json` | open sessions, whether each is busy, and what it waits for (`waitingFor`) |
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
 
 The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind.
@@ -41,6 +41,10 @@ The Codex lock folder is not documented. A lock file without a lock means nothin
 - The mod also writes `claude/<id>.alive` every ten seconds. AgentMind offers sending only when that file is less than 30 seconds old.
 - After a person stops a session, Claude Code refuses prompts until that person writes again. The follow-up goes back to waiting.
 - `asUser: true` is only for text the person at this computer wrote.
+- Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `/` or `!` for both agents, so a message that starts with a file path is refused too.
+- If sending is cut off midway, the follow-up is marked failed and never sent again.
+- `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
+- A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 

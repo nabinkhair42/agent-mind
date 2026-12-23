@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Works through the Claude Code mod, tested with a stand-in agent
-- [ ] Says plainly why a session cannot receive follow-ups
-- [ ] A session that waits for a person is shown as Needs you
+- [x] Works through the Claude Code mod, tested with a stand-in agent
+- [x] Says plainly why a session cannot receive follow-ups
+- [x] A session that waits for a person is shown as Needs you

@@ -1,0 +1,15 @@
+{
+  "name": "agentmind",
+  "version": "0.1.0",
+  "description": "Hands follow-ups you queue in AgentMind to this session when it is ready",
+  "author": { "name": "AgentMind contributors" },
+  "license": "MIT",
+  "userConfig": {
+    "program": {
+      "type": "string",
+      "title": "AgentMind program",
+      "description": "Full path of the agentmind command, needed when it is not on your PATH",
+      "default": "agentmind"
+    }
+  }
+}

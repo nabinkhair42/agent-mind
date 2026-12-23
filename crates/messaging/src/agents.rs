@@ -1,12 +1,13 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, LiveSession, Res};
+use crate::{Agent, Blocked, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -15,6 +16,15 @@ const SLOW: Duration = Duration::from_secs(30);
 
 pub fn live() -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+    let data = crate::data_folder().unwrap_or_default();
+    for session in &mut found {
+        session.can_send = crate::plugin_alive(&data, &session.session);
+        session.blocked = match session.can_send {
+            true => None,
+            false if plugin_installed() => Some(Blocked::RestartSession),
+            false => Some(Blocked::InstallPlugin),
+        };
+    }
     let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from);
     if let Some(home) = codex.or_else(|| Some(std::env::home_dir()?.join(".codex"))) {
         found.extend(codex_sessions(&home));
@@ -22,22 +32,30 @@ pub fn live() -> Vec<LiveSession> {
     found
 }
 
+/// Codex keeps its own queue per session and starts the message when the current turn ends. The process
+/// that has the session open does the writing, so there is never a second writer.
+// shortcut: other users of this computer can see the text in the process list for a moment, switch to
+// the app server's thread/queue/add when it is no longer experimental.
 pub fn send(session: &LiveSession, text: &str) -> Res<()> {
-    match session.agent {
-        Agent::Claude => Err("AgentMind cannot send to Claude Code sessions yet. Type the message in that session.".into()),
-        Agent::Codex if !session.can_send => {
-            Err("AgentMind can only send to Codex sessions opened in a terminal. Type the message in that session.".into())
-        }
-        // Codex keeps its own queue per session and starts the message when the current turn ends. The process
-        // that has the session open does the writing, so there is never a second writer.
-        // shortcut: other users of this computer can see the text in the process list for a moment, switch to
-        // the app server's thread/queue/add when it is no longer experimental.
-        Agent::Codex => {
-            // One argument, so text that starts with a dash is not read as an option.
-            run("codex", &["queue", "--thread", &session.session, &format!("--message={text}")], None, SLOW)?.checked()?;
-            Ok(())
-        }
+    // One argument, so text that starts with a dash is not read as an option.
+    run("codex", &["queue", "--thread", &session.session, &format!("--message={text}")], None, SLOW)?.checked()?;
+    Ok(())
+}
+
+/// Remembered for half a minute, because the dashboard asks for the live sessions every few seconds.
+fn plugin_installed() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, installed)) = *last
+        && at.elapsed() < Duration::from_secs(30)
+    {
+        return installed;
     }
+    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK).map(|o| o.out).unwrap_or_default();
+    let plugins: Vec<Value> = serde_json::from_str(&listed).unwrap_or_default();
+    let installed = plugins.iter().any(|p| p["id"] == "agentmind@agentmind" && p["enabled"] == true);
+    *last = Some((Instant::now(), installed));
+    installed
 }
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
@@ -138,9 +156,24 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
             (_, Some("idle")) => Some(false),
             _ => None,
         },
-        // shortcut: Claude Code documents its inbox socket but not the format of a message on it, turn this on
-        // (and add the Windows named pipe) when code.claude.com/docs describes that format.
+        needs_you: needs_you(row),
         can_send: false,
+        blocked: Some(Blocked::InstallPlugin),
+    })
+}
+
+/// `waitingFor` names an open prompt. Without it, `blocked` still means the user has to act.
+fn needs_you(row: &Value) -> Option<String> {
+    Some(match row["waitingFor"].as_str() {
+        Some("permission prompt") => "It needs your permission to continue.".into(),
+        Some("input needed") => "It asked you a question.".into(),
+        Some("sandbox request") => "It needs your permission to leave the sandbox.".into(),
+        Some("worker request") => "One of its helper agents needs your answer.".into(),
+        Some("goal proposal") => "It proposed a goal for you to approve.".into(),
+        Some("dialog open") => "A dialog is open and waits for your answer.".into(),
+        Some(other) => format!("It is waiting for you: {other}."),
+        None if row["status"] == "waiting" || row["state"] == "blocked" => "It needs you before it can continue.".into(),
+        None => return None,
     })
 }
 
@@ -164,12 +197,15 @@ fn codex_sessions(home: &Path) -> Vec<LiveSession> {
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().ends_with(&format!("{id}.jsonl")));
             let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
+            // Only the terminal app is known to start a queued message by itself when it is idle.
+            let terminal = meta["payload"]["source"] == "cli";
             LiveSession {
                 agent: Agent::Codex,
                 cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
                 busy: None,
-                // Only the terminal app is known to start a queued message by itself when it is idle.
-                can_send: meta["payload"]["source"] == "cli",
+                needs_you: None,
+                can_send: terminal,
+                blocked: (!terminal).then_some(Blocked::TerminalOnly),
                 session: id,
             }
         })
@@ -301,7 +337,7 @@ mod tests {
         let rows: Vec<Value> = serde_json::from_str(
             r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle"},
                 {"pid":2,"sessionId":"b","cwd":"/w","kind":"interactive","status":"busy"},
-                {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting"},
+                {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting","waitingFor":"permission prompt"},
                 {"pid":4,"sessionId":"d","cwd":"/w","kind":"background","state":"working","status":"idle"},
                 {"pid":5,"sessionId":"e","cwd":"/w","kind":"interactive"},
                 {"sessionId":"f","cwd":"/w","kind":"background","state":"blocked"}]"#,
@@ -310,6 +346,8 @@ mod tests {
         let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
         let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
+        assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
+        assert_eq!(needs_you(&rows[0]), None);
     }
 
     #[test]
