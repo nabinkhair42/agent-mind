@@ -58,6 +58,7 @@ Tests for sending use stand-in agents. No test has sent a message to a real sess
 | Stores messages, commits, edited files and the project of each session | Built, with known gaps |
 | A secret filter that everything passes through before it is stored or shared, and that marks what it removed | In progress |
 | Cleans an older graph again when the filter improves | In progress |
+| Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |
 
