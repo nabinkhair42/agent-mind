@@ -1,0 +1,80 @@
+# AgentMind
+
+AgentMind shows the coding agent sessions on every computer a team uses, and lets people and agents share what those sessions learned.
+
+## Language
+
+### Work
+
+**Agent**:
+A coding program that does work in a project, such as Claude Code or Codex.
+_Avoid_: Bot, assistant, model
+
+**Session**:
+One conversation between a person and an agent, in one folder on one computer.
+_Avoid_: Chat, thread, run
+
+**Project**:
+The code that sessions work on. Copies of the same repository on different computers are one project.
+_Avoid_: Repo, workspace, folder
+
+**Task**:
+The first message that starts a new session on a chosen computer.
+_Avoid_: Job, ticket
+
+**Follow-up**:
+A message for a session that already exists. It waits until the session is free.
+_Avoid_: Reply, prompt, interrupt
+
+**Queue**:
+The follow-ups that wait for one session, in the order they were written.
+
+**Changes**:
+The difference between a project's files now and at an earlier point, such as the last commit.
+_Avoid_: Patch, edits
+
+### Session states
+
+**Needs you**:
+The agent has stopped and waits for a person, for example to allow a command.
+_Avoid_: Blocked, pending
+
+**Working**:
+The agent is busy with a turn. Follow-ups wait.
+_Avoid_: Running, active
+
+**Ready**:
+The session is open and can take a follow-up now.
+_Avoid_: Idle, waiting
+
+**Finished**:
+The session is no longer open.
+_Avoid_: Done, closed, archived
+
+### Screens
+
+**Board**:
+The first screen: every session as a card, in one column for each session state.
+_Avoid_: Dashboard, home
+
+**Session view**:
+The screen for one session: its conversation beside its changes.
+_Avoid_: Workspace, side panel, detail page
+
+### Team
+
+**Computer**:
+A machine that runs agents and AgentMind. Every session belongs to exactly one computer.
+_Avoid_: Device, node, host
+
+**Team**:
+The computers that share one knowledge graph. Everyone in a team sees all of it.
+_Avoid_: Organization, group
+
+**Invite**:
+A code that adds one computer to a team, once.
+_Avoid_: Link, key
+
+**Knowledge graph**:
+What the team's sessions said, changed and committed, and how those things connect.
+_Avoid_: Memory, database, index

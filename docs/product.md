@@ -1,0 +1,106 @@
+# AgentMind product
+
+AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People can open a session, read its changes and send the next instruction. Agents can ask what other sessions already did. The words used here are defined in the [glossary](../GLOSSARY.md).
+
+## Problem
+
+People run several agents at once, on several computers. They lose track of which one is waiting for them. Teammates cannot see each other's sessions, so two agents can solve the same problem, and what one session learned is gone when it ends.
+
+## Who it is for
+
+- **A developer with several sessions** who wants to see which one needs them.
+- **A small team** that wants to know what was done today without asking around.
+- **An agent** that should know what other sessions decided before it starts.
+
+## Features
+
+"Built" means it runs and has passing tests. "In progress" means code is being written. "Planned" means nothing exists yet.
+
+### Board
+
+| Feature | Status |
+|---|---|
+| One card for each session, in the columns Needs you, Working, Ready and Finished | In progress |
+| Cards move by themselves when the session's state changes; they cannot be dragged | In progress |
+| Finished shows the last 7 days | In progress |
+| Cards grouped by project, with a project filter | In progress |
+
+### Session view
+
+| Feature | Status |
+|---|---|
+| The conversation, with the follow-up box below it | In progress |
+| The changed files and the diff of the selected file, beside the conversation | In progress |
+| A choice of changes: this session's files, everything uncommitted, the branch, or one commit | In progress |
+| The project's other sessions, and a way back to the board | In progress |
+| Changes for a session on another computer | Planned |
+
+The session view is for reading. It does not edit, stage or undo changes.
+
+### Follow-ups and tasks
+
+| Feature | Status |
+|---|---|
+| A follow-up waits until the session is free, and never interrupts it | Built |
+| Follow-ups keep their order, and each is sent at most once | Built |
+| A follow-up that fails keeps its reason and is not sent again | Built |
+| Send to an open Codex session that was started in a terminal | Built |
+| Send to an open Claude Code session | In progress |
+| Start a new task on a chosen computer | In progress |
+
+Tests for sending use stand-in agents. No test has sent a message to a real session.
+
+### Knowledge graph
+
+| Feature | Status |
+|---|---|
+| Reads Claude Code and Codex sessions, and picks up only what is new | Built |
+| Stores messages, commits, edited files and the project of each session | Built, with known gaps |
+| Removes secrets before anything is stored | Built, with known gaps |
+| Agents ask it questions through MCP: recent work, search, and reading one session | Built |
+| Updates by itself while the app runs | In progress |
+
+A review of real history found that some secrets, commits and edited files were missed. These gaps must close before team sync is turned on.
+
+### Team
+
+| Feature | Status |
+|---|---|
+| Computers in a team share the knowledge graph directly, encrypted between them | In progress |
+| A computer joins with an invite that works once | In progress |
+| See, and send to, sessions on another computer | In progress |
+
+## Platforms
+
+The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. Nothing has been built on Windows yet. iPhone and Android are on hold.
+
+## Limits we accept
+
+- **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
+- **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
+- **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
+- **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
+
+## Quality targets
+
+| Measure | Target |
+|---|---|
+| First screen after opening the app | Under 1 second |
+| Opening another session | Under 100 ms |
+| Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
+
+These are targets. The window has not been measured against them.
+
+## Out of scope
+
+- Running a language model, or using a person's agent credit to build the knowledge graph.
+- Storing logins or passwords for any agent.
+- A server that the team or the project has to run.
+- Editing code. The agent does that, or the person's editor.
+
+## Decisions
+
+- [Everything is written in Rust, with a native window](adr/0001-rust-and-gpui.md)
+- [The knowledge graph is read from transcripts, without a model](adr/0002-graph-from-transcripts.md)
+- [Follow-ups wait and use only the agents' supported routes](adr/0003-queued-follow-ups.md)
+- [Computers in a team connect directly](adr/0004-direct-team-sync.md)
