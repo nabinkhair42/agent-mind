@@ -1,0 +1,55 @@
+# Continue this project
+
+Everything needed to carry on is in this repository, so a new person or a new agent can take over at any point.
+
+## Read first
+
+1. [Product](product.md): what AgentMind is, and what exists.
+2. [Glossary](../GLOSSARY.md): the words to use.
+3. [How it is built](architecture.md) and the [decisions](adr/).
+4. [Working with Claude Code and Codex](agents.md), before touching the reader or follow-ups.
+5. [The rules for changing code](../AGENTS.md).
+
+Then open `.scratch/first-release/issues/` and take the lowest issue that is ready. An issue marked `claimed` may have been left behind: run `git status` and look at the branches to see how far it came.
+
+## What the owner wants
+
+- **No lag.** Speed is a feature, and the targets on the product page are real requirements.
+- **A world-class, clean interface.** The owner is a design engineer and judges it by looking. Show screenshots or drawings before and after a change to the window.
+- **Only Rust.** Do not propose TypeScript or a web framework again; [decision 0001](adr/0001-rust-and-gpui.md) has the reasons.
+- **Small, careful code.** The least that fully works, with nothing added for later.
+- **Independent work in parallel**, with each agent owning its own folders.
+- **No AI credited** in commits or pull requests.
+- **Plain language**, without jargon.
+
+## Ask the owner before
+
+- installing the Claude Code mod, because it changes their Claude Code settings
+- sending anything to a real agent session
+- creating a GitHub repository, pushing, or making anything public
+- accepting a license, such as the one for Microsoft's Windows build files
+
+## Joining the parts
+
+Several parts were written at the same time, each in its own place. Issue 06 joins them.
+
+1. **Merge the `reader-fixes` branch** into `main`. It has the secret filter, the reader fixes and a changed `src/store.rs`.
+2. **Apply `crates/sync/store.patch`**, if it exists. It adds the change tracking that sync needs to the same `src/store.rs`. Then delete the patch.
+3. **Keep one secret filter.** `crates/desktop/src/secrets.rs` stands in until step 1. Point the window and team sync to the one in `src/`.
+4. **Delete graphs made by older versions**, which can still contain secrets, or let the new filter clean them.
+5. **Run all tests together**, then apply one formatting style in a commit of its own.
+
+## On hold: iPhone and Android
+
+Phones wait until the three desktop systems work. Nothing has run on a phone or a simulator, so it is unknown whether GPUI is good enough there.
+
+- The knowledge graph code builds for iOS and Android unchanged.
+- The library to try is `itsbalamurali/gpui-mobile` at commit `a6d4262`, used under Apache-2.0. Its license file is cut off, so ship the standard text. In its issue 121, the Android app crashes when its screen is started again.
+- Try scrolling, the keyboard, selecting text, switching apps and VoiceOver before building any screen.
+- If it is not good enough, use each phone's own interface with the same Rust code underneath.
+
+A phone would only be a remote control. Agents run on computers.
+
+## Similar projects
+
+Zeron (`zeronsh/zeron`, MIT, Rust) is the closest: look at it before planning a large feature. In December 2026 its introduction did not mention a knowledge graph shared by a team. Happier covers similar ground, mostly in TypeScript. Do not copy code from projects under the GPL or AGPL.

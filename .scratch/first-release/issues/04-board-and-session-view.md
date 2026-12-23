@@ -1,0 +1,12 @@
+# 04: Board and session view
+
+**What to build:** Open the app, see every session on the board, open one, and read its conversation beside its changes.
+
+**Blocked by:** None (can start immediately)
+
+**Status:** claimed
+
+- [ ] Four columns that update by themselves
+- [ ] The whole app can be used from the keyboard
+- [ ] Removed secrets appear as blurred bars
+- [ ] Meets the quality targets on the product page, with measurements
