@@ -52,4 +52,6 @@ A phone would only be a remote control. Agents run on computers.
 
 ## Similar projects
 
+[What we can learn from others](research.md) covers agent communication and knowledge from sessions.
+
 Zeron (`zeronsh/zeron`, MIT, Rust) is the closest: look at it before planning a large feature. In December 2026 its introduction did not mention a knowledge graph shared by a team. Happier covers similar ground, mostly in TypeScript. Do not copy code from projects under the GPL or AGPL.
