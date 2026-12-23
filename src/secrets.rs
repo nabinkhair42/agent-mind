@@ -1,0 +1,277 @@
+//! The secret filter. Every text passes through [`clean`] before it is stored or shared.
+//! It knows secrets by their shape or by the name beside them, so a password in an ordinary
+//! sentence, or a random string without a name, gets through.
+
+use regex::{Captures, Regex};
+use std::ops::Range;
+use std::sync::LazyLock;
+
+/// Raise this whenever a rule below changes: graphs cleaned by older rules are then cleaned again.
+pub const RULES: u32 = 1;
+
+/// Formats that are recognizable on their own. The groups inside a pattern must not capture.
+const SHAPES: &[(&str, &str)] = &[
+    ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?su:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)"),
+    ("private key", r"AGE-SECRET-KEY-1[A-Z0-9]{20,}"),
+    ("Stripe key", r"(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"),
+    ("webhook secret", r"whsec_[A-Za-z0-9+/=_-]{16,}"),
+    ("GitHub token", r"gh[a-z]_[A-Za-z0-9]{20,}|github_pat_\w{20,}"),
+    ("GitLab token", r"\bgl(?:pat|dt|rt|cbt|ptt|oas|soat|ft|imt|agent)-[\w-]{16,}"),
+    ("npm token", r"npm_[A-Za-z0-9]{30,}"),
+    ("PyPI token", r"pypi-[\w-]{30,}"),
+    ("AWS key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    ("Google key", r"AIza[\w-]{30,}|GOCSPX-[\w-]{20,}|\bya29\.[\w-]{20,}"),
+    ("Slack token", r"xox[a-z](?:\.xox[a-z])?-[\w-]{10,}|xapp-[\w-]{10,}"),
+    ("webhook address", r"hooks\.slack\.com/(?:services|workflows|triggers)/[\w/-]+|discord(?:app)?\.com/api/webhooks/\d+/[\w-]+"),
+    ("Telegram token", r"\b\d{8,10}:AA[\w-]{30,}"),
+    ("login token", r"eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)*|eyJ[\w+/=%.-]{80,}"),
+    ("session cookie", r#"(?i:\bcookie["']?:\s*["']?)[\w.%-]+=(?u:[^\r\n"']{6,})"#),
+    ("API key", r"\b(?:key|fc)-[0-9a-f]{32}\b"),
+    // Kept when it holds no digit and no capital letter: that is a name, such as sk-loading-spinner-large.
+    ("API key", r"\b(?:(?:sk|pk|rk)[-_]|gsk_|xai-|hf_|r8_|ph[cx]_|napi_|sbp_|lin_api_|ntn_|fig[du]_|dop_v1_|shp(?:at|ss|ca)_|dckr_pat_|sntry[su]_|tvly-|pplx-|nvapi-|cf[ua]t_|vc[a-z]_|re_|hvs\.|SG\.|ATATT3)[\w.-]{16,}"),
+];
+
+/// One character of a value, or a marker left by an earlier rule. Values end at a space or a quote.
+const CHAR: &str = r#"(?:\[secret\x20removed:\x20[^\]]*\]|[^\s"'`])"#;
+const MARKER: &str = "[secret removed: ";
+
+/// Replaces each secret with a marker that names its kind. Cleaning clean text changes nothing.
+pub fn clean(text: &str) -> String {
+    let mut text = text.to_string();
+    // A marker can bring a second secret into view, so go on until nothing changes.
+    loop {
+        let next = named(&urls(&shapes(&text)));
+        if next == text {
+            return next;
+        }
+        text = next;
+    }
+}
+
+/// Where a secret stands and its kind, or the position to go on from when the match is no secret.
+type Verdict = Result<(Range<usize>, &'static str), usize>;
+
+fn replace(re: &Regex, text: &str, judge: impl Fn(&Captures) -> Verdict) -> String {
+    let (mut out, mut copied, mut at) = (String::with_capacity(text.len()), 0, 0);
+    while let Some(found) = re.captures_at(text, at) {
+        at = match judge(&found) {
+            Ok((secret, kind)) => {
+                out += &text[copied..secret.start];
+                out += &format!("{MARKER}{kind}]");
+                copied = secret.end;
+                secret.end
+            }
+            Err(next) => next,
+        };
+    }
+    out + &text[copied..]
+}
+
+fn shapes(text: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        let all: Vec<String> = SHAPES.iter().map(|(_, pattern)| format!("((?-u:{pattern}))")).collect();
+        Regex::new(&all.join("|")).unwrap()
+    });
+    replace(&RE, text, |c| {
+        let (rule, found) = (1..c.len()).find_map(|i| Some((i - 1, c.get(i)?))).unwrap();
+        let only_words = rule == SHAPES.len() - 1 && !c[0].contains(|x: char| x.is_ascii_digit() || x.is_ascii_uppercase());
+        if only_words { Err(found.end()) } else { Ok((found.range(), SHAPES[rule].0)) }
+    })
+}
+
+/// Passwords in addresses, such as `postgres://me:password@host`. A port stays.
+fn urls(text: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        // Up to the last `@`, so a password that holds `@` or `/` goes whole.
+        Regex::new(&format!(r#"(?i)(\b[a-z][a-z0-9+.-]*)?://(?:([^\s/:@"'`]*):({CHAR}*@|{CHAR}+)|([\w-]{{20,}})@)"#)).unwrap()
+    });
+    replace(&RE, text, |c| {
+        if let Some(token) = c.get(4) {
+            return Ok((token.range(), "token"));
+        }
+        let (user, found) = (&c[2], c.get(3).unwrap());
+        let scheme = c.get(1).map_or("", |m| m.as_str()).to_lowercase();
+        let (value, login) = found.as_str().strip_suffix('@').map_or((found.as_str(), false), |v| (v, true));
+        let digits = value.len() - value.trim_start_matches(|x: char| x.is_ascii_digit()).len();
+        let web = ["", "http", "https", "ws", "wss"].contains(&scheme.as_str());
+        let host = user.contains('.') || user.eq_ignore_ascii_case("localhost");
+        let port_ends = value[digits..].chars().next().map_or(!login, |x| !x.is_alphanumeric() && !"@%_-+=!~$^:".contains(x));
+        let port = (1..=5).contains(&digits) && port_ends && (!login || web || host);
+        let placeholder = value.is_empty() || value.starts_with(['<', '{', '*']) || value.starts_with("${") || value.starts_with(MARKER);
+        let too_vague = !login && (host || value.len() < 6 || value.to_lowercase().starts_with("port"));
+        if port || placeholder || too_vague || user.starts_with('[') {
+            return Err(found.start() + digits);
+        }
+        Ok((found.start()..found.start() + value.len(), "password"))
+    })
+}
+
+/// Values beside a telling name, such as `API_KEY=…`, `"password": "…"` and `Authorization: Bearer …`.
+fn named(text: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"(?ix)(
+              (?: pass(?:word|wd|phrase|code) | pwd | secret | token | authorization | _auth
+                | session_data | connect\.sid | phpsessid | jsessionid
+                | (?:api|access|private|encryption|signing|auth|client|role|account|shared|master)[_\-\ ]?key
+                | (?-i:_KEY|_PASS|_PW|_SALT) )
+              (?:[_-]?(?:key|base|value|hash|\d))*
+              \\?["'`]?\s*(?:=>|:=|[:=])\s*
+              | [?&](?:x-(?:amz|goog)-)?sig(?:nature)?=
+              | \bbearer\s+
+              | --[\w-]*(?:password|passwd|token|secret|key)\s+
+              | \bsshpass\s+-p\s*
+              | \s(?:-u|--user)\s+["']?[^\s:"'$]+:
+            )
+            (?: \\?"([^"\n]+) | \\?'([^'\n]+) | \\?`([^`\n]+) | ((?:(?:bearer|basic|token|bot)\s+)?{CHAR}+) )"#
+        ))
+        .unwrap()
+    });
+    replace(&RE, text, |c| {
+        let found = (2..=5).find_map(|i| c.get(i)).unwrap();
+        let scheme = found.as_str().split_once(' ').map_or("", |(first, _)| first);
+        let skip = if ["bearer", "basic", "token", "bot"].contains(&scheme.to_lowercase().as_str()) { scheme.len() + 1 } else { 0 };
+        let (value, kind) = (&found.as_str()[skip..], kind(&c[1]));
+        if harmless(&c[1], value, kind, c.get(5).is_none()) {
+            return Err(found.start()); // A second name can hide inside, as in `token=$A&password=b`.
+        }
+        Ok((found.start() + skip..found.end(), kind))
+    })
+}
+
+fn kind(name: &str) -> &'static str {
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    match () {
+        _ if name.starts_with(['?', '&']) => "signature",
+        _ if has(&["pass", "pwd", "_pw", "-u"]) => "password",
+        _ if has(&["session_data", "sid", "sessid"]) => "session cookie",
+        _ if has(&["private"]) => "private key",
+        _ if has(&["secret", "salt"]) => "secret value",
+        _ if has(&["token", "bearer", "auth"]) => "token",
+        _ => "API key",
+    }
+}
+
+/// True for code, placeholders and plain words that stand where a secret could. When unsure, it is a secret.
+fn harmless(name: &str, value: &str, kind: &str, quoted: bool) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x)^(?:
+              (?i:string|str|number|bool(?:ean)?|undefined|null|none|nil|true|false|any|unknown|required|optional)\b\W*$
+              | [A-Za-z_$][\w$]*(?:\(|\[|::|\?\.)                        # call(…), list[…], Type::name
+              | [A-Za-z_$][A-Za-z_$]*(?:\.[A-Za-z_$]+)+\W*$              # config.token
+              | (?:[a-z]+_)*(?:password|token|secret|key)\W*$            # token: access_token
+              | [a-z]+(?:[A-Z][a-z]+)*(?:Password|Token|Secret|Key)\W*$  # token: accessToken
+            )",
+        )
+        .unwrap()
+    });
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]?[a-z]+(?:[-_./][A-Za-z]?[a-z]+)*\W*$").unwrap());
+    if let Some((_, rest)) = value.strip_prefix(MARKER).and_then(|v| v.split_once(']')) {
+        return rest.starts_with('@') || !rest.contains(char::is_alphanumeric);
+    }
+    let password = kind == "password";
+    let length = value.trim_end_matches(|c: char| !c.is_alphanumeric()).chars().count();
+    if length < if password { 1 } else { 6 } || value.starts_with(['$', '{', '<', '*', '(', '|', '=']) {
+        return true;
+    }
+    if name.to_lowercase().starts_with("pwd") && value.starts_with(['/', '~', '.']) {
+        return true; // The shell's current folder.
+    }
+    if !password && value.trim_end_matches(|c: char| !c.is_alphanumeric()).chars().all(|c| c.is_ascii_digit() || "._".contains(c)) {
+        return kind == "token" || kind == "API key"; // A count, as in max_token=4096.
+    }
+    if quoted {
+        return !password && value.split_whitespace().count() > 2; // A description of the field.
+    }
+    let assigned = name.ends_with(|c: char| c.is_alphanumeric() || c == '=') && !name.contains(char::is_whitespace);
+    let shell = assigned && !name.contains(|c: char| c.is_ascii_lowercase());
+    (!shell && CODE.is_match(value)) || (!assigned && !password && value.len() < 24 && WORDS.is_match(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Made-up secrets are put together here, so no scanner takes this file for a leak.
+    fn fake(prefix: &str) -> String {
+        format!("{prefix}{}", "a1B2".repeat(10))
+    }
+
+    #[test]
+    fn secrets_are_replaced_by_their_kind() {
+        let long = fake("");
+        let pem = |edge: &str| format!("-----{edge} RSA PRIVATE KEY-----");
+        for (text, want) in [
+            (format!("use {} now", fake("ghp_")), "use [secret removed: GitHub token] now"),
+            (fake("xapp-1-"), "[secret removed: Slack token]"),
+            (fake("xoxb-1-"), "[secret removed: Slack token]"),
+            (format!("https://pay.test/?{}", fake("sk_live_")), "https://pay.test/?[secret removed: Stripe key]"),
+            (fake("sk-ant-api03-"), "[secret removed: API key]"),
+            (format!("{}\n{long}\n{} end", pem("BEGIN"), pem("END")), "[secret removed: private key] end"),
+            (format!("{}\n{long}", pem("BEGIN")), "[secret removed: private key]"),
+            (format!("eyJ{long}.{long}.{long}"), "[secret removed: login token]"),
+            (format!("Cookie: a=1; sid={long}"), "[secret removed: session cookie]"),
+            (format!("better-auth.session_data={}", long.repeat(30)), "better-auth.session_data=[secret removed: session cookie]"),
+            (format!("VAPID_PRIVATE_KEY={long}"), "VAPID_PRIVATE_KEY=[secret removed: private key]"),
+            (format!("Private Key:\n{long}"), "Private Key:\n[secret removed: private key]"),
+            (format!("https://s3.test/a?X-Amz-Date=1&X-Amz-Signature={long}"), "https://s3.test/a?X-Amz-Date=1&X-Amz-Signature=[secret removed: signature]"),
+            ("PASSWORD=hunter2hunter2".into(), "PASSWORD=[secret removed: password]"),
+            ("PASSWORD=p@ss,w;rd next".into(), "PASSWORD=[secret removed: password] next"),
+            ("password: abc".into(), "password: [secret removed: password]"),
+            (r#"{"password": "two words", "a": 1}"#.into(), r#"{"password": "[secret removed: password]", "a": 1}"#),
+            (r#"{"api_key": "abcdef123456"}"#.into(), r#"{"api_key": "[secret removed: API key]"}"#),
+            (r#"{\"client_secret\":\"abcdef123456\"}"#.into(), r#"{\"client_secret\":\"[secret removed: secret value]"}"#),
+            ("Authorization: Bearer abcdef123456".into(), "Authorization: Bearer [secret removed: token]"),
+            ("-H 'Authorization: Basic abcdef123456'".into(), "-H 'Authorization: Basic [secret removed: token]'"),
+            ("deploy --token abcdef123456 now".into(), "deploy --token [secret removed: token] now"),
+            ("curl -u me:abc x.test".into(), "curl -u me:[secret removed: password] x.test"),
+            ("token=$TOKEN&password=abc".into(), "token=$TOKEN&password=[secret removed: password]"),
+        ] {
+            assert_eq!(clean(&text), want);
+        }
+    }
+
+    #[test]
+    fn passwords_leave_addresses_and_ports_stay() {
+        for password in ["hunter2hunter2", "p@ssw0rd", "abc", "1", "12345", "9ab/cd", "9/cd", "a/b@c", "1:2"] {
+            assert_eq!(clean(&format!("postgres://me:{password}@db:5432/x")), "postgres://me:[secret removed: password]@db:5432/x");
+        }
+        assert_eq!(clean("redis://:abc@cache"), "redis://:[secret removed: password]@cache");
+        assert_eq!(clean("http://localhost:3000,postgres://a:b@c"), "http://localhost:3000,postgres://a:[secret removed: password]@c");
+        for same in [
+            "http://localhost:3000", "http://localhost:3000/@scope/app", "see http://10.0.0.1:8080/a?b=c.", "ws://box:9229/x",
+            "http://localhost:3000.", "http://[::1]:3000/abcdef", "postgres://me:${PW}@db", "git@github.com:me/app.git",
+        ] {
+            assert_eq!(clean(same), same);
+        }
+    }
+
+    #[test]
+    fn code_and_prose_stay() {
+        for same in [
+            "the token count is 5", "max_token=128000", "password: string;", "token: process.env.TOKEN,", "apiKey: getKey(1)",
+            "const token = await login()", "{ password: password, token: accessToken }", "API_KEY=$KEY", "secret: \"${{ secrets.X }}\"",
+            "sk-loading-spinner-large", "the bearer authentication scheme", "PWD=/home/me", r#""token": "The number of tokens""#,
+        ] {
+            assert_eq!(clean(same), same);
+        }
+    }
+
+    #[test]
+    fn cleaning_twice_changes_nothing() {
+        let parts = [
+            "password=", "token: ", "\"secret\": \"", "Bearer ", "://u:", "://", "@", "\"", "'", " ", "/", ":", "&", "]", "\n", "abc", "9ab", "12345",
+            "[secret removed: password]", "[secret removed]", "Cookie: a=", "$X", &fake("ghp_"), &fake("sk-"), &fake(""),
+        ];
+        for a in parts {
+            for b in parts {
+                for c in parts {
+                    let once = clean(&[a, b, c].concat());
+                    assert_eq!(clean(&once), once);
+                }
+            }
+        }
+    }
+}

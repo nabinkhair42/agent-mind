@@ -1,6 +1,7 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
-use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
+use crate::secrets;
+use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
 const SCHEMA: &str = "
@@ -13,16 +14,20 @@ CREATE TABLE IF NOT EXISTS node(
   at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS node_kind_at ON node(kind, at);
 CREATE TABLE IF NOT EXISTS edge(
-  src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL,
+  src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(src, rel, dst)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS edge_dst ON edge(dst, rel, src);
 CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
+END;
+CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
+  INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
 END;
 CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, body ON node
 WHEN old.label <> new.label OR old.body <> new.body BEGIN
@@ -47,11 +52,13 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(30))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        date_edges(&mut conn)?;
+        clean_again(&mut conn)?;
         Ok(Self { conn })
     }
 
@@ -182,17 +189,96 @@ pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     Ok(())
 }
 
+/// Longest text kept for one node, in characters.
+const BODY: usize = 8000;
+
+/// The only way a node is written, so secrets are removed here, also from what other computers send.
+/// The id is stored as it is: callers must not build one from text that can hold a secret.
 pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str, at: &str) -> Result<()> {
+    let (label, body) = (secrets::clean(label), clean_body(body));
     tx.prepare_cached(
         "INSERT INTO node(id, kind, label, body, at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(id) DO UPDATE SET label = excluded.label, body = excluded.body, at = max(at, excluded.at)",
+         ON CONFLICT(id) DO UPDATE SET label = excluded.label, body = excluded.body, at = max(at, excluded.at)
+         WHERE label <> excluded.label OR body <> excluded.body OR at < excluded.at",
     )?
     .execute(params![id, kind, label, body, at])?;
     Ok(())
 }
 
-pub fn put_edge(tx: &Transaction, src: &str, rel: &str, dst: &str) -> Result<()> {
-    tx.prepare_cached("INSERT OR IGNORE INTO edge VALUES (?1, ?2, ?3)")?.execute([src, rel, dst])?;
+/// Cleans before cutting, because half a secret is no longer recognizable.
+fn clean_body(body: &str) -> String {
+    let mut start = body;
+    if let Some((cut, _)) = body.char_indices().nth(8 * BODY) {
+        start = &body[..cut];
+        start = start.rfind(char::is_whitespace).map_or("", |space| &start[..space]);
+    }
+    clip(&secrets::clean(start), BODY)
+}
+
+/// `at` is when this happened between these two nodes, which can be long before either was last active.
+pub fn put_edge(tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO edge(src, rel, dst, at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(src, rel, dst) DO UPDATE SET at = excluded.at WHERE at < excluded.at",
+    )?
+    .execute([src, rel, dst, at])?;
+    Ok(())
+}
+
+/// Graphs made before edges had a time: no later than the last activity at either end.
+fn date_edges(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !tx.query_row("SELECT count(*) FROM pragma_table_info('edge') WHERE name = 'at'", [], |r| r.get(0))? {
+        tx.execute_batch(
+            "ALTER TABLE edge ADD COLUMN at TEXT NOT NULL DEFAULT '';
+             UPDATE edge SET at = min(coalesce((SELECT at FROM node WHERE id = src), ''), coalesce((SELECT at FROM node WHERE id = dst), ''));",
+        )?;
+    }
+    tx.commit()
+}
+
+/// Cleans a graph that an older set of rules cleaned, and wipes the old text from the file.
+fn clean_again(conn: &mut Connection) -> Result<()> {
+    let rules: Option<String> =
+        conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0)).optional()?;
+    if rules.and_then(|r| r.parse().ok()).unwrap_or(0) >= secrets::RULES {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    {
+        let mut rows = tx.prepare("SELECT rowid, label, body FROM node")?;
+        let mut update = tx.prepare("UPDATE node SET label = ?2, body = ?3 WHERE rowid = ?1")?;
+        let mut rows = rows.query([])?;
+        let mut changed = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (id, label, body): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let clean = (secrets::clean(&label), clean_body(&body));
+            if clean != (label, body) {
+                changed.push((id, clean));
+            }
+        }
+        for (id, (label, body)) in changed {
+            update.execute(params![id, label, body])?;
+        }
+        let mut titles = tx.prepare("SELECT path, title FROM source")?;
+        let titles = titles.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
+        for (path, title) in titles {
+            tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
+        }
+    }
+    // The search index keeps removed words until it is rebuilt.
+    tx.execute("INSERT INTO node_fts(node_fts) VALUES ('rebuild')", [])?;
+    tx.commit()?;
+    // Free pages and the write-ahead log still hold the old text. If another program keeps the log
+    // open, the graph is already clean to read, and the next start tries the wipe again.
+    conn.execute_batch("VACUUM")?;
+    let busy: bool = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if !busy {
+        conn.execute(
+            "INSERT INTO meta VALUES ('secret_rules', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [secrets::RULES.to_string()],
+        )?;
+    }
     Ok(())
 }
 
@@ -205,4 +291,55 @@ pub fn clip(s: &str, max: usize) -> String {
 
 fn or_nothing(s: String) -> String {
     if s.is_empty() { "Nothing found.".into() } else { s }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_graph_cleaned_by_older_rules_is_cleaned_again() {
+        let dir = std::env::temp_dir().join(format!("agentmind-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        {
+            let store = Store::open(&path).unwrap();
+            for i in 0..200 {
+                store
+                    .conn
+                    .execute("INSERT INTO node(id, kind, label, body, at) VALUES (?1, 'message', 'PASSWORD=zebrafish', 'token=quokka77', '')", [i])
+                    .unwrap();
+            }
+            store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('p', 0, 's', '', 'password: zebrafish', 0)", []).unwrap();
+            store.conn.execute("UPDATE meta SET value = '0'", []).unwrap();
+        }
+        let holds = |word: &str| {
+            std::fs::read_dir(&dir).unwrap().any(|f| {
+                std::fs::read(f.unwrap().path()).unwrap().windows(word.len()).any(|w| w == word.as_bytes())
+            })
+        };
+        assert!(holds("zebrafish") && holds("quokka77"));
+
+        let store = Store::open(&path).unwrap();
+        assert!(!holds("zebrafish") && !holds("quokka77"), "the old text must leave the file and its log");
+        let hits = |word: &str| -> i64 {
+            store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1", [word], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((hits("quokka77"), hits("removed")), (0, 200));
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_node_is_cleaned_before_it_is_cut() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let tx = store.conn.transaction().unwrap();
+        let body = format!("{} token=quokka77", "x".repeat(BODY - 10));
+        put_node(&tx, "message:a", "message", "password: zebrafish", &body, "").unwrap();
+        let (label, body): (String, String) =
+            tx.query_row("SELECT label, body FROM node", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(label, "password: [secret removed: password]");
+        assert!(body.ends_with("x token=[se…"), "{}", &body[BODY - 20..]);
+    }
 }

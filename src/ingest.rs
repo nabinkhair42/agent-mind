@@ -1,6 +1,7 @@
 //! Reads the transcripts agents already write to disk and turns them into graph nodes.
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
+use crate::secrets::clean;
 use crate::store::{Source, Store, clip, load_source, put_edge, put_node, save_source};
 use regex::Regex;
 use rusqlite::{Transaction, TransactionBehavior};
@@ -109,7 +110,7 @@ impl Ingester {
                 let title = if src.title.is_empty() { "Untitled session" } else { &src.title };
                 put_node(&tx, &format!("project:{project}"), "project", &project, "", &last_at)?;
                 put_node(&tx, &session, "session", title, "", &last_at)?;
-                put_edge(&tx, &session, "in", &format!("project:{project}"))?;
+                put_edge(&tx, &session, "in", &format!("project:{project}"), &last_at)?;
             }
             save_source(&tx, &key, &src)?;
         }
@@ -130,6 +131,7 @@ impl Ingester {
         } else {
             normalize_remote(&remote)
         };
+        let name = clean(&name);
         self.projects.insert(cwd.to_string(), name.clone());
         name
     }
@@ -147,22 +149,23 @@ fn write_event(tx: &Transaction, event: Event, src: &mut Source, project: &str, 
     match event {
         Event::Said(who, text) => {
             if src.title.is_empty() && who == "user" {
-                src.title = clip(text.lines().next().unwrap_or_default(), 80);
+                src.title = clip(&clean(text.lines().next().unwrap_or_default()), 80);
             }
             let id = format!("message:{}:{n}", src.session);
             put_node(tx, &id, "message", who, &text, at)?;
-            put_edge(tx, &id, "said_in", &session)
+            put_edge(tx, &id, "said_in", &session, at)
         }
         Event::Edited(path) => {
             let path = path.strip_prefix(src.cwd.as_str()).unwrap_or(&path).trim_start_matches(['/', '\\']);
+            let path = clean(path); // The id is made from it.
             let id = format!("file:{project}:{path}");
-            put_node(tx, &id, "file", path, "", at)?;
-            put_edge(tx, &session, "edited", &id)
+            put_node(tx, &id, "file", &path, "", at)?;
+            put_edge(tx, &session, "edited", &id, at)
         }
         Event::Committed(hash, message) => {
             let id = format!("commit:{project}:{hash}");
             put_node(tx, &id, "commit", &format!("{hash} {message}"), "", at)?;
-            put_edge(tx, &session, "committed", &id)
+            put_edge(tx, &session, "committed", &id, at)
         }
     }
 }
@@ -181,10 +184,10 @@ fn claude_events(row: &Value, src: &mut Source) -> Vec<Event> {
     let mut out = Vec::new();
     match row["type"].as_str() {
         Some("custom-title") => {
-            src.title = redact(row["customTitle"].as_str().unwrap_or_default());
+            src.title = clean(row["customTitle"].as_str().unwrap_or_default());
             src.custom_title = true;
         }
-        Some("ai-title") if !src.custom_title => src.title = redact(row["aiTitle"].as_str().unwrap_or_default()),
+        Some("ai-title") if !src.custom_title => src.title = clean(row["aiTitle"].as_str().unwrap_or_default()),
         Some(who @ ("user" | "assistant")) => {
             if row["isMeta"] == true || row["isSidechain"] == true {
                 return out;
@@ -254,36 +257,18 @@ fn commits(output: &Value, out: &mut Vec<Event>) {
         LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
     let texts = output.as_str().into_iter().chain(output.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()));
     for text in texts {
-        out.extend(COMMIT.captures_iter(text).map(|c| Event::Committed(c[1].to_string(), redact(c[2].trim()))));
+        out.extend(COMMIT.captures_iter(text).map(|c| Event::Committed(c[1].to_string(), c[2].trim().to_string())));
     }
 }
 
-/// Drops text the tools inject into the conversation, then removes secrets.
+/// Drops text the tools inject into the conversation.
 fn said(who: &'static str, text: &str) -> Option<Event> {
     let mut text = text.trim();
     while let Some(rest) = text.strip_prefix("<system-reminder>") {
         text = rest.split_once("</system-reminder>")?.1.trim();
     }
     let injected = who == "user" && (text.starts_with('<') || text.starts_with("# AGENTS.md instructions"));
-    (!text.is_empty() && !injected).then(|| Event::Said(who, clip(&redact(text), 8000)))
-}
-
-/// Removes common secret formats before anything is stored.
-// shortcut: pattern-based, so an unusual secret can get through; add its pattern here.
-pub fn redact(text: &str) -> String {
-    static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)|\b(?:sk|pk|rk|whsec)[-_][A-Za-z0-9_-]{16,}|\bgh[a-z]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\bnpm_[A-Za-z0-9]{30,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\bxox[a-z]-[\w-]{10,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*",
-        )
-        .unwrap()
-    });
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?i)((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[:=]\s*["']?|\bbearer\s+|://[^\s/:@]+:)([^\s"'@,;]{6,})"#,
-        )
-        .unwrap()
-    });
-    NAMED.replace_all(&KNOWN.replace_all(text, "[secret removed]"), "$1[secret removed]").into_owned()
+    (!text.is_empty() && !injected).then(|| Event::Said(who, text.to_string()))
 }
 
 /// `git@github.com:me/app.git` and `https://user:pw@github.com/me/app` both become `github.com/me/app`.
@@ -371,26 +356,6 @@ mod tests {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn secrets_are_removed() {
-        let ghp = format!("ghp_{}", "a1".repeat(18));
-        for text in [
-            format!("use {ghp} now"),
-            "PASSWORD=hunter2hunter2".into(),
-            r#"{"api_key": "abcdef123456"}"#.into(),
-            "postgres://me:hunter2hunter2@db/x".into(),
-            "Authorization: Bearer abcdef123456".into(),
-            "-----BEGIN PRIVATE KEY-----\nabcdef123456\n-----END PRIVATE KEY-----".into(),
-        ] {
-            let clean = redact(&text);
-            assert!(clean.contains("[secret removed]"), "{clean}");
-            for leak in [ghp.as_str(), "hunter2", "abcdef123456"] {
-                assert!(!clean.contains(leak), "{clean}");
-            }
-        }
-        assert_eq!(redact("the token count is 5"), "the token count is 5");
     }
 
     #[test]
