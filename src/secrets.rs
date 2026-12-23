@@ -119,6 +119,7 @@ fn named(text: &str) -> String {
               \\?["'`]?\s*(?:=>|:=|[:=])\s*
               | [?&](?:x-(?:amz|goog)-)?sig(?:nature)?=
               | \bbearer\s+
+              | \bpassword\s+is\s+
               | --[\w-]*(?:password|passwd|token|secret|key)\s+
               | \bsshpass\s+-p\s*
               | \s(?:-u|--user)\s+["']?(?u:[^\s:"'$])+:
@@ -182,6 +183,9 @@ fn harmless(name: &str, value: &str, kind: &str, quoted: bool) -> bool {
     if !password && value.trim_end_matches(|c: char| !c.is_alphanumeric()).chars().all(|c| c.is_ascii_digit() || "._".contains(c)) {
         return kind == "token" || kind == "API key"; // A count, as in max_token=4096.
     }
+    if name.ends_with(char::is_whitespace) && name.to_lowercase().contains("password is") {
+        return !value.contains(|c: char| c.is_ascii_digit()); // "the password is wrong"
+    }
     if quoted {
         return !password && value.split_whitespace().count() > 2; // A description of the field.
     }
@@ -219,6 +223,7 @@ mod tests {
             (format!("https://s3.test/a?X-Amz-Date=1&X-Amz-Signature={long}"), "https://s3.test/a?X-Amz-Date=1&X-Amz-Signature=[secret removed: signature]"),
             ("PASSWORD=hunter2hunter2".into(), "PASSWORD=[secret removed: password]"),
             ("PASSWORD=p@ss,w;rd next".into(), "PASSWORD=[secret removed: password] next"),
+            ("the password is abc123".into(), "the password is [secret removed: password]"),
             ("password: abc".into(), "password: [secret removed: password]"),
             (r#"{"password": "two words", "a": 1}"#.into(), r#"{"password": "[secret removed: password]", "a": 1}"#),
             (r#"{"api_key": "abcdef123456"}"#.into(), r#"{"api_key": "[secret removed: API key]"}"#),
@@ -251,7 +256,7 @@ mod tests {
     #[test]
     fn code_and_prose_stay() {
         for same in [
-            "the token count is 5", "max_token=128000", "password: string;", "token: process.env.TOKEN,", "apiKey: getKey(1)",
+            "the token count is 5", "the password is wrong", "max_token=128000", "password: string;", "token: process.env.TOKEN,", "apiKey: getKey(1)",
             "const token = await login()", "{ password: password, token: accessToken }", "API_KEY=$KEY", "secret: \"${{ secrets.X }}\"",
             "sk-loading-spinner-large", "the bearer authentication scheme", "PWD=/home/me", r#""token": "The number of tokens""#,
         ] {
