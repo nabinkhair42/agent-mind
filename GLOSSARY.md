@@ -78,3 +78,7 @@ _Avoid_: Link, key
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.
 _Avoid_: Memory, database, index
+
+**Secret filter**:
+The step that removes keys, tokens and passwords from text before it enters the knowledge graph or leaves the computer.
+_Avoid_: Redaction, sanitizer, scrubber

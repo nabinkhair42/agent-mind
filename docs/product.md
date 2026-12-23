@@ -56,7 +56,8 @@ Tests for sending use stand-in agents. No test has sent a message to a real sess
 |---|---|
 | Reads Claude Code and Codex sessions, and picks up only what is new | Built |
 | Stores messages, commits, edited files and the project of each session | Built, with known gaps |
-| Removes secrets before anything is stored | Built, with known gaps |
+| A secret filter that everything passes through before it is stored or shared, and that marks what it removed | In progress |
+| Cleans an older graph again when the filter improves | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |
 
@@ -76,6 +77,7 @@ The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follo
 
 ## Limits we accept
 
+- **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
