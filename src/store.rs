@@ -434,7 +434,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Sessions with their title and time, each with ten long messages.
+    /// Sessions with their title and time. The session `s` has ten long messages, the others one.
     fn graph(sessions: &[(&str, &str, &str)], text: &str) -> Store {
         let mut store = Store::open(Path::new(":memory:")).unwrap();
         let tx = store.conn.transaction().unwrap();
@@ -447,7 +447,7 @@ mod tests {
             put_edge(&tx, &session, "from", "teammate:t", at).unwrap();
             put_node(&tx, &format!("commit:{id}"), "commit", title, "", at).unwrap();
             put_edge(&tx, &session, "committed", &format!("commit:{id}"), at).unwrap();
-            for i in 0..10 {
+            for i in 0..if *id == "s" { 10 } else { 1 } {
                 let message = format!("message:{id}:{i}");
                 put_node(&tx, &message, "message", "assistant", &format!("{text}{}", "x".repeat(7000)), at).unwrap();
                 put_edge(&tx, &message, "said_in", &session, at).unwrap();

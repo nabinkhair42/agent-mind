@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 /// Raise this whenever a rule below changes: graphs cleaned by older rules are then cleaned again.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 /// Formats that are recognizable on their own. The groups inside a pattern must not capture.
 const SHAPES: &[(&str, &str)] = &[
@@ -40,7 +40,7 @@ pub fn clean(text: &str) -> String {
     let mut text = text.to_string();
     // A marker can bring a second secret into view, so go on until nothing changes.
     loop {
-        let next = named(&urls(&shapes(&text)));
+        let next = named(&urls(&key_lines(&shapes(&text))));
         if next == text {
             return next;
         }
@@ -77,6 +77,27 @@ fn shapes(text: &str) -> String {
         let only_words = rule == SHAPES.len() - 1 && !c[0].contains(|x: char| x.is_ascii_digit() || x.is_ascii_uppercase());
         if only_words { Err(found.end()) } else { Ok((found.range(), SHAPES[rule].0)) }
     })
+}
+
+/// Lines from the middle of a key, which a diff can show without its BEGIN and END.
+/// Checksums stay, because hexadecimal never has both upper and lower case.
+fn key_lines(text: &str) -> String {
+    let key = |s: &str| {
+        s.len() >= 60
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+            && [u8::is_ascii_uppercase, u8::is_ascii_lowercase, u8::is_ascii_digit].iter().all(|class| s.bytes().any(|b| class(&b)))
+    };
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let whole = line.trim();
+        // A diff marks a line with + or -, and + can also begin the key itself.
+        let marked = whole.strip_prefix(['+', '-']).map_or(whole, str::trim_start);
+        match [marked, whole].into_iter().find(|s| key(s)) {
+            Some(found) => out += &line.replacen(found, &format!("{MARKER}key material]"), 1),
+            None => out += line,
+        }
+    }
+    out
 }
 
 /// Passwords in addresses, such as `postgres://me:password@host`. A port stays.
@@ -261,6 +282,33 @@ mod tests {
             "sk-loading-spinner-large", "the bearer authentication scheme", "PWD=/home/me", r#""token": "The number of tokens""#,
         ] {
             assert_eq!(clean(same), same);
+        }
+    }
+
+    #[test]
+    fn a_piece_of_a_key_is_removed_line_by_line() {
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut seed = 7u32;
+        let mut key = |length: usize| -> String {
+            let next = |_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                alphabet[(seed >> 16) as usize % 64] as char
+            };
+            (0..length).map(next).collect()
+        };
+        let marker = "[secret removed: key material]";
+        for (before, after) in [("", ""), ("+", ""), ("-", "\r\n"), (" ", "\n"), ("    ", " "), ("text\n+  ", "\r\nmore text"), ("@@ -1 +1 @@\n-", "\n")] {
+            assert_eq!(clean(&format!("{before}{}{after}", key(64))), format!("{before}{marker}{after}"));
+        }
+        assert_eq!(clean(&format!("+{}\n+{}==\n", key(64), key(60))), format!("+{marker}\n+{marker}\n"));
+        for same in [
+            "0123456789abcdef".repeat(4),
+            format!("+{}  src/cart.rs", "0123456789ABCDEF".repeat(4)),
+            format!("/home/me/Projects/App2/{}cart.rs", "Sources/".repeat(8)),
+            format!("+checksum = \"{}\"", "0123456789abcdef".repeat(4)),
+            format!("+      \"integrity\": \"sha512-{}==\",", key(86)),
+        ] {
+            assert_eq!(clean(&same), same);
         }
     }
 

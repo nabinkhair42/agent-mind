@@ -41,6 +41,7 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
                 collect(&path, agent, depth + 1, out);
             }
         } else if path.extension().is_some_and(|e| e == "jsonl")
+            && path.exists() // A link can point at a transcript that is gone.
             && (depth == if agent == Agent::Claude { 1 } else { 3 } || parent_session(&path).is_some())
         {
             out.push((agent, path));
