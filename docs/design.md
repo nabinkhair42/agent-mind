@@ -38,6 +38,7 @@ Show only what is known. Never fill a gap with invented text.
 The owner's Tallwatch design system is the model for the whole app. It is built for the web in TypeScript, so we rebuild its shapes in Rust with the kit's controls and copy no code. Look there before you design something new: a second look for a solved problem is a mistake.
 
 - **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
+- **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
 - **Panel:** a header has one height and names one thing. Never put a tray in a tray.
 - **Buttons:** one main button in blue. On a tray, buttons are flat and grey.
 - **Status:** a small badge beside the title, with a word in it. Nothing pulses.
