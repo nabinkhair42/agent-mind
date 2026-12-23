@@ -29,7 +29,9 @@ impl Temp {
     fn init(&self, sub: &str) {
         fs::create_dir_all(self.0.join(sub)).unwrap();
         self.git(&["-C", &format!("./{sub}"), "init", "-q", "-b", "main"]);
-        for (key, value) in [("user.name", "Test Person"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false")] {
+        // Upkeep after a commit runs in the background, and would change the repository while a test compares it.
+        let settings = [("user.name", "Test Person"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("maintenance.auto", "false")];
+        for (key, value) in settings {
             self.git(&["-C", &format!("./{sub}"), "config", key, value]);
         }
     }
@@ -116,7 +118,7 @@ fn uncommitted_joins_staged_unstaged_and_new_files() {
 
     let file = t.list(&NOW).into_iter().find(|f| f.path == "new name").unwrap();
     let hunk = &diff(&t.0, &NOW, &file).unwrap().hunks[0];
-    assert_eq!(hunk.heading, "@@ -3,4 +3,4 @@ b");
+    assert_eq!(hunk.heading, "@@ -3,4 +3,4 @@", "no text from outside the hunk");
     let numbers: Vec<_> = hunk.lines.iter().map(|l| (l.old, l.new)).collect();
     assert_eq!(numbers, [(Some(3), Some(3)), (Some(4), Some(4)), (Some(5), Some(5)), (Some(6), None), (None, Some(6))]);
 }

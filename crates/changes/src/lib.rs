@@ -67,7 +67,7 @@ pub struct Line {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hunk {
-    /// Git's own line, "@@ -1,3 +1,4 @@ fn name", or a sentence about a changed file mode, which has no lines.
+    /// "@@ -1,3 +1,4 @@", or a sentence about a changed file mode, which has no lines.
     #[serde(deserialize_with = "shown")]
     pub heading: String,
     pub lines: Vec<Line>,
@@ -537,12 +537,14 @@ fn parse_diff(out: &Out, renamed: bool) -> Diff {
             old_mode = mode.to_string();
         } else if let Some(mode) = text.strip_prefix("new mode ") {
             diff.hunks.push(Hunk { heading: format!("File mode changed from {old_mode} to {mode}"), lines: Vec::new() });
-        } else if text.starts_with("@@ ") {
+        } else if let Some(ranges) = text.strip_prefix("@@ ") {
             let start = |sign| text.split(' ').find_map(|p| p.strip_prefix(sign)?.split(',').next()?.parse::<u32>().ok());
             (old, new) = (start('-').unwrap_or(0), start('+').unwrap_or(0));
             in_hunk = wanted;
             if in_hunk {
-                diff.hunks.push(Hunk { heading: visible(&text), lines: Vec::new() });
+                // Git adds a line from further up in the file. It can be part of a private key that no filter recognizes.
+                let ranges = ranges.split(" @@").next().unwrap_or_default();
+                diff.hunks.push(Hunk { heading: visible(&format!("@@ {ranges} @@")), lines: Vec::new() });
             }
         } else if in_hunk && let Some(hunk) = diff.hunks.last_mut() {
             if count == DIFF_LINES {
