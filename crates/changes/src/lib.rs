@@ -1,0 +1,592 @@
+//! What changed in a session's project folder, read from git.
+//!
+//! Only reads. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
+
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Scope {
+    /// Everything not committed yet, including new files.
+    Uncommitted,
+    /// Everything on this branch since it left the default branch, committed or not.
+    Branch,
+    /// A full or shortened commit id.
+    Commit(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Kind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileChange {
+    /// Relative to the repository, always with forward slashes. This is the exact name, needed to ask for the
+    /// diff, so pass it through `visible` before drawing it. Ends with a slash for an untracked repository
+    /// inside this one, which has no diff.
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: Kind,
+    pub added: u32,
+    pub removed: u32,
+    /// Also true for a text file over 64 MB, which is not read line by line.
+    pub binary: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum LineKind {
+    Same,
+    Added,
+    Removed,
+}
+
+/// A line with neither number is a note, such as "\\ No newline at end of file".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub kind: LineKind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    /// Already passed through `visible`. A carriage return at the end is shown as ␍, but only when the diff mixes
+    /// line endings; when every line has one it is left out.
+    #[serde(deserialize_with = "shown")]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hunk {
+    /// Git's own line, "@@ -1,3 +1,4 @@ fn name", or a sentence about a changed file mode, which has no lines.
+    #[serde(deserialize_with = "shown")]
+    pub heading: String,
+    pub lines: Vec<Line>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Diff {
+    pub hunks: Vec<Hunk>,
+    /// True when the file was too large to show completely.
+    pub cut: bool,
+}
+
+/// Another computer may not have run `visible`, and doing it twice changes nothing.
+fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    String::deserialize(from).map(|text| visible(&text))
+}
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+const LIST_BYTES: usize = 32 << 20;
+const LIST_FILES: usize = 50_000;
+const DIFF_BYTES: usize = 4 << 20;
+const DIFF_LINES: usize = 20_000;
+const LINE_CHARS: usize = 4_000;
+const BIG_FILE: u64 = 64 << 20;
+
+const DIFF: [&str; 9] = [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--submodule=short",
+    // Looking for edits inside a submodule would run git there, under that repository's own settings.
+    "--ignore-submodules=dirty",
+    "--find-renames",
+    "--inter-hunk-context=0",
+];
+
+pub fn changed_files(folder: &Path, scope: &Scope) -> Res<Vec<FileChange>> {
+    let repo = Repo::open(folder)?;
+    let (base, target) = repo.range(scope)?;
+    let mut args = DIFF.to_vec();
+    args.extend(["--raw", "--numstat", "-z", &base]);
+    args.extend(target.as_deref());
+    args.push("--");
+    let listed = repo.need(&args, LIST_BYTES)?;
+    let untracked = match target {
+        None => repo.need(&["ls-files", "--others", "--exclude-standard", "-z"], LIST_BYTES)?,
+        Some(_) => Out::default(),
+    };
+    let new_files = || untracked.out.split(|b| *b == 0).filter(|name| !name.is_empty());
+    let mut files = parse_list(&listed.out);
+    if listed.cut || untracked.cut || files.len() + new_files().count() > LIST_FILES {
+        return Err(format!(
+            "More than {LIST_FILES} files changed, which is too many to list. If they are generated files, add their folder to .gitignore."
+        )
+        .into());
+    }
+    files.extend(new_files().map(|name| {
+        let (added, binary) = measure(&repo.root.join(os_path(name))).unwrap_or_default();
+        let path = String::from_utf8_lossy(name).into_owned();
+        FileChange { path, old_path: None, kind: Kind::Added, added, removed: 0, binary }
+    }));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
+    // The request may come from another computer. An empty path would match every file.
+    for path in std::iter::once(&file.path).chain(&file.old_path) {
+        let inside = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
+        if path.is_empty() || path.contains('\0') || !inside {
+            return Err(format!("\"{}\" is not a path inside this repository.", visible(path)).into());
+        }
+    }
+    let repo = Repo::open(folder)?;
+    let (base, target) = repo.range(scope)?;
+    let only = format!(":(literal){}", file.path);
+    let mut args = DIFF.to_vec();
+    args.push("--unified=3");
+
+    if file.kind == Kind::Added && target.is_none() {
+        let untracked = repo.need(&["ls-files", "--others", "--exclude-standard", "-z", "--", &only], LIST_BYTES)?;
+        // Exactly this file: a folder's name would match everything in it.
+        if untracked.out.split(|b| *b == 0).any(|name| String::from_utf8_lossy(name) == file.path) {
+            if file.path.ends_with('/') {
+                return Ok(Diff::default());
+            }
+            // Git would follow a link to a folder here.
+            if let Ok(target) = repo.root.join(&file.path).read_link() {
+                let target = target.to_string_lossy().replace('\n', "␊");
+                let out = format!("@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n").into_bytes();
+                return Ok(parse_diff(&Out { out, ..Out::default() }, false));
+            }
+            let path = format!("./{}", file.path);
+            args.extend(["--no-index", "--", "/dev/null", &path]);
+            let out = repo.git(&args, DIFF_BYTES)?;
+            // With --no-index, 1 means the files differ.
+            return if out.cut || matches!(out.code, Some(0 | 1)) { Ok(parse_diff(&out, false)) } else { Err(explain(&out.err)) };
+        }
+    }
+
+    // A file replaced by a folder of the same name would otherwise match everything in that folder. This is a
+    // pattern because the literal "name/" would also drop a submodule of that name.
+    let escaped = file.path.replace('\\', r"\\").replace('[', r"\[").replace('*', r"\*").replace('?', r"\?");
+    let not_inside = format!(":(exclude,glob){escaped}/**");
+    let old = file.old_path.as_ref().map(|p| format!(":(literal){p}"));
+    args.push(&base);
+    args.extend(target.as_deref());
+    args.extend(["--", &only, old.as_deref().unwrap_or(&not_inside)]);
+    Ok(parse_diff(&repo.need(&args, DIFF_BYTES)?, old.is_some()))
+}
+
+/// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
+/// or to the session's folder, or absolute with or without the leading slash for a file outside that folder.
+// shortcut: in a session folder below the root, "src/a.rs" can mean two files and both are kept; read it only as
+// relative to the root once no graph holds paths relative to the folder.
+pub fn session_files(folder: &Path, files: Vec<FileChange>, edited: &[String]) -> Res<Vec<FileChange>> {
+    let Repo { root, prefix, .. } = Repo::open(folder)?;
+    // The session may have reached the repository through a symlink, so accept that spelling of its root as well.
+    let roots = [Some(root.as_path()), folder.ancestors().nth(prefix.matches('/').count())];
+    let roots: Vec<String> = roots.into_iter().flatten().filter_map(|r| tidy(&r.to_string_lossy())).collect();
+
+    let mut touched = HashSet::new();
+    for path in edited {
+        let absolute = tidy(path).and_then(|path| {
+            roots.iter().find_map(|root| path.strip_prefix(root.as_str())?.strip_prefix('/').map(String::from))
+        });
+        let meant = match absolute {
+            Some(path) => [Some(path), None],
+            None => [tidy(path), tidy(&format!("{prefix}{path}"))],
+        };
+        for path in meant.into_iter().flatten() {
+            // Folders too: a submodule or an untracked repository is listed as one entry for everything inside it.
+            touched.extend(path.match_indices('/').map(|(i, _)| path[..i].to_string()));
+            touched.insert(path);
+        }
+    }
+    let hit = |path: &str| touched.contains(path.trim_end_matches('/'));
+    Ok(files.into_iter().filter(|f| hit(&f.path) || f.old_path.as_deref().is_some_and(hit)).collect())
+}
+
+/// Shows what would otherwise be invisible or would reorder the text around it: control characters become their
+/// Unicode pictures (␀ ␛ ␡), and hidden or direction-changing characters become their code, <U+202E>. Tabs stay.
+/// Bytes that are not UTF-8 have already become �.
+pub fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\t' => out.push(c),
+            '\0'..='\x1f' => out.extend(char::from_u32(0x2400 + c as u32)),
+            '\x7f' => out.push('␡'),
+            '\u{80}'..='\u{9f}' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}' => {
+                let _ = write!(out, "<U+{:04X}>", c as u32);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct Out {
+    code: Option<i32>,
+    out: Vec<u8>,
+    err: Vec<u8>,
+    /// There was more output than allowed, so git was stopped.
+    cut: bool,
+}
+
+struct Repo {
+    root: PathBuf,
+    /// From the root to the session's folder: empty, or ending with a slash.
+    prefix: String,
+    settings: Vec<(String, &'static str)>,
+}
+
+impl Repo {
+    fn open(folder: &Path) -> Res<Repo> {
+        if !folder.is_dir() {
+            return Err(format!("The folder {} does not exist.", visible(&folder.to_string_lossy())).into());
+        }
+        let settings = [
+            ("core.fsmonitor", "false"),
+            ("core.hooksPath", "/dev/null"),
+            ("core.bigFileThreshold", "64m"),
+            ("diff.renameLimit", "1000"),
+            ("diff.suppressBlankEmpty", "false"),
+            ("filter.agentmind.clean", ""),
+        ];
+        let settings = settings.map(|(k, v)| (k.to_string(), v)).to_vec();
+        let mut repo = Repo { root: folder.to_path_buf(), prefix: String::new(), settings };
+
+        // Git has no single switch for content filters or named hooks, so switch off each one by name.
+        // shortcut: this includes the user's own filters, so an edited Git LFS or git-crypt file is compared with
+        // its stored form; run trusted filters if people need real diffs of those.
+        let named = repo.need(&["config", "--name-only", "-z", "--get-regexp", r"^(filter|hook)\."], LIST_BYTES)?;
+        let named = String::from_utf8(named.out).map_err(|_| "This repository's git settings are not valid text.")?;
+        let named: BTreeSet<&str> = named.split('\0').filter_map(|key| Some(key.rsplit_once('.')?.0)).collect();
+        if !named.contains("filter.agentmind") {
+            return Err("This version of git is too old. AgentMind needs git 2.31 or newer.".into());
+        }
+        for name in named {
+            let off: &[_] = match name.starts_with("hook.") {
+                true => &[("enabled", "false")],
+                false => &[("clean", ""), ("process", ""), ("required", "false")],
+            };
+            repo.settings.extend(off.iter().map(|(key, value)| (format!("{name}.{key}"), *value)));
+        }
+
+        let place = repo.need(&["rev-parse", "--show-toplevel", "--show-prefix"], LIST_BYTES)?.out;
+        let place = place.strip_suffix(b"\n").unwrap_or(&place);
+        let split = place.iter().rposition(|b| *b == b'\n').unwrap_or(place.len());
+        repo.root = os_path(&place[..split]);
+        repo.prefix = String::from_utf8_lossy(&place[split..]).trim_start_matches('\n').to_string();
+        Ok(repo)
+    }
+
+    fn git(&self, args: &[&str], limit: usize) -> Res<Out> {
+        let mut cmd = Command::new("git");
+        // A GIT_ variable inherited from the shell could point at another repository or name a program to run.
+        for (key, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().to_uppercase().starts_with("GIT_")) {
+            cmd.env_remove(key);
+        }
+        cmd.args(["--no-optional-locks", "--no-pager", "-C"]).arg(&self.root).args(args);
+        cmd.env("LC_ALL", "C");
+        // A partial clone would otherwise fetch missing files, through a command its settings can name.
+        cmd.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "");
+        cmd.env("GIT_CONFIG_COUNT", self.settings.len().to_string());
+        for (i, (key, value)) in self.settings.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{i}"), key).env(format!("GIT_CONFIG_VALUE_{i}"), value);
+        }
+        run(cmd, limit, TIMEOUT)
+    }
+
+    fn need(&self, args: &[&str], limit: usize) -> Res<Out> {
+        let out = self.git(args, limit)?;
+        if out.cut || out.code == Some(0) { Ok(out) } else { Err(explain(&out.err)) }
+    }
+
+    fn commit(&self, name: &str) -> Res<Option<String>> {
+        let name = format!("{name}^{{commit}}");
+        let out = self.git(&["rev-parse", "--quiet", "--verify", "--end-of-options", &name], LIST_BYTES)?;
+        Ok((out.code == Some(0)).then(|| line(&out.out)))
+    }
+
+    /// What to compare: from the first to the second, or to the files on disk.
+    fn range(&self, scope: &Scope) -> Res<(String, Option<String>)> {
+        // Reads nothing from stdin and stores nothing; the answer depends on the repository's hash type.
+        let empty = || Res::Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out));
+        match scope {
+            Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(empty, Ok)?, None)),
+            Scope::Branch => Ok((self.branch_start()?, None)),
+            // Git reads much more than ids here, such as searches through every commit message.
+            Scope::Commit(name) if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Err(format!("\"{}\" is not a commit id.", visible(name)).into())
+            }
+            Scope::Commit(name) => {
+                let commit = self.commit(name)?;
+                let commit = commit.ok_or_else(|| format!("Commit {} is not in this repository.", visible(name)))?;
+                // A merge is compared with its first parent: what it brought into the branch.
+                Ok((self.commit(&format!("{commit}^1"))?.map_or_else(empty, Ok)?, Some(commit)))
+            }
+        }
+    }
+
+    fn branch_start(&self) -> Res<String> {
+        if self.commit("HEAD")?.is_none() {
+            return Err("This repository has no commits yet, so there is no branch to compare.".into());
+        }
+        let patterns = ["refs/remotes/*/HEAD", "refs/remotes/*/main", "refs/remotes/*/master"];
+        let args = [&["for-each-ref", "--format=%(refname) %(symref)"][..], &patterns].concat();
+        let refs = String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out).into_owned();
+        let refs: Vec<(&str, &str)> = refs.lines().filter_map(|l| l.split_once(' ')).collect();
+        let head = |name: &str| refs.iter().find(|r| r.0.ends_with(name)).map(|r| if r.1.is_empty() { r.0 } else { r.1 });
+        let remote = ["/origin/HEAD", "/HEAD", "/origin/main", "/origin/master", "/main", "/master"].into_iter().find_map(head);
+
+        let current = line(&self.git(&["symbolic-ref", "--quiet", "HEAD"], LIST_BYTES)?.out);
+        let short = remote.and_then(|r| r.splitn(4, '/').nth(3));
+        let mut starts: Vec<String> = remote.map(String::from).into_iter().collect();
+        for name in short.map_or(vec!["main", "master"], |s| vec![s]) {
+            let local = format!("refs/heads/{name}");
+            // On the default branch itself, "since it left" means since the remote copy.
+            if (remote.is_none() || local != current) && self.commit(&local)?.is_some() {
+                starts.push(local);
+                break;
+            }
+        }
+        if starts.is_empty() {
+            return Err("No default branch was found. AgentMind looks for the remote's default branch, then main, then master.".into());
+        }
+        // Given both the remote and the local copy, git picks the later of the two starting points.
+        let mut args = vec!["merge-base", "HEAD"];
+        args.extend(starts.iter().map(String::as_str));
+        let out = self.git(&args, LIST_BYTES)?;
+        match out.code {
+            Some(0) => Ok(line(&out.out)),
+            Some(1) => Err(format!("This branch shares no history with {}.", visible(&starts[0])).into()),
+            _ => Err(explain(&out.err)),
+        }
+    }
+}
+
+fn run(mut cmd: Command, limit: usize, timeout: Duration) -> Res<Out> {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // No console window.
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
+        match e.kind() {
+            io::ErrorKind::NotFound => "Git was not found. Install it to see changes.".to_string(),
+            _ => format!("Git could not be started: {e}"),
+        }
+    })?;
+    let (stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (done, result) = mpsc::channel();
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.take(limit as u64 + 1).read_to_end(&mut out);
+        let _ = done.send(read.map(|_| out));
+    });
+    let errors = thread::spawn(move || {
+        let mut err = Vec::new();
+        let _ = stderr.by_ref().take(64 << 10).read_to_end(&mut err);
+        let _ = io::copy(&mut stderr, &mut io::sink());
+        err
+    });
+
+    let result = result.recv_timeout(timeout);
+    let cut = matches!(&result, Ok(Ok(out)) if out.len() > limit);
+    if cut || !matches!(result, Ok(Ok(_))) {
+        let _ = child.kill();
+    }
+    let code = child.wait()?.code();
+    let Ok(out) = result else {
+        return Err(format!("Git took longer than {} seconds, so it was stopped.", timeout.as_secs()).into());
+    };
+    let mut out = out?;
+    out.truncate(limit);
+    Ok(Out { code, out, err: errors.join().unwrap_or_default(), cut })
+}
+
+fn explain(err: &[u8]) -> Box<dyn std::error::Error + Send + Sync> {
+    let err = String::from_utf8_lossy(err);
+    if err.contains("not a git repository") {
+        return "This folder is not in a git repository, so there are no changes to show.".into();
+    }
+    if err.contains("must be run in a work tree") {
+        return "This folder holds only git's own data, with no files to compare.".into();
+    }
+    if err.contains("dubious ownership") {
+        return "Another user owns this repository, so git will not read it. To trust it, add it to git's safe.directory setting.".into();
+    }
+    let reason = err.lines().find_map(|l| l.strip_prefix("fatal: ").or(l.strip_prefix("error: ")));
+    format!("Git could not read the changes: {}", visible(reason.unwrap_or("it gave no reason."))).into()
+}
+
+fn line(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).trim_end().to_string()
+}
+
+#[cfg(unix)]
+fn os_path(name: &[u8]) -> PathBuf {
+    <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name).into()
+}
+
+#[cfg(not(unix))]
+fn os_path(name: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(name).into_owned().into()
+}
+
+/// Forward slashes, with no empty, "." or ".." parts. None when it climbs out of the top.
+fn tidy(path: &str) -> Option<String> {
+    let mut path = path.to_string();
+    if cfg!(windows) {
+        path = path.replace('\\', "/");
+        if path.as_bytes().get(1) == Some(&b':') {
+            path[..1].make_ascii_lowercase(); // The same drive can be written C: or c:.
+        }
+    }
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Lines in a new file, and whether it is binary, judged the way git does.
+fn measure(path: &Path) -> io::Result<(u32, bool)> {
+    let meta = path.symlink_metadata()?;
+    if meta.is_symlink() {
+        return Ok((1, false)); // Its content is the path it points to.
+    }
+    if !meta.is_file() || meta.len() > BIG_FILE {
+        return Ok((0, meta.is_file()));
+    }
+    let mut file = std::fs::File::open(path)?.take(BIG_FILE);
+    let (mut buf, mut lines, mut last, mut seen) = (vec![0; 64 << 10], 0, b'\n', 0);
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok((lines + u32::from(last != b'\n'), false));
+        }
+        if seen < 8000 && buf[..n.min(8000 - seen)].contains(&0) {
+            return Ok((0, true));
+        }
+        seen += n;
+        lines += buf[..n].iter().filter(|b| **b == b'\n').count() as u32;
+        last = buf[n - 1];
+    }
+}
+
+/// Reads `git diff --raw --numstat -z`: first a kind for every file, then its line counts.
+fn parse_list(out: &[u8]) -> Vec<FileChange> {
+    let mut parts = out.split(|b| *b == 0).map(String::from_utf8_lossy);
+    let (mut files, mut index) = (Vec::<FileChange>::new(), HashMap::<String, usize>::new());
+    while let Some(part) = parts.next() {
+        if part.starts_with(':') {
+            let status = part.rsplit(' ').next().unwrap_or_default();
+            let kind = match status.as_bytes().first() {
+                Some(b'A') => Kind::Added,
+                Some(b'D') => Kind::Deleted,
+                Some(b'R') => Kind::Renamed,
+                _ => Kind::Modified,
+            };
+            let old_path = if kind == Kind::Renamed { parts.next().map(|p| p.into_owned()) } else { None };
+            let Some(path) = parts.next().map(|p| p.into_owned()) else { break };
+            // A merge conflict can list its file twice: once as unmerged, once with the real change.
+            let at = *index.entry(path.clone()).or_insert(files.len());
+            let file = FileChange { path, old_path, kind, added: 0, removed: 0, binary: false };
+            if at == files.len() {
+                files.push(file);
+            } else if status != "U" {
+                files[at] = file;
+            }
+        } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
+            let path = if path.is_empty() { parts.nth(1).unwrap_or_default().into_owned() } else { path.to_string() };
+            if let Some(file) = index.get(&path).map(|i| &mut files[*i]) {
+                file.binary = added == "-";
+                file.added += added.parse().unwrap_or(0);
+                file.removed += removed.parse().unwrap_or(0);
+            }
+        }
+    }
+    files
+}
+
+/// For a renamed file only the section that renames counts; its two paths can match other files as well.
+fn parse_diff(out: &Out, renamed: bool) -> Diff {
+    let mut diff = Diff { hunks: Vec::new(), cut: out.cut };
+    let (mut wanted, mut in_hunk, mut old_mode) = (!renamed, false, String::new());
+    let (mut old, mut new, mut count) = (0, 0, 0);
+    // Lines that end in a bare \n, to tell a CRLF file from one with mixed endings.
+    let (mut bare, mut last_bare) = (0, false);
+    for raw in out.out.split_inclusive(|b| *b == b'\n') {
+        let Some(raw) = raw.strip_suffix(b"\n") else { break }; // Only output that was cut stops mid-line.
+        let text = String::from_utf8_lossy(raw);
+        if text.starts_with("diff --git ") {
+            (wanted, in_hunk) = (!renamed, false);
+        } else if text.starts_with("rename from ") {
+            wanted = true;
+        } else if let Some(mode) = text.strip_prefix("old mode ") {
+            old_mode = mode.to_string();
+        } else if let Some(mode) = text.strip_prefix("new mode ") {
+            diff.hunks.push(Hunk { heading: format!("File mode changed from {old_mode} to {mode}"), lines: Vec::new() });
+        } else if text.starts_with("@@ ") {
+            let start = |sign| text.split(' ').find_map(|p| p.strip_prefix(sign)?.split(',').next()?.parse::<u32>().ok());
+            (old, new) = (start('-').unwrap_or(0), start('+').unwrap_or(0));
+            in_hunk = wanted;
+            if in_hunk {
+                diff.hunks.push(Hunk { heading: visible(&text), lines: Vec::new() });
+            }
+        } else if in_hunk && let Some(hunk) = diff.hunks.last_mut() {
+            if count == DIFF_LINES {
+                diff.cut = true;
+                break;
+            }
+            count += 1;
+            let kind = match raw.first() {
+                Some(b'+') => LineKind::Added,
+                Some(b'-') => LineKind::Removed,
+                _ => LineKind::Same,
+            };
+            if raw.first() == Some(&b'\\') {
+                bare -= usize::from(last_bare);
+                hunk.lines.push(Line { kind, old: None, new: None, text: text.into_owned() });
+                continue;
+            }
+            last_bare = !raw.ends_with(b"\r");
+            bare += usize::from(last_bare);
+            let mut line = Line { kind, old: None, new: None, text: text.get(1..).unwrap_or_default().to_string() };
+            if kind != LineKind::Added {
+                line.old = Some(old);
+                old += 1;
+            }
+            if kind != LineKind::Removed {
+                line.new = Some(new);
+                new += 1;
+            }
+            hunk.lines.push(line);
+        }
+    }
+    for line in diff.hunks.iter_mut().flat_map(|h| &mut h.lines) {
+        if bare == 0 && line.text.ends_with('\r') {
+            line.text.pop();
+        }
+        if let Some((end, _)) = line.text.char_indices().nth(LINE_CHARS) {
+            line.text.truncate(end);
+            line.text.push('…');
+            diff.cut = true;
+        }
+        line.text = visible(&line.text);
+    }
+    diff
+}
+
+#[cfg(test)]
+mod tests;
