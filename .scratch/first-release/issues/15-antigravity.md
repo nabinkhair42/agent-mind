@@ -1,0 +1,20 @@
+# 15: Read Antigravity sessions
+
+**What to build:** Antigravity sessions appear on the board and in the knowledge graph.
+
+**Blocked by:** 01, 06
+
+**Status:** ready-for-agent
+
+- [ ] Conversations of the app, the command line and the editor are read
+- [ ] It is tested whether a follow-up waits while the agent is busy, before any is promised
+
+## Facts
+
+From antigravity.google/docs and what its files look like. Closed source.
+
+- Sessions: `brain/<uuid>/.system_generated/logs/transcript.jsonl` in `~/.gemini/antigravity`, `antigravity-cli` or `antigravity-ide`. The path is documented, the rows are not. `transcript_full.jsonl` holds the same without shortening.
+- Steps can repeat or come out of order: use `step_index` as the key.
+- State: hooks in `~/.gemini/config/hooks.json`; `Stop` reports `fullyIdle`.
+- Follow-up: `agentapi send-message`, from a background program that the person enables in the app.
+- Its terms allow hooks, plugins and ACP, and forbid using its login tokens elsewhere.

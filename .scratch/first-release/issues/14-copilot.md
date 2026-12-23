@@ -1,0 +1,23 @@
+# 14: Read and follow up GitHub Copilot sessions
+
+**What to build:** Copilot sessions from the terminal and from VS Code appear on the board and in the knowledge graph. Those in VS Code take follow-ups.
+
+**Blocked by:** 01, 06
+
+**Status:** ready-for-agent
+
+- [ ] One reader covers the terminal and VS Code
+- [ ] Text that no person typed is not shown as typed
+- [ ] Follow-ups reach a session in VS Code through its queue
+- [ ] For the terminal, the choice between an extension and a hook is tested and written down
+
+## Facts
+
+From the documentation of Copilot CLI 1.0.129 and the source of VS Code 1.151.1 (MIT). Not tested.
+
+- Sessions: `~/.copilot/session-state/<uuid>/events.jsonl` with `workspace.yaml` beside it. `COPILOT_HOME` moves the folder. The place is documented, the format can change.
+- A `user.message` whose source starts with `agent-` was not typed by a person.
+- State in VS Code: `code agent ps --json`.
+- Follow-up in VS Code: the Agent Host Protocol over a local socket, action `chat/pendingMessageSet` with `kind: "queued"`. Rust packages: `ahp`, `ahp-types`, `ahp-ws`. The token beside the socket is a secret. It works only while VS Code runs.
+- Follow-up in the terminal: an extension (JavaScript, experimental) or the `agentStop` hook, which cannot wake a session that is idle.
+- Skip the older "Local" chat of VS Code: it is removed in February 2027.

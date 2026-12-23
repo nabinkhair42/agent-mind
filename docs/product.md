@@ -25,6 +25,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Finished shows the last 7 days | In progress |
 | Cards grouped by project, with a project filter | In progress |
 | Light, dark and system looks on macOS, Windows and Linux | In progress |
+| A sidebar on every page, with each project and its open sessions | In progress |
+| Settings for this computer, the agents, the team, the knowledge graph and secrets | Planned |
 
 ### Session view
 
@@ -63,6 +65,8 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |
+| Reads and sends to OpenCode and GitHub Copilot sessions | Planned |
+| Reads Antigravity and Kiro sessions | Planned |
 
 A review of real history found that some secrets, commits and edited files were missed. These gaps must close before team sync is turned on.
 
