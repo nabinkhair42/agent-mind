@@ -18,11 +18,11 @@ All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere 
 
 A sidebar on the left, and one page beside it. The board is the first page. Choosing a session, on the board or in the sidebar, opens it as a page of its own, as in Codex.
 
-- **Sidebar:** the same on every page, 256 px wide, after the one in Tallwatch. From the top: New task, Search, Board; then each project with its open sessions; at the bottom this computer, the team's computers and the settings. A blue dot means that a session needs the person, a ring that it is working. Finished sessions are one quiet row that opens. The person can hide the sidebar.
+- **Sidebar:** the same on every page, 256 px wide, after the one in Tallwatch. From the top: New task, Search, Board; then each project with its open sessions; at the bottom this computer, the team's computers and the settings. A blue dot means that a session needs the person, a ring that it is working. Finished sessions are one quiet row that opens. The sidebar is always there: it can fold to a strip of icons, 48 px wide, but never disappears.
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
 - **One project:** a click on a project's name in the sidebar shows the board for that project alone. A click on Board shows all again.
 - **Session page:** the conversation in a column of at most 620 px, the follow-up box below it, and the changes beside it. The person's messages are grey bubbles on the right; the agent's text has no box. The follow-up box names the agent and the computer that will receive the text.
-- **Narrow window:** the sidebar hides first, then the changes take turns with the conversation.
+- **Narrow window:** the sidebar folds to its strip first, then the changes take turns with the conversation.
 
 ## The panel
 
