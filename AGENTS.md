@@ -10,6 +10,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 | `crates/messaging/` | Follow-ups, the queue, live session states, and the Claude Code mod |
 | `crates/changes/` | Changed files and diffs, read from git |
 | `crates/sync/` | Sharing between the computers of a team |
+| `crates/engine/` | The background work that joins the parts, without a window (planned, issue 18) |
 | `crates/desktop/` | The window: board and session view |
 | `crates/cli/` | The `agentmind` command |
 

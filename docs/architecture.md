@@ -4,6 +4,8 @@ AgentMind runs entirely on each person's computer. It reads the files that agent
 
 ## Parts
 
+One engine on each computer does the work; the window shows it. The engine is being built (issue 18). Until then its code is in `crates/desktop/`.
+
 ```mermaid
 flowchart LR
   T["Agents' transcript files"] --> R[Reader]
@@ -26,8 +28,9 @@ flowchart LR
 | Follow-ups and live states | `crates/messaging/` | the graph, and the agents' own commands |
 | Changes | `crates/changes/` | the `git` program |
 | Team sync | `crates/sync/` | the graph, changes, iroh |
-| Window | `crates/desktop/` | everything except the command line |
-| Command line | `crates/cli/` | the graph, follow-ups |
+| Engine | `crates/engine/` | all parts above |
+| Window | `crates/desktop/` | the engine |
+| Command line | `crates/cli/` | the engine, and the graph for agents |
 
 The library in `src/` must not depend on the other parts. The command line is a separate crate for that reason: it needs both the graph and the follow-ups.
 
@@ -47,6 +50,13 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - **Reading is incremental.** The reader continues where it stopped, and leaves a half-written row for next time.
 - **Search uses SQLite's full-text index.** Triggers keep it in step with the nodes, so change nodes with plain INSERT, UPDATE and DELETE.
 
+## Engine
+
+- **One for each data folder.** A lock file keeps a second one from starting.
+- **It runs without a window.** The app keeps it running when the window is closed, and `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
+- **The parts fail separately.** Reading, follow-ups and team sync each go on when another one has a problem.
+- **It hides where a session lives.** The window asks for a session, and the engine answers from this computer or asks the other one.
+
 ## Follow-ups
 
 A follow-up is a row in the queue with the status waiting, sending, sent or failed.
@@ -61,7 +71,7 @@ How each agent receives a message is in [Working with Claude Code and Codex](age
 
 ## Window
 
-The window's thread only draws. Background threads read transcripts, ask agents for their state, deliver follow-ups and run git, then hand over finished data. The parts that hold data and decide things have no window code in them, so they can be tested without one.
+The window's thread only draws. It asks the engine in the background and gets finished data back. The parts that hold data and decide things have no window code in them, so they can be tested without one.
 
 ## What must not be trusted
 

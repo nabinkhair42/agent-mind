@@ -33,6 +33,10 @@ The follow-ups that wait for one session, in the order they were written.
 The difference between a project's files now and at an earlier point, such as the last commit.
 _Avoid_: Patch, edits
 
+**Engine**:
+The part of AgentMind that works in the background on one computer, with or without a window.
+_Avoid_: Backend, daemon, server
+
 ### Session states
 
 **Needs you**:

@@ -14,6 +14,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## What the owner wants
 
+- **The engine first, then the window.** New work on the interface waits until issues 01, 05 and 18 are finished.
 - **No lag.** Speed is a feature, and the targets on the product page are real requirements.
 - **A world-class, clean interface.** The owner is a design engineer and judges it by looking. Show screenshots or drawings before and after a change to the window.
 - **Only Rust.** Do not propose TypeScript or a web framework again; [decision 0001](adr/0001-rust-and-gpui.md) has the reasons.
@@ -37,7 +38,8 @@ Several parts were written at the same time, each in its own place. Issue 06 joi
 2. **Apply `crates/sync/store.patch`**, if it exists. It adds the change tracking that sync needs to the same `src/store.rs`. Then delete the patch.
 3. **Keep one secret filter.** `crates/desktop/src/secrets.rs` stands in until step 1. Point the window and team sync to the one in `src/`.
 4. **Delete graphs made by older versions**, which can still contain secrets, or let the new filter clean them.
-5. **Run all tests together**, then apply one formatting style in a commit of its own.
+5. **Move the engine out of the window** into `crates/engine` (issue 18).
+6. **Run all tests together**, then apply one formatting style in a commit of its own.
 
 ## On hold: iPhone and Android
 

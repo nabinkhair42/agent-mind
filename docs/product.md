@@ -65,6 +65,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |
+| Keeps working when the window is closed, and on a computer without a screen | In progress |
 | Reads and sends to OpenCode and GitHub Copilot sessions | Planned |
 | Reads Antigravity and Kiro sessions | Planned |
 
@@ -113,3 +114,4 @@ These are targets. The window has not been measured against them.
 - [The knowledge graph is read from transcripts, without a model](adr/0002-graph-from-transcripts.md)
 - [Follow-ups wait and use only the agents' supported routes](adr/0003-queued-follow-ups.md)
 - [Computers in a team connect directly](adr/0004-direct-team-sync.md)
+- [One engine on each computer, inside the app](adr/0005-one-engine.md)

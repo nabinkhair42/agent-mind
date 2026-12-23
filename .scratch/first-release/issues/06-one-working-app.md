@@ -2,7 +2,7 @@
 
 **What to build:** All parts run together in one app: the graph updates by itself, and follow-ups and changes work from the session view.
 
-**Blocked by:** 01, 02, 03, 04, 05
+**Blocked by:** 01, 02, 03, 04, 05, 18
 
 **Status:** ready-for-agent
 
