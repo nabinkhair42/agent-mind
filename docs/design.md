@@ -6,6 +6,7 @@ All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere 
 
 ## Rules
 
+- Offer three looks on macOS, Windows and Linux: System, Light and Dark. System is the default and follows the computer while the app is open. Design and check every screen in both light and dark.
 - Use blue for the main action, focus, links and the marker of the current selection. Hovered and selected rows are grey.
 - Use red and green only for errors and diffs. Never let color be the only sign of something.
 - Separate things with space and thin lines. No shadows, no boxes inside boxes.

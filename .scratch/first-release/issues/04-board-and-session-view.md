@@ -10,3 +10,4 @@
 - [ ] The whole app can be used from the keyboard
 - [ ] Removed secrets appear as blurred bars
 - [ ] Meets the quality targets on the product page, with measurements
+- [ ] A choice of System, Light or Dark is remembered, and System follows the computer while the app is open

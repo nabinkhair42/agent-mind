@@ -24,6 +24,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards move by themselves when the session's state changes; they cannot be dragged | In progress |
 | Finished shows the last 7 days | In progress |
 | Cards grouped by project, with a project filter | In progress |
+| Light, dark and system looks on macOS, Windows and Linux | In progress |
 
 ### Session view
 
