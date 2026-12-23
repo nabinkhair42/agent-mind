@@ -13,7 +13,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 | `crates/desktop/` | The window: board and session view |
 | `crates/cli/` | The `agentmind` command |
 
-`docs/architecture.md` explains how they fit together. Read `docs/agents.md` before you touch the reader or follow-ups.
+`docs/architecture.md` explains how they fit together. Read `docs/agents.md` before you touch the reader or follow-ups, and `docs/design.md` before you touch the window.
 
 ## Commands
 
