@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Covers this session's files, everything uncommitted, the branch and one commit
-- [ ] Never writes to the repository or runs anything it configures
-- [ ] A very large change does not slow the window down
+- [x] Covers this session's files, everything uncommitted, the branch and one commit
+- [x] Never writes to the repository or runs anything it configures
+- [x] A very large change does not slow the window down
