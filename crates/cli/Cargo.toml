@@ -1,0 +1,13 @@
+[package]
+name = "agentmind-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "agentmind"
+path = "src/main.rs"
+
+[dependencies]
+agentmind = { path = "../.." }
+agentmind-messaging = { path = "../messaging" }

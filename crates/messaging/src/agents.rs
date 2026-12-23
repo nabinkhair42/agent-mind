@@ -1,0 +1,338 @@
+//! What each agent's own command line offers for listing sessions, handing them a message and starting one.
+
+use crate::{Agent, LiveSession, Res};
+use agentmind::ingest;
+use serde_json::Value;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant, SystemTime};
+
+const QUICK: Duration = Duration::from_secs(10);
+const SLOW: Duration = Duration::from_secs(30);
+
+pub fn live() -> Vec<LiveSession> {
+    let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+    let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from);
+    if let Some(home) = codex.or_else(|| Some(std::env::home_dir()?.join(".codex"))) {
+        found.extend(codex_sessions(&home));
+    }
+    found
+}
+
+pub fn send(session: &LiveSession, text: &str) -> Res<()> {
+    match session.agent {
+        Agent::Claude => Err("AgentMind cannot send to Claude Code sessions yet. Type the message in that session.".into()),
+        Agent::Codex if !session.can_send => {
+            Err("AgentMind can only send to Codex sessions opened in a terminal. Type the message in that session.".into())
+        }
+        // Codex keeps its own queue per session and starts the message when the current turn ends. The process
+        // that has the session open does the writing, so there is never a second writer.
+        // shortcut: other users of this computer can see the text in the process list for a moment, switch to
+        // the app server's thread/queue/add when it is no longer experimental.
+        Agent::Codex => {
+            // One argument, so text that starts with a dash is not read as an option.
+            run("codex", &["queue", "--thread", &session.session, &format!("--message={text}")], None, SLOW)?.checked()?;
+            Ok(())
+        }
+    }
+}
+
+/// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
+/// permission it waits, and `claude attach` answers it.
+pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
+    if !run("claude", &["auth", "status"], None, QUICK)?.ok {
+        return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
+    }
+    // Everything after `--` is the prompt, even if it looks like an option.
+    let printed = run("claude", &["--bg", "--", text], Some(folder), SLOW)?.checked()?;
+    let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
+    let deadline = Instant::now() + QUICK;
+    while !short.is_empty() && Instant::now() < deadline {
+        let rows = claude_rows(&["--all"]);
+        if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
+            return Ok(id.into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("Claude Code started the task but did not say which session it is. Run claude agents on that computer to find it.".into())
+}
+
+/// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
+// shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
+// workspace-write when the user can choose it on that computer.
+pub fn start_codex(folder: &Path, text: &str) -> Res<String> {
+    if !run("codex", &["login", "status"], None, QUICK)?.ok {
+        return Err("Codex is not signed in on this computer. Run codex login there.".into());
+    }
+    // A file and not a pipe, because Codex keeps printing after AgentMind has closed.
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
+    let log = std::env::temp_dir().join(format!("agentmind-{}-{nanos}.log", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.append(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, text, &log, file));
+    let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
+    id
+}
+
+fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String> {
+    let (out, err) = (file.try_clone()?, file);
+    let mut child = launch("codex", &|command| {
+        command.args(["exec", "--json", "-"]).current_dir(folder).stdin(Stdio::piped());
+        command.stdout(out.try_clone()?).stderr(err.try_clone()?);
+        // Its own group, so stopping AgentMind from a terminal does not stop the task.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        Ok(())
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let text = text.to_string();
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    }
+    let deadline = Instant::now() + SLOW;
+    loop {
+        let ended = child.try_wait()?.is_some();
+        let printed = std::fs::read_to_string(log)?;
+        if let Some(id) = thread_id(&printed) {
+            std::thread::spawn(move || child.wait()); // Collects the process when it ends.
+            return Ok(id);
+        }
+        if ended {
+            return Err(format!("Codex could not start the task: {}", printed.trim()).into());
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Codex did not start the task in time.".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn thread_id(printed: &str) -> Option<String> {
+    printed
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "thread.started")
+        .and_then(|row| Some(row["thread_id"].as_str()?.to_string()))
+}
+
+/// `claude agents --json` is the documented way to see sessions from outside Claude Code.
+fn claude_rows(extra: &[&str]) -> Vec<Value> {
+    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK);
+    output.ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default()
+}
+
+fn claude_session(row: &Value) -> Option<LiveSession> {
+    row["pid"].as_u64()?; // Without a pid it is a background session that is not running.
+    Some(LiveSession {
+        agent: Agent::Claude,
+        session: row["sessionId"].as_str()?.into(),
+        cwd: row["cwd"].as_str().unwrap_or_default().into(),
+        busy: match (row["state"].as_str(), row["status"].as_str()) {
+            (Some("working"), _) | (_, Some("busy" | "waiting")) => Some(true),
+            (_, Some("idle")) => Some(false),
+            _ => None,
+        },
+        // shortcut: Claude Code documents its inbox socket but not the format of a message on it, turn this on
+        // (and add the Windows named pipe) when code.claude.com/docs describes that format.
+        can_send: false,
+    })
+}
+
+/// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open.
+// shortcut: that folder is not documented, use a session list command when Codex has one.
+fn codex_sessions(home: &Path) -> Vec<LiveSession> {
+    let locks = home.join("thread-writer-locks");
+    let open: Vec<String> = std::fs::read_dir(&locks)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| is_locked(&entry.path()))
+        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".lock")?.to_string()))
+        .filter(|id| id.len() == 36) // Not `.coordination.lock`.
+        .collect();
+    if open.is_empty() {
+        return Vec::new(); // Skips listing every transcript.
+    }
+    let rollouts = ingest::transcripts(home, home);
+    open.into_iter()
+        .map(|id| {
+            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().ends_with(&format!("{id}.jsonl")));
+            let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
+            LiveSession {
+                agent: Agent::Codex,
+                cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
+                busy: None,
+                // Only the terminal app is known to start a queued message by itself when it is idle.
+                can_send: meta["payload"]["source"] == "cli",
+                session: id,
+            }
+        })
+        .collect()
+}
+
+/// A crash leaves the file behind without its lock, so the file alone proves nothing.
+fn is_locked(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+fn first_row(path: &Path) -> Option<Value> {
+    let mut line = String::new();
+    BufReader::new(File::open(path).ok()?).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+struct Output {
+    program: String,
+    ok: bool,
+    out: String,
+    err: String,
+}
+
+impl Output {
+    fn checked(self) -> Res<String> {
+        if self.ok { Ok(self.out) } else { Err(format!("{} refused: {}", self.program, self.err.trim()).into()) }
+    }
+}
+
+fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
+    let mut child = launch(program, &|command| {
+        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
+        Ok(())
+    })?;
+    let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{program} did not answer in time, so this may have arrived. Check before you try again.").into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    Ok(Output { program: program.into(), ok: status.success(), out: collect(out), err: collect(err) })
+}
+
+fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let Some(mut pipe) = pipe else { return };
+        let mut buffer = [0; 8192];
+        while let Ok(n @ 1..) = pipe.read(&mut buffer) {
+            if tx.send(buffer[..n].to_vec()).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// A service the command started can keep the pipe open after the command has ended, so stop after a second.
+fn collect(pipe: Receiver<Vec<u8>>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut bytes = Vec::new();
+    while let Ok(chunk) = pipe.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        bytes.extend(chunk);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
+
+fn launch(program: &str, setup: Setup) -> Res<Child> {
+    find(program, setup).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("The {program} command was not found on this computer.").into(),
+        _ => format!("Could not run {program}: {e}").into(),
+    })
+}
+
+/// An app opened from the Dock or a launcher does not get the PATH from the user's shell, so ask the shell.
+#[cfg(unix)]
+fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
+    static SHELL_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let mut command = Command::new(program);
+    setup(&mut command)?;
+    match command.spawn() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        other => return other,
+    }
+    let path = SHELL_PATH.get_or_init(|| {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let out = Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+        out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string())).unwrap_or_default()
+    });
+    command.env("PATH", path).spawn()
+}
+
+/// npm installs these as `.cmd` files, which Windows does not find by their bare name.
+// shortcut: Windows refuses line breaks in arguments to a .cmd file, so a multi-line message to an npm-installed
+// agent fails with an error, use the app server's thread/queue/add when it is no longer experimental.
+#[cfg(windows)]
+fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
+    use std::os::windows::process::CommandExt;
+    let spawn = |name: &str| {
+        let mut command = Command::new(name);
+        setup(&mut command)?;
+        command.creation_flags(0x0800_0200).spawn() // CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP
+    };
+    match spawn(program) {
+        Err(e) if e.kind() == ErrorKind::NotFound => spawn(&format!("{program}.cmd")),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_listing_keeps_running_sessions_and_reads_busy() {
+        let rows: Vec<Value> = serde_json::from_str(
+            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle"},
+                {"pid":2,"sessionId":"b","cwd":"/w","kind":"interactive","status":"busy"},
+                {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting"},
+                {"pid":4,"sessionId":"d","cwd":"/w","kind":"background","state":"working","status":"idle"},
+                {"pid":5,"sessionId":"e","cwd":"/w","kind":"interactive"},
+                {"sessionId":"f","cwd":"/w","kind":"background","state":"blocked"}]"#,
+        )
+        .unwrap();
+        let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
+        let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
+        assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
+    }
+
+    #[test]
+    fn codex_sessions_are_the_locked_ones() {
+        let home = std::env::temp_dir().join(format!("agentmind-codex-{}", std::process::id()));
+        let (locks, day) = (home.join("thread-writer-locks"), home.join("sessions/2026/01/02"));
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::create_dir_all(&day).unwrap();
+        let id = |n: u8| format!("00000000-0000-7000-8000-00000000000{n}");
+        let mut held = Vec::new();
+        for (n, source) in [(1, "cli"), (2, "vscode"), (3, "cli")] {
+            let row = format!(r#"{{"type":"session_meta","payload":{{"cwd":"/w{n}","source":"{source}"}}}}"#);
+            std::fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n))), row + "\n").unwrap();
+            let lock = File::create(locks.join(format!("{}.lock", id(n)))).unwrap();
+            if n != 3 {
+                lock.lock().unwrap();
+                held.push(lock);
+            }
+        }
+        let mut got: Vec<_> = codex_sessions(&home).into_iter().map(|s| (s.session, s.cwd, s.can_send)).collect();
+        got.sort();
+        drop(held);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), false)]);
+    }
+}
