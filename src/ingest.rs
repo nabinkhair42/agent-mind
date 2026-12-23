@@ -2,16 +2,18 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 use crate::secrets::clean;
-use crate::store::{Source, Store, clip, load_source, put_edge, put_node, save_source};
-use regex::Regex;
+use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
+use regex::{Regex, bytes};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::hash::{DefaultHasher, Hasher};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -21,50 +23,113 @@ pub enum Agent {
     Codex,
 }
 
-/// Transcript files, newest last. A missing folder just means that agent is not installed.
+/// Transcript files. A session comes before its subagents, which sit in a folder named after it.
+/// A missing folder just means that agent is not installed.
 pub fn transcripts(claude: &Path, codex: &Path) -> Vec<(Agent, PathBuf)> {
-    // shortcut: Claude subagent transcripts (deeper folders) are skipped, add them when their edits are missed.
     let mut found = Vec::new();
-    collect(&claude.join("projects"), 1, Agent::Claude, &mut found);
-    collect(&codex.join("sessions"), 3, Agent::Codex, &mut found);
+    collect(&claude.join("projects"), Agent::Claude, 0, &mut found);
+    collect(&codex.join("sessions"), Agent::Codex, 0, &mut found);
+    found.sort_by(|a, b| a.1.as_os_str().cmp(b.1.as_os_str()));
     found
 }
 
-fn collect(dir: &Path, depth: u8, agent: Agent, out: &mut Vec<(Agent, PathBuf)>) {
+fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth > 0 {
-                collect(&path, depth - 1, agent, out);
+            if depth < 8 {
+                collect(&path, agent, depth + 1, out);
             }
-        } else if depth == 0 && path.extension().is_some_and(|e| e == "jsonl") {
+        } else if path.extension().is_some_and(|e| e == "jsonl")
+            && (depth == if agent == Agent::Claude { 1 } else { 3 } || parent_session(&path).is_some())
+        {
             out.push((agent, path));
         }
     }
 }
 
+/// For a subagent's transcript, `…/<session>/subagents/…/agent-x.jsonl`, the session that started it.
+fn parent_session(path: &Path) -> Option<String> {
+    let folder = path.ancestors().find(|a| a.file_name().is_some_and(|n| n == "subagents"))?.parent()?;
+    Some(folder.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The reader's place in one transcript.
+struct Pass {
+    src: Source,
+    /// The session everything is stored under. For a subagent, the one that started it.
+    session: String,
+    subagent: bool,
+    /// Set for a thread Codex imported from Claude Code: whether the original can still be read.
+    imported: Option<bool>,
+    /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
+    turn: Option<i64>,
+    /// What a rewritten transcript said before and has not repeated yet.
+    stale: HashSet<[String; 3]>,
+}
+
+impl Pass {
+    fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
+        if !self.stale.is_empty() {
+            self.stale.remove(&[src, rel, dst].map(String::from));
+        }
+        put_edge(tx, src, rel, dst, at)
+    }
+}
+
+#[derive(Clone)]
+struct Project {
+    /// The same on every computer when there is a git remote, otherwise unique to this one.
+    id: String,
+    label: String,
+}
+
+/// One commit of a repository: when, its hash and its first line.
+type Commit = (i64, String, String);
+
+/// The commits of one repository since a time, as they were when git was asked.
+struct Log {
+    since: i64,
+    asked: i64,
+    commits: Vec<Commit>,
+}
+
+#[derive(Default)]
 pub struct Ingester {
-    projects: HashMap<String, String>,
+    roots: HashMap<String, Option<String>>,
+    projects: HashMap<String, Project>,
+    logs: HashMap<String, Log>,
 }
 
 impl Ingester {
     pub fn new() -> Self {
-        Self { projects: HashMap::new() }
+        Self::default()
     }
 
     /// Reads whatever was added to one transcript since last time. Returns false if nothing was.
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
-        let size = path.metadata()?.len();
+        let changed = self.read(store, agent, path);
+        if changed.is_err() {
+            self.projects.clear(); // It can hold ids that were rolled back.
+        }
+        changed
+    }
+
+    fn read(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
+        let meta = path.metadata()?;
+        let size = meta.len();
+        let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
         let key = path.to_string_lossy();
-        let known: Option<i64> =
-            store.conn.query_row("SELECT max(offset) FROM source WHERE path = ?1", [&key], |r| r.get(0))?;
-        if known == Some(size as i64) {
+        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
+        if store.conn.prepare_cached(same)?.query_row((&key, size as i64, modified), |r| r.get(0))? {
             return Ok(false);
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut file = File::open(path)?;
         let mut src = load_source(&tx, &key)?;
-        if size < src.offset {
-            src = Source::default(); // The file was rewritten; node ids are stable, so rereading is safe.
+        let rewritten = src.offset > 0 && (src.offset > size || fingerprint(&mut file, src.offset)? != src.hash);
+        if rewritten {
+            src = Source::default();
         }
         let start = src.offset;
         if src.session.is_empty() {
@@ -72,7 +137,26 @@ impl Ingester {
             // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
             src.session = stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem).to_string();
         }
-        let mut reader = BufReader::with_capacity(1 << 20, File::open(path)?);
+        let parent = parent_session(path).filter(|_| agent == Agent::Claude);
+        let mut pass = Pass {
+            subagent: parent.is_some(),
+            session: format!("session:{}", parent.as_ref().unwrap_or(&src.session)),
+            imported: if agent == Agent::Codex { imported(path, &src.session) } else { None },
+            turn: None,
+            stale: HashSet::new(),
+            src,
+        };
+        // A subagent's old edits stay, because its session cannot tell them from its own.
+        if rewritten && !pass.subagent {
+            pass.stale = tx
+                .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
+                .query_map([&pass.session], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
+                .collect::<Result<_, _>>()?;
+            // Forgetting the subagents' files has them read again, so their edits come back.
+            let below = format!("{}{}", path.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
+            tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
+        }
+        let mut reader = BufReader::with_capacity(1 << 20, file);
         reader.seek(SeekFrom::Start(start))?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         loop {
@@ -81,152 +165,379 @@ impl Ingester {
             if line.last() != Some(&b'\n') {
                 break; // End of file, or a row still being written: leave it for the next pass.
             }
-            let row_start = src.offset;
-            src.offset += line.len() as u64;
-            let Ok(text) = std::str::from_utf8(&line) else { continue };
-            if !wanted(agent, text) {
+            let row_start = pass.src.offset;
+            pass.src.offset += line.len() as u64;
+            if !wanted(agent, &pass, &line) {
                 continue;
             }
-            let Ok(row) = serde_json::from_str::<Value>(text) else { continue };
+            let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
             let events = match agent {
-                Agent::Claude => claude_events(&row, &mut src),
-                Agent::Codex => codex_events(&row, &mut src),
+                Agent::Claude => claude_events(&row, &mut pass),
+                Agent::Codex => codex_events(&row, &mut pass),
             };
             if events.is_empty() {
                 continue;
             }
-            let at = row["timestamp"].as_str().unwrap_or_default();
-            if at > last_at.as_str() {
-                last_at = at.to_string();
+            let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
+            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, row["payload"]["id"].is_null()) {
+                at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
             }
-            let project = self.project(&src.cwd);
             for (i, event) in events.into_iter().enumerate() {
-                write_event(&tx, event, &mut src, &project, at, &format!("{row_start}.{i}"))?;
+                match event {
+                    Event::Called(id) => {
+                        pass.src.calls.push((id, row_start));
+                        if pass.src.calls.len() > 50 {
+                            pass.src.calls.remove(0); // Interrupted commands never end.
+                        }
+                    }
+                    Event::Returned(id, output) => {
+                        let Some(call) = pass.src.calls.iter().position(|c| c.0 == id) else { continue };
+                        let (_, offset) = pass.src.calls.remove(call);
+                        self.commits(&tx, &mut pass, path, offset, &id, &output, &at)?;
+                    }
+                    Event::Edited(file) => self.edited(&tx, &mut pass, &file, &at)?,
+                    Event::Said(who, text) => said_in(&tx, &mut pass, who, &text, &at, &format!("{row_start}.{i}"))?,
+                }
+                last_at = last_at.max(at.clone());
             }
         }
-        if src.offset != start {
-            if !last_at.is_empty() {
-                let (session, project) = (format!("session:{}", src.session), self.project(&src.cwd));
-                let title = if src.title.is_empty() { "Untitled session" } else { &src.title };
-                put_node(&tx, &format!("project:{project}"), "project", &project, "", &last_at)?;
-                put_node(&tx, &session, "session", title, "", &last_at)?;
-                put_edge(&tx, &session, "in", &format!("project:{project}"), &last_at)?;
-            }
-            save_source(&tx, &key, &src)?;
+        if !last_at.is_empty() && !pass.subagent {
+            let (session, project) = (pass.session.clone(), self.project(&tx, &pass.src.cwd)?);
+            let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
+            let project_id = format!("project:{}", project.id);
+            put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
+            put_node(&tx, &session, "session", title, "", &last_at)?;
+            pass.link(&tx, &session, "in", &project_id, &last_at)?;
         }
+        forget(&tx, &pass)?;
+        let changed = pass.src.offset != start || rewritten;
+        pass.src.hash = fingerprint(reader.get_mut(), pass.src.offset)?;
+        (pass.src.size, pass.src.modified) = (size, modified);
+        save_source(&tx, &key, &pass.src)?;
         tx.commit()?;
-        Ok(src.offset != start)
+        Ok(changed)
     }
 
-    /// The git remote names a project the same way on every machine; a plain folder falls back to its name.
-    fn project(&mut self, cwd: &str) -> String {
-        if let Some(p) = self.projects.get(cwd) {
-            return p.clone();
-        }
-        let remote = Command::new("git").args(["-C", cwd, "config", "--get", "remote.origin.url"]).output();
-        let remote = remote.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let name = if remote.is_empty() {
-            let folder = cwd.rsplit(['/', '\\']).next().filter(|f| !f.is_empty()).unwrap_or("unknown");
-            format!("local/{folder}")
+    /// Files are named by their place in their own repository, which can differ from the session's.
+    fn edited(&mut self, tx: &Transaction, pass: &mut Pass, file: &str, at: &str) -> Res<()> {
+        let cwd = tidy(&pass.src.cwd);
+        let path = join(&cwd, file);
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let (project, name) = if let Some(root) = self.root(folder) {
+            let name = path[root.len()..].trim_start_matches('/');
+            // A removed worktree is found through the repository around it.
+            let name = name.strip_prefix(".claude/worktrees/").and_then(|n| n.split_once('/')).map_or(name, |(_, n)| n);
+            (self.project(tx, &root)?.id, name)
+        } else if let Some(name) = path.strip_prefix(&cwd).and_then(|n| n.strip_prefix('/')) {
+            (self.project(tx, &cwd)?.id, name)
         } else {
-            normalize_remote(&remote)
+            (local_id(tx, "")?, path.as_str())
         };
-        let name = clean(&name);
-        self.projects.insert(cwd.to_string(), name.clone());
-        name
+        let name = clean(name); // The id is made from it.
+        let id = format!("file:{project}:{name}");
+        put_node(tx, &id, "file", &name, "", at)?;
+        let session = pass.session.clone();
+        Ok(pass.link(tx, &session, "edited", &id, at)?)
+    }
+
+    /// Stores the commits one command made. Agents often commit with -q, which prints nothing, so git is asked too.
+    /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
+    /// command, or when its first line is in the command itself.
+    #[allow(clippy::too_many_arguments)]
+    fn commits(&mut self, tx: &Transaction, pass: &mut Pass, path: &Path, offset: u64, id: &str, output: &str, at: &str) -> Res<()> {
+        static PRINTED: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
+        static FOLDER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?([^\s"'\\;&|)$`]+)"#).unwrap());
+        // The command is read back from the transcript, so its text never has to be kept in the graph.
+        let mut line = Vec::new();
+        let mut file = BufReader::new(File::open(path)?);
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_until(b'\n', &mut line)?;
+        let row: Value = serde_json::from_str(&String::from_utf8_lossy(&line)).unwrap_or_default();
+        let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
+        let cwd = tidy(row["cwd"].as_str().unwrap_or(&pass.src.cwd));
+        let seconds = |at: &str| tx.query_row("SELECT coalesce(unixepoch(?1), 0)", [at], |r| r.get::<_, i64>(0));
+        let (from, to) = (seconds(row["timestamp"].as_str().unwrap_or_default())?, seconds(at)? + 1);
+
+        let mut printed: Vec<(String, String)> =
+            PRINTED.captures_iter(output).map(|c| (c[1].to_string(), c[2].trim().to_string())).collect();
+        let mut found: Vec<(String, String, String)> = Vec::new(); // Repository, hash, first line.
+        let squeezed = squeeze(&command);
+        let mut roots = Vec::new();
+        for folder in std::iter::once(cwd.clone()).chain(FOLDER.captures_iter(&command).map(|c| join(&cwd, &c[1]))) {
+            if let Some(root) = self.root(&folder)
+                && !roots.contains(&root)
+            {
+                roots.push(root);
+            }
+        }
+        for root in &roots {
+            for (_, hash, subject) in self.log(root, from, to).iter().filter(|(time, _, _)| (from..=to).contains(time)) {
+                let known = printed.iter().position(|(short, _)| hash.starts_with(short));
+                let words = squeeze(subject);
+                if known.is_some() || (words.len() >= 8 && squeezed.contains(&words)) {
+                    known.map(|i| printed.remove(i));
+                    found.push((root.clone(), hash.clone(), subject.clone()));
+                }
+            }
+        }
+        let home = roots.last().unwrap_or(&cwd).clone();
+        found.extend(printed.into_iter().map(|(hash, subject)| (home.clone(), hash, subject))); // Gone from the repository.
+        for (root, hash, subject) in found {
+            let id = format!("commit:{}:{hash}", self.project(tx, &root)?.id);
+            put_node(tx, &id, "commit", &format!("{} {subject}", &hash[..7]), "", at)?;
+            let session = pass.session.clone();
+            pass.link(tx, &session, "committed", &id, at)?;
+        }
+        Ok(())
+    }
+
+    /// Every commit git still knows of, including amended ones and those of removed branches.
+    fn log(&mut self, root: &str, from: i64, to: i64) -> &[Commit] {
+        let repository = main_folder(root);
+        let known = self.logs.get(&repository);
+        if known.is_none_or(|log| from < log.since || to > log.asked) {
+            let since = known.map_or(from, |log| log.since.min(from)) - 30 * 86400;
+            let asked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let since_arg = format!("--since=@{since}");
+            let out = git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg]);
+            let commit = |line: &str| {
+                let mut parts = line.splitn(3, ' ');
+                Some((parts.next()?.parse().ok()?, parts.next()?.to_string(), parts.next()?.to_string()))
+            };
+            let commits = out.unwrap_or_default().lines().filter_map(commit).collect();
+            self.logs.insert(repository.clone(), Log { since, asked, commits });
+        }
+        &self.logs[&repository].commits
+    }
+
+    /// The git remote names a project the same way on every computer.
+    /// Without one the id belongs to this computer, so unrelated folders with one name stay apart.
+    fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
+        let folder = tidy(folder);
+        let root = self.root(&folder);
+        let place = root.as_deref().map_or(folder.clone(), main_folder);
+        if let Some(project) = self.projects.get(&place) {
+            return Ok(project.clone());
+        }
+        let remote = root.and_then(|root| git(&root, &["remote", "get-url", "origin"]));
+        let project = match remote.and_then(|url| normalize_remote(url.trim(), &ssh_hosts())) {
+            Some(name) => Project { id: clean(&name), label: clean(&name) },
+            None => {
+                let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+                Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
+            }
+        };
+        self.projects.insert(place, project.clone());
+        Ok(project)
+    }
+
+    /// The nearest folder with a `.git`, starting at `folder`, which may itself be gone.
+    fn root(&mut self, folder: &str) -> Option<String> {
+        if let Some(root) = self.roots.get(folder) {
+            return root.clone();
+        }
+        let absolute = Path::new(folder).is_absolute();
+        let root = Path::new(folder).ancestors().find(|a| absolute && a.join(".git").exists());
+        let root = root.map(|r| r.to_string_lossy().into_owned());
+        self.roots.insert(folder.to_string(), root.clone());
+        root
     }
 }
 
-#[derive(Debug, PartialEq)]
+/// Removes what a rewritten transcript no longer says, with the nodes that nothing else mentions.
+fn forget(tx: &Transaction, pass: &Pass) -> rusqlite::Result<()> {
+    for [src, rel, dst] in &pass.stale {
+        tx.prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = ?2 AND dst = ?3")?.execute([src, rel, dst])?;
+    }
+    let mut orphan = tx.prepare_cached(
+        "DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE src = ?1 AND rel <> 'from') AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)",
+    )?;
+    for id in pass.stale.iter().flat_map(|[src, _, dst]| [src, dst]) {
+        if orphan.execute([id])? > 0 {
+            tx.prepare_cached("DELETE FROM edge WHERE src = ?1")?.execute([id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Tells whether the part already read is still the same.
+// shortcut: compares the last megabyte before the offset, compare more if edits deep inside long transcripts matter.
+fn fingerprint(file: &mut File, offset: u64) -> std::io::Result<i64> {
+    let start = offset.saturating_sub(1 << 20);
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(start))?;
+    file.take(offset - start).read_to_end(&mut bytes)?;
+    let mut hash = DefaultHasher::new();
+    hash.write(&bytes);
+    Ok(hash.finish() as i64)
+}
+
+/// Runs git in a folder that may belong to anyone: nothing it is configured to start may run.
+fn git(folder: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "log.showSignature=false", "-C", folder])
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// A worktree's `.git` is a file that points into the repository it belongs to.
+fn main_folder(root: &str) -> String {
+    let link = std::fs::read_to_string(Path::new(root).join(".git")).unwrap_or_default();
+    let target = link.strip_prefix("gitdir:").map(|t| tidy(t.trim())).unwrap_or_default();
+    target.split_once("/.git/worktrees/").map_or(root, |(main, _)| main).to_string()
+}
+
+/// One spelling for a path: `C:\app\.\src` and `c:/app/src` are the same place.
+fn tidy(path: &str) -> String {
+    let drive = path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic();
+    let mut path = path.to_string();
+    if drive || path.starts_with("\\\\") {
+        path = path.replace('\\', "/");
+        path[..1].make_ascii_lowercase();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for (i, part) in path.split('/').enumerate() {
+        match part {
+            ".." => drop(parts.pop()),
+            "." => {}
+            "" if i > 1 => {}
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// `path` as seen from `folder`.
+fn join(folder: &str, path: &str) -> String {
+    let home = path.strip_prefix("~/").and_then(|rest| Some((std::env::home_dir()?, rest)));
+    if let Some((home, rest)) = home {
+        return tidy(&format!("{}/{rest}", home.to_string_lossy()));
+    }
+    let absolute = path.starts_with(['/', '\\']) || path.as_bytes().get(1) == Some(&b':');
+    if absolute { tidy(path) } else { tidy(&format!("{folder}/{path}")) }
+}
+
+/// Leaves out what a shell needs around a text, so a commit's first line can be found in its command.
+fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace() && !"\"'`\\".contains(*c)).collect()
+}
+
 enum Event {
     Said(&'static str, String),
     Edited(String),
-    Committed(String, String),
+    /// A command that can commit was started, and later ended with this output.
+    Called(String),
+    Returned(String, String),
 }
 
-fn write_event(tx: &Transaction, event: Event, src: &mut Source, project: &str, at: &str, n: &str) -> rusqlite::Result<()> {
-    let session = format!("session:{}", src.session);
-    match event {
-        Event::Said(who, text) => {
-            if src.title.is_empty() && who == "user" {
-                src.title = clip(&clean(text.lines().next().unwrap_or_default()), 80);
-            }
-            let id = format!("message:{}:{n}", src.session);
-            put_node(tx, &id, "message", who, &text, at)?;
-            put_edge(tx, &id, "said_in", &session, at)
-        }
-        Event::Edited(path) => {
-            let path = path.strip_prefix(src.cwd.as_str()).unwrap_or(&path).trim_start_matches(['/', '\\']);
-            let path = clean(path); // The id is made from it.
-            let id = format!("file:{project}:{path}");
-            put_node(tx, &id, "file", &path, "", at)?;
-            put_edge(tx, &session, "edited", &id, at)
-        }
-        Event::Committed(hash, message) => {
-            let id = format!("commit:{project}:{hash}");
-            put_node(tx, &id, "commit", &format!("{hash} {message}"), "", at)?;
-            put_edge(tx, &session, "committed", &id, at)
-        }
+fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
+    if pass.src.title.is_empty() && who == "user" {
+        pass.src.title = clip(&clean(text.lines().next().unwrap_or_default()), 80);
     }
+    let id = format!("message:{}:{n}", pass.src.session);
+    put_node(tx, &id, "message", who, text, at)?;
+    let session = pass.session.clone();
+    pass.link(tx, &id, "said_in", &session, at)
 }
 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
-fn wanted(agent: Agent, line: &str) -> bool {
+fn wanted(agent: Agent, pass: &Pass, line: &[u8]) -> bool {
+    static CLAUDE: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
+    static SUBAGENT: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#""name":"(?:Edit|MultiEdit|Write|NotebookEdit)"|commit|cherry-pick|revert|merge"#).unwrap());
+    static CODEX: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started)""#).unwrap());
     match agent {
-        Agent::Claude => ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"ai-title\"", "\"type\":\"custom-title\""]
-            .iter()
-            .any(|t| line.contains(t)),
-        Agent::Codex => ["\"response_item\"", "\"session_meta\"", "\"turn_context\""].iter().any(|t| line.contains(t)),
+        Agent::Claude if pass.subagent => !pass.src.calls.is_empty() || SUBAGENT.is_match(line),
+        Agent::Claude => CLAUDE.is_match(line),
+        Agent::Codex => CODEX.is_match(line),
     }
 }
 
-fn claude_events(row: &Value, src: &mut Source) -> Vec<Event> {
+/// The commands in one row that can commit, with their ids.
+fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
+    static COMMITS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").unwrap());
+    let claude = row["message"]["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "tool_use");
+    let claude = claude.filter_map(|p| Some((p["id"].as_str()?, p["input"]["command"].as_str()?)));
+    let p = &row["payload"];
+    let codex = p["call_id"].as_str().zip(p["input"].as_str().or(p["arguments"].as_str()));
+    claude.chain(codex).filter(|(_, command)| COMMITS.is_match(command)).map(|(id, command)| (id, command.to_string()))
+}
+
+/// The text of a message or a tool's output, which is either a string or a list of parts.
+fn texts(content: &Value) -> impl Iterator<Item = &str> {
+    content.as_str().into_iter().chain(content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()))
+}
+
+fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
+    // Rows from before Claude Code recorded an origin have none.
+    let human = |row: &Value| matches!(row["origin"]["kind"].as_str(), None | Some("human"));
     match row["type"].as_str() {
         Some("custom-title") => {
-            src.title = clean(row["customTitle"].as_str().unwrap_or_default());
-            src.custom_title = true;
+            pass.src.title = clean(row["customTitle"].as_str().unwrap_or_default());
+            pass.src.custom_title = true;
         }
-        Some("ai-title") if !src.custom_title => src.title = clean(row["aiTitle"].as_str().unwrap_or_default()),
+        Some("ai-title") if !pass.src.custom_title => pass.src.title = clean(row["aiTitle"].as_str().unwrap_or_default()),
+        // Written while the agent was busy.
+        Some("attachment") => {
+            let queued = &row["attachment"];
+            let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
+            if prompt && human(queued) && queued["isMeta"] != true && !pass.subagent {
+                out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", text, true)));
+            }
+        }
         Some(who @ ("user" | "assistant")) => {
-            if row["isMeta"] == true || row["isSidechain"] == true {
+            if row["isMeta"] == true || row["isCompactSummary"] == true || (row["isSidechain"] == true && !pass.subagent) {
                 return out;
             }
-            if src.cwd.is_empty() {
-                src.cwd = row["cwd"].as_str().unwrap_or_default().to_string();
+            if pass.src.cwd.is_empty() {
+                pass.src.cwd = row["cwd"].as_str().unwrap_or_default().to_string();
             }
-            let human = matches!(row["origin"]["kind"].as_str(), None | Some("human"));
             let who = if who == "user" { "user" } else { "assistant" };
             let content = &row["message"]["content"];
-            if let Some(text) = content.as_str().filter(|_| human) {
-                out.extend(said(who, text));
+            if human(row) && !pass.subagent {
+                let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string();
+                out.extend(texts(content).filter_map(|text| said(who, text, typed)));
             }
             for part in content.as_array().into_iter().flatten() {
                 match part["type"].as_str() {
-                    Some("text") if human => out.extend(said(who, part["text"].as_str().unwrap_or_default())),
-                    Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "Write" | "NotebookEdit")) => {
+                    Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
                         let input = &part["input"];
                         let path = input["file_path"].as_str().or(input["notebook_path"].as_str());
                         out.extend(path.map(|p| Event::Edited(p.to_string())));
                     }
-                    Some("tool_result") => commits(&part["content"], &mut out),
+                    Some("tool_result") if !pass.src.calls.is_empty() => out.extend(returned(&part["tool_use_id"], &part["content"])),
                     _ => {}
                 }
             }
+            out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
         }
         _ => {}
     }
     out
 }
 
-fn codex_events(row: &Value, src: &mut Source) -> Vec<Event> {
+fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     static PATCH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"\\]+)"#).unwrap());
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
-        Some("session_meta" | "turn_context") if src.cwd.is_empty() => {
-            src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
+        Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
+            pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
         }
+        Some("event_msg") if p["type"] == "task_started" => pass.turn = p["started_at"].as_i64(),
         Some("response_item") => match p["type"].as_str() {
             Some("message") => {
                 let who = match p["role"].as_str() {
@@ -234,15 +545,17 @@ fn codex_events(row: &Value, src: &mut Source) -> Vec<Event> {
                     Some("assistant") => "assistant",
                     _ => return out,
                 };
-                for part in p["content"].as_array().into_iter().flatten() {
-                    out.extend(said(who, part["text"].as_str().unwrap_or_default()));
+                // The original of an imported message is read from Claude Code's own transcript.
+                if pass.imported != Some(true) || !p["id"].is_null() {
+                    out.extend(texts(&p["content"]).filter_map(|text| said(who, text, false)));
                 }
             }
             Some("custom_tool_call" | "function_call") => {
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
                 out.extend(PATCH.captures_iter(input).map(|c| Event::Edited(c[1].trim().to_string())));
+                out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
             }
-            Some("custom_tool_call_output" | "function_call_output") => commits(&p["output"], &mut out),
+            Some("custom_tool_call_output" | "function_call_output") => out.extend(returned(&p["call_id"], &p["output"])),
             _ => {}
         },
         _ => {}
@@ -250,38 +563,88 @@ fn codex_events(row: &Value, src: &mut Source) -> Vec<Event> {
     out
 }
 
-/// Finds the line git prints after a commit: `[main 1a2b3c4] Message`.
-// shortcut: `git commit -q` prints nothing and is missed, read `git log` if that matters.
-fn commits(output: &Value, out: &mut Vec<Event>) {
-    static COMMIT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
-    let texts = output.as_str().into_iter().chain(output.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()));
-    for text in texts {
-        out.extend(COMMIT.captures_iter(text).map(|c| Event::Committed(c[1].to_string(), c[2].trim().to_string())));
-    }
+fn returned(id: &Value, output: &Value) -> Option<Event> {
+    Some(Event::Returned(id.as_str()?.to_string(), texts(output).collect::<Vec<_>>().join("\n")))
 }
 
-/// Drops text the tools inject into the conversation.
-fn said(who: &'static str, text: &str) -> Option<Event> {
+/// Whether Codex imported this thread from Claude Code and, if so, whether the original still exists.
+fn imported(path: &Path, thread: &str) -> Option<bool> {
+    let list = path.ancestors().nth(5)?.join("external_agent_session_imports.json");
+    let list: Value = serde_json::from_str(&std::fs::read_to_string(list).ok()?).ok()?;
+    let record = list["records"].as_array()?.iter().find(|r| r["imported_thread_id"] == thread)?;
+    Some(record["source_path"].as_str().is_some_and(|p| Path::new(p).exists()))
+}
+
+/// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
+fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> {
+    const TOOLS: [&str; 13] = [
+        "system-reminder", "task-notification", "browser_instruction", "ide_opened_file", "ide_selection", "command-name",
+        "command-message", "command-args", "local-command-stdout", "local-command-stderr", "bash-input", "bash-stdout", "bash-stderr",
+    ];
     let mut text = text.trim();
-    while let Some(rest) = text.strip_prefix("<system-reminder>") {
-        text = rest.split_once("</system-reminder>")?.1.trim();
+    while let Some(tag) = TOOLS.iter().find(|t| text.strip_prefix('<').is_some_and(|x| x.strip_prefix(**t).is_some_and(|x| x.starts_with('>')))) {
+        text = text.split_once(&format!("</{tag}>"))?.1.trim();
     }
-    let injected = who == "user" && (text.starts_with('<') || text.starts_with("# AGENTS.md instructions"));
-    (!text.is_empty() && !injected).then(|| Event::Said(who, text.to_string()))
+    let injected = who == "user"
+        && (text.starts_with("# AGENTS.md instructions") || text.starts_with("[Request interrupted") || (text.starts_with('<') && !typed));
+    let copied = text.starts_with("[external_agent_") || text.starts_with("[external unsupported ");
+    (!text.is_empty() && !injected && !copied).then(|| Event::Said(who, text.to_string()))
+}
+
+/// Host aliases from the person's SSH settings, such as `Host work` with `HostName github.com`.
+fn ssh_hosts() -> HashMap<String, String> {
+    let file = std::env::home_dir().map(|h| h.join(".ssh/config"));
+    parse_ssh_hosts(&file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())
+}
+
+fn parse_ssh_hosts(config: &str) -> HashMap<String, String> {
+    let (mut hosts, mut names) = (HashMap::new(), Vec::new());
+    for line in config.lines() {
+        let mut words = line.split(|c: char| c.is_whitespace() || c == '=').filter(|w| !w.is_empty());
+        match words.next().unwrap_or_default().to_lowercase().as_str() {
+            "host" => names = words.map(str::to_lowercase).collect(),
+            "match" => names.clear(),
+            "hostname" => {
+                let real = words.next().unwrap_or_default().to_lowercase();
+                for name in &names {
+                    hosts.entry(name.clone()).or_insert_with(|| real.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    hosts
 }
 
 /// `git@github.com:me/app.git` and `https://user:pw@github.com/me/app` both become `github.com/me/app`.
-fn normalize_remote(url: &str) -> String {
-    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let url = url.split_once('@').map_or(url, |(_, rest)| rest);
-    url.trim_end_matches('/').trim_end_matches(".git").replacen(':', "/", 1).to_lowercase()
+/// None for a folder on this computer, which means nothing to other computers.
+fn normalize_remote(url: &str, hosts: &HashMap<String, String>) -> Option<String> {
+    let (host, path) = match url.split_once("://") {
+        Some((scheme, _)) if scheme.eq_ignore_ascii_case("file") => return None,
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':').filter(|(host, _)| host.len() > 1 && !host.contains(['/', '\\']))?,
+    };
+    let host = host.rsplit('@').next()?.to_lowercase();
+    let host = host.split_once(':').map_or(host.as_str(), |(host, _)| host);
+    let mut host = hosts.get(host).map_or(host, String::as_str);
+    for known in ["github.com", "gitlab.com", "bitbucket.org"] {
+        // GitHub's `ssh.` and the others' `altssh.` are the same service on another port.
+        let alias = host.strip_prefix(known).is_some_and(|rest| rest.starts_with(['-', '_']));
+        if alias || host.strip_suffix(known).is_some_and(|rest| ["ssh.", "altssh.", "www."].contains(&rest)) {
+            host = known;
+        }
+    }
+    let path = path.trim_matches('/').trim_end_matches(".git").to_lowercase();
+    Some(format!("{host}/{path}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::io::Write;
+
+    const A: &str = "11111111-1111-1111-1111-111111111111";
 
     fn setup(name: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("agentmind-{name}-{}", std::process::id()));
@@ -295,40 +658,86 @@ mod tests {
         store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0)).unwrap()
     }
 
+    fn write(path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    fn append(path: &Path, bytes: &[u8]) {
+        File::options().append(true).open(path).unwrap().write_all(bytes).unwrap();
+    }
+
+    fn column(store: &Store, sql: &str) -> Vec<String> {
+        store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn messages(store: &Store) -> Vec<String> {
+        column(store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id")
+    }
+
+    fn user(at: &str, text: &str) -> Value {
+        json!({"type":"user","timestamp":at,"cwd":"/none/shop","origin":{"kind":"human"},"message":{"content":text}})
+    }
+
+    fn assistant(at: &str, part: Value) -> Value {
+        json!({"type":"assistant","timestamp":at,"cwd":"/none/shop","message":{"content":[part]}})
+    }
+
+    fn edit(at: &str, file: &str) -> Value {
+        assistant(at, json!({"type":"tool_use","id":"e","name":"Edit","input":{"file_path":file}}))
+    }
+
+    fn bash(at: &str, id: &str, cwd: &Path, command: &str) -> Value {
+        let mut row = assistant(at, json!({"type":"tool_use","id":id,"name":"Bash","input":{"command":command}}));
+        row["cwd"] = json!(cwd);
+        row
+    }
+
+    fn result(at: &str, id: &str, output: &str) -> Value {
+        json!({"type":"user","timestamp":at,"message":{"content":[{"type":"tool_result","tool_use_id":id,"content":output}]}})
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        std::fs::create_dir_all(dir).unwrap();
+        let out = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t.test"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
     #[test]
     fn claude_session_is_read_incrementally() {
         let (dir, mut store) = setup("claude");
         let at = now(&store);
-        let path = dir.join("11111111-1111-1111-1111-111111111111.jsonl");
-        let mut f = File::create(&path).unwrap();
-        for row in [
-            serde_json::json!({"type":"user","timestamp":at,"cwd":"/none/shop","message":{"content":"<system-reminder>x</system-reminder>Add coupon support"}}),
-            serde_json::json!({"type":"user","isMeta":true,"timestamp":at,"message":{"content":"hidden meta"}}),
-            serde_json::json!({"type":"ai-title","aiTitle":"Coupon support"}),
-            serde_json::json!({"type":"assistant","timestamp":at,"message":{"content":[{"type":"text","text":"Coupons now work at checkout"},{"type":"tool_use","name":"Edit","input":{"file_path":"/none/shop/src/cart.rs"}}]}}),
-            serde_json::json!({"type":"user","timestamp":at,"message":{"content":[{"type":"tool_result","content":"[main 1a2b3c4] Add coupons\n 1 file changed"}]}}),
-        ] {
-            writeln!(f, "{row}").unwrap();
-        }
-        let half = serde_json::json!({"type":"assistant","timestamp":at,"message":{"content":[{"type":"text","text":"Expiry dates too"}]}}).to_string();
-        write!(f, "{}", &half[..40]).unwrap();
+        let path = dir.join(format!("{A}.jsonl"));
+        write(&path, &[
+            user(&at, "<system-reminder>x</system-reminder>Add coupon support"),
+            json!({"type":"user","isMeta":true,"timestamp":at,"message":{"content":"hidden meta"}}),
+            json!({"type":"ai-title","aiTitle":"Coupon support"}),
+            assistant(&at, json!({"type":"text","text":"Coupons now work at checkout"})),
+            edit(&at, "/none/shop/src/cart.rs"),
+            bash(&at, "c1", Path::new("/none/shop"), "git commit -m x"),
+            result(&at, "c1", "[main 1a2b3c4] Add coupons\n 1 file changed"),
+            result(&at, "c2", "[main 9999999] Printed by something else"),
+        ]);
+        let half = assistant(&at, json!({"type":"text","text":"Expiry dates too"})).to_string();
+        append(&path, &half.as_bytes()[..40]);
 
         let mut ingester = Ingester::new();
         assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap());
         let recent = store.recent("shop", 24).unwrap();
-        for want in ["## Coupon support", "local/shop", "1a2b3c4 Add coupons", "src/cart.rs", "Coupons now work"] {
+        for want in ["Coupon support", "local/shop", "1a2b3c4 Add coupons", "src/cart.rs", "Coupons now work"] {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
+        assert!(!recent.contains("9999999"));
         assert!(store.search("hidden", "").unwrap().contains("Nothing found"));
         assert!(store.search("expiry", "").unwrap().contains("Nothing found"));
         assert!(!ingester.file(&mut store, Agent::Claude, &path).unwrap(), "a half-written row is not progress");
 
-        writeln!(f, "{}", &half[40..]).unwrap();
+        append(&path, format!("{}\n", &half[40..]).as_bytes());
         assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap());
         assert!(store.search("expiry", "shop").unwrap().contains("Expiry dates too"));
         assert!(store.search("expiry", "other-project").unwrap().contains("Nothing found"));
-        let log = store.session("session:11111111-1111-1111-1111-111111111111", 50).unwrap();
-        assert_eq!(log.matches("] assistant:").count(), 2);
+        let log = store.session(&format!("session:{A}"), 50).unwrap();
+        assert_eq!(log.matches("assistant:").count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -337,31 +746,207 @@ mod tests {
         let (dir, mut store) = setup("codex");
         let at = now(&store);
         let path = dir.join("rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl");
-        let mut f = File::create(&path).unwrap();
-        for payload in [
-            serde_json::json!({"type":"message","role":"developer","content":[{"text":"system text"}]}),
-            serde_json::json!({"type":"message","role":"user","content":[{"text":"<environment_context>x</environment_context>"}]}),
-            serde_json::json!({"type":"message","role":"user","content":[{"text":"Fix the login bug"}]}),
-            serde_json::json!({"type":"custom_tool_call","input":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}),
-            serde_json::json!({"type":"custom_tool_call_output","output":[{"type":"text","text":"[fix/login abcdef1] Fix login"}]}),
-        ] {
-            if f.metadata().unwrap().len() == 0 {
-                writeln!(f, "{}", serde_json::json!({"type":"session_meta","timestamp":at,"payload":{"cwd":"/none/web"}})).unwrap();
-            }
-            writeln!(f, "{}", serde_json::json!({"type":"response_item","timestamp":at,"payload":payload})).unwrap();
-        }
+        let mut rows = vec![json!({"type":"session_meta","timestamp":at,"payload":{"cwd":"/none/web"}})];
+        rows.extend(
+            [
+                json!({"type":"message","role":"developer","content":[{"text":"system text"}]}),
+                json!({"type":"message","role":"user","content":[{"text":"<environment_context>x</environment_context>"}]}),
+                json!({"type":"message","role":"user","content":[{"text":"Fix the login bug"}]}),
+                json!({"type":"custom_tool_call","call_id":"c","input":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}),
+                json!({"type":"custom_tool_call","call_id":"d","input":"git commit -m 'Fix login'"}),
+                json!({"type":"custom_tool_call_output","call_id":"d","output":[{"type":"text","text":"[fix/login abcdef1] Fix login"}]}),
+            ]
+            .map(|payload| json!({"type":"response_item","timestamp":at,"payload":payload})),
+        );
+        write(&path, &rows);
         assert!(Ingester::new().file(&mut store, Agent::Codex, &path).unwrap());
         let recent = store.recent("", 1).unwrap();
-        for want in ["## Fix the login bug", "session:22222222-2222-2222-2222-222222222222", "local/web", "src/login.rs", "abcdef1 Fix login"] {
+        for want in ["Fix the login bug", "session:22222222-2222-2222-2222-222222222222", "local/web", "src/login.rs", "abcdef1 Fix login"] {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn remotes_match_across_machines() {
-        for url in ["git@github.com:Me/App.git", "https://user:pw@github.com/me/app", "ssh://git@github.com/me/app.git"] {
-            assert_eq!(normalize_remote(url), "github.com/me/app");
+    fn threads_codex_imported_are_not_read_twice() {
+        let (dir, mut store) = setup("imports");
+        let thread = |n: u8| format!("{n}2222222-2222-2222-2222-222222222222");
+        std::fs::write(dir.join("original.jsonl"), "").unwrap();
+        let record = |n, file: &str| json!({"imported_thread_id": thread(n), "source_path": dir.join(file)});
+        let list = json!({"records": [record(1, "original.jsonl"), record(2, "deleted.jsonl")]});
+        std::fs::write(dir.join("external_agent_session_imports.json"), list.to_string()).unwrap();
+        let imported_at = "2026-12-24T00:00:00.000Z";
+        let message = |id: Value, text: &str| {
+            json!({"type":"response_item","timestamp":imported_at,"payload":{"type":"message","role":"user","id":id,"content":[{"text":text}]}})
+        };
+        for n in [1, 2] {
+            let path = dir.join(format!("sessions/2026/12/24/rollout-2026-12-24T00-00-00-{}.jsonl", thread(n)));
+            write(&path, &[
+                json!({"type":"event_msg","timestamp":imported_at,"payload":{"type":"task_started","started_at":1767225600}}),
+                message(Value::Null, &format!("copied {n}")),
+                message(Value::Null, "[external_agent_tool_call: Bash]"),
+                message(json!("m1"), &format!("continued {n}")),
+            ]);
+            Ingester::new().file(&mut store, Agent::Codex, &path).unwrap();
+        }
+        assert_eq!(messages(&store), ["continued 1", "copied 2", "continued 2"]);
+        assert_eq!(column(&store, "SELECT at FROM node WHERE body = 'copied 2'"), ["2026-01-01T00:00:00.000Z"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_what_a_person_typed_is_theirs() {
+        let (dir, mut store) = setup("typed");
+        let at = now(&store);
+        let path = dir.join(format!("{A}.jsonl"));
+        let queued = |kind: &str, text: &str| {
+            json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":kind},"prompt":[{"type":"text","text":text}]}})
+        };
+        let bare = |text: &str| json!({"type":"user","timestamp":at,"message":{"content":text}});
+        let mut summary = bare("This session is being continued");
+        summary["isCompactSummary"] = json!(true);
+        write(&path, &[
+            user(&at, "<pasted_content id=\"1\">log</pasted_content> what is this?"),
+            user(&at, "<ide_opened_file>x</ide_opened_file>"),
+            queued("human", "also this"),
+            queued("peer", "from another agent"),
+            summary,
+            bare("[Request interrupted by user]"),
+            bare("<command-name>/clear</command-name>"),
+            bare("typed in an older version"),
+        ]);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        let mut typed = messages(&store);
+        typed.sort();
+        assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn quiet_commits_are_found_and_those_of_others_are_not() {
+        let (dir, mut store) = setup("commits");
+        let repo = dir.join("repo");
+        run_git(&repo, &["init", "-q"]);
+        let path = dir.join(format!("{A}.jsonl"));
+        write(&path, &[bash(&now(&store), "c1", &repo, "cargo test && git commit -qam \"Add the \\\"big\\\" coupon\"")]);
+        let mut ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Claude, &path).unwrap();
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Add the \"big\" coupon"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Work of another agent"]);
+        append(&path, format!("{}\n", result(&now(&store), "c1", "abc Work of another agent")).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &path).unwrap();
+        let commits = column(&store, "SELECT label FROM node WHERE kind = 'commit'");
+        assert_eq!(commits.len(), 1, "{commits:?}");
+        assert!(commits[0].ends_with(" Add the \"big\" coupon"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn subagents_add_edits_to_the_session_that_started_them() {
+        let (dir, mut store) = setup("subagents");
+        let at = now(&store);
+        let main = dir.join(format!("projects/p/{A}.jsonl"));
+        let sub = dir.join(format!("projects/p/{A}/subagents/workflows/w/agent-1.jsonl"));
+        write(&main, &[user(&at, "Build it")]);
+        write(&sub, &[user(&at, "Write the cart"), assistant(&at, json!({"type":"text","text":"Done"})), edit(&at, "/none/shop/cart.rs")]);
+        let mut ingester = Ingester::new();
+        let mut scan = |store: &mut Store| {
+            let found = transcripts(&dir, &dir);
+            assert_eq!(found.iter().map(|f| &f.1).collect::<Vec<_>>(), [&main, &sub]);
+            for (agent, path) in found {
+                ingester.file(store, agent, &path).unwrap();
+            }
+        };
+        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited'";
+        scan(&mut store);
+        assert_eq!(messages(&store), ["Build it"]);
+        assert_eq!(column(&store, edited), ["Build it cart.rs"]);
+        write(&main, &[user(&at, "Build it well")]);
+        scan(&mut store);
+        assert_eq!(column(&store, edited), ["Build it well cart.rs"], "a rewritten session keeps its subagents' edits");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_rewritten_transcript_replaces_what_it_said() {
+        let (dir, mut store) = setup("rewritten");
+        let at = now(&store);
+        let path = dir.join(format!("{A}.jsonl"));
+        let mut ingester = Ingester::new();
+        for texts in [&["one", "two"][..], &["one", "six"], &["zero", "one and more", "three"], &["zero"], &["zero", "appended"]] {
+            write(&path, &texts.iter().map(|t| user(&at, t)).collect::<Vec<_>>());
+            ingester.file(&mut store, Agent::Claude, &path).unwrap();
+            let (mut found, mut want) = (messages(&store), texts.to_vec());
+            found.sort();
+            want.sort();
+            assert_eq!(found, want);
+        }
+        assert!(store.search("three", "").unwrap().contains("Nothing found"));
+
+        append(&path, b"{\"type\":\"user\",\"timestamp\":\"2026-01-01\",\"message\":{\"content\":\"caf\xff\"}}\n");
+        ingester.file(&mut store, Agent::Claude, &path).unwrap();
+        assert!(messages(&store).contains(&"caf\u{fffd}".to_string()), "a broken character must not lose the row");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_edit_keeps_its_own_time() {
+        let (dir, mut store) = setup("times");
+        let at = now(&store);
+        let (old, new) = (dir.join(format!("{A}.jsonl")), dir.join("33333333-3333-3333-3333-333333333333.jsonl"));
+        write(&old, &[edit("2026-01-01T00:00:00.000Z", "/none/shop/cart.rs"), user(&at, "Still here")]);
+        write(&new, &[edit(&at, "/none/shop/cart.rs")]);
+        for path in [&old, &new] {
+            Ingester::new().file(&mut store, Agent::Claude, path).unwrap();
+        }
+        assert_eq!(store.recent("", 24).unwrap().matches("cart.rs").count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_have_one_id_on_every_system() {
+        assert_eq!(tidy("C:\\Me\\.\\app\\"), "c:/Me/app");
+        assert_eq!(join("c:/Me/app", "src\\cart.rs"), "c:/Me/app/src/cart.rs");
+        assert_eq!(join("/n/app", "../app-two/./a//b.rs"), "/n/app-two/a/b.rs");
+
+        let (dir, mut store) = setup("ids");
+        for folder in ["one/app", "two/app", "two/app-two"] {
+            run_git(&dir.join(folder), &["init", "-q"]);
+        }
+        run_git(&dir.join("one/app"), &["remote", "add", "origin", "git@github.com:me/app.git"]);
+        let mut ingester = Ingester::new();
+        let tx = store.conn.transaction().unwrap();
+        let mut id = |cwd: &str, file: &str| {
+            let src = Source { cwd: dir.join(cwd).to_string_lossy().into(), ..Source::default() };
+            let mut pass = Pass { src, session: "s".into(), subagent: false, imported: None, turn: None, stale: HashSet::new() };
+            ingester.edited(&tx, &mut pass, &dir.join(file).to_string_lossy(), "").unwrap();
+            tx.query_row("SELECT id FROM node ORDER BY rowid DESC LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap()
+        };
+        assert_eq!(id("one/app/src", "one/app/src/a.rs"), "file:github.com/me/app:src/a.rs");
+        assert_eq!(id("one/app", "one/app/.claude/worktrees/w/src/b.rs"), "file:github.com/me/app:src/b.rs");
+        let (local, other) = (id("two/app", "two/app/c.rs"), id("two/app", "two/app-two/d.rs"));
+        assert!(local.starts_with("file:local/") && local.ends_with(":c.rs") && other.ends_with(":d.rs"), "{local} {other}");
+        assert_ne!(local.split(':').nth(1), other.split(':').nth(1));
+        assert_eq!(ingester.project(&tx, "").unwrap().label, "local/unknown", "an empty folder is not our own repository");
+        drop(tx);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remotes_match_across_computers() {
+        let hosts = parse_ssh_hosts("Host work other\n  User git\n  HostName github.com\nHost *\n  Port 22\n");
+        for url in [
+            "git@github.com:Me/App.git",
+            "https://user:p@ss@github.com/me/app/",
+            "ssh://git@github.com:22/me/app.git",
+            "ssh://git@ssh.github.com:443/me/app.git",
+            "git@github.com-work:me/app.git",
+            "work:me/app",
+        ] {
+            assert_eq!(normalize_remote(url, &hosts).as_deref(), Some("github.com/me/app"), "{url}");
+        }
+        for url in ["/srv/app.git", "../app", "file:///srv/app.git", "C:\\repos\\app"] {
+            assert_eq!(normalize_remote(url, &hosts), None, "{url}");
         }
     }
 }

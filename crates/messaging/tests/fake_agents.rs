@@ -62,7 +62,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let store = Store::open(&root.join("graph.db")).unwrap();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
-    store.conn.execute("INSERT INTO source VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
     assert_eq!(start(Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{cwd}|--bg|--|{text}|"));
