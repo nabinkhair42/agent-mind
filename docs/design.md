@@ -33,8 +33,33 @@ Each column shows something else, because each needs something else from the per
 
 Show only what is known. Never fill a gap with invented text.
 
-## Where we differ from shadcn
+## What comes from Tallwatch
 
-- Quiet text is darker in the light look, because shadcn's grey is hard to read on a hovered row.
-- The dark look has two blues: a brighter one for links and focus, and a deeper one behind white button text.
-- In shadcn, "accent" means the grey behind a hovered item. In AgentMind it means blue.
+The owner's Tallwatch design system is the model for the whole app. It is built for the web in TypeScript, so we rebuild its shapes in Rust with the kit's controls and copy no code. Look there before you design something new: a second look for a solved problem is a mistake.
+
+- **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
+- **Panel:** a header has one height and names one thing. Never put a tray in a tray.
+- **Buttons:** one main button in blue. On a tray, buttons are flat and grey.
+- **Status:** a small badge beside the title, with a word in it. Nothing pulses.
+- **States:** build loading, empty, no matches, failed and very long text together with the screen. A loading state has the shape of the loaded one. A failure never looks like an empty list.
+- **Live data:** update it in place. When a refresh fails, keep what is already there.
+- **Rows:** a row that opens something can be clicked anywhere, and also works from the keyboard.
+- **Motion:** 120 ms for hover, press and closing, 180 ms for opening and switching. None when the system asks for less motion.
+- **Words:** an action keeps its verb from the button to the result. Say "1 file", "3 files", never "file(s)".
+
+### From Tailwind to Rust
+
+GPUI names its styles much like Tailwind, so most of a component reads the same. The React part becomes a Rust type that draws itself.
+
+| Tallwatch | AgentMind |
+|---|---|
+| `flex flex-col gap-1 p-1` | `div().flex().flex_col().gap_1().p_1()` |
+| `min-w-0 flex-1 truncate` | `.min_w_0().flex_1().truncate()` |
+| `bg-card`, `text-muted-foreground` | `.bg(cx.theme().background)`, `.text_color(cx.theme().muted_foreground)` |
+| `hover:bg-accent` | `.hover(\|s\| s.bg(cx.theme().list_hover))` |
+| `PanelHeader` as a child | a method that takes the header, such as `.header(...)` |
+| `group-data-[size=sm]/panel:px-3` | a value chosen in Rust when the panel is drawn |
+
+## Contrast
+
+Quiet text and the bright blue of the dark look are the ones to watch, because panels put them on a grey tray. In the dark look, blue text on a tray is `#5b9bff`, since the usual `#2b7fff` is too dark there (4.0 to 1). In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
