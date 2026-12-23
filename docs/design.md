@@ -14,6 +14,15 @@ All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere 
 - Text needs a contrast of at least 4.5 to 1, in light and in dark, also on hovered and selected rows.
 - Nothing jumps: a secret's bar, a count or a loading state never changes the height of its row.
 
+## The window
+
+A sidebar on the left, and one page beside it. The board is the first page. Choosing a session, on the board or in the sidebar, opens it as a page of its own, as in Codex.
+
+- **Sidebar:** the same on every page, 256 px wide, after the one in Tallwatch. From the top: New task, Search, Board; then each project with its open sessions; at the bottom this computer, the team's computers and the settings. A blue dot means that a session needs the person, a ring that it is working. Finished sessions are one quiet row that opens. The person can hide the sidebar.
+- **Page header:** one line, 52 px high, with the name of the page and little else. New task and Search live in the sidebar, not here.
+- **Session page:** the conversation in a column of at most 620 px, the follow-up box below it, and the changes beside it. The person's messages are grey bubbles on the right; the agent's text has no box. The follow-up box names the agent and the computer that will receive the text.
+- **Narrow window:** the sidebar hides first, then the changes take turns with the conversation.
+
 ## The panel
 
 The panel holds one session on the board, and one section elsewhere. It follows the Panel component of Tallwatch, another product of the owner: a grey tray around one raised surface.
