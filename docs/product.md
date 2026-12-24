@@ -56,7 +56,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
-| Start a new task on a chosen computer | Built in the engine; the window has a simple form, and its own page is planned |
+| Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code program connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
 

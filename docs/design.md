@@ -2,7 +2,7 @@
 
 Calm and almost without color, with Codex as the reference: soft greys, small text, few lines and much space. Blue is the only accent.
 
-This page says how the window should be. Settings and New task do not follow it yet: issues 17 and 22 in `.scratch/first-release/issues/` list what is missing.
+This page says how the window should be. Settings does not follow it yet: issue 17 in `.scratch/first-release/issues/` lists what is missing.
 
 All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere else.
 
@@ -65,7 +65,7 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
   - Added and removed lines have soft fills over the whole width, and changed words only a weak tint. Unchanged lines are folded and can be opened. Long lines scroll sideways or wrap. A hidden secret is the same soft bar as in the conversation.
   - A commit is two lines: what it says, and below it its id and when it was made. It opens in the same place and in the same way as the changes, with a way back above it.
   - Keys while the lines have the focus: J and K for the next and previous file, N and P for the next and previous change, T to go to a file by its name, X to close a file, Shift X to close all, W to wrap, S for side by side.
-- **New task:** a page, not a dialog, with the heading "What needs doing?". It has one composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
+- **New task:** a page, not a dialog, with the heading "What needs doing?". It has the same box as the composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice; a project that nobody chose is never guessed. What stands in the way, such as an offline computer, is the quiet line beside the agent. While the agent starts, that line says so and nothing can be sent twice. Then the session opens, or a notice offers it when the person has gone to another page. When it fails, the text stays and the reason stands in red above it. Leaving the page keeps the text.
 - **Narrow window:** the sidebar closes first. Its button then opens it over the page, until something is chosen, Escape is pressed or the page is clicked. In a still narrower window the changes take turns with the conversation.
 
 ## The panel
