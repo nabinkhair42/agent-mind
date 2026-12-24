@@ -13,7 +13,7 @@
 //! The first run makes the history up, which takes some minutes. Stand-in agents are put on the PATH, so no real
 //! one is ever asked.
 
-use agentmind::ingest::{Ingester, transcripts};
+use agentmind::ingest::Ingester;
 use agentmind::store::Store;
 use agentmind_engine::app::{App, HERE};
 use agentmind_engine::graph::Place;
@@ -84,7 +84,17 @@ fn uuid(n: u64) -> String {
 }
 
 fn folders(root: &Path) -> Folders {
-    Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex") }
+    let at = |name: &str| root.join(name);
+    Folders {
+        data: at("data"),
+        claude: at("claude"),
+        codex: at("codex"),
+        opencode: at("share/opencode"),
+        opencode_state: at("state/opencode"),
+        copilot: at("copilot"),
+        gemini: at(".gemini"),
+        vscode: at("config/Code"),
+    }
 }
 
 /// Adds messages to a session, as Claude Code would.
@@ -144,7 +154,7 @@ fn prepare(root: &Path) {
     let mut own = Store::open(&graph(0)).unwrap();
     let mut ingester = Ingester::new();
     let from = folders(&model);
-    for (agent, path) in transcripts(&from.claude, &from.codex) {
+    for (agent, path) in from.transcripts() {
         ingester.file(&mut own, agent, &path).unwrap();
     }
     let settle = |store: &Store| store.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
@@ -199,7 +209,7 @@ fn make_team(root: &Path, run: &Path, count: usize, new: bool) -> Vec<Member> {
             if let Some(others) = has {
                 fs::copy(model.join(format!("{others}.db")), to.graph()).unwrap();
                 let from = folders(&model);
-                for (_, path) in transcripts(&from.claude, &from.codex) {
+                for (_, path) in from.transcripts() {
                     let copy = to.claude.join(path.strip_prefix(&from.claude).unwrap());
                     fs::create_dir_all(copy.parent().unwrap()).unwrap();
                     fs::copy(&path, &copy).unwrap();
@@ -262,6 +272,8 @@ impl Runs {
         let to = folders(&member.home);
         command.env("PATH", format!("{}:/usr/bin:/bin", member.bin.display())).env("SHELL", member.bin.join("shell")).env("HOME", &member.home);
         command.env("AGENTMIND_HOME", to.data).env("CLAUDE_CONFIG_DIR", to.claude).env("CODEX_HOME", to.codex);
+        command.env("COPILOT_HOME", to.copilot).env("XDG_DATA_HOME", member.home.join("share"));
+        command.env("XDG_STATE_HOME", member.home.join("state")).env("XDG_CONFIG_HOME", member.home.join("config"));
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (ask, lines, say) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines(), self.say.clone());
         spawn(move || {

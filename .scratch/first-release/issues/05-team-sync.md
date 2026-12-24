@@ -23,7 +23,7 @@ The engine's test joins two engines over local connections: a session of the sec
 Known limits of the connected engine:
 
 - A follow-up for another computer that waited there for 6 days without an end shows as failed, and can still arrive.
-- What a teammate's sessions do is up to 5 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
+- What a teammate's sessions do arrives when that computer calls. When a call is lost, it is up to 30 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
 - When no lookup server can be reached, two computers that both moved while closed find each other only through a third one. ADR 0004 says what works without the servers.
 
 `crates/engine/tests/connect.rs` runs whole engines on made-up data: joining, a first sync of 20,000 messages, a restart at another port, a new name, a removal, two computers that reach each other only through a relay inside the test, one of them moving to another relay, and a program that is stopped for half a minute like a computer that sleeps. Real networks, iroh's public relays, Windows and Linux were not tried.
