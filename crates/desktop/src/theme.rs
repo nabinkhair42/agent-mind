@@ -56,6 +56,8 @@ pub const ROOMY: Pixels = px(1000.);
 pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.
 pub const INDENT: Pixels = px(31.);
+/// How long the end of a title that is too long takes to fade away.
+pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
 /// Centers the Mac's window buttons in the top row.
@@ -72,7 +74,7 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(58.);
+pub const FINISHED_ROW: Pixels = px(48.);
 
 /// The most the list of queued follow-ups takes before it scrolls.
 pub const QUEUE: Pixels = px(168.);
@@ -89,9 +91,9 @@ pub const ROW_RADIUS: Pixels = px(7.);
 pub const MEASURE: Pixels = px(700.);
 /// The least space beside it.
 pub const BESIDE: Pixels = px(28.);
-/// The space above what the person said, and below it.
+/// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
-pub const AFTER_YOU: Pixels = px(40.);
+pub const AFTER_YOU: Pixels = px(20.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
 /// How far the follow-up box lies over the end of the conversation, so that text goes on behind its round corners.
 pub const OVERLAP: Pixels = BUBBLE_RADIUS;
@@ -178,7 +180,7 @@ const DARK: Colors = Colors {
     canvas: "#181818",
     side: "#1f2225",
     tray: "#242424",
-    raised: "#2c2c2c",
+    raised: "#2e2e2e",
     composer: "#343434",
     hover: "#ffffff0d",
     selected: "#ffffff14",
@@ -422,7 +424,7 @@ mod tests {
                 pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
             }
             for state in [clear, c.hover, c.selected] {
-                pairs.push((c.title, c.side, state));
+                pairs.extend([(c.title, c.side, state), (c.title, c.canvas, state)]);
                 pairs.extend([c.canvas, c.tray].iter().flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))));
             }
             pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
