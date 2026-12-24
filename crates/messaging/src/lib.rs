@@ -116,7 +116,8 @@ pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
     ])
 }
 
-/// Asks every agent at the same time, so one that is slow or fails keeps nobody else waiting.
+/// Asks every agent at the same time. One that fails hides no other, and all of them together take as long as the
+/// slowest. That is at most ten seconds, or twenty for Claude Code, which can be asked two things.
 fn ask(agents: &[&(dyn Fn() -> Vec<LiveSession> + Sync)]) -> Vec<LiveSession> {
     std::thread::scope(|scope| {
         let asked: Vec<_> = agents.iter().map(|agent| scope.spawn(agent)).collect();
@@ -154,7 +155,9 @@ pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str) -> R
     check(text)?;
     store.conn.execute_batch(SCHEMA)?;
     let changed = change(store, session, |db| {
-        let sql = "UPDATE follow_up SET text = ?4 WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL";
+        // With its old key, OpenCode would answer new words with the old message.
+        let sql = "UPDATE follow_up SET text = ?4, key = iif(text = ?4, key, NULL)
+                   WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL";
         let changed = db.execute(sql, params![id, session, was, text])?;
         if changed > 0 {
             db.execute(EARLIER_TRIES, params![id, session, was])?;
@@ -312,6 +315,9 @@ fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed: {e}"),
             };
+            if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
+                store.conn.execute("UPDATE follow_up SET key = NULL WHERE id = ?1", [followup.id])?;
+            }
             set_status(store, &session.session, followup.id, &status)?;
             sent += result.is_ok() as usize;
         }
@@ -646,6 +652,27 @@ mod tests {
     }
 
     #[test]
+    fn new_words_get_a_new_key_and_the_same_words_keep_theirs() {
+        let store = memory();
+        let mut id = enqueue(&store, "a", "one").unwrap();
+        let mut keys = Vec::new();
+        // First sent, then again as it was, again after saving it unchanged, and again with other words.
+        for text in ["one", "one", "one", "two"] {
+            if !keys.is_empty() {
+                id = send_again(&store, "a", id).unwrap();
+            }
+            if keys.len() > 1 {
+                reword(&store, "a", id, "one", text).unwrap();
+            }
+            let sending = claim(&store, "a").unwrap().unwrap();
+            assert_eq!((sending.id, sending.text.as_str()), (id, text));
+            keys.push(sending.key);
+            set_status(&store, "a", id, "failed: no answer").unwrap();
+        }
+        assert!(keys[0] == keys[1] && keys[1] == keys[2] && keys[2] != keys[3], "{keys:?}");
+    }
+
+    #[test]
     fn sending_again_keeps_the_sender() {
         let mut store = memory();
         store.update_team(&["sam".into()], &[]).unwrap();
@@ -724,8 +751,8 @@ mod tests {
                 let store = Store::open(&path).unwrap();
                 together.wait();
                 while statuses(&store, "a").contains(&"waiting".to_string()) {
-                    deliver_to(&store, &[live("a", None)], |_, text| {
-                        got.lock().unwrap().push(text.to_string());
+                    deliver_to(&store, &[live("a", None)], |_, followup| {
+                        got.lock().unwrap().push(followup.text.clone());
                         Ok(())
                     })
                     .unwrap();

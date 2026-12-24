@@ -35,7 +35,7 @@ impl Limited for std::os::unix::net::UnixStream {
 }
 
 // shortcut: a Windows pipe opened as a file has no limit for one read, so a program that accepts and then stays silent
-// holds up its caller. Open the pipe for overlapped reads if that happens on a Windows PC.
+// keeps the thread that asked it. Open the pipe for overlapped reads if that happens on a Windows PC.
 #[cfg(windows)]
 impl Limited for std::fs::File {
     fn limit(&self, _: Duration) -> Result<()> {

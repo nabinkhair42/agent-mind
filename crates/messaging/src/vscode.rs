@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::mpsc::channel;
 use std::time::Instant;
 
 /// The largest message that is read. A chat comes in one piece and can be long.
@@ -53,9 +54,8 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
 
 /// The Copilot sessions every running editor lists, with what they are doing.
 pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
-    let listed = |endpoint| Host::connect(endpoint)?.sessions();
-    let all = endpoints(user_data).iter().filter_map(|endpoint| listed(endpoint).ok()).flatten().collect::<Vec<_>>();
-    let live = all.into_iter().map(|(item, session, _)| {
+    let listed = ask(user_data, Instant::now() + LIMIT, |mut host| host.sessions().ok());
+    let live = listed.flatten().map(|(item, session, _)| {
         let status = item["status"].as_u64().unwrap_or(0);
         LiveSession {
             agent: Agent::Copilot,
@@ -70,24 +70,36 @@ pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
     live.collect()
 }
 
+/// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
+/// uses up the time of another nor makes the round longer.
+fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Host) -> Option<T> + Clone + Send + 'static) -> impl Iterator<Item = T> {
+    let (tell, told) = channel();
+    for endpoint in endpoints(user_data) {
+        let (tell, question) = (tell.clone(), question.clone());
+        std::thread::spawn(move || tell.send(question(Host::connect(&endpoint, ends).ok()?)?).ok());
+    }
+    std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
+}
+
 /// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
 /// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
-    for endpoint in endpoints(user_data) {
-        let Ok(mut host) = Host::connect(&endpoint) else { continue };
-        let Ok(listed) = host.sessions() else { continue };
-        let Some((_, _, chat)) = listed.into_iter().find(|(_, found, _)| found == session) else { continue };
-        // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
-        host.call("subscribe", json!({ "channel": chat }))?;
-        let action = json!({
-            "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{key}"),
-            "message": { "text": text, "origin": { "kind": "user" } }
-        });
-        let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
-        let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
-        return result("dispatchAction", answer).map(drop);
-    }
-    Err("VS Code is not running this session now. Open it there to send a follow-up.".into())
+    let wanted = session.to_string();
+    let find = move |mut host: Host| {
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        Some((host, chat))
+    };
+    let found = ask(user_data, Instant::now() + LIMIT, find).next();
+    let (mut host, chat) = found.ok_or("VS Code is not running this session now. Open it there to send a follow-up.")?;
+    // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
+    host.call("subscribe", json!({ "channel": chat }))?;
+    let action = json!({
+        "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{key}"),
+        "message": { "text": text, "origin": { "kind": "user" } }
+    });
+    let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
+    let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
+    result("dispatchAction", answer).map(drop)
 }
 
 /// What a request gave, or why it was refused.
@@ -128,12 +140,11 @@ struct Host {
     next_id: u64,
 }
 
-trait Stream: Read + Write {}
-impl<T: Read + Write> Stream for T {}
+trait Stream: Read + Write + Send {}
+impl<T: Read + Write + Send> Stream for T {}
 
 impl Host {
-    fn connect(endpoint: &Endpoint) -> Res<Self> {
-        let ends = Instant::now() + LIMIT;
+    fn connect(endpoint: &Endpoint, ends: Instant) -> Res<Self> {
         let (name, stream): (_, Box<dyn Stream>) = match (&endpoint.address, &endpoint.path) {
             (Some(address), _) => (address, Box::new(connect(address, ends)?)),
             (None, Some(path)) => (path, Box::new(Timed::new(socket(path)?, ends)?)),
@@ -451,6 +462,28 @@ mod tests {
         assert_eq!(got, [0, 0, 1]);
         let error = send(&dir, "two-1", "k", "lost").unwrap_err().to_string();
         assert!(error.contains("may have arrived"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hosts_that_hang_share_one_limit_and_hide_no_other() {
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-hang-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        // They take a connection and say nothing.
+        let hanging: Vec<_> = (0..4).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+        let ports = hanging.iter().map(|h| h.local_addr().unwrap().port()).chain([host("sdk", Arc::default())]);
+        for (n, port) in ports.enumerate() {
+            let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": port });
+            std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        }
+        let began = Instant::now();
+        send(&dir, "sdk-1", "k", "hello").unwrap();
+        assert!(began.elapsed() < LIMIT, "the host that answers is enough");
+        let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
+        assert_eq!(ask(&dir, began + limit, |mut host| host.sessions().ok()).flatten().count(), 2);
+        let took = began.elapsed();
+        assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

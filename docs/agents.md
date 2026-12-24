@@ -93,11 +93,11 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 - `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
-**OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Ids are shared by all sessions, and one that another session used is refused, so they must not be numbered. Their order does not matter: tried with the lowest and the highest.
+**OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Changed words get a new id, because OpenCode would answer them with the old message. Ids are shared by all sessions, and one that another session used is refused with status 409, so they must not be numbered. After that refusal the next try gets a new id. After any other failure it keeps its id, because an earlier try may have arrived. Their order does not matter: tried with the lowest and the highest.
 
 **Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The same message `id` only replaces a message that still waits. When the answer is lost, the follow-up says that it may have arrived.
 
-An exchange with OpenCode or VS Code ends after ten seconds, however little or much the other side sends. Nothing is sent to a session that waits for its user.
+An exchange with OpenCode ends after ten seconds, however little or much the other side sends. All VS Code hosts are asked at once and share the same ten seconds. Nothing is sent to a session that waits for its user.
 
 **Copilot in the terminal:** read only for now. Both routes were tried in a real terminal session with a stand-in model:
 
@@ -126,7 +126,7 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 
-- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there. A single read from a pipe has no time limit yet, so an editor that accepts a connection and then stays silent would hold up sending.
+- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there. A single read from a pipe has no time limit yet: an editor that accepts a connection and then stays silent leaves a waiting thread behind each time it is asked.
 
 ## Rules for testing
 

@@ -83,6 +83,18 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
         .collect()
 }
 
+/// OpenCode knows this message id from another session. It took nothing, and only another id can help.
+#[derive(Debug)]
+pub struct IdTaken;
+
+impl std::error::Error for IdTaken {}
+
+impl std::fmt::Display for IdTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("OpenCode refused the follow-up (409). Send it again.")
+    }
+}
+
 /// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn. OpenCode takes one
 /// message id only once, so the same `key` never arrives twice.
 pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
@@ -93,6 +105,7 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
         .map_err(|e| format!("OpenCode did not answer: {e}. You can send this again, it does not arrive twice."))?;
     match status {
         200 => Ok(()),
+        409 => Err(IdTaken.into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
         _ => Err(format!("OpenCode refused the follow-up ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
     }
@@ -272,6 +285,30 @@ mod tests {
         let dir = serve("flood", |_, _| Some((200, "x".repeat(LARGEST as usize + 1).into())));
         let error = server(&dir).unwrap().get("/").unwrap_err().to_string();
         assert!(error.contains("too large"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_id_that_was_refused_is_not_used_again() {
+        let ids = Arc::new(Mutex::new(Vec::new()));
+        let log = ids.clone();
+        let dir = serve("taken", move |line, body| match () {
+            _ if line.contains("/active") => Some((200, json!({ "data": {} }))),
+            _ if line.starts_with("POST") => {
+                let mut ids = log.lock().unwrap();
+                ids.push(serde_json::from_str::<Value>(body).unwrap()["id"].clone());
+                Some((if ids.len() > 1 { 200 } else { 409 }, json!({})))
+            }
+            _ => Some((200, one("ses_a"))),
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+        let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0);
+        crate::send_again(&store, "ses_a", id).unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        let ids = ids.lock().unwrap();
+        assert!(ids.len() == 2 && ids[0] != ids[1], "{ids:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
