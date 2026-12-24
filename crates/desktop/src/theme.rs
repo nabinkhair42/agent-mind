@@ -95,8 +95,8 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the search results and the list of changed files.
-pub const FILE_ROW: Pixels = px(30.);
+/// Rows in the list of changed files.
+pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(7.);
@@ -134,6 +134,16 @@ pub const MENU_LEAST: Pixels = px(200.);
 /// What the check mark and the edges of a menu take beside its words.
 pub const MENU_AROUND: Pixels = px(48.);
 pub const FINDER_HEIGHT: Pixels = px(340.);
+/// The list of files beside their lines, and the width that a panel needs to have both.
+pub const FILE_LIST: Pixels = px(250.);
+pub const WITH_FILE_LIST: Pixels = px(680.);
+/// The header of a file is this high, and what the kit leaves free around its content.
+pub const FILE_HEADER: Pixels = px(32.);
+/// The colored edge of a changed line.
+pub const CHANGED_EDGE: Pixels = px(3.);
+/// From this width up the names of the compared branches stand beside the menu.
+pub const WITH_BRANCHES: Pixels = px(460.);
+pub const BRANCHES: Pixels = px(240.);
 /// A commit in the list: what it says, and below it which one it is and when it was made.
 pub const COMMIT_ROW: Pixels = px(48.);
 /// From this width up there is room for a diff side by side.

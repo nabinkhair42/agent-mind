@@ -286,6 +286,19 @@ pub fn in_diff(path: &str, diff: &str) -> (String, Vec<Cover>) {
     (out + &diff[from..], covers)
 }
 
+fn code_run(len: usize, cx: &App) -> TextRun {
+    let font = font(cx.theme().mono_font_family.clone());
+    TextRun { len, font, color: black(), background_color: None, underline: None, strikethrough: None }
+}
+
+/// How many lines a line of code takes in this width.
+pub fn wrapped(line: &str, size: Pixels, wrap: Pixels, window: &Window, cx: &App) -> usize {
+    let line = as_drawn(line);
+    let run = code_run(line.len(), cx);
+    let lines = window.text_system().shape_text(line.into(), size, &[run], Some(wrap), None);
+    lines.ok().and_then(|lines| Some(lines.first()?.wrap_boundaries().len())).unwrap_or(0) + 1
+}
+
 /// The kit draws a tab as spaces, up to the next fourth letter.
 fn as_drawn(text: &str) -> String {
     let (mut out, mut column) = (String::new(), 0);
@@ -307,8 +320,7 @@ impl Cover {
 
     /// The bars, to be drawn from the place where the line's text starts. `wrap` is the width in which the line wraps.
     pub fn bars(&self, size: Pixels, wrap: Option<Pixels>, window: &Window, cx: &App) -> Vec<Div> {
-        let font = font(cx.theme().mono_font_family.clone());
-        let run = |len| TextRun { len, font: font.clone(), color: black(), background_color: None, underline: None, strikethrough: None };
+        let run = |len| code_run(len, cx);
         let room = window.text_system().shape_line(IN_CODE.into(), size, &[run(IN_CODE.len())], None).width();
         let dots = IN_CODE.chars().count() as f32;
         // The height that the kit gives a line of code.

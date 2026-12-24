@@ -208,6 +208,15 @@ impl App {
         }
     }
 
+    /// The session's branch and the one it is compared with. None for a teammate, whose computer does not say it.
+    pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
+        if self.elsewhere(session)?.is_some() {
+            return Ok(None);
+        }
+        let (current, base) = changes::branches(&folder(&self.graph()?.main, session)?).map_err(text)?;
+        Ok(Some((shown_path(&current), shown_path(&base))))
+    }
+
     /// The diffs of some changed files, in their order. Each can fail on its own.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
