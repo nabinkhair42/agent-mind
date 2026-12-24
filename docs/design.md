@@ -97,6 +97,7 @@ Codex is the reference for the window as a whole. The owner's Tallwatch design s
 
 - **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
 - **Weight on a Mac:** the app switches off font smoothing for itself, because a Mac draws light text on dark about a tenth thicker. Whoever has set it for the whole computer keeps their choice.
+- **The mark of AgentMind:** `crates/desktop/icons/agentmind.svg`, in the color of the text. It stands beside the name at the top of the sidebar (16 px), and above the question on the New task page (36 px). The app icon for the Dock, taskbar and installers is in `packaging/icon`.
 - **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. They stand on the board, in the composer and in Settings, not in the sidebar. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
 - **Panel:** a header has one height and names one thing. Never put a tray in a tray.
 - **Buttons:** one main button in blue. On a tray, buttons are flat and grey.

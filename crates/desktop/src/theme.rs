@@ -60,6 +60,8 @@ pub const INDENT: Pixels = px(31.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
+/// The mark of AgentMind on the New task page.
+pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
