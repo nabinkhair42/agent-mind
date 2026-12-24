@@ -43,7 +43,7 @@ pub fn find_code() {
     CODE.get_or_init(|| {
         let from = |name| std::env::var_os(name).map(PathBuf::from);
         let places: Vec<PathBuf> = if cfg!(target_os = "macos") {
-            let app = "Applications/Visual Studio Code.app";
+            let app = "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
             [Some(PathBuf::from("/")), from("HOME")].into_iter().flatten().map(|at| at.join(app)).collect()
         } else if cfg!(windows) {
             // Not `code.cmd`: that would need a shell.
@@ -52,9 +52,8 @@ pub fn find_code() {
         } else {
             std::env::var_os("PATH").iter().flat_map(std::env::split_paths).map(|at| at.join("code")).collect()
         };
-        // On a Mac the program is a folder. Elsewhere a folder named `code` can lie in PATH.
-        let there = if cfg!(target_os = "macos") { Path::is_dir } else { Path::is_file };
-        places.into_iter().find(|place| place.is_absolute() && there(place))
+        // A folder named `code` can lie in PATH.
+        places.into_iter().find(|place| place.is_absolute() && place.is_file())
     });
 }
 
@@ -62,7 +61,7 @@ pub fn has_code() -> bool {
     matches!(CODE.get(), Some(Some(_)))
 }
 
-/// Without a shell, and with the folder as one argument.
+/// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last one.
 pub fn open_in_code(folder: PathBuf) {
     let Some(Some(code)) = CODE.get() else { return };
     // A thread of its own, because it waits until the program has ended.
@@ -70,15 +69,8 @@ pub fn open_in_code(folder: PathBuf) {
         if !is_there(&folder) {
             return;
         }
-        let mut command = if cfg!(target_os = "macos") {
-            let mut open = Command::new("/usr/bin/open");
-            open.arg("-a").arg(code);
-            open
-        } else {
-            Command::new(code)
-        };
         // Set by a VS Code that started AgentMind, it makes the next one run the folder as a program.
-        if let Err(e) = command.arg(folder).env_remove("ELECTRON_RUN_AS_NODE").status() {
+        if let Err(e) = Command::new(code).arg("--new-window").arg(folder).env_remove("ELECTRON_RUN_AS_NODE").status() {
             eprintln!("agentmind: could not start VS Code: {e}");
         }
     });

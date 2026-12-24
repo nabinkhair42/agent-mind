@@ -24,7 +24,7 @@ The owner: the title of a session opens a menu, as in Codex, and the row with th
 
 - The rules and the file are in `crates/desktop/src/kept.rs`, the menu is `crates/desktop/src/ui/session_menu.rs`, and `crates/desktop/src/ui/folder.rs` shows and opens folders.
 - Pins, names and the archive are in `sessions.json` in AgentMind's data folder, by the id of the session. They are not shared with the team, and nothing is written to the files of an agent. A damaged file is put aside as `sessions.damaged`, and the app starts without pins.
-- "Open in" starts programs without a shell and only for a path that is a folder, because the path comes from a transcript.
+- "Open in" starts programs without a shell and only for a path that is a folder, because the path comes from a transcript. VS Code gets `--new-window`: with its setting `window.openFoldersInNewWindow` off, a folder would else replace the person's last window ([its source](https://github.com/microsoft/vscode/blob/main/src/vs/platform/windows/electron-main/windowsMainService.ts)).
 - Search finds a renamed session by its own name, not by the title from its agent.
 - By keyboard the menu opens on the chosen card or row with Shift+F10, the menu key of a PC, or Control+Enter, and from the title on the session page.
 - Unread: Codex has the row "Mark as unread" (U), and people report that its blue dot also appears by itself when an answer is complete while they look at another thread ([report](https://community.openai.com/t/intermittent-missing-blue-unread-indicators-and-completion-notifications-in-chatgpt-desktop/1414784)). Its own documentation does not describe the dot. So both lead to one mark here, `Kept::unread`, with one rule in `Kept::notice`.
