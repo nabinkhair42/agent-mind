@@ -8,6 +8,9 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
     agent.map(|agent| match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 
@@ -16,6 +19,9 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", |agent| match agent {
         Agent::Claude => "Claude",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 

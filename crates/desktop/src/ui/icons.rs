@@ -35,6 +35,9 @@ pub fn agent(agent: Option<Agent>) -> Icon {
     match agent {
         Some(Agent::Claude) => Icon::empty().path("agents/claude.svg"),
         Some(Agent::Codex) => Icon::empty().path("agents/codex.svg"),
+        Some(Agent::OpenCode) => Icon::empty().path("agents/opencode.svg"),
+        Some(Agent::Copilot) => Icon::empty().path("agents/githubcopilot.svg"),
+        Some(Agent::Antigravity) => Icon::empty().path("agents/antigravity.svg"),
         None => Icon::new(IconName::SquareTerminal),
     }
 }

@@ -37,7 +37,7 @@ fn main() {
     std::fs::create_dir_all(&data).unwrap();
     let source = make(&case, &project, &data);
     // It is not started, so it reads no sessions and asks no agents.
-    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone() }).unwrap());
+    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone(), ..Default::default() }).unwrap());
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);

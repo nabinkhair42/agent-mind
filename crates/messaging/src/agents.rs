@@ -17,7 +17,7 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 
-pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
+pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
@@ -27,7 +27,6 @@ pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
             false => Some(Blocked::InstallPlugin),
         };
     }
-    found.extend(codex_sessions(codex));
     found
 }
 
@@ -189,7 +188,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     if open.is_empty() {
         return Vec::new(); // Skips listing every transcript.
     }
-    let rollouts = ingest::transcripts(home, home);
+    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
     open.into_iter()
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
