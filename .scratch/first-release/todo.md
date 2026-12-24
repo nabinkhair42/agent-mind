@@ -24,7 +24,7 @@ Since 25 December, on the owner's word: source code only, no builds. So nothing 
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | `session-menu` | Written and committed. Most tests and all pictures are missing |
 | A card beside a session in the sidebar, as in Codex (issue 36) | `session-menu` | Designed, now being written. It uses only what the window already knows |
 | A teammate's large changes load faster | `large-changes` | The cause is found: the list of all changed files was made again for every single file. The correction is written, and will be measured against two other versions |
-| Every page and state looked at again and corrected | `window-polish` | Five faults corrected, not compiled. Pictures of all pages are missing |
+| Every page and state looked at again and corrected | `window-polish` | Source finished and committed on 25 December: eight faults corrected, Copy below answers, agent icons, menus. Not compiled. Next: tests, pictures of all pages, above all Copy and code with a hidden secret |
 | Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
 | Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Found and corrected a fault: a computer that was removed during its first sync could stay out. Continues |
 | Out of credit (23) and Kiro (16) | `follow-up-errors`, `kiro` | Being written. Nothing is compiled |
