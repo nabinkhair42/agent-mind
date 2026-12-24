@@ -105,7 +105,7 @@ impl Agents {
         });
         let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then(|| self.again(ix, cx))).children(needs);
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
-        let step = step.map(|step| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(step));
+        let step = step.map(|step| div().text_color(cx.theme().muted_foreground).child(step));
         let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(line).children(step).children(command);
         card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
@@ -131,8 +131,8 @@ impl Render for Agents {
             Some(card("Agents", None, [looking.into_any_element()], None, cx))
         } else {
             let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
-            (!others.is_empty()).then(|| card("Not on this computer", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
+            (!others.is_empty()).then(|| card("Not found on this computer", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
         };
-        v_flex().w_full().child(heading(Page::Agents, None)).child(v_flex().gap(theme::NEAR).children(here).children(last))
+        v_flex().w_full().child(heading(Page::Agents, cx)).child(v_flex().gap(theme::NEAR).children(here).children(last))
     }
 }

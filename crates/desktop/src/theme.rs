@@ -12,9 +12,7 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The name of a page in Settings, which has no header.
-pub const PAGE_NAME: Pixels = px(20.);
-/// The question on the New task page, the largest text.
+/// The question on the New task page, and the name of a page in Settings. The largest text.
 pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
@@ -134,10 +132,15 @@ pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(220.);
 pub const SETTING_ROW: Pixels = px(60.);
+pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
 pub const JOIN: Pixels = px(92.);
+/// A dot and the longest word for a computer's state, so that all dots stand below each other.
+pub const STATE: Pixels = px(88.);
+/// The two computers that are drawn while there is no team.
+pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);

@@ -26,5 +26,5 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
     let looks = div().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(looks);
     let look = row("look-note", "Look", Ok("System follows this computer.".into()), looks, cx);
     let closing = row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx);
-    v_flex().child(heading(Page::General, None)).child(card("Window", None, [look.into_any_element(), closing.into_any_element()], None, cx))
+    v_flex().child(heading(Page::General, cx)).child(card("Window", None, [look.into_any_element(), closing.into_any_element()], None, cx))
 }
