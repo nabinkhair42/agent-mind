@@ -37,6 +37,10 @@ _Avoid_: Patch, edits
 The part of AgentMind that works in the background on one computer, with or without a window.
 _Avoid_: Backend, daemon, server
 
+**Sub-agent**:
+An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups.
+_Avoid_: Child, worker
+
 ### Session states
 
 **Needs you**:
@@ -62,8 +66,16 @@ The first screen: every session as a card, in one column for each session state.
 _Avoid_: Dashboard, home
 
 **Session view**:
-The screen for one session: its conversation beside its changes.
-_Avoid_: Workspace, side panel, detail page
+The screen for one session: its conversation, with the side panel next to it when it is open.
+_Avoid_: Workspace, detail page
+
+**Side panel**:
+The part of the session view that shows the session's changes and commits.
+_Avoid_: Drawer, inspector
+
+**Composer**:
+The box in which a person writes a follow-up or a task.
+_Avoid_: Input, prompt box
 
 ### Team
 

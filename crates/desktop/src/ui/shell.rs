@@ -253,7 +253,7 @@ impl Shell {
                     .tooltip("Show all projects")
                     .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx)))
             }));
-        header(content, &self.shared, window, cx).into_any_element()
+        header(content, cx.theme().border, &self.shared, window, cx).into_any_element()
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
