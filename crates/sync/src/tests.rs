@@ -709,6 +709,14 @@ async fn a_member_cannot_keep_a_computer_busy() {
             receive::<Value>(&mut rx, MAX_ANSWER).await
         });
     }
+    // Beside the other tests on a slow computer, the flood takes a while to reach ana. Measure once it has.
+    timeout(Duration::from_secs(30), async {
+        while most.load(Ordering::SeqCst) == 0 {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
     let mut worst = Duration::ZERO;
     for _ in 0..20 {
         let began = std::time::Instant::now();

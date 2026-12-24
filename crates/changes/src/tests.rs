@@ -534,7 +534,12 @@ fn a_hostile_repository_runs_nothing_and_stays_untouched() {
     git(&["diff"]);
     git(&["diff", "--no-ext-diff"]);
     git(&["update-index", "--refresh"]);
-    let expected = ["clean", "command", "fsmonitor", "hook", "named-hook", "odd", "submodule", "textconv"];
+    let mut expected = vec!["clean", "command", "fsmonitor", "hook", "odd", "submodule", "textconv"];
+    // Hooks named in the settings are new in git. Ubuntu 24.04 ships 2.43, which does not know them.
+    let help = Command::new("git").args(["help", "-c"]).output().unwrap();
+    if String::from_utf8_lossy(&help.stdout).contains("\nhook.") {
+        expected.push("named-hook");
+    }
     let got = marked();
     assert!(expected.iter().all(|name| got.iter().any(|g| g == name)), "plain git only ran {got:?}");
 }
