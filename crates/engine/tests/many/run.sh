@@ -99,8 +99,8 @@ gather() {
     while [ "$have" -lt "$want" ]; do
         local new=$((have * 2 < want ? have : want - have))
         say "$new join at the same moment, with invites from $new members"
-        for i in $(seq 1 "$new"); do (at=$(invite "$i"); join $((have + i)) "$at") & done
-        wait
+        # In a shell of its own: here `wait` would also wait for the program that keeps running on this Mac.
+        (for i in $(seq 1 "$new"); do (at=$(invite "$i"); join $((have + i)) "$at") & done; wait)
         have=$((have + new))
     done
 }
