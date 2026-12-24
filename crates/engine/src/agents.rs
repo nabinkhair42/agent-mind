@@ -296,6 +296,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
         if held(&agents.reading).asked {
             let before = import::sessions(folders, &store.conn)?;
             import::forget_looks(&store.conn)?;
+            ingester = Ingester::new(); // It remembers the same in memory.
             ask_opencode = last;
             let mut reading = held(&agents.reading);
             (reading.asked, reading.before) = (false, Some(before));
@@ -563,6 +564,9 @@ mod tests {
         let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.here, i.sessions, i.at.is_some())).collect::<Vec<_>>();
         assert_eq!(counts(all()), [(true, 2, true), (true, 0, false), (true, 1, true), (false, 0, false), (false, 0, false)]);
 
+        // One look at which nothing is new, after which the reader knows the files from memory.
+        agents.wake();
+        sleep(Duration::from_millis(300));
         // The sessions of a deleted transcript stay, and nothing counts as new because it was looked at.
         std::fs::remove_file(project.join("b.jsonl")).unwrap();
         store.conn.execute("UPDATE meta SET value = '5' WHERE key LIKE 'imported:%'", []).unwrap();
@@ -571,6 +575,8 @@ mod tests {
         assert!(agents.import().reading);
         let second = look();
         assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
+        let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
+        assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
         assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None)]);
 
         std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
