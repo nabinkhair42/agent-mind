@@ -3,11 +3,12 @@
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Prepared, Res};
 use agentmind::ingest;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -42,8 +43,11 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
 /// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
 /// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
 pub fn agent(agent: Agent, restart: bool) -> AgentState {
-    static LAST: [Mutex<Option<(Instant, AgentState)>>; 2] = [Mutex::new(None), Mutex::new(None)];
-    let mut last = LAST[agent as usize].lock().unwrap_or_else(|e| e.into_inner());
+    type Last = Arc<Mutex<Option<(Instant, AgentState)>>>;
+    static LAST: Mutex<BTreeMap<&str, Last>> = Mutex::new(BTreeMap::new());
+    // Its own lock for each, because one may take long to answer.
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
         *last = None;
         let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });

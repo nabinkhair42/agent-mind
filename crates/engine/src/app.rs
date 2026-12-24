@@ -108,7 +108,7 @@ impl App {
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         // Not emptied, in case Windows refuses that while another process holds the lock.
         let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
-        lock.try_lock().map_err(|e| match e {
+        sync::lock(&lock).map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),
         })?;
@@ -280,12 +280,9 @@ impl App {
         self.team.change(async |team| team.invited(invite).await)
     }
 
-    /// Ends an invite made here. It does nothing when the invite was used or ran out.
-    pub fn cancel_invite(&self, invite: &str) {
-        let _ = self.team.with(async |team| {
-            team.cancel(invite);
-            Ok(())
-        });
+    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    pub fn cancel_invite(&self, invite: &str) -> Reply<Invited> {
+        self.team.change(async |team| team.cancel(invite).await)
     }
 
     /// Joins the team of the computer that made the invite, and returns that computer's name.
@@ -314,7 +311,8 @@ impl App {
 
     /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
-        sync::name(&self.graph()?.store()).map_err(text)
+        let first = sync::first_name();
+        sync::name(&self.graph()?.store(), first).map_err(text)
     }
 
     pub fn set_name(&self, name: &str) -> Reply<()> {

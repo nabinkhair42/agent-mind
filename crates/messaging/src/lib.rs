@@ -202,7 +202,8 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
 const EARLIER_TRIES: &str = "DELETE FROM follow_up WHERE id < ?1 AND session = ?2 AND text = ?3 AND status LIKE 'failed%'";
 
 fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
-    let name: String = sender.name.chars().filter(|c| !c.is_control()).take(60).collect();
+    // Room for a name and the id behind it, when another computer has the same name.
+    let name: String = sender.name.chars().filter(|c| !c.is_control()).take(80).collect();
     if name.trim().is_empty() {
         return Err("This does not say who sent it.".into());
     }
