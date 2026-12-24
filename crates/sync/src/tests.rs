@@ -33,7 +33,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], agents: vec!["claude".into()] }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()] }
     }
     fn changed_files(&self, session: &str, _scope: &Scope) -> Result<Vec<FileChange>, String> {
         if session != "s" {
@@ -155,7 +155,7 @@ async fn knows(team: &Team, id: &str) -> bool {
 
 fn addr(team: &Team) -> EndpointAddr {
     let endpoint = team.bound();
-    let addrs = endpoint.bound_sockets().into_iter().map(iroh::TransportAddr::Ip);
+    let addrs = endpoint.bound_sockets().into_iter().map(TransportAddr::Ip);
     EndpointAddr::from_parts(endpoint.id(), addrs)
 }
 
@@ -319,7 +319,7 @@ async fn a_member_introduces_a_new_computer_to_the_others() {
 
 /// Stands for another program at the port of a computer that was just closed.
 async fn take_port(addr: &EndpointAddr) -> std::net::UdpSocket {
-    let Some(iroh::TransportAddr::Ip(at)) = addr.addrs.first() else { panic!("{addr:?}") };
+    let Some(TransportAddr::Ip(at)) = addr.addrs.first() else { panic!("{addr:?}") };
     loop {
         match std::net::UdpSocket::bind(at) {
             Ok(socket) => return socket,
@@ -368,6 +368,38 @@ async fn a_chain_finds_each_other_without_servers() {
     all_have_all(&teams).await;
 }
 
+/// When each of them last synced with each of the others, which changes with every sync.
+async fn synced(teams: &[Arc<Team>]) -> Vec<Vec<String>> {
+    let mut times = Vec::new();
+    for team in teams {
+        times.push(all(team, "SELECT synced_at FROM computer ORDER BY n".into()).await);
+    }
+    times
+}
+
+/// Long enough for a sync or a question that brings about the next one, and too short for the sync on the timer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_without_news_does_not_sync() {
+    let teams = several(&Net::without_servers(), 5).await;
+    for other in &teams[1..] {
+        other.join(&invite(&teams[0])).await.unwrap();
+    }
+    all_have_all(&teams).await;
+    let mut synced_again = 0;
+    // Once can still be the end of the joining, or a connection that a busy computer lost.
+    for _ in 0..3 {
+        sleep(Duration::from_secs(2)).await;
+        let before = synced(&teams).await;
+        sleep(Duration::from_secs(11)).await;
+        let after = synced(&teams).await;
+        synced_again = before.iter().flatten().zip(after.iter().flatten()).filter(|(before, after)| before != after).count();
+        if synced_again == 0 {
+            return;
+        }
+    }
+    panic!("{synced_again} of 20 synced again without news");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn many_join_at_once_through_different_members_without_servers() {
     let teams = several(&Net::without_servers(), 9).await;
@@ -403,6 +435,67 @@ async fn both_find_each_other_after_both_were_closed_without_servers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
+    let net = Net::without_servers();
+    let ((a, ra), b) = (net.start("ana").await, net.open("ben", ()).await);
+    b.join(&invite(&a)).await.unwrap();
+    ra.abort();
+    let id = b.id();
+    let says = |addrs: &[&str]| {
+        let addr = |text: &&str| text.parse().map(TransportAddr::Ip).unwrap_or_else(|_| TransportAddr::Relay(text.parse().unwrap()));
+        Hello { addr: EndpointAddr::from_parts(id.parse().unwrap(), addrs.iter().map(addr)), ..hello(&[], &[]) }
+    };
+    let relay = iroh::defaults::prod::default_relay_map().urls::<Vec<_>>().remove(0).to_string();
+    let long = format!("http://127.0.0.1:9/{}", "x".repeat(900_000));
+    let all = ["127.0.0.1:53", "192.168.1.1:80", "224.0.0.1:5353", "192.168.1.9:7777", "203.0.113.9:7777", "http://127.0.0.1:8080/any/path", &long, &relay];
+    a.learn(&id, says(&all)).await.unwrap();
+    let kept = a.address_of(&id).await.unwrap();
+    let want = EndpointAddr::from_parts(kept.id, [TransportAddr::Relay(relay.parse().unwrap()), TransportAddr::Ip("192.168.1.9:7777".parse().unwrap()), TransportAddr::Ip("203.0.113.9:7777".parse().unwrap())]);
+    assert_eq!(kept, want);
+    // The same from a row that an older AgentMind kept.
+    keep_address(&held(&a.store), &id, &says(&all).addr);
+    assert_eq!(a.address_of(&id).await.unwrap(), want);
+
+    // With few places, the relay and the address that the internet sees come first.
+    let many: Vec<String> = (1..9).map(|n| format!("10.0.0.{n}:7777")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).chain(["203.0.113.9:7777", &relay]).collect();
+    let few = possible(says(&many).addr, &a.relays().await.unwrap(), MAX_HINTS);
+    assert!(few.addrs.len() == MAX_HINTS && few.relay_urls().count() == 1 && few.ip_addrs().any(|at| at.to_string() == "203.0.113.9:7777"), "{few:?}");
+
+    // The largest team there can be, with the longest names, still fits. Whatever is larger loses its hints.
+    let member = |name: String| {
+        let id = SecretKey::generate().public();
+        Member { id: id.to_string(), name: Some(name), addr: Some(EndpointAddr::from_parts(id, few.addrs.clone())) }
+    };
+    let team = |name: &str| Hello { members: (0..1000).map(|_| member(name.into())).collect(), ..hello(&[], &[]) };
+    let hinted = |hello: Hello| fitting(hello).unwrap().members.iter().filter(|m| m.name.is_some() || m.addr.is_some()).count();
+    assert_eq!(hinted(team(&"\u{1f5a5}".repeat(MAX_NAME))), 1000);
+    assert_eq!(hinted(team(&"x".repeat(2000))), 0);
+}
+
+/// Many that cannot be reached, for example because a member made them up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_is_seen_at_once_beside_many_that_cannot_be_reached() {
+    let net = Net::without_servers();
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addrs = [TransportAddr::Ip(silent.local_addr().unwrap())];
+    let made_up: Vec<Member> = (0..60)
+        .map(|_| SecretKey::generate().public())
+        .map(|id| Member { id: id.to_string(), name: None, addr: Some(EndpointAddr::from_parts(id, addrs.clone())) })
+        .collect();
+    let hinter = SecretKey::generate().public();
+    a.add_peer(hinter.to_string(), "eve".into(), hinter.into()).await.unwrap();
+    a.learn(&hinter.to_string(), Hello { members: made_up, ..hello(&[], &[]) }).await.unwrap();
+    sleep(Duration::from_secs(2)).await; // All places to meet somebody are taken.
+    b.join(&invite(&a)).await.unwrap();
+    let begun = Instant::now();
+    let id = b.id();
+    eventually("ana to see ben", async || link(&a, &id).await.is_some_and(|link| link.online())).await;
+    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_third_member_helps_two_that_both_moved_without_servers() {
     let net = Net::without_servers();
     let ((a, ra), (b, rb), (c, _rc)) = (net.start("ana").await, net.start("ben").await, net.start("cy").await);
@@ -430,7 +523,7 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     ra.abort(); // Nobody is called from here on.
     let (made_up, victim) = (SecretKey::generate().public(), "192.0.2.7");
     let says = |id: &str, name: &str, ports: std::ops::Range<u16>| {
-        let addrs = ports.map(|port| iroh::TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
+        let addrs = ports.map(|port| TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
         let members = vec![Member { id: id.into(), name: Some(name.into()), addr: Some(EndpointAddr::from_parts(id.parse().unwrap(), addrs)) }];
         Hello { members, ..hello(&[], &[]) }
     };
@@ -449,7 +542,7 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     assert!(shown(&a, &b.id()).await.starts_with("ben ("));
     assert!(mine.addrs.is_subset(&a.address_of(&b.id()).await.unwrap().addrs));
     // And what was only heard is not passed on.
-    let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id)))).await.unwrap();
+    let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id, &HashSet::new())))).await.unwrap();
     assert_eq!(heard, (None, None));
 }
 
@@ -467,8 +560,9 @@ async fn an_uninvited_computer_gets_nothing() {
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
     assert!(error.contains("has not heard of this computer yet"), "{error}");
+    let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await;
+    assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this computer yet")), "{sent:?}");
     for error in [
-        stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await.unwrap_err(),
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this").await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
@@ -498,6 +592,8 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     let (cancelled, other) = (invite(&a), invite(&a));
     assert_eq!(a.cancel(&cancelled).await.unwrap(), Invited::Ended);
     refused(&c, &cancelled, "was cancelled, or").await;
+    assert_eq!(b.join(&other).await.unwrap(), "ana", "both may have moved, so this brings them together again");
+    b.touch(&a.id(), |t| t.link = Link::Online);
     refused(&b, &other, "ana is already in your team").await;
     assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
 
@@ -531,7 +627,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
 
 #[test]
 fn an_invite_is_found_in_what_a_person_pastes() {
-    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [iroh::TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
+    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
     // Every length, because base64 ends differently for each.
     for extra in ["", "a", "ab"] {
         let secret = random_id() + extra;
@@ -617,7 +713,7 @@ async fn a_good_invite_works_on_a_bad_connection() {
     let mut joining = JoinSet::new();
     for n in 0..8 {
         let (addr, secret) = read_invite(&invite(&a)).unwrap();
-        let invite = write_invite(&EndpointAddr::from_parts(addr.id, [iroh::TransportAddr::Ip(way)]), &secret).unwrap();
+        let invite = write_invite(&EndpointAddr::from_parts(addr.id, [TransportAddr::Ip(way)]), &secret).unwrap();
         let team = net.quiet_at("::1", &format!("far {n}"), ());
         joining.spawn(async move {
             let begun = Instant::now();
@@ -691,7 +787,12 @@ async fn a_computer_comes_back_at_another_address_by_itself() {
     b.tell();
     eventually("the new name", async || a.peers().await.unwrap()[0].name == "Studio Mac").await;
     a.remove(&to).await.unwrap();
+    assert!(!held(&b.store).refused_by(&at).unwrap());
     eventually("ben to see that it was removed", async || link(&b, &at).await == Some(Link::Removed)).await;
+    assert!(held(&b.store).refused_by(&at).unwrap(), "the command line can say it too");
+    b.join(&invite(&a)).await.unwrap();
+    eventually("ben to be back", async || link(&b, &at).await == Some(Link::Online)).await;
+    assert!(!held(&b.store).refused_by(&at).unwrap());
     assert_eq!(link(&a, &to).await, None);
 }
 
@@ -738,7 +839,7 @@ async fn requests_reach_one_computer_once() {
     eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
     conn.close(VarInt::from_u32(0), b"");
     for _ in 0..2 {
-        assert_eq!(cat.follow_up(&id, "r1", "s", "slow").await.unwrap(), "queue-1");
+        assert_eq!(cat.follow_up(&id, "r1", "s", "slow").await, Delivery::Done);
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
@@ -750,17 +851,14 @@ async fn requests_reach_one_computer_once() {
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
     let error = cat.new_task(&id, "r3", "claude", "/etc", "x").await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
-    let error = cat.follow_up(&id, "r4", "s", "fail").await.unwrap_err().to_string();
-    assert_eq!(error, "ana: no such session");
-    let error = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string();
-    assert!(error.contains("too long"), "{error}");
-    let error = cat.follow_up("someone", "r6", "s", "hi").await.unwrap_err().to_string();
-    assert!(error.contains("has not joined"), "{error}");
+    assert_eq!(cat.follow_up(&id, "r4", "s", "fail").await, Delivery::Refused("ana: no such session".into()));
+    let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await;
+    assert!(matches!(&long, Delivery::Refused(why) if why.contains("too long")), "{long:?}");
+    assert!(matches!(cat.follow_up("someone", "r6", "s", "hi").await, Delivery::NotSent(_)));
     assert_eq!(app.0.lock().unwrap().len(), 2);
 
     stop(a, running).await;
-    let error = cat.follow_up(&id, "r7", "s", "hi").await.unwrap_err().to_string();
-    assert!(error.contains("ana is offline"), "{error}");
+    assert_eq!(cat.follow_up(&id, "r7", "s", "hi").await, Delivery::NotSent(Link::Offline));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -810,8 +908,8 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     x.sync_with(&a.id()).await.unwrap();
     let (open, _) = x.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = open.open_bi().await.unwrap();
-    send(&mut tx, &Ask::Live).await.unwrap();
-    receive::<Result<(Live, i64), String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
+    send(&mut tx, &Ask::Live { about: vec![] }).await.unwrap();
+    receive::<Result<News, String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
 
     let unused = invite(&a);
     a.remove(&x.id()).await.unwrap();
@@ -819,7 +917,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     write(&a, "later", 3).await;
     write(&x, "planted", 3).await;
     assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&a.id(), "r1", "s", "hi").await.is_err());
+    assert!(x.follow_up(&a.id(), "r1", "s", "hi").await != Delivery::Done);
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
@@ -831,7 +929,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     assert!(x.id() != old && knows(&a, &x.id()).await && !knows(&a, &old).await, "it is a new computer now");
     x.sync_with(&a.id()).await.unwrap();
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (3, 3));
-    x.follow_up(&a.id(), "r3", "s", "hi").await.unwrap();
+    assert_eq!(x.follow_up(&a.id(), "r3", "s", "hi").await, Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -855,7 +953,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     let running = tokio::spawn(b.clone().run());
     eventually("b to drop the removed computer", async || !knows(&b, &id).await).await;
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&b_id, "r1", "s", "hi").await.is_err());
+    assert!(x.follow_up(&b_id, "r1", "s", "hi").await != Delivery::Done);
     // Nor does it get anywhere by naming one computer as the target while calling another.
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
@@ -929,7 +1027,7 @@ async fn a_computer_without_a_name_can_be_removed() {
     x.sync_with(&a.id()).await.unwrap();
     sql(&a, "DELETE FROM node WHERE kind = 'teammate'".into()).await;
     a.remove(&x.id()).await.unwrap();
-    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this").await.is_err());
+    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this").await != Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -998,7 +1096,7 @@ async fn a_member_cannot_touch_what_others_wrote() {
     let session = anas(&b).await;
     let (computer, name, there) = b.db(move |s| Ok(s.owner(&session)?.unwrap())).await.unwrap();
     assert_eq!((computer.clone(), name.as_str()), (a.id(), "ana"));
-    b.follow_up(&computer, "r", &there, "private plan").await.unwrap();
+    assert_eq!(b.follow_up(&computer, "r", &there, "private plan").await, Delivery::Done);
     assert_eq!(*ana_app.0.lock().unwrap(), ["ben to one: private plan"]);
     assert!(eve_app.0.lock().unwrap().is_empty());
 }
@@ -1154,8 +1252,8 @@ async fn a_slow_task_holds_up_no_follow_up() {
     };
     let others = async {
         sleep(Duration::from_millis(300)).await;
-        c.follow_up(&id, "r2", "s", "hi").await.unwrap();
-        b.follow_up(&id, "r3", "s", "hi").await.unwrap();
+        assert_eq!(c.follow_up(&id, "r2", "s", "hi").await, Delivery::Done);
+        assert_eq!(b.follow_up(&id, "r3", "s", "hi").await, Delivery::Done);
         begun.elapsed()
     };
     let (task, others) = tokio::join!(task, others);
@@ -1181,6 +1279,30 @@ async fn a_computer_that_fails_to_answer_is_asked_again() {
     eventually_in(15, "ana to be online again", async || link(&b, &id).await == Some(Link::Online)).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_may_have_arrived_is_never_done_twice() {
+    let net = Net::new();
+    let app = App::default();
+    let a = net.open("ana", app.clone()).await;
+    let running = tokio::spawn(a.clone().run());
+    let b = net.open("ben", ()).await;
+    b.join(&invite(&a)).await.unwrap();
+    let id = a.id();
+    // Ana's computer stops while the follow-up is being queued.
+    let stopping = async {
+        eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
+        stop(a, running).await;
+    };
+    let (sent, ()) = tokio::join!(b.follow_up(&id, "r1", "s", "slow"), stopping);
+    assert_eq!(sent, Delivery::Unsure);
+    assert_eq!(b.follow_up(&id, "r1", "s", "slow").await, Delivery::NotSent(Link::Offline));
+    let a = net.open("ana", app.clone()).await;
+    tokio::spawn(a.clone().run());
+    let sent = b.follow_up(&id, "r1", "s", "slow").await;
+    assert!(matches!(&sent, Delivery::Refused(why) if why.contains("may not have finished")), "{sent:?}");
+    assert_eq!(app.0.lock().unwrap().len(), 1);
+}
+
 /// The command line can do this beside a running engine.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_by_another_process_ends_open_invites() {
@@ -1198,6 +1320,15 @@ async fn a_removal_by_another_process_ends_open_invites() {
     assert_eq!(a.invited(&open).await.unwrap(), Invited::Ended);
     assert!(b.live(&a.id()).await.is_err());
     assert!(b.join(&open).await.is_err() && c.join(&open).await.is_err());
+    // One made after the removal goes on, also when this program notices only now that somebody was removed.
+    let (after, x) = (invite(&a), SecretKey::generate().public().to_string());
+    beside.update_team(std::slice::from_ref(&x), &[]).unwrap();
+    a.remove(&x).await.unwrap();
+    assert_eq!(a.invited(&after).await.unwrap(), Invited::Ended);
+    let after = invite(&a);
+    beside.set_meta("made up", "x").unwrap();
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!(a.invited(&after).await.unwrap(), Invited::Waiting);
     c.join(&invite(&a)).await.unwrap();
 }
 

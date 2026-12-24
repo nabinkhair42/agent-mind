@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
-        let at = |id: &str| Computer { id: id.into(), name: "Studio".into(), synced_at: String::new(), online: true, problem: None };
+        let at = |id: &str| Computer { id: id.into(), name: "Studio".into(), synced_at: String::new(), online: true };
         let (here, there, some) = (at(HERE), at("x"), Ok(vec![folder("shop", "/a/shop")]));
         assert_eq!(obstacle(&here, &some, true, "Fix it"), None);
         assert_eq!(obstacle(&here, &some, false, " "), None);

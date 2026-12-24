@@ -19,11 +19,12 @@ We considered signing every row, so that teammates could pass on each other's ro
 - When a direct connection is impossible, a relay passes the encrypted data along. It cannot read it.
 - The public servers of iroh help in two ways: they know where a computer is now, and they relay. Computers of a team that can reach each other directly also work without them, as "Without the public servers" says.
 - Something shared with a team cannot reliably be taken back, because every computer has a copy.
+- Members learn each other's last network addresses, also before they meet and while a computer is closed. An address can tell roughly where a computer is, such as at home or in the office, and a removed member keeps those it knew.
 - One computer can send at most 4 GB of history and 1,000 follow-ups and tasks a week. A team can have had at most 1,000 computers.
 
 ## Without the public servers
 
-Every computer remembers where the others were last, keeps its own port, and tells its team where the members it has met are. A member can say anything about others, so that is only a place to look: the key proves who answers, a computer calls at most eight that it never met at a time, and at most four addresses that others named for each.
+Every computer remembers where the others were last, keeps its own port, and tells its team where the members it has met are. A member can say anything about others and about itself, so that is only a place to look, and the key proves who answers. A computer calls no other relays than the ones it would use itself, and no ports of well-known services. It calls at most eight computers that it never met at a time, at four addresses each, and less and less often, down to once in ten minutes.
 
 | Works without the servers | Needs them |
 |---|---|

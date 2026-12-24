@@ -1,7 +1,7 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
 use crate::board::Column;
-use crate::graph::{Agent, Session, State};
+use crate::graph::{Agent, SubAgentState, Session, State, SubAgent};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -131,6 +131,32 @@ pub fn number(n: usize) -> String {
 /// "1 file", "1,204 files".
 pub fn count(n: usize, thing: &str) -> String {
     format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
+}
+
+/// "2 agents working". None when none does.
+pub fn agents_working(session: &Session) -> Option<String> {
+    (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
+}
+
+/// How a sub-agent is doing.
+pub fn agent_state(state: SubAgentState) -> &'static str {
+    match state {
+        SubAgentState::Working => "Working",
+        SubAgentState::Finished => "Finished",
+        SubAgentState::Unknown => "Unfinished",
+    }
+}
+
+/// What a sub-agent did: "Explore · 3 files · 1 commit". `short` leaves out all but the files.
+pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
+    let some = |n: usize, thing| (n > 0).then(|| count(n, thing));
+    let role = Some(agent.role.clone()).filter(|role| !role.is_empty() && !short);
+    [role, some(agent.files, "file"), some(agent.commits, "commit").filter(|_| !short)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// For how long it has worked, or when it was last heard.
+pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
+    if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
 pub fn state(session: &Session) -> &'static str {

@@ -22,7 +22,7 @@ The engine's test joins two engines over local connections: a session of the sec
 
 Known limits of the connected engine:
 
-- A follow-up that a teammate accepted and could not deliver later is shown only on that computer.
+- A follow-up for another computer that waited there for 6 days without an end shows as failed, and can still arrive.
 - What a teammate's sessions do is up to 5 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
 - When no lookup server can be reached, two computers that both moved while closed find each other only through a third one. ADR 0004 says what works without the servers.
 

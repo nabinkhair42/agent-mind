@@ -146,6 +146,7 @@ mod tests {
             blocked: None,
             folder: None,
             latest: Latest::default(),
+            agents_working: 0,
             queued: 0,
             failed: false,
             followup: None,

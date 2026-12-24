@@ -4,6 +4,7 @@ use super::{Shared, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::{Page, Place};
+use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,9 +25,14 @@ const AHEAD: usize = 12;
 const NAMED: usize = 20;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
+/// The question being read is the last one that starts in this first part of the view.
+const READ_AT: f32 = 0.25;
 
 /// Someone wants to see what became of a file the agent edited.
 pub struct OpenFile(pub String);
+
+/// Another question came into view.
+pub struct Moved;
 
 struct Row {
     key: i64,
@@ -49,12 +55,35 @@ struct Work {
 struct Drawn {
     start: Pixels,
     rows: Vec<(usize, Pixels)>,
+    /// The question someone jumped to, and where it came to stand. It counts as the one in view until it moves,
+    /// because the last ones cannot be scrolled to the top.
+    jumped: Option<(i64, Option<Pixels>)>,
+    seen: Seen,
+}
+
+impl Drawn {
+    fn look(&mut self, rows: &[Row], end: Pixels, at_end: bool) -> Seen {
+        let line = self.start + (end - self.start) * READ_AT;
+        let first = if at_end { rows.len() } else { self.rows.iter().rfind(|(_, y)| *y <= line).map_or(0, |(ix, _)| ix + 1) };
+        let place = |key: i64| self.rows.iter().find(|(ix, _)| rows.get(*ix).is_some_and(|row| row.key == key)).map(|(_, y)| *y - self.start);
+        let mut now = rows[..first.min(rows.len())].iter().rfind(|row| row.you).map(|row| row.key);
+        if let Some((key, stood)) = self.jumped {
+            let stands = place(key);
+            let moved = stood.is_some_and(|stood| stands.is_none_or(|stands| (stands - stood).abs() > px(1.)));
+            self.jumped = (!moved).then_some((key, stood.or(stands)));
+            now = if moved { now } else { Some(key) };
+        }
+        let next = rows[first.min(rows.len())..].iter().find(|row| row.you).map(|row| row.key);
+        Seen { now, next, passed: now.is_some_and(|key| place(key).is_none_or(|y| y < px(0.))), end: at_end }
+    }
 }
 
 pub struct Transcript {
     shared: Shared,
     session: Option<String>,
     agent: &'static str,
+    /// Who wrote the prompts of a sub-agent. None for a session, where the person did.
+    lead: Option<&'static str>,
     rows: Rc<Vec<Row>>,
     /// The messages whose line of work is open.
     opened: Rc<HashSet<i64>>,
@@ -71,10 +100,12 @@ pub struct Transcript {
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
+impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
+    /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
+    pub fn new(shared: Shared, side: ListAlignment, cx: &mut Context<Self>) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(side));
         let watch = cx.observe(&scroller, |this, _, cx| {
             this.fill(cx);
             cx.notify();
@@ -83,6 +114,7 @@ impl Transcript {
             shared,
             session: None,
             agent: "Agent",
+            lead: None,
             rows: Rc::default(),
             opened: Rc::default(),
             older: false,
@@ -100,9 +132,16 @@ impl Transcript {
         (self.session, self.agent) = (Some(session), agent);
         (self.rows, self.opened, self.answer, self.again) = (Rc::default(), Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
+        *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
         cx.notify();
+    }
+
+    /// The conversation of an agent that `lead` started.
+    pub fn open_agent(&mut self, id: String, agent: &'static str, lead: &'static str, cx: &mut Context<Self>) {
+        self.open(id, agent, None, cx);
+        self.lead = Some(lead);
     }
 
     /// Adds what was said since. A reader who is further up is not moved.
@@ -112,6 +151,20 @@ impl Transcript {
         } else if !self.newer {
             self.read(self.rows.last().map_or(Place::Latest, |row| Place::After(row.key)), cx);
         }
+    }
+
+    pub fn seen(&self) -> Seen {
+        self.drawn.borrow().seen
+    }
+
+    /// Shows one message of this session, and reads around it only when it is not loaded.
+    pub fn jump(&mut self, key: i64, cx: &mut Context<Self>) {
+        self.drawn.borrow_mut().jumped = Some((key, None));
+        match self.rows.iter().position(|row| row.key == key) {
+            Some(ix) => self.scroller.update(cx, |scroller, cx| land(scroller, ix, cx)),
+            None => self.read(Place::Around(key), cx),
+        }
+        cx.notify();
     }
 
     fn fill(&mut self, cx: &mut Context<Self>) {
@@ -136,7 +189,10 @@ impl Transcript {
                 this.task = None;
                 match page {
                     Ok((rows, older, newer)) => this.add(place, rows, older, newer, cx),
-                    Err(e) => this.answer = Some(Err(e)),
+                    Err(e) => {
+                        this.answer = Some(Err(e));
+                        this.drawn.borrow_mut().jumped = None;
+                    }
                 }
                 if std::mem::take(&mut this.again) {
                     this.refresh(cx);
@@ -159,7 +215,7 @@ impl Transcript {
                 if let Place::Around(key) = place
                     && let Some(ix) = new.iter().position(|row| row.key == key)
                 {
-                    scroller.scroll_to_item(ix, cx);
+                    land(scroller, ix, cx);
                 }
             }
             Place::Before(_) => {
@@ -200,6 +256,13 @@ impl Transcript {
     fn latest(&mut self, cx: &mut Context<Self>) {
         self.read(Place::Latest, cx);
     }
+}
+
+/// Puts a message at the top of the view, with the space above it that the first one has.
+fn land(scroller: &mut MessageScrollerState, item_ix: usize, cx: &mut Context<MessageScrollerState>) {
+    // Less than nothing of the row is scrolled away. What shows above it is the space below the row before.
+    let offset_in_item = if item_ix == 0 { px(0.) } else { -ENDS };
+    scroller.scroll_to_offset(ListOffset { item_ix, offset_in_item }, cx);
 }
 
 type Rows = (Vec<Row>, bool, bool);
@@ -275,7 +338,7 @@ fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) 
         .into_any_element()
 }
 
-fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, theme) = (&rows[ix], cx.theme());
     let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
         (_, None) => px(0.),
@@ -284,7 +347,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         (false, Some(false)) => theme::WIDE,
         (true, Some(true)) => theme::CLOSE,
     };
-    let name = if row.you { "You" } else { agent };
+    let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = TextView::markdown(("message", row.key as u64), row.body.clone())
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
@@ -329,6 +392,16 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         });
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
+        // No person wrote this, so it is no blue bubble.
+        true if lead.is_some() => v_flex()
+            .w_full()
+            .px(theme::APART)
+            .py(theme::NEAR)
+            .gap(theme::TIGHT)
+            .rounded(theme::TRAY_RADIUS)
+            .bg(theme.muted)
+            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(name))
+            .child(text),
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
     };
@@ -367,12 +440,16 @@ impl Render for Transcript {
         match &self.answer {
             None => return div().into_any_element(),
             Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
-            Some(Ok(())) if empty => return note("Nothing was said in this session yet.".into()),
+            Some(Ok(())) if empty => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
         let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
+        let lead = self.lead;
+        // The composer lies over the end of a session's conversation.
+        let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         self.drawn.borrow_mut().rows.clear();
-        let (drawn, place) = (self.drawn.clone(), self.drawn.clone());
+        let (drawn, place, all) = (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
+        let (seen_rows, scroller, this) = (self.rows.clone(), self.scroller.clone(), cx.entity());
         div()
             .relative()
             .size_full()
@@ -381,7 +458,7 @@ impl Render for Transcript {
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, _, cx| match rows.get(ix) {
                     Some(_) => {
                         let drawn = drawn.clone();
-                        let row = div().child(message(&rows, ix, agent, &opened, &view, cx));
+                        let row = div().child(message(&rows, ix, agent, lead, &opened, &view, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
                     None => div().into_any_element(),
@@ -389,24 +466,68 @@ impl Render for Transcript {
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + theme::OVERLAP))
+                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + over))
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
-                .with_jump_button_style(StyleRefinement::default().mb(theme::OVERLAP).border_0().bg(theme::composer(cx.theme())))
+                .with_jump_button_style(StyleRefinement::default().mb(over).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
-            // Opened from a search: the end of the conversation is not loaded, so the kit's own button cannot reach it.
+            // After the rows, so it knows where they are now.
+            .on_prepaint(move |bounds, _, cx| {
+                let at_end = !partial && !scroller.read(cx).is_scrolled_up();
+                let mut drawn = all.borrow_mut();
+                let seen = drawn.look(&seen_rows, bounds.bottom(), at_end);
+                if std::mem::replace(&mut drawn.seen, seen) != seen {
+                    cx.defer(move |cx| this.update(cx, |_, cx| cx.emit(Moved)));
+                }
+            })
+            // Someone jumped here: the end of the conversation is not loaded, so the kit's own button cannot reach it.
             .when(partial, |d| {
+                let look = theme::composer(cx.theme());
                 d.child(
-                    div().absolute().bottom(theme::OVERLAP + theme::NEAR).left_0().right_0().flex().justify_center().child(
+                    div().absolute().bottom(theme::OVERLAP + theme::APART).left_0().right_0().flex().justify_center().child(
                         Button::new("latest")
-                            .outline()
-                            .small()
+                            .secondary()
                             .icon(IconName::ArrowDown)
-                            .label("Go to the latest message")
+                            .tooltip("Go to the latest message")
+                            .accessibility_label("Go to the latest message")
+                            .rounded_full()
+                            .bg(look)
                             .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
                     ),
                 )
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_question_in_view_is_known_from_where_the_rows_are() {
+        // Two questions with two answers each.
+        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None };
+        let rows: Vec<Row> = (0..6).map(row).collect();
+        let at = |ix: usize, y: f32| (ix, px(100. + y));
+        let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
+        let seen = |now, next, passed, end| Seen { now, next, passed, end };
+        assert_eq!(drawn.look(&rows, px(500.), false), seen(Some(0), Some(3), true, false));
+        // At its end the last question counts, wherever it is.
+        assert_eq!(drawn.look(&rows, px(500.), true), seen(Some(3), None, false, true));
+
+        // The one a person jumped to counts until it moves.
+        drawn.jumped = Some((3, None));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
+        drawn.rows[2] = at(3, 290.);
+        assert_eq!((drawn.look(&rows, px(500.), false).now, drawn.jumped), (Some(0), None));
+
+        // Its page is still being read.
+        drawn.jumped = Some((90, None));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(90));
+        assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
     }
 }
