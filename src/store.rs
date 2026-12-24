@@ -563,6 +563,64 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_that_is_cut_off_leaves_nothing_and_others_search_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("agentmind-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, copy) = (dir.join("t.db"), dir.join("copy.db"));
+        let mut store = Store::open(&path).unwrap();
+        let beside = Store::open(&path).unwrap();
+        let found = |conn: &Connection, word: &str| {
+            conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1", [word], |r| r.get::<_, i64>(0)).unwrap()
+        };
+        let batch = |tx: &Transaction, word: &str| {
+            index_later(tx).unwrap();
+            for i in 0..500 {
+                put_node(tx, &format!("message:{word}:{i}"), "message", "user", &format!("{word} {}", "x".repeat(500)), "").unwrap();
+            }
+        };
+        let tx = store.conn.transaction().unwrap();
+        batch(&tx, "apple");
+        index_now(&tx).unwrap();
+        tx.commit().unwrap();
+
+        // Little memory, so that SQLite writes to the file long before the end.
+        store.conn.execute_batch("PRAGMA cache_size = 10").unwrap();
+        let log = |db: &Path| db.with_extension("db-wal");
+        let before = log(&path).metadata().unwrap().len();
+        let tx = store.conn.transaction().unwrap();
+        batch(&tx, "banana");
+        for step in ["before the index", "after it"] {
+            assert_eq!((found(&beside.conn, "apple"), found(&beside.conn, "banana")), (500, 0), "{step}");
+            // What a killed program leaves is what is in the files now.
+            std::fs::copy(&path, &copy).unwrap();
+            std::fs::copy(log(&path), log(&copy)).unwrap();
+            assert!(log(&copy).metadata().unwrap().len() > before, "some of the batch is in the file");
+            let mut after = Store::open(&copy).unwrap();
+            let count = |conn: &Connection, sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!(count(&after.conn, "SELECT count(*) FROM node"), 500, "{step}");
+            assert_eq!(count(&after.conn, "SELECT count(*) FROM meta WHERE key = 'indexed_to'"), 0, "{step}");
+            let again = after.conn.transaction().unwrap();
+            batch(&again, "banana");
+            index_now(&again).unwrap();
+            again.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+            again.commit().unwrap();
+            assert_eq!((found(&after.conn, "apple"), found(&after.conn, "banana")), (500, 500), "{step}");
+            drop(after);
+            for file in [copy.clone(), log(&copy), copy.with_extension("db-shm")] {
+                let _ = std::fs::remove_file(file);
+            }
+            if step == "before the index" {
+                index_now(&tx).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        assert_eq!(found(&beside.conn, "banana"), 500);
+        drop((store, beside));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_graph_cleaned_by_older_rules_is_cleaned_again() {
         let dir = std::env::temp_dir().join(format!("agentmind-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

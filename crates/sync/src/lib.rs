@@ -196,7 +196,7 @@ struct Knock {
 
 /// What one computer says about another. Only its id counts. The rest helps until the two have met, because a member
 /// could say anything, and the key alone proves who answers.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 struct Member {
     id: String,
     name: Option<String>,
@@ -204,7 +204,7 @@ struct Member {
 }
 
 /// What each side says first on a sync connection.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 struct Hello {
     /// How far it has read the other side's changes.
     cursor: i64,
@@ -276,6 +276,16 @@ pub struct Near {
     pub live: Live,
 }
 
+/// All that a sync brings to a teammate. While it is the same as last time, another sync brings it nothing.
+#[derive(PartialEq)]
+struct Told {
+    /// This computer's last change.
+    last: i64,
+    name: String,
+    /// Without the cursor, and without what it says about the teammate itself.
+    hello: Hello,
+}
+
 /// Contact with one computer.
 #[derive(Default)]
 struct Touch {
@@ -287,8 +297,19 @@ struct Touch {
     stuck: Option<String>,
     /// It called this computer, so it can be reached.
     called: Arc<Notify>,
-    /// It has something new.
+    /// A sync could be worth it.
     news: Arc<Notify>,
+    /// It is worth it, whatever `told` says.
+    due: bool,
+    /// What it had after the last complete sync. Kept in memory only, so each start begins with a sync.
+    told: Option<Told>,
+}
+
+impl Touch {
+    fn sync_now(&mut self) {
+        self.due = true;
+        self.news.notify_one();
+    }
 }
 
 /// The connection ended without a reason.
@@ -458,9 +479,7 @@ impl Team {
     /// Syncs now with everyone who can be reached, because this computer has something new: a message, a name, or
     /// another state of a session. They ask for the state themselves once they were called.
     pub fn tell(&self) {
-        for touch in held(&self.near).values() {
-            touch.news.notify_one();
-        }
+        held(&self.near).values_mut().for_each(Touch::sync_now);
     }
 
     pub async fn name(&self) -> Res<String> {
@@ -743,14 +762,18 @@ impl Team {
                 if let Some(endpoint) = &endpoint {
                     endpoint.network_change().await;
                 }
-                // The others gave up these connections, and here nothing noticed.
-                for (_, conn) in held(&self.open).drain(..) {
-                    conn.upgrade().inspect(|conn| conn.close(VarInt::from_u32(0), b""));
-                }
-                self.moved.send_replace(());
-                self.wake.send_replace(());
+                self.woke_up();
             }
         }
+    }
+
+    /// The others gave up the connections while this computer slept, and here nothing noticed.
+    fn woke_up(&self) {
+        for (_, conn) in held(&self.open).drain(..) {
+            conn.upgrade().inspect(|conn| conn.close(VarInt::from_u32(0), b""));
+        }
+        self.moved.send_replace(());
+        self.wake.send_replace(());
     }
 
     /// `agentmind remove` works beside this program. A stolen computer must not go on receiving until somebody looks.
@@ -870,7 +893,9 @@ impl Team {
             let new = self.touch(id, |t| {
                 let new = t.link != Link::Online || t.live != live;
                 // What could not be stored would only fail again. That waits for the interval.
-                if t.link != Link::Online || behind && t.stuck.is_none() {
+                if behind && t.stuck.is_none() {
+                    t.sync_now();
+                } else if t.link != Link::Online {
                     t.news.notify_one();
                 }
                 (t.link, t.live) = (Link::Online, live);
@@ -896,13 +921,16 @@ impl Team {
                 _ = news.notified() => true,
                 _ = sleep(INTERVAL) => false,
             };
+            let mut worth = false;
             if now {
                 // When many join, their news comes in one go instead of one by one.
                 sleep(TOGETHER).await;
                 wake.borrow_and_update();
+                // After a sleep or a lost connection there is often nothing new. The other side decides that for itself.
+                worth = self.touch(id, |t| std::mem::take(&mut t.due)) || !self.knows_all(id).await;
             }
             // One connection carries both directions, so on the timer only one side needs to call.
-            let calls = now || self.endpoint().await.is_ok_and(|endpoint| *endpoint.id().to_string() < *id);
+            let calls = worth || !now && self.endpoint().await.is_ok_and(|endpoint| *endpoint.id().to_string() < *id);
             if calls && self.touch(id, |t| t.link.online()) {
                 match self.sync_with(id).await {
                     Ok(()) => last_error.clear(),
@@ -910,6 +938,17 @@ impl Team {
                 }
             }
         }
+    }
+
+    /// Whether a sync would bring a teammate nothing new.
+    async fn knows_all(&self, id: &str) -> bool {
+        self.to_tell(id).await.is_ok_and(|now| self.touch(id, |t| t.told.as_ref() == Some(&now)))
+    }
+
+    async fn to_tell(&self, id: &str) -> Res<Told> {
+        let mut hello = self.hello().await?;
+        hello.members.retain(|member| member.id != id);
+        Ok(Told { last: self.db(|s| last_change(s)).await?, name: self.name().await?, hello })
     }
 
     async fn sync_with(&self, id: &str) -> Res<()> {
@@ -1073,7 +1112,13 @@ impl Team {
 
     /// Both sides send what the other is missing at the same time.
     async fn exchange(&self, conn: &Connection, id: &str) -> Res<()> {
+        // Looked up first, so what changes meanwhile counts as not told.
+        let told = self.to_tell(id).await?;
         let done = tokio::try_join!(self.give(conn, id), self.take(conn, id));
+        // Whoever answers cannot tell whether its last rows were stored. If not, the other side finds that it is behind.
+        if done.is_ok() {
+            self.touch(id, |t| t.told = Some(told));
+        }
         self.changed.send_replace(());
         done.map(drop)
     }
@@ -1141,19 +1186,25 @@ impl Team {
         Ok(())
     }
 
+    /// Its cursor is still missing.
+    async fn hello(&self) -> Res<Hello> {
+        let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
+        self.db(move |s| {
+            let addr_of = |id: &str| address_at(s, ADDRESS, id, &relays).map(|addr| possible(addr, &relays, MAX_HINTS));
+            let members = s.peers()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
+            Ok(Hello { cursor: 0, addr, members: members.collect::<Res<_>>()?, removed: s.removed()? })
+        })
+        .await
+    }
+
     async fn take(&self, conn: &Connection, id: &str) -> Res<()> {
         let lock = held(&self.pulls).entry(id.to_string()).or_default().clone();
         let _one_at_a_time = lock.lock().await;
         let peer = id.to_string();
-        let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
-        let hello = self.db(move |s| {
-            let addr_of = |id: &str| address_at(s, ADDRESS, id, &relays).map(|addr| possible(addr, &relays, MAX_HINTS));
-            let members = s.peers()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
-            let members = members.collect::<Res<_>>()?;
-            fitting(Hello { cursor: s.resume(&peer)?, addr, members, removed: s.removed()? })
-        });
+        let mut hello = self.hello().await?;
+        hello.cursor = self.db(move |s| Ok(s.resume(&peer)?)).await?;
         let (mut tx, mut rx) = conn.open_bi().await?;
-        send(&mut tx, &hello.await?).await?;
+        send(&mut tx, &fitting(hello)?).await?;
         let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT).await?));
         self.db(move |s| Ok(s.name_peer(&peer, &name)?)).await?;
         self.changed.send_replace(()); // The name can be new. The rest may take a while to arrive.
@@ -1268,11 +1319,15 @@ impl Team {
     }
 }
 
+fn last_change(store: &Store) -> Res<i64> {
+    Ok(store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?)
+}
+
 /// Answers what only reads. Nothing here needs to be remembered for a retry.
 fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask) -> Result<Value, String> {
     let answer = match ask {
         Ask::Live { about } => {
-            let last = held(store).conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0));
+            let last = last_change(&held(store));
             let fates = about.into_iter().take(100).map(|request| {
                 // Only this teammate's own requests are found.
                 let queued = held(store).reply(&peer.id, &request).ok().flatten();

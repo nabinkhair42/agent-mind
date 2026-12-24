@@ -400,6 +400,52 @@ async fn a_team_without_news_does_not_sync() {
     panic!("{synced_again} of 20 synced again without news");
 }
 
+/// Three that have everything of each other. Returns once a computer that slept can come back without a sync.
+async fn three_that_know_all() -> Vec<Arc<Team>> {
+    let teams = several(&Net::without_servers(), 3).await;
+    for other in &teams[1..] {
+        other.join(&invite(&teams[0])).await.unwrap();
+    }
+    all_have_all(&teams).await;
+    // What they learned about each other while joining can still be news once.
+    for _ in 0..4 {
+        sleep(Duration::from_secs(1)).await;
+        let before = synced(&teams).await;
+        teams[0].woke_up();
+        sleep(Duration::from_secs(3)).await;
+        for team in &teams {
+            let online = async || team.computers().await.unwrap().iter().all(|near| near.link == Link::Online);
+            eventually("all to be online again", online).await;
+        }
+        if synced(&teams).await == before {
+            return teams;
+        }
+    }
+    panic!("they sync again after each sleep");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_slept_syncs_only_what_is_new() {
+    let teams = three_that_know_all().await;
+    // Nobody is told of these, as when they were written just before the sleep. One is on each side.
+    write(&teams[0], "here", 2).await;
+    write(&teams[1], "there", 2).await;
+    let begun = Instant::now();
+    teams[0].woke_up();
+    eventually("what is new on both sides", async || messages(&teams[1], "here").await == 2 && messages(&teams[0], "there").await == 2).await;
+    assert!(begun.elapsed() < LIVE / 5, "{:?}", begun.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_travels_at_once_although_there_is_no_other_news() {
+    let teams = three_that_know_all().await;
+    let lost = teams[2].id();
+    let begun = Instant::now();
+    teams[0].remove(&lost).await.unwrap();
+    eventually("the other one to drop it", async || !knows(&teams[1], &lost).await).await;
+    assert!(begun.elapsed() < Duration::from_secs(3), "{:?}", begun.elapsed());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn many_join_at_once_through_different_members_without_servers() {
     let teams = several(&Net::without_servers(), 9).await;
@@ -1311,6 +1357,13 @@ async fn news_arrives_without_waiting_for_the_next_question() {
         eventually("what it offers now", async || b.computers().await.unwrap()[0].live.folders.len() == round).await;
         assert!(begun.elapsed() < LIVE / 5, "{:?}", begun.elapsed());
     }
+    // A session that starts to wait for its user changes no row.
+    folders.lock().unwrap().clear();
+    let begun = Instant::now();
+    a.tell();
+    eventually("the new state", async || b.computers().await.unwrap()[0].live.folders.is_empty()).await;
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+    assert!(!stored.has_changed().unwrap(), "no row came");
 }
 
 #[tokio::test(flavor = "multi_thread")]
