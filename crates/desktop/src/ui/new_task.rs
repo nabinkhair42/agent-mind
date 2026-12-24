@@ -358,6 +358,7 @@ impl Render for NewTask {
             .menu("Project", &self.project, Icon::new(IconName::Folder), empty, window, cx)
             .when_some(path, |d, path| d.tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)));
         let menus = h_flex()
+            .p(theme::TIGHT)
             .gap(theme::TIGHT)
             .child(self.menu("Computer", &self.computer, Icon::new(assets::IconName::Laptop), "", window, cx))
             .child(project);

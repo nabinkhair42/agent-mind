@@ -79,7 +79,7 @@ pub const FINISHED_ROW: Pixels = px(48.);
 
 /// The queue stands on a tray behind the top of the composer, a little narrower than it. It takes at most this height,
 /// and this part of the window, before it scrolls. The half row at its end shows that there is more.
-pub const QUEUE: Pixels = px(176.);
+pub const QUEUE: Pixels = px(180.);
 pub const QUEUE_SHARE: f32 = 0.25;
 pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
@@ -111,6 +111,8 @@ pub const SEND: Pixels = px(28.);
 pub const CHIP: Pixels = px(28.);
 pub const MENU: Pixels = px(280.);
 pub const SMALL_MENU: Pixels = px(200.);
+/// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
+pub const TEXT_SIDE: Pixels = px(2.);
 /// The least height of the text in the composer: two lines and the space around them.
 pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
