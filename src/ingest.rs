@@ -208,7 +208,7 @@ struct Log {
 #[derive(Default)]
 pub struct Ingester {
     roots: HashMap<String, Option<String>>,
-    projects: HashMap<String, Project>,
+    pub(crate) projects: HashMap<String, Project>,
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
@@ -723,7 +723,8 @@ pub(crate) fn iso(tx: &Transaction, at: &Value) -> rusqlite::Result<String> {
         (Some(text), _) => Ok(text.to_string()),
         (_, Some(n)) => {
             let seconds = if n > 1e11 { n / 1000. } else { n }; // Milliseconds after the year 5138.
-            tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [seconds], |r| r.get(0))
+            // Out of range gives nothing, like no time at all.
+            tx.query_row("SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'), '')", [seconds], |r| r.get(0))
         }
         _ => Ok(String::new()),
     }

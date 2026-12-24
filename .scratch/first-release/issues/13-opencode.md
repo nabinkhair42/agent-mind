@@ -20,10 +20,12 @@ From the source of v2.6.7 (`anomalyco/opencode`, MIT). What a running 2.6.4 did 
 - Login tokens are in `account`, `credential` and `control_account` of the same database.
 - Server: address and password in `~/.local/state/opencode/service.json`, HTTP basic, user `opencode`. The password is a secret.
 - Running: `GET /api/session/active`. Waiting: `GET /api/permission/request` and `GET /api/form`.
-- Follow-up: `POST /api/session/{id}/prompt` with `text` and `delivery`. Ids are shared by all sessions, so AgentMind sends none.
+- Follow-up: `POST /api/session/{id}/prompt` with `text` and `delivery`. Ids are shared by all sessions, so AgentMind sends a random one, and the same one when it sends a follow-up again.
 - New task: `POST /api/session` with `location.directory`, or `opencode run`.
 - Knowledge graph: `opencode mcp add`.
 
 ## Comments
+
+After a review: one odd row no longer hides newer sessions, a commit is found by the time its command ended, a lost answer no longer leads to a second message, and a server that is slow, silent or endless is given up after ten seconds. Message ids were tried with OpenCode 2.6.4 and a stand-in model.
 
 Tried with OpenCode 2.6.4, a stand-in model and folders of its own. A follow-up waited through a permission question and was sent after the turn. Version 1 is tested with a made-up database only. A session the server does not know shows as Finished on the board; if it disappears between the check and the sending, the follow-up fails and says why.

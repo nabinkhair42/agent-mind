@@ -5,6 +5,7 @@ use crate::app::Followup;
 use crate::graph::{Agent, LiveMap};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
@@ -206,23 +207,47 @@ pub fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
     goes_on
 }
 
+/// One thing to read. Sessions are separate too, so that the engine can stop or let others write between them.
+enum Source<'a> {
+    File(Agent),
+    Session(&'a Database, &'a Session),
+}
+
 fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
+    let mut ask_opencode = Instant::now();
     loop {
         let (mut updated, mut last) = (false, Instant::now());
-        let db = folders.opencode.join("opencode.db");
-        let sources = folders.transcripts().into_iter().map(|(agent, path)| (Some(agent), path)).chain([(None, db)]);
-        for (agent, path) in sources {
+        let (mut opencode, db) = (None, folders.opencode.join("opencode.db"));
+        if ask_opencode <= last {
+            // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
+            let rest = match safely(|| Database::open(&db)) {
+                Ok(open) => {
+                    opencode = open;
+                    (last.elapsed() * 100).min(10 * PAUSE)
+                }
+                Err(e) => {
+                    eprintln!("agentmind: skipped OpenCode's database: {e}");
+                    RETRY
+                }
+            };
+            ask_opencode = Instant::now() + rest;
+        }
+        let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
+        for (path, source) in files.chain(sessions) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
             if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
                 continue;
             }
-            let done = safely(|| match agent {
-                Some(agent) => Ok(ingester.file(&mut store, agent, &path)),
-                None => Ok(agentmind::opencode::read(&mut ingester, &mut store, &path)),
+            let done = safely(|| {
+                Ok(match source {
+                    Source::File(agent) => ingester.file(&mut store, agent, &path),
+                    Source::Session(open, session) => open.read(&mut ingester, &mut store, session),
+                })
             });
             if done.is_err() {
                 ingester = Ingester::new(); // It may be left half changed by the panic.
