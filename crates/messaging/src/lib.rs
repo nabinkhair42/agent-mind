@@ -110,6 +110,8 @@ pub struct Queued {
     pub there: bool,
     /// When it was written, in seconds since 1970. None when it is from before this was kept.
     pub at: Option<i64>,
+    /// While it waits here for another computer: the local time at which `fail_old` gives it up, as `2026-01-31 14:05`.
+    pub until: Option<String>,
 }
 
 /// A follow-up on its way to another computer.
@@ -143,6 +145,9 @@ impl Queued {
         sent_by("Follow-up", &self.text).filter(|_| self.theirs)
     }
 }
+
+/// How long a follow-up waits here for another computer, in seconds.
+const LONGEST: i64 = 7 * 86400;
 
 /// Longest message in bytes: Windows allows about 32,000 characters in one command.
 pub const MAX_BYTES: usize = 30_000;
@@ -290,18 +295,19 @@ pub fn from_teammates(store: &Store) -> Res<(i64, i64, i64)> {
 
 /// Another computer remembers a request for 7 days, so it can also not say later what became of it, and what may have arrived there must not go again after that. The day
 /// less is for clocks that change. And what nobody could take for a week is probably no longer wanted.
-fn fail_old(store: &Store) -> Res<()> {
-    store.conn.execute(
+/// Returns how many failed.
+pub fn fail_old(store: &Store) -> Res<usize> {
+    let failed = store.conn.execute(
         &format!(
             "UPDATE follow_up SET status = CASE status WHEN 'sending' THEN '{UNSURE}'
                WHEN 'there' THEN 'failed: It has waited on that computer for 6 days, and can still arrive.'
                ELSE 'failed: That computer could not be reached for 7 days.' END
-             WHERE computer IS NOT NULL AND (status = 'waiting' AND at < unixepoch() - 7 * 86400
+             WHERE computer IS NOT NULL AND (status = 'waiting' AND at < unixepoch() - {LONGEST}
                OR status IN ('sending', 'there') AND claimed_at < unixepoch() - 6 * 86400)"
         ),
         [],
     )?;
-    Ok(())
+    Ok(failed)
 }
 
 /// Queues a failed follow-up again as it was written, and still from whoever sent it.
@@ -391,11 +397,12 @@ pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
-        "SELECT id, session, text, CASE WHEN status IN ('sending', 'there') THEN 'waiting' ELSE status END, status = 'sending', sender IS NOT NULL, computer, status = 'there', at
+        "SELECT id, session, text, CASE WHEN status IN ('sending', 'there') THEN 'waiting' ELSE status END, status = 'sending', sender IS NOT NULL, computer, status = 'there', at,
+           iif(status = 'waiting' AND computer IS NOT NULL, strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL)
          FROM follow_up {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
-        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)?, sending: r.get(4)?, theirs: r.get(5)?, computer: r.get(6)?, there: r.get(7)?, at: r.get(8)? })
+        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)?, sending: r.get(4)?, theirs: r.get(5)?, computer: r.get(6)?, there: r.get(7)?, at: r.get(8)?, until: r.get(9)? })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -754,6 +761,10 @@ mod tests {
         let one = next_for(&store, "ben").unwrap().unwrap();
         tried(&store, &one, &Outcome::NotSent).unwrap();
         set(&store, &format!("at = unixepoch() - 7 * {day} - 60"));
+        assert!(queued(&store, "@1/s").unwrap()[0].until.as_ref().is_some_and(|at| at.len() == 16));
+        // Also while nobody can be reached, because the window names the time.
+        assert_eq!([fail_old(&store).unwrap(), fail_old(&store).unwrap()], [1, 0]);
+        assert_eq!(queued(&store, "@1/s").unwrap()[0].until, None);
         assert_eq!(next_for(&store, "ben").unwrap(), None);
         assert_eq!(statuses(&store, "@1/s"), ["failed: That computer could not be reached for 7 days."]);
 

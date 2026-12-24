@@ -10,14 +10,14 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
-| Test between a Mac and a Windows PC | `windows-team` | Both programs are being built again with the corrected invites. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
+| Test between a Mac and a Windows PC | `windows-team` | Both programs are built from `c7790a1` with the corrected invites, and every step but sleep passed in Wine on the Mac. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC |
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
-| Prompt box: show follow-ups that wait for an offline computer | `prompt-box` | Being built. Drawing A or B comes after the owner's choice |
+| Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. Drawing A or B comes after the owner's choice |
 
 ## Waits for the owner
 
 - Prompt box: drawing A or B, and what comes first (`@` files, order of the queue, `/` commands, pictures)
-- The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). Wait for the new programs with the corrected invites
+- The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). The new programs are ready in `.local/first-team-test/`
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)

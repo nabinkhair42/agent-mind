@@ -19,7 +19,7 @@ pub const COLUMNS: [Column; 4] = [Column::NeedsYou, Column::Working, Column::Rea
 
 impl Column {
     pub fn of(session: &Session) -> Self {
-        if session.needs_you.is_some() || session.failed {
+        if session.needs_you.is_some() || session.failed.is_some() {
             return Self::NeedsYou;
         }
         match session.state {
@@ -95,7 +95,7 @@ mod tests {
             latest: Latest::default(),
             agents_working: 0,
             queued: 0,
-            failed: false,
+            failed: None,
             followup: None,
         }
     }
@@ -110,7 +110,7 @@ mod tests {
         let mut asked = session("asked", "shop", 5, State::Working);
         asked.needs_you = Some("permission".into());
         let mut undelivered = session("undelivered", "blog", week * 3, State::Finished);
-        undelivered.failed = true;
+        undelivered.failed = Some("made up".into());
         let mut leading = session("leading", "blog", 2, State::Ready);
         leading.agents_working = 2;
         let sessions = [
