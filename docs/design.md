@@ -81,6 +81,20 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 - **New task:** a page, not a dialog, with the heading "What needs doing?". It has the same box as the composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice; a project that nobody chose is never guessed. What stands in the way, such as an offline computer, is the quiet line beside the agent. While the agent starts, that line says so and nothing can be sent twice. Then the session opens, or a notice offers it when the person has gone to another page. When it fails, the text stays and the reason stands in red above it. Leaving the page keeps the text.
 - **Narrow window:** the sidebar closes first. Its button then opens it over the page, until something is chosen, Escape is pressed or the page is clicked. In a still narrower window the changes take turns with the conversation.
 
+## Decided, not built yet
+
+The owner calls the prompt box the most important component of the app. When a point is built, move it to its place above and take it away here.
+
+- **Prompt box (issues 26 and 31):** the form of drawing A, which is closest to Codex. A quiet `+` at the bottom left opens a small menu. What an agent cannot take is dimmed there and says why.
+- **`@` names files and sessions.** A list floats above the box, in two groups. A session's row has its agent's icon, its title, and quietly its project and time. What was chosen stands in the sentence, set apart from the words around it.
+- **Model and effort:** one quiet button in the box names the agent, the model and the effort, and opens one list for all three. "Default" comes first and leaves the choice to the agent. For a session that already exists, the box only names them. Never show a model that the agent did not name.
+- **Order of the queue:** waiting follow-ups change place by dragging and by keyboard. Those that may have left stay where they are.
+- **Projects without open sessions** stand behind one quiet row at the end of the sidebar, "14 more projects", which opens and closes them. A project with an open session, a pin or the page on screen stays above it.
+- **Card beside a session:** resting on a session in the sidebar opens a card beside its row, 300 px wide, as in Codex: the whole title and its age, two lines of the last message or what the session needs, then project, computer and agent. It replaces the tooltip of a cut title, takes no clicks, and goes when the pointer leaves the row.
+- **No Copy in the prompt box** or its queue.
+- **Menus are one family:** the same row height, padding, tick and corners, where the outer radius is the inner one plus the padding. A menu opens a small, even distance from its button and does not cover what the person has just chosen.
+- **What the agent did (issue 32):** the line "Worked for 4 min" and what opens below it are being thought over. Two proposals come first.
+
 ## The panel
 
 The panel holds one session on the board, and one group of settings in Settings. It follows the Panel component of Tallwatch, another product of the owner: a grey tray around one raised surface.
