@@ -4,9 +4,16 @@
 
 **Blocked by:** 21, 17
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Heading "What needs doing?", and one composer with the computer and the project on a tray above it and the agent inside it
-- [ ] Each menu starts with the last choice
-- [ ] The text "It appears on the board in a few seconds" is replaced by what really happens
-- [ ] Starting a task was tried with a stand-in agent, on this computer and on a connected one
+- [x] Heading "What needs doing?", and one composer with the computer and the project on a tray above it and the agent inside it
+- [x] Each menu starts with the last choice
+- [x] The text "It appears on the board in a few seconds" is replaced by what really happens
+- [x] Starting a task was tried with a stand-in agent, on this computer and on a connected one
+
+## Comments
+
+- "A connected one" was a second engine in another folder of the same Mac, with made-up data. Two real computers were not tried, nor Windows and Linux.
+- The menus start with the last choice, no longer with the project on the screen.
+- A task sent to another computer begins with "Task from <name>, sent through AgentMind…". The reader takes that line as the title, so all of them look alike until the agent names its session.
+- Another computer sends no project names, so its projects show their folder's name: `api`, not `acme/api`.

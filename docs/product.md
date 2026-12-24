@@ -58,7 +58,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send to a GitHub Copilot session that is open in VS Code | Built |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
-| Start a new task on a chosen computer | Built in the engine; the window has a simple form, and its own page is planned |
+| Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
 

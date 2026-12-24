@@ -5,6 +5,8 @@ mod local;
 mod opencode;
 mod vscode;
 
+pub use agents::RUNNING;
+
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
