@@ -17,14 +17,6 @@ pub const CLOSING: &str = if cfg!(target_os = "macos") {
     "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again."
 };
 
-pub const OPEN_FOLDER: &str = if cfg!(target_os = "macos") {
-    "Open in Finder"
-} else if cfg!(windows) {
-    "Open in File Explorer"
-} else {
-    "Open in Files"
-};
-
 /// How many bytes the files in a folder have. It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
     let sizes = fs::read_dir(folder)?.map(|entry| {

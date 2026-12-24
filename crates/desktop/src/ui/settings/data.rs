@@ -1,12 +1,12 @@
 //! Where AgentMind keeps its data, and the archived sessions.
 
-use super::super::{Down, Open, Up, now, panel, secret};
+use super::super::{Down, Open, Shared, Up, folder, now, panel, secret};
 use super::{Go, Note, Page, card, column, heading, line, named, quiet_button, say};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::settings::{OPEN_FOLDER, archived, folder_size, room, since};
+use agentmind_desktop::settings::{archived, folder_size, room, since};
 use agentmind_desktop::words;
 use agentmind_engine::Folders;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,7 +15,6 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,11 +22,10 @@ use std::sync::Arc;
 const FEW: usize = 10;
 
 pub struct Data {
+    shared: Shared,
     /// Where the data is and how much room it takes. None until it was measured.
     folder: Option<Result<(PathBuf, u64), String>>,
     sessions: Vec<Arc<Session>>,
-    /// When each session was archived, by its id.
-    when: BTreeMap<String, i64>,
     /// How many are archived, also those that the filter hides.
     count: usize,
     rows: Vec<(Arc<Session>, i64)>,
@@ -46,7 +44,7 @@ pub struct Data {
 impl EventEmitter<Go> for Data {}
 
 impl Data {
-    pub fn new(sessions: Vec<Arc<Session>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let measuring = cx.spawn(async move |this, cx| {
             let measure = || {
                 let folder = Folders::find().map_err(|e| e.to_string())?.data;
@@ -66,12 +64,12 @@ impl Data {
             }
         });
         let top = cx.focus_handle();
-        let list = ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD).with_uniform_item_height(theme::SETTING_ROW);
+        let list = ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD);
         list.splice_focusable(0..0, [Some(top.clone()), None, None]);
         let mut this = Self {
+            shared,
             folder: None,
             sessions,
-            when: BTreeMap::new(),
             count: 0,
             rows: Vec::new(),
             list,
@@ -93,24 +91,27 @@ impl Data {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        self.count = archived(&self.sessions, &self.when, "").len();
-        let new = archived(&self.sessions, &self.when, &self.filter.read(cx).value());
+        let kept = self.shared.kept();
+        let named = kept.named(&self.sessions);
+        self.count = archived(&named, &kept.archived, "").len();
+        let new = archived(&named, &kept.archived, &self.filter.read(cx).value());
+        drop(kept);
         let (mut range, mut count) = difference(&self.rows, &new);
         // One line stands in the place of no rows.
         if self.rows.is_empty() || new.is_empty() {
             (range, count) = (0..self.rows.len().max(1), new.len().max(1));
         }
         self.list.splice(range.start + 1..range.end + 1, count);
+        // For the scroll bar, until a row is drawn.
+        let _ = self.list.clone().with_uniform_item_height(theme::SETTING_ROW);
         self.cursor = self.cursor.min(new.len().saturating_sub(1));
         self.rows = new;
         cx.notify();
     }
 
     fn unarchive(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.when.remove(&self.rows[ix].0.id);
         self.cursor = ix;
-        self.arrange(cx);
-        // The button is gone.
+        // The button goes away with its row.
         self.focus.focus(window, cx);
     }
 
@@ -134,7 +135,7 @@ impl Data {
             Some(Err(why)) => (Err(format!("The folder cannot be read. {why}").into()), None),
             Some(Ok((path, size))) => (Ok(format!("{} · {}", shown_path(&path.display().to_string()), room(*size)).into()), Some(path.clone())),
         };
-        let open = path.clone().map(|path| quiet_button("open-data", OPEN_FOLDER, cx).on_click(move |_, _, cx| cx.open_with_system(&path)));
+        let open = path.clone().map(|path| quiet_button("show-data", format!("Show in {}", folder::FILES), cx).on_click(move |_, _, cx| folder::show(path.clone(), cx)));
         let mut note = say("data-note", note, cx);
         if let Some(path) = path {
             // Cut in the middle, so the name of the folder and the size stay.

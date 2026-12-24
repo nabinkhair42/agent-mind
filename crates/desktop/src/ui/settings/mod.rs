@@ -104,7 +104,7 @@ impl Settings {
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
             Page::Data => {
-                let data = cx.new(|cx| Data::new(self.sessions.clone(), window, cx));
+                let data = cx.new(|cx| Data::new(self.shared.clone(), self.sessions.clone(), window, cx));
                 cx.subscribe(&data, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
                 View::Data(data)
             }
@@ -206,7 +206,7 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
 }
 
 /// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
-fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
+fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
 }
 
