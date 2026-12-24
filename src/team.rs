@@ -7,6 +7,7 @@
 
 use crate::store::{LATEST_TIME, Store, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +39,9 @@ const MAX_HELD: i64 = 4 << 30;
 /// Most computers a team can ever have had, so that a member cannot fill the disk with made-up ones.
 const MAX_COMPUTERS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/// How AgentMind calls the computer it runs on, so nobody else can.
+const HERE: [&str; 3] = ["This computer", "This Mac", "This PC"];
 
 /// An agent reads these around a teammate's name, before their words: `Task from "Ana"`.
 pub const NOT_TYPED: &str = "Sent through AgentMind, not typed by this computer's user. ";
@@ -118,18 +122,32 @@ impl Store {
     /// None for a session of this computer.
     pub fn owner(&self, session: &str) -> Result<Option<(String, String, String)>> {
         let Some((n, there)) = session.strip_prefix("session:@").and_then(|s| s.split_once('/')) else { return Ok(None) };
-        self.conn
-            .prepare_cached("SELECT c.id, coalesce(t.label, ?2) FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.n = ?1")?
-            .query_row([n, UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, there.into())))
-            .optional()
+        let owner = n.parse().ok().and_then(|n: i64| self.computers().map(|mut all| all.remove(&n)).transpose()).transpose()?;
+        Ok(owner.map(|(id, name)| (id, name, there.into())))
     }
 
-    /// Every computer that is or was in the team, by its number: its id and its name.
+    /// Every computer that is or was in the team, by its number: its id and its name. A name that does not tell a
+    /// computer from the others gets the start of its id, which nobody can choose.
     pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {
-        self.conn
-            .prepare_cached("SELECT c.n, c.id, coalesce(t.label, ?1) FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
-            .query_map([UNNAMED], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
-            .collect()
+        let mut all: Vec<(i64, String, String, bool)> = self
+            .conn
+            .prepare_cached("SELECT c.n, c.id, coalesce(t.label, (SELECT value FROM meta WHERE key = 'name:' || c.id), ?1), c.removed FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
+            .query_map([UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_>>()?;
+        let mut taken: HashMap<String, usize> = HashMap::new();
+        for name in all.iter().filter(|(.., removed)| !removed).map(|(_, _, name, _)| alike(name)).chain(self.my_name()?.map(|name| alike(&name))).chain(HERE.map(alike)) {
+            *taken.entry(name).or_default() += 1;
+        }
+        for (_, id, name, removed) in &mut all {
+            let others = taken.get(&alike(name)).copied().unwrap_or(0) - usize::from(!*removed);
+            // Something in brackets could pass for the id of another computer.
+            if others > 0 || name.contains(['(', ')', '[', ']', '{', '}', '（', '）', '［', '］']) {
+                // 64 bits, so nobody finds a key that begins like another one. In fours, to compare them by eye.
+                let start: Vec<char> = id.chars().take(16).collect();
+                *name = format!("{name} ({})", start.chunks(4).map(String::from_iter).collect::<Vec<_>>().join(" "));
+            }
+        }
+        Ok(all.into_iter().map(|(n, id, name, _)| (n, (id, name))).collect())
     }
 
     /// The other way round: the id a teammate's session has here.
@@ -139,22 +157,20 @@ impl Store {
 
     /// The name teammates see for this computer, once its user has picked one.
     pub fn my_name(&self) -> Result<Option<String>> {
-        self.conn.query_row("SELECT value FROM meta WHERE key = 'name'", [], |r| r.get(0)).optional()
+        self.meta("name")
     }
 
     pub fn set_my_name(&self, name: &str) -> Result<()> {
-        self.conn.execute("INSERT INTO meta VALUES ('name', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [name])?;
-        Ok(())
+        self.set_meta("name", name).map(drop)
     }
 
     /// Everyone in the team except this computer.
     pub fn peers(&self) -> Result<Vec<Peer>> {
+        let mut names = self.computers()?;
         self.conn
-            .prepare_cached(
-                "SELECT c.id, coalesce(t.label, ?1), c.synced_at FROM computer c
-                 LEFT JOIN node t ON t.id = 'teammate:@' || c.n WHERE NOT c.removed ORDER BY c.n",
-            )?
-            .query_map([UNNAMED], |r| Ok(Peer { id: r.get(0)?, name: r.get(1)?, synced_at: r.get(2)? }))?
+            .prepare_cached("SELECT n, synced_at FROM computer WHERE NOT removed ORDER BY n")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .filter_map(|row| row.map(|(n, synced_at): (i64, _)| names.remove(&n).map(|(id, name)| Peer { id, name, synced_at })).transpose())
             .collect()
     }
 
@@ -186,9 +202,58 @@ impl Store {
         tx.commit()
     }
 
+    /// What a computer calls itself. None until the two have met.
+    pub fn given_name(&self, peer: &str) -> Result<Option<String>> {
+        let sql = "SELECT t.label FROM computer c JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.id = ?1";
+        self.conn.prepare_cached(sql)?.query_row([peer], |r| r.get(0)).optional()
+    }
+
+    /// What another computer calls it. Nobody has confirmed this name, so it only shows until the computer gives its own.
+    pub fn hint_name(&self, peer: &str, name: &str) -> Result<()> {
+        self.set_meta(&format!("name:{peer}"), name).map(drop)
+    }
+
+    /// One of this computer's own notes, which are never shared.
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        self.conn.prepare_cached("SELECT value FROM meta WHERE key = ?1")?.query_row([key], |r| r.get(0)).optional()
+    }
+
+    /// Returns whether it was something else before.
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<bool> {
+        let sql = "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
+        Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
+    }
+
+    /// Notes whether a computer still knows this one, for `agentmind team`, which cannot ask it.
+    pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<()> {
+        if self.refused_by(peer)? != refused {
+            self.set_meta(&format!("refused:{peer}"), if refused { "1" } else { "0" })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a computer removed this one from the team, as far as this one knows.
+    pub fn refused_by(&self, peer: &str) -> Result<bool> {
+        Ok(self.meta(&format!("refused:{peer}"))?.as_deref() == Some("1"))
+    }
+
     /// Where to resume reading a peer. Fails for a computer that is not in the team.
     pub fn cursor(&self, peer: &str) -> Result<i64> {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
+    }
+
+    /// Like `cursor`, but goes back to rows whose time was too far ahead when they came. Once that time is here, they are
+    /// read again and get it. Not sooner, or they would stand above the real work until then.
+    pub fn resume(&mut self, peer: &str) -> Result<i64> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let key = format!("ahead:{}", number(&tx, peer)?);
+        let passed = format!("SELECT substr(value, 1, instr(value, ' ') - 1) FROM meta WHERE key = ?1 AND substr(value, instr(value, ' ') + 1) <= {NOW}");
+        if let Some(from) = tx.query_row(&passed, [&key], |r| r.get::<_, String>(0)).optional()? {
+            tx.execute("UPDATE computer SET cursor = min(cursor, CAST(?2 AS INTEGER)) WHERE id = ?1", [peer, &from])?;
+            tx.execute("DELETE FROM meta WHERE key = ?1", [&key])?;
+        }
+        tx.commit()?;
+        self.cursor(peer)
     }
 
     /// The next batch of our own rows.
@@ -196,7 +261,6 @@ impl Store {
         let tx = self.conn.transaction()?;
         let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
         let mut out = Batch { cursor: last.max(after), ..Batch::default() };
-        let limit = latest_time(&tx)?;
         let mut stmt = tx.prepare_cached("SELECT seq, id FROM change WHERE seq > ?1 ORDER BY seq")?;
         let mut found = stmt.query([after])?;
         let (mut bytes, mut count) = (0, 0);
@@ -205,7 +269,7 @@ impl Store {
             bytes += size(&row);
             count += 1;
             // The peer would skip anything else.
-            if valid(&row, &limit) {
+            if valid(&row) {
                 out.rows.push(row);
             }
             if bytes >= MAX_BATCH_BYTES || count >= MAX_BATCH_ROWS {
@@ -221,10 +285,27 @@ impl Store {
     pub fn apply(&mut self, peer: &str, batch: &Batch) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = number(&tx, peer)?;
-        let limit = latest_time(&tx)?;
-        let mut grown = 0;
-        for row in batch.rows.iter().filter(|row| valid(row, &limit)) {
-            grown += store_row(&tx, n, row)?;
+        let (now, limit): (String, String) =
+            tx.query_row(&format!("SELECT {NOW}, {LATEST_TIME}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (mut grown, mut ahead) = (0, String::new());
+        for row in batch.rows.iter().filter(|row| valid(row)) {
+            let mut row = Cow::Borrowed(row);
+            let latest = times(&row).max().unwrap_or_default();
+            // One of the two clocks is wrong. As something that happens now, it does not stay the newest for good.
+            if latest >= limit.as_str() {
+                ahead = ahead.max(latest.into());
+                let (_, text, links) = row.to_mut();
+                let times = text.iter_mut().map(|[_, _, at]| at).chain(links.iter_mut().map(|[_, _, at]| at));
+                times.filter(|at| **at >= limit).for_each(|at| at.clone_from(&now));
+            }
+            grown += store_row(&tx, n, &row)?;
+        }
+        if !ahead.is_empty() {
+            tx.execute(
+                "INSERT INTO meta SELECT 'ahead:' || n, cursor || ' ' || ?2 FROM computer WHERE n = ?1
+                 ON CONFLICT(key) DO UPDATE SET value = substr(value, 1, instr(value, ' ')) || max(substr(value, instr(value, ' ') + 1), ?2)",
+                params![n, ahead],
+            )?;
         }
         let held: i64 = tx.query_row(
             "UPDATE computer SET held = held + ?2, cursor = ?3, synced_at = iif(?4, synced_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -248,6 +329,12 @@ impl Store {
         self.conn
             .query_row("SELECT coalesce(reply, '') FROM request WHERE peer = ?1 AND id = ?2", [peer, id], |r| r.get(0))
             .map(Some)
+    }
+
+    /// The reply to an earlier request of a peer. None when it has none, or is forgotten.
+    pub fn reply(&self, peer: &str, id: &str) -> Result<Option<String>> {
+        let sql = "SELECT reply FROM request WHERE peer = ?1 AND id = ?2 AND reply IS NOT NULL";
+        self.conn.prepare_cached(sql)?.query_row([peer, id], |r| r.get(0)).optional()
     }
 
     /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.
@@ -302,8 +389,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     tx.prepare_cached("DELETE FROM edge WHERE src = ?1")?.execute([&id])?;
     if let Some([label, body, at]) = &row.1 {
         put_node(tx, &id, kind, label, body, at)?;
-        // `put_node` keeps the later time, but the owner knows best.
-        tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2")?.execute([&id, at])?;
+        // `put_node` keeps the later time, but the owner knows best. Without a time from the owner, the one we have stays.
+        tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2 AND ?2 <> ''")?.execute([&id, at])?;
         if kind == "session" {
             put_edge(tx, &id, "from", &format!("teammate:@{n}"), "")?;
         }
@@ -312,6 +399,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     }
     for [rel, target, at] in &row.2 {
         let stored = stored_id(n, target);
+        let had = || old.2.iter().find(|[r, t, _]| r == rel && *t == stored).map_or(at, |[_, _, at]| at);
+        let at = if at.is_empty() { had() } else { at };
         if let Some(label) = label_of(target) {
             put_node(tx, &stored, kind_of(target), label, "", at)?;
         }
@@ -324,19 +413,26 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64)
 }
 
-fn latest_time(tx: &Transaction) -> Result<String> {
-    tx.query_row(&format!("SELECT {LATEST_TIME}"), [], |r| r.get(0))
+/// What makes two names look the same.
+fn alike(name: &str) -> String {
+    let letters: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if letters.is_empty() { name.into() } else { letters }
 }
 
-fn valid(row: &Row, limit: &str) -> bool {
+fn times((_, text, links): &Row) -> impl Iterator<Item = &str> {
+    text.iter().map(|[_, _, at]| at.as_str()).chain(links.iter().map(|[_, _, at]| at.as_str()))
+}
+
+fn valid(row: &Row) -> bool {
     let (id, text, links) = row;
     let kind = kind_of(id);
-    let time = |at: &str| at.is_empty() || (at.len() <= 40 && at.is_ascii() && at.as_bytes()[0].is_ascii_digit() && at < limit);
+    let time = |at: &str| at.is_empty() || (at.len() <= 40 && at.is_ascii() && at.as_bytes()[0].is_ascii_digit());
     KINDS.contains(&kind)
         && !is_shared(id)
         && size(row) <= MAX_ROW_BYTES
-        && text.as_ref().map_or(links.is_empty(), |[_, _, at]| time(at))
-        && links.iter().all(|[rel, target, at]| LINKS.contains(&(kind, rel, kind_of(target))) && time(at))
+        && (text.is_some() || links.is_empty())
+        && times(row).all(time)
+        && links.iter().all(|[rel, target, _]| LINKS.contains(&(kind, rel, kind_of(target))))
 }
 
 /// Bytes, with some room for what the tables and their indexes add. Nothing is kept of a removed row.
@@ -442,7 +538,7 @@ mod tests {
         let mine = all(&b, EVERYTHING);
         assert_eq!((pull(&mut a, "a", &mut b), pull(&mut a, "a", &mut b)), (3, 0), "nothing is sent twice");
         assert_eq!(all(&b, "SELECT label FROM node WHERE id GLOB '*:@*' ORDER BY id"), ["user", "local/notes", "Title"]);
-        assert_eq!(b.owner("session:@1/s").unwrap(), Some(("a".into(), UNNAMED.into(), "s".into())));
+        assert_eq!(b.owner("session:@1/s").unwrap(), Some(("a".into(), format!("{UNNAMED} (a)"), "s".into())));
         assert_eq!(b.owner("session:s").unwrap(), None);
         assert_eq!(b.changes(0).unwrap().rows.len(), 3, "a computer does not pass on what others wrote");
         assert!(b.conn.query_row("SELECT held FROM computer WHERE id = 'a'", [], |r| r.get::<_, i64>(0)).unwrap() > 600);
@@ -499,12 +595,10 @@ mod tests {
             row("file:host/shop:src/a.rs", None, &[]),
             row("teammate:@1", Some(["ana", "", AT]), &[]),
             row("source:x", Some(["", "", ""]), &[]),
-            row("session:future", Some(["", "", "9999-01-01"]), &[]),
             row("session:time", Some(["", "", "~forever"]), &[]),
             row("session:long", Some(["", &long, ""]), &[]),
             row("session:link", Some(["", "", AT]), &[["owns", "project:host/shop", AT]]),
             row("session:link", Some(["", "", AT]), &[["from", "teammate:@1", AT]]),
-            row("session:link", Some(["", "", AT]), &[["in", "project:host/shop", "9999-01-01"]]),
             // Allowed, but kept as its own.
             row("session:s", Some(["forged", "", AT]), &[["in", "project:host/shop", AT], ["in", "project:@1/local/1", AT]]),
             row("message:@1/s:1", Some(["user", "forged", AT]), &[["said_in", "session:@1/s", AT]]),
@@ -518,6 +612,65 @@ mod tests {
         assert!(new.iter().all(|line| line.split(' ').next().unwrap().contains(":@3/")), "{new:#?}");
         assert_eq!(b.owner("session:@1/s").unwrap().unwrap().0, "a");
         assert_eq!(b.changes(0).unwrap().rows.len(), 3);
+    }
+
+    #[test]
+    fn work_from_a_computer_with_another_clock_is_kept_and_put_right() {
+        let mut b = store();
+        let day = |b: &Store, days: &str| -> String {
+            b.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [days], |r| r.get(0)).unwrap()
+        };
+        let (now, ahead) = (day(&b, "0 days"), day(&b, "2 days"));
+        let batch = |from: &str| Batch {
+            rows: vec![row("session:new", Some(["", "", from]), &[["in", "project:host/shop", from]])],
+            cursor: 50,
+            more: false,
+        };
+        b.apply("a", &Batch { cursor: 20, ..Batch::default() }).unwrap();
+        b.apply("a", &batch(&ahead)).unwrap();
+        let kept = |b: &Store| all(b, "SELECT at FROM node WHERE kind IN ('session', 'project') UNION ALL SELECT at FROM edge WHERE rel = 'in'");
+        assert!(kept(&b).len() == 3 && kept(&b).iter().all(|at| *at >= now && *at < day(&b, "1 second")), "{:?}", kept(&b));
+        assert_eq!((b.resume("a").unwrap(), b.resume("eve").unwrap()), (50, 0));
+
+        // Time passes until that day is here.
+        b.conn.execute("UPDATE meta SET value = replace(value, ?1, ?2) WHERE key = 'ahead:1'", [&ahead, &now]).unwrap();
+        assert_eq!((b.resume("a").unwrap(), b.resume("a").unwrap()), (20, 20), "it is read again");
+        b.apply("a", &batch(AT)).unwrap();
+        assert_eq!(all(&b, "SELECT at FROM node WHERE kind = 'session'"), [AT], "the owner's time counts");
+        assert_eq!(b.resume("a").unwrap(), 50);
+
+        // Nothing is read again before its time, not even when it is less than a day ahead by then.
+        b.apply("a", &batch(&ahead)).unwrap();
+        let soon = day(&b, "1 hour");
+        b.conn.execute("UPDATE meta SET value = replace(value, ?1, ?2) WHERE key = 'ahead:1'", [&ahead, &soon]).unwrap();
+        assert_eq!(b.resume("a").unwrap(), 50);
+        // The owner took the wrong time out and has none. The time it came here stays.
+        let came = kept(&b);
+        b.apply("a", &batch("")).unwrap();
+        assert_eq!(kept(&b), came);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_shows_whose_it_is() {
+        let mut b = store();
+        b.update_team(&["0123456789".into()], &[]).unwrap();
+        b.set_my_name("Desk").unwrap();
+        for (id, name) in [("a", "Ana"), ("b", "Ben"), ("eve", "Ana (a)"), ("0123456789", "Studio")] {
+            b.name_peer(id, name).unwrap();
+        }
+        let names = |b: &Store| b.peers().unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        assert_eq!(names(&b), ["Ana", "Ben", "Ana (a) (eve)", "Studio"]);
+        b.name_peer("0123456789", "\u{200d}ANA ").unwrap();
+        b.name_peer("b", "desk").unwrap();
+        assert_eq!(names(&b), ["Ana (a)", "desk (b)", "Ana (a) (eve)", "\u{200d}ANA  (0123 4567 89)"]);
+        assert_eq!(b.owner("session:@4/x").unwrap().unwrap().1, "\u{200d}ANA  (0123 4567 89)");
+        for name in ["this computer", "This Mac", "Carla [8ef60283]", "Carla （8ef6"] {
+            b.name_peer("b", name).unwrap();
+            assert_eq!(names(&b)[1], format!("{name} (b)"));
+        }
+        b.update_team(&[], &["0123456789".into()]).unwrap();
+        assert_eq!(names(&b)[0], "Ana", "a removed computer takes no name");
+        assert_eq!(b.computers().unwrap()[&4].1, "\u{200d}ANA  (0123 4567 89)", "but is not mistaken for the one that has it");
     }
 
     #[test]

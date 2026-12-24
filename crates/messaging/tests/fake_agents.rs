@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, Blocked, Homes, deliver, enqueue, live_sessions, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -31,7 +31,12 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
-        ("claude", "plugin") => println!(r#"[{{"id":"agentmind@agentmind","enabled":true}}]"#),
+        ("claude", "plugin") => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "--version") => {
+            fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
+            println!("2.1.352 (Claude Code)");
+        }
+        ("codex", "--version") => println!("codex-cli 0.178.0"),
         ("claude", "agents") => println!(
             r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}}]"#
         ),
@@ -100,6 +105,13 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
 
+    fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
+    let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
+    assert_eq!(state_of(Agent::Codex, false), found("0.178.0", FollowUps::Ready));
+    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
+    assert_eq!(state_of(Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
+    assert_eq!(read("asked"), "x", "asking again at once starts no program");
+
     let store = Store::open(&root.join("graph.db")).unwrap();
     let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
@@ -139,6 +151,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(error(Agent::Codex, cwd).contains("not signed in"));
     fs::remove_file(bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
     assert!(error(Agent::Claude, cwd).contains("was not found"));
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(state_of(Agent::Claude, false), AgentState::NotFound);
     assert!(!root.join("planted").exists(), "a program in the project ran");
     drop((store, lock)); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();

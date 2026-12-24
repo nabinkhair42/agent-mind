@@ -11,8 +11,9 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{MAX_BYTES, RUNNING};
-use agentmind_sync::{self as sync, Live, Network};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, RUNNING};
+use agentmind_sync::{self as sync, Near, Network};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,8 +47,23 @@ pub struct Followup {
     pub failed: Option<String>,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
-    /// This person wrote it, it waits, and nothing in it is hidden.
+    /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
+    /// The computer it is for, when that is not this one, and how far it got.
+    pub to: Option<(String, Way)>,
+    /// When it was written, in seconds since 1970. None when nobody noted it.
+    pub at: Option<i64>,
+}
+
+/// How far a follow-up for another computer got.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// It waits here until that computer can be reached, for 7 days at most. It can be reworded and removed.
+    Here,
+    /// It is being sent, or was sent and the answer was lost. It may have arrived, so it is too late to change it.
+    Leaving,
+    /// That computer has it, and it waits there until the session is free.
+    There,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -107,7 +123,7 @@ impl App {
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         // Not emptied, in case Windows refuses that while another process holds the lock.
         let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
-        lock.try_lock().map_err(|e| match e {
+        sync::lock(&lock).map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),
         })?;
@@ -142,11 +158,11 @@ impl App {
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
-        let near: Vec<(String, Live)> = self.team.near().into_iter().filter_map(|(peer, answer)| Some((peer.id, answer?.ok()?))).collect();
-        for (computer, open) in &near {
+        let near: Vec<Near> = self.team.near().into_iter().filter(|near| near.link.online()).collect();
+        for Near { peer, live: open, .. } in &near {
             // Without an id here, it was removed from the team a moment ago.
             let store = graph.store();
-            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(computer, &s.session).ok()?, s.clone()))));
+            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
         }
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
@@ -154,7 +170,7 @@ impl App {
         let mut queues = self.agents.queues(&store).map_err(text)?;
         for session in &mut sessions {
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
-                if session.state == State::Elsewhere && near.iter().any(|(id, _)| id == computer) {
+                if session.state == State::Elsewhere && near.iter().any(|near| near.peer.id == *computer) {
                     session.state = State::Finished;
                 }
                 session.computer = Some(name.clone());
@@ -238,22 +254,27 @@ impl App {
             return graph::folders(&self.graph()?.store().conn).map_err(text);
         }
         let live = self.team.ask(computer, async |team| team.live(computer).await)?;
-        // shortcut: a teammate sends no project names, so the folder's own name stands for it.
-        let name = |path: &str| path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path).to_string();
-        Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
+        Ok(their_folders(live))
     }
 
-    /// For a teammate's session this returns once that computer has it. A follow-up that fails there later shows up there.
+    /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
+    /// the queue until that computer says that the agent has it, or why not.
     pub fn send(&self, session: &str, message: &str) -> Reply<()> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
-            let send = async |team: &sync::Team, id: &str| team.follow_up(&computer, id, &there, message).await;
-            return self.team.send([&computer, &there, message], send).map(drop);
+        if let Some((computer, _)) = self.elsewhere(session)? {
+            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
+                return Err(near.link.problem(&near.peer.name).unwrap_or_default());
+            }
+            agentmind_messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            self.team.post();
+            return Ok(());
         }
         self.agents.send(&self.graph()?.store(), session, message).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
+        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)?;
+        self.team.post();
+        Ok(())
     }
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
@@ -270,41 +291,73 @@ impl App {
     pub fn computers(&self) -> Vec<Computer> {
         let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
         let team = self.team.near().into_iter();
-        let team = team.map(|(peer, answer)| Computer { id: peer.id, name: peer.name, synced_at: peer.synced_at, online: matches!(answer, Some(Ok(_))) });
+        let team = team.map(|Near { peer, link, .. }| Computer {
+            id: peer.id,
+            name: peer.name,
+            synced_at: peer.synced_at,
+            online: link.online(),
+        });
         std::iter::once(here).chain(team).collect()
+    }
+
+    /// How this computer stands with one of the others. Only looks at what is in memory, like `computers`.
+    pub fn link(&self, computer: &str) -> Link {
+        if computer == HERE {
+            return Link::Online;
+        }
+        self.team.near().into_iter().find(|near| near.peer.id == computer).map_or(Link::Connecting, |near| near.link)
+    }
+
+    /// Whether other computers can find this one. Only looks at what is in memory, like `computers`.
+    pub fn reach(&self) -> Reach {
+        self.team.reach()
     }
 
     /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
     pub fn invite(&self) -> Reply<String> {
-        self.team.with(async |team| team.invite().await)
+        self.team.change(async |team| team.invite().await)
     }
 
-    /// Joins the team of the computer that made the invite, and returns that computer's name.
+    /// What became of an invite made here.
+    pub fn invited(&self, invite: &str) -> Reply<Invited> {
+        self.team.change(async |team| team.invited(invite).await)
+    }
+
+    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    pub fn cancel_invite(&self, invite: &str) -> Reply<Invited> {
+        self.team.change(async |team| team.cancel(invite).await)
+    }
+
+    /// Joins the team of the computer that made the invite, and returns that computer's name. Also brings two computers of
+    /// a team together again that could not find each other.
     pub fn join(&self, invite: &str) -> Reply<String> {
-        let name = self.team.with(async |team| team.join(invite).await)?;
-        self.know_team()?;
-        Ok(name)
+        self.team.change(async |team| team.join(invite).await)
     }
 
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
-        self.team.with(async |team| team.remove(computer).await)?;
-        self.know_team()
+        self.team.change(async |team| team.remove(computer).await)
     }
 
-    fn know_team(&self) -> Reply<()> {
-        self.team.know(self.graph()?.store().peers().map_err(text)?);
-        self.agents.wake();
-        Ok(())
+    /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
+    pub fn agent(&self, agent: Agent) -> AgentState {
+        let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
+        match agentmind_messaging::agent(agent, restart && agent == Agent::Claude) {
+            AgentState::Failed(why) => AgentState::Failed(hide(&why)),
+            state => state,
+        }
     }
 
     /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
-        self.team.with(async |team| team.name().await)
+        let first = sync::first_name();
+        sync::name(&self.graph()?.store(), first).map_err(text)
     }
 
     pub fn set_name(&self, name: &str) -> Reply<()> {
-        self.team.with(async |team| team.set_name(name).await)
+        sync::set_name(&self.graph()?.store(), name).map_err(text)?;
+        self.team.tell();
+        Ok(())
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is.
@@ -325,6 +378,18 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The names of the projects come from the other computer, so they are only shown, and never long.
+fn their_folders(live: sync::Live) -> Vec<Folder> {
+    let known = live.projects.len() == live.folders.len();
+    let names = live.projects.into_iter().filter(|_| known).map(Some).chain(std::iter::repeat(None));
+    let folder = |(path, name): (String, Option<String>)| {
+        let name: String = name.map(|name| shown_path(name.trim())).unwrap_or_default().chars().take(100).collect();
+        let last = path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&path);
+        Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
+    };
+    live.folders.into_iter().zip(names).map(folder).collect()
 }
 
 /// The folder of a session on this computer.
@@ -416,6 +481,18 @@ mod tests {
         let diff = changes::Diff { hunks: vec![Hunk { heading: "@@ -4,2 +4,3 @@ impl Cart".into(), lines }], cut: false };
         let want = "--- a/a.rs\n+++ b/a.rs\n@@ -4,2 +4,3 @@ impl Cart\n fn total() {\n-    0.0\n+    let cents = 0;\n+    token = \"[secret removed: token]\"\n\\ No newline at end of file\n";
         assert_eq!(as_text("a.rs", &diff), want);
+    }
+
+    #[test]
+    fn a_project_there_has_its_name_and_one_that_cannot_pass_for_more() {
+        let names = |projects: &[&str]| {
+            let folders = vec!["/work/api".to_string(), r"C:\work\shop\".into()];
+            let live = sync::Live { folders, projects: projects.iter().map(|name| name.to_string()).collect(), ..Default::default() };
+            their_folders(live).into_iter().map(|folder| folder.project).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["acme/api", "acme/shop"]), ["acme/api", "acme/shop"]);
+        assert_eq!(names(&["only one"]), ["api", "shop"], "an older AgentMind, or lists that do not match");
+        assert_eq!(names(&["\n", &format!("a\n{}", "b".repeat(200))]), ["api".to_string(), format!("a␊{}", "b".repeat(98))]);
     }
 
     #[test]

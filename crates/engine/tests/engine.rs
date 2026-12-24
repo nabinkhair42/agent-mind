@@ -1,7 +1,7 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
 #![cfg(unix)]
 
-use agentmind_engine::app::{App, Compare, HERE};
+use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::graph::{Agent, Place, Session, State};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 const CLAUDE: &str = r#"#!/bin/sh
 [ ! -e "$FAKE/hang" ] || exec sleep 60
 case "$1" in
-plugin) echo '[]' ;;
+--version) echo '2.1.352 (Claude Code)' ;;
+plugin) echo '[{"id":"agentmind@agentmind","enabled":true}]' ;;
 agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
@@ -58,14 +59,14 @@ impl AddressLookup for Entry {
 
 fn local() -> Network {
     let lookup = Lookup::default();
-    Arc::new(move || {
+    Arc::new(move |port| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
             .address_lookup(lookup.0.clone())
             .address_lookup(lookup.clone())
             .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
+            .bind_addr(("127.0.0.1", port))
             .unwrap()
     })
 }
@@ -81,6 +82,17 @@ fn wait_for(app: &App, changes: &Receiver<()>, limit: u64, right: &dyn Fn(Find) 
         assert!(begun.elapsed() < Duration::from_secs(limit), "{all:#?}");
         let _ = changes.recv_timeout(Duration::from_secs(1));
     }
+}
+
+fn until_true(limit: u64, right: &dyn Fn() -> bool) -> bool {
+    let begun = Instant::now();
+    while !right() {
+        if begun.elapsed() > Duration::from_secs(limit) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 // One test, because it changes this process's environment.
@@ -103,6 +115,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // SAFETY: this is the only test in this program and no thread is running yet.
     unsafe {
         std::env::set_var("FAKE", &root);
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+            std::env::set_var(var, root.join("home"));
+        }
         std::env::set_var("SHELL", bin.join("shell"));
         std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     }
@@ -161,6 +176,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
             && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
     });
+    let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
+    assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
     let (asks, open) = (format!("session:{ASKS}"), format!("session:{OPEN}"));
     let messages = app.messages(&asks, Place::Latest).unwrap().messages;
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
@@ -248,8 +265,20 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(begun.elapsed() < Duration::from_secs(10), "{}", got());
         std::thread::sleep(Duration::from_millis(50));
     }
-    let words = "sent through AgentMind and not typed by this computer's user:\n\n";
-    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message=Follow-up from ana, {words}Shorter please, password=[secret removed: password]|")), "{}", got());
+    let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
+    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
+    until(10, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+
+    // The agent there refuses one, long after that computer took it.
+    fs::write(root.join("refuse"), "").unwrap();
+    app.send(&there, "Shorter still").unwrap();
+    until(15, &|find| find(&theirs).is_some_and(|s| s.failed));
+    let queue = app.detail(&there).unwrap().queue;
+    assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("codex refused: made-up reason")));
+    fs::remove_file(root.join("refuse")).unwrap();
+    app.send_again(&there, queue[0].id).unwrap();
+    until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    assert!(got().ends_with("Shorter still|"));
 
     let diff = |compare: &Compare, file: &_| app.diffs(&there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text;
     let files = app.changed_files(&there, &Compare::Session).unwrap();
@@ -271,15 +300,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // Ids that are not a session of that computer.
     for id in [ASKS, &format!("@1/{OPEN}"), "../x", ""] {
         let forged = format!("session:@1/{id}");
-        assert!(app.send(&forged, "hello").is_err_and(|e| e.contains("not on this computer")), "{id}");
+        let refused = |app: &App| app.detail(&forged).unwrap().queue.first().is_some_and(|f| f.failed.as_deref().is_some_and(|why| why.contains("not on this computer")));
+        assert!(app.send(&forged, "hello").is_err() || until_true(10, &|| refused(&app)), "{id}");
         assert!(app.changed_files(&forged, &Compare::Uncommitted).is_err(), "{id}");
     }
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
-    assert_eq!((place.project.as_str(), place.path.as_str()), ("blog", cwd));
+    assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("Task from ana, {words}Add a picture"));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
     assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
     assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
 
@@ -289,8 +319,12 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(begun.elapsed() < Duration::from_secs(3), "the engine stops quickly with a team too");
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     let begun = Instant::now();
-    assert_eq!(app.send(&there, "Are you there?").unwrap_err(), "ben is offline. Try again when AgentMind is open there.");
+    app.send(&there, "Are you there?").unwrap();
+    let queue = app.detail(&there).unwrap().queue;
+    assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
+    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now").is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
+    assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
     fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();
@@ -300,18 +334,24 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // It comes back, and is then removed.
     let (other, their_changes) = start();
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
+    until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    changes.try_iter().for_each(drop);
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
+    assert!(changes.recv_timeout(Duration::from_secs(2)).is_ok(), "the board is told to look again");
     until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
+    let ana = other.computers()[1].id.clone();
+    assert!(until_true(10, &|| other.link(&ana) == Link::Removed));
     assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Elsewhere));
     assert!(!got().contains("hello"));
     drop(other);
 
     // A network that fails again and again stops only team sync.
-    let other = App::open_on(ben, Arc::new(|| panic!("made up"))).unwrap();
+    let other = App::open_on(ben, Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});
     other.send(&format!("session:{THEIRS}"), "Without a network").unwrap();
     let begun = Instant::now();
@@ -332,6 +372,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), got, "a stopped engine sends nothing");
     drop(app);
+    // What a program that is just being started does with the lock of an AgentMind that ended.
+    let copy = fs::File::open(folders.data.join("engine.lock")).unwrap();
+    copy.lock().unwrap();
+    let copied = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(copy);
+    });
     assert!(App::open(folders).is_ok());
+    copied.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }

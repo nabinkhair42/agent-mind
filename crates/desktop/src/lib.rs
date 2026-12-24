@@ -4,6 +4,7 @@ pub use agentmind_engine::{app, graph};
 pub mod board;
 pub mod layout;
 pub mod marks;
+pub mod settings;
 pub mod sidebar;
 pub mod task;
 pub mod words;

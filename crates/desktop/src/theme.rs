@@ -12,7 +12,9 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The question on the New task page, the only large text.
+/// The name of a page in Settings, which has no header.
+pub const PAGE_NAME: Pixels = px(20.);
+/// The question on the New task page, the largest text.
 pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
@@ -129,6 +131,13 @@ pub const BUBBLE_RADIUS: Pixels = px(18.);
 pub const COMPOSER_RADIUS: Pixels = px(22.);
 /// How far the composer lies over what is above it, so that this goes on behind its round corners.
 pub const OVERLAP: Pixels = COMPOSER_RADIUS;
+/// In Settings: the least a row's text takes before its control goes below it, and a field.
+pub const SETTING: Pixels = px(220.);
+pub const SETTING_ROW: Pixels = px(60.);
+pub const FIELD: Pixels = px(240.);
+/// The button that makes an invite and then copies it, wide enough for each of its labels.
+pub const INVITE: Pixels = px(124.);
+pub const JOIN: Pixels = px(92.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);

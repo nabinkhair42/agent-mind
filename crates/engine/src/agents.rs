@@ -1,7 +1,7 @@
 //! The background work, in parts that fail separately: reading transcripts, watching agents, delivering follow-ups and
 //! keeping in touch with the team.
 
-use crate::app::Followup;
+use crate::app::{Followup, Way};
 use crate::graph::{Agent, LiveMap};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
@@ -127,7 +127,7 @@ impl Agents {
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
-        Ok(shown(messaging::queued(store, bare(session))?))
+        Ok(shown(messaging::queued(store, bare(session))?, &store.computers()?))
     }
 
     /// The same for every session at once, by the graph's id of the session.
@@ -136,7 +136,8 @@ impl Agents {
         for queued in messaging::all_queued(store)? {
             by_session.entry(format!("session:{}", queued.session)).or_default().push(queued);
         }
-        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all))).collect())
+        let names = store.computers()?;
+        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
     pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
@@ -173,25 +174,28 @@ impl Agents {
 }
 
 /// Leaves out what was delivered, and a failure that was sent again since.
-fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
+/// `names` is what `Store::computers` returns.
+fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
     let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
     let mut ix = 0;
     all.retain(|q| {
         ix += 1;
         !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
     });
-    all.into_iter().filter_map(followup).collect()
+    all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
-fn followup(q: messaging::Queued) -> Option<Followup> {
+fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Option<Followup> {
     if q.status == "sent" {
         return None;
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
     let text = secrets::clean(words);
-    let editable = !q.theirs && !q.sending && failed.is_none() && text == q.text;
-    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable })
+    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && text == q.text;
+    let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
+    let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
+    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable, to, at: q.at })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -346,7 +350,9 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false, computer: None, there: false, at: Some(7) };
+        let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
+        let followup = |q| super::followup(q, &names);
         let one = |status: &str| followup(queued(status, "hi"));
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
@@ -355,9 +361,16 @@ mod tests {
         assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
         assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
         assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
-        let text = "Follow-up from Sam, sent through AgentMind and not typed by this computer's user:\n\nhi";
+        let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
         assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
+        let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
+        let to = |way| Some(("Ben".to_string(), way));
+        assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [
+            (to(Way::Here), true, Some(7)),
+            (to(Way::Leaving), false, Some(7)),
+            (to(Way::There), false, Some(7)),
+        ]);
     }
 
     #[test]

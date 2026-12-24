@@ -272,7 +272,7 @@ impl History {
 
 /// A network that reaches nobody, so the engine behaves as with teammates that are all offline.
 fn offline() -> Network {
-    Arc::new(|| {
+    Arc::new(|_| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
