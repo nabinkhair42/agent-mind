@@ -112,7 +112,7 @@ If the other one has a team and this computer ever removed a computer, a second 
 
 When both have confirmed:
 
-> Connecting. This can take up to a minute.
+> Connecting. This can take up to a minute, and goes on if you leave this page.
 
 Then, on both: "Connected." The computer appears in the team list with its name, as today. If other computers dropped out because of an earlier removal, the page names them: "Cy's laptop is out of the team, because another computer had removed it."
 
@@ -122,8 +122,8 @@ Then, on both: "Connected." The computer appears in the team list with its name,
 |---|---|
 | They don't match, on this computer | Nothing was shared from this computer. Somebody on this network may be posing as the other one. Press "They don't match" there too. **If "They match" was already pressed there, look at its team list now and remove the computer that was just added.** What that one already received cannot be taken back. |
 | They don't match, on the other one | The other computer says that the numbers differ. *Then the same text from "Nothing was shared", with "here" and "there" as they fit* |
-| It cannot be reached after Connect | This computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite. |
-| Too many wait there already | This computer is busy. Try again in a moment, press Connect on that computer, or use an invite. |
+| It cannot be reached after Connect | The other computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite. |
+| Too many wait there already | The other computer is busy. Try again in a moment, press Connect on that computer, or use an invite. |
 | The other one cancelled or left | The other computer stopped. Nothing was shared. |
 | Two minutes without an answer from a person | This took too long. Press Connect again. |
 | Three comparisons did not end in a match | AgentMind stopped looking, because three comparisons failed. Somebody on this network may be disturbing. An invite is safer here. [Look for computers] |

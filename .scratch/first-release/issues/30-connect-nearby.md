@@ -41,6 +41,21 @@ Where it differs from the design:
 - The mark for "has not heard of this computer" is a third value of the note about refusals, not a note of its own.
 - Between Compare and the digits, the list stays as it is. That is a moment, or up to 10 seconds when the other computer says nothing.
 
+## What the window was tried with
+
+On 24 December 2026, real windows on one Mac, each with a made-up home and data of its own, found each other within 1.5 seconds. These were seen on both sides, with the sentences of the design:
+
+- Connect, Compare, the same six digits, "They match" on both: one team, and each board shows the sessions of the other. Also with a computer that has a team already.
+- "They don't match", on either side, and Cancel after confirming alone: nobody joins. After three such attempts looking ends.
+- Cancel and Stop while calling, the page closed and the program quit while comparing or after confirming alone: nobody joins, and the other side says so.
+- Two different teams, in both directions: refused, and both keep their team.
+- The page closed right after both confirmed: they still join, and the page now says so. Joining took less than 0.2 seconds, so nothing could be interrupted in the middle by hand.
+- Looking ended by itself after 600 seconds, and the page offers to look again.
+
+Once connected, the same computer stays in the list with "Connect" and "Your team already has a computer with this name", because the list knows only its throwaway key.
+
+Not tried: the packaged app, and the question of macOS about the local network. Finding worked in a program started from a terminal, which macOS may treat otherwise, and the test could not see whether macOS asked. Closing only the window of the Mac app was not tried either.
+
 Two computers that **both** removed each other cannot connect again, neither nearby nor with an invite: each one refuses the key of the other. That was so before this feature.
 
 ## To do on a real Windows PC

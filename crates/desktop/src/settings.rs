@@ -176,7 +176,7 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
     Some(match step {
         Step::Looking | Step::Calling(_) | Step::Comparing { .. } => return None,
         Step::Confirmed => Ok(r#"Confirmed here. Now press "They match" on the other computer too."#.into()),
-        Step::Connecting => Ok("Connecting. This can take up to a minute.".into()),
+        Step::Connecting => Ok("Connecting. This can take up to a minute, and goes on if you leave this page.".into()),
         Step::Connected { dropped } => Ok(match &dropped[..] {
             [] => "Connected.".into(),
             [one] => format!("Connected. {one} is out of the team, because another computer had removed it."),
