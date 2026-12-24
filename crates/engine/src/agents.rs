@@ -122,8 +122,8 @@ impl Agents {
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
         let agents = self.clone();
         let reading = keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken));
-        let (f, tell) = (folders.clone(), changed.clone());
-        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
+        let (f, tell, others) = (folders.clone(), changed.clone(), team.clone());
+        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, &|| others.tell(), woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
         let syncing = keep("team sync", move |woken| team.run(&f, &agents, &changed, woken));
         held(&self.parts).extend([watching, reading, sending, syncing]);
@@ -438,15 +438,21 @@ fn shared(s: messaging::LiveSession) -> LiveSession {
     LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
-fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+/// `answered` says that a teammate who sent a follow-up here can hear more about it.
+fn deliver(folders: &Folders, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
-    let mut seen = (0, 0);
+    let (mut seen, mut theirs) = ((0, 0), (0, 0, 0));
     loop {
         messaging::deliver(&store, &folders.homes())?;
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {
             changed();
+            // Not for every write: a sync writes too, and would bring about the next one.
+            let now = messaging::from_teammates(&store)?;
+            if std::mem::replace(&mut theirs, now) != now {
+                answered();
+            }
         }
         if !wait(woken, PAUSE) {
             return Ok(());
