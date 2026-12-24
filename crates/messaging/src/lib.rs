@@ -2,7 +2,7 @@
 
 mod agents;
 
-pub use agents::prepared;
+pub use agents::{agent, prepared};
 
 use agentmind::store::Store;
 use agentmind::team::Peer;
@@ -61,6 +61,27 @@ pub enum Blocked {
 pub enum Prepared {
     Ready,
     /// Claude Code has the AgentMind mod, switched off.
+    ModOff,
+    ModMissing,
+}
+
+/// What this computer has of an agent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentState {
+    /// Its command is not on this computer.
+    NotFound,
+    /// Its command is there but gave no usable answer. A sentence for the user.
+    Failed(String),
+    /// `version` is only the number, and empty when the agent does not say it.
+    Found { version: String, follow_ups: FollowUps },
+}
+
+/// Whether follow-ups can reach an agent's sessions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FollowUps {
+    Ready,
+    /// The mod is on, but a session was open before and has not loaded it: `/reload-plugins`, or a restart.
+    RestartNeeded,
     ModOff,
     ModMissing,
 }

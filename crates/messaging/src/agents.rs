@@ -1,6 +1,6 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, Blocked, LiveSession, Prepared, Res};
+use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Prepared, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
+const KEPT: Duration = Duration::from_secs(5);
 
 pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
@@ -36,6 +37,36 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     // One argument, so text that starts with a dash is not read as an option.
     run("codex", &["queue", "--thread", &session.session, &format!("--message={text}")], None, SLOW)?.checked()?;
     Ok(())
+}
+
+/// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
+/// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
+pub fn agent(agent: Agent, restart: bool) -> AgentState {
+    static LAST: [Mutex<Option<(Instant, AgentState)>>; 2] = [Mutex::new(None), Mutex::new(None)];
+    let mut last = LAST[agent as usize].lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
+        *last = None;
+        let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
+        *last = Some((Instant::now(), state));
+    }
+    match last.as_ref().unwrap().1.clone() {
+        AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => AgentState::Found { version, follow_ups: FollowUps::RestartNeeded },
+        state => state,
+    }
+}
+
+fn ask_agent(agent: Agent) -> Res<AgentState> {
+    let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
+    let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().into();
+    let follow_ups = match agent {
+        Agent::Codex => FollowUps::Ready,
+        Agent::Claude => match prepared(agent)? {
+            Prepared::Ready => FollowUps::Ready,
+            Prepared::ModOff => FollowUps::ModOff,
+            Prepared::ModMissing => FollowUps::ModMissing,
+        },
+    };
+    Ok(AgentState::Found { version, follow_ups })
 }
 
 /// Whether an agent can be started here, and what is missing for follow-ups. The error says why it cannot.
@@ -259,7 +290,9 @@ fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> 
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("{program} did not answer in time, so this may have arrived. Check before you try again.").into());
+            // Only what changes something gets the longer time.
+            let next = if limit == SLOW { ", so this may have arrived. Check before you try again." } else { ". Try again in a moment." };
+            return Err(format!("{program} did not answer in time{next}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -290,11 +323,22 @@ fn collect(pipe: Receiver<Vec<u8>>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+#[derive(Debug)]
+struct NotFound(String);
+
+impl std::error::Error for NotFound {}
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "The {} command was not found on this computer.", self.0)
+    }
+}
+
 type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
 fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => format!("The {program} command was not found on this computer.").into(),
+        ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),
     })
 }

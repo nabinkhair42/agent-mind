@@ -1,7 +1,7 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
 #![cfg(unix)]
 
-use agentmind_engine::app::{App, Compare, HERE};
+use agentmind_engine::app::{App, Compare, HERE, Link};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::graph::{Agent, Place, Session, State};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
@@ -263,6 +263,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let begun = Instant::now();
     assert_eq!(app.send(&there, "Are you there?").unwrap_err(), "ben is offline. Try again when AgentMind is open there.");
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
+    assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
     fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();

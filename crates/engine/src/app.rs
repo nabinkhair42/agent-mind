@@ -10,9 +10,9 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::Prepared;
+pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
 use agentmind_sync::{self as sync, Live, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, MAX_NAME, OFFLINE};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -239,6 +239,19 @@ impl App {
         std::iter::once(here).chain(team).collect()
     }
 
+    /// How this computer stands with one of the others. Only looks at what is in memory, like `computers`.
+    pub fn link(&self, computer: &str) -> Link {
+        match self.team.near().into_iter().find(|(peer, _)| peer.id == computer) {
+            _ if computer == HERE => Link::Online,
+            Some((peer, Some(Ok(_)))) if peer.synced_at.is_empty() => Link::FirstSync(0),
+            Some((_, Some(Ok(_)))) => Link::Online,
+            Some((_, Some(Err(why)))) if why.ends_with(OFFLINE) => Link::Offline,
+            Some((_, Some(Err(why)))) if why.contains("no longer knows") => Link::Removed,
+            Some((_, Some(Err(why)))) => Link::Stopped(why),
+            _ => Link::Connecting,
+        }
+    }
+
     /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
     pub fn invite(&self) -> Reply<String> {
         self.team.with(async |team| team.invite().await)
@@ -251,6 +264,14 @@ impl App {
             self.know_team()?;
         }
         Ok(state)
+    }
+
+    /// Ends an invite made here. It does nothing when the invite was used or ran out.
+    pub fn cancel_invite(&self, invite: &str) {
+        let _ = self.team.with(async |team| {
+            team.cancel(invite);
+            Ok(())
+        });
     }
 
     /// Joins the team of the computer that made the invite, and returns that computer's name.
@@ -277,13 +298,24 @@ impl App {
         agentmind_messaging::prepared(agent).map_err(|e| hide(&e.to_string()))
     }
 
+    /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
+    pub fn agent(&self, agent: Agent) -> AgentState {
+        let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
+        match agentmind_messaging::agent(agent, restart && agent == Agent::Claude) {
+            AgentState::Failed(why) => AgentState::Failed(hide(&why)),
+            state => state,
+        }
+    }
+
     /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
-        self.team.with(async |team| team.name().await)
+        sync::name(&self.graph()?.store()).map_err(text)
     }
 
     pub fn set_name(&self, name: &str) -> Reply<()> {
-        self.team.with(async |team| team.set_name(name).await)
+        sync::set_name(&self.graph()?.store(), name).map_err(text)?;
+        self.team.tell();
+        Ok(())
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is.

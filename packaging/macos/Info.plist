@@ -12,6 +12,8 @@
 	<!-- Not "AgentMind": Mac disks ignore case, so it would replace the agentmind command beside it. -->
 	<key>CFBundleExecutable</key>
 	<string>agentmind-desktop</string>
+	<key>CFBundleIconFile</key>
+	<string>agentmind</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
