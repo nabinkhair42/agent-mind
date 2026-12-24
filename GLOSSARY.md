@@ -23,7 +23,7 @@ The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
 **Follow-up**:
-A message for a session that already exists. It waits until the session is free.
+A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt
 
 **Queue**:

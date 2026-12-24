@@ -162,3 +162,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Computers in a team connect directly](adr/0004-direct-team-sync.md)
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
+- [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)
