@@ -156,6 +156,7 @@ impl Team {
             return Err(format!("{they} was removed from the team. Make the invite on this computer instead{or}.").into());
         }
         let together = self.touch(&id, |t| t.link.online());
+        let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
         let mut renewed = false;
         for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
@@ -192,6 +193,11 @@ impl Team {
                     }
                     self.renew_key().await?;
                     renewed = true;
+                    continue;
+                }
+                // It knew this computer once, and perhaps lost its graph. A teammate of both then names this one in a moment.
+                _ if closed_with(&conn, TWO_TEAMS) && met && tries_left > 0 => {
+                    sleep(Duration::from_secs(2)).await;
                     continue;
                 }
                 _ if closed_with(&conn, TWO_TEAMS) => return Err(way_out("Both computers already have a team, and two teams cannot be connected.")),
@@ -268,6 +274,7 @@ impl Team {
                 }
                 // Only now, or somebody without an invite could find out that this computer has a team.
                 if knock.team > 0 && teammates > 0 {
+                    self.tell(); // A teammate can know better whether it is one of them.
                     return Ok(Err(TWO_TEAMS));
                 }
                 made.used = true;
