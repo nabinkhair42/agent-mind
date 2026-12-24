@@ -54,6 +54,8 @@ pub struct Followup {
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
+    /// While it is `Way::Here`: the local time at which it is given up, as `2026-01-31 14:05`.
+    pub until: Option<String>,
 }
 
 /// How far a follow-up for another computer got.
