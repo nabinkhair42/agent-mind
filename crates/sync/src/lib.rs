@@ -4,7 +4,7 @@
 //! refused unless the other computer is in the team. Each one sends only its own rows, so the connection
 //! also proves whose rows they are.
 
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind::team::{Batch, Peer};
 use agentmind_changes::{Diff, FileChange, Scope};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
@@ -225,8 +225,8 @@ impl Team {
             return;
         }
         // The removed computer may have seen an invite that nobody used yet.
-        self.invites.lock().unwrap().clear();
-        self.open.lock().unwrap().retain(|(id, conn)| {
+        held(&self.invites).clear();
+        held(&self.open).retain(|(id, conn)| {
             let Some(conn) = conn.upgrade() else { return false };
             if removed.contains(id) {
                 conn.close(REFUSED, b"");
@@ -244,7 +244,7 @@ impl Team {
         let _ = timeout(Duration::from_secs(5), endpoint.online()).await;
         let secret = random_id();
         let invite = serde_json::to_vec(&(endpoint.addr(), &secret))?;
-        self.invites.lock().unwrap().insert(secret, SystemTime::now());
+        held(&self.invites).insert(secret, SystemTime::now());
         Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
     }
 
@@ -440,7 +440,7 @@ impl Team {
         let id = conn.remote_id().to_string();
         {
             // Listed before the check, so a removal at this very moment is either seen below or closes it.
-            let mut open = self.open.lock().unwrap();
+            let mut open = held(&self.open);
             open.retain(|(_, conn)| conn.upgrade().is_some_and(|conn| conn.close_reason().is_none()));
             if open.iter().filter(|(other, _)| *other == id).count() >= MAX_OPEN {
                 return Err("a teammate has too many connections open at once".into());
@@ -483,8 +483,8 @@ impl Team {
 
     /// Lets a computer join that has an invite. The error is the reason to close with.
     async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
-        self.invites.lock().unwrap().retain(|_, made| made.elapsed().is_ok_and(|age| age < INVITE_LIFE));
-        if self.invites.lock().unwrap().is_empty() {
+        held(&self.invites).retain(|_, made| made.elapsed().is_ok_and(|age| age < INVITE_LIFE));
+        if held(&self.invites).is_empty() {
             return Err(REFUSED);
         }
         let id = conn.remote_id().to_string();
@@ -492,10 +492,10 @@ impl Team {
             let (mut tx, mut rx) = conn.accept_bi().await?;
             let (secret, name): (String, String) = receive(&mut rx, MAX_SHORT).await?;
             // Checked first, because the computer tries again with a new key and the same invite.
-            if self.invites.lock().unwrap().contains_key(&secret) && self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
+            if held(&self.invites).contains_key(&secret) && self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
                 return Ok(Err(REMOVED));
             }
-            if self.invites.lock().unwrap().remove(&secret).is_none() {
+            if held(&self.invites).remove(&secret).is_none() {
                 return Ok(Err(REFUSED));
             }
             self.add_peer(id, clean_name(&name)).await?;
@@ -564,7 +564,7 @@ impl Team {
     }
 
     async fn take(&self, conn: &Connection, id: &str) -> Res<()> {
-        let lock = self.pulls.lock().unwrap().entry(id.to_string()).or_default().clone();
+        let lock = held(&self.pulls).entry(id.to_string()).or_default().clone();
         let _one_at_a_time = lock.lock().await;
         let peer = id.to_string();
         let hello = self.db(move |s| {
@@ -665,7 +665,7 @@ impl Team {
 
     async fn db<T: Send + 'static>(&self, f: impl FnOnce(&mut Store) -> Res<T> + Send + 'static) -> Res<T> {
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || f(&mut store.lock().unwrap())).await?
+        tokio::task::spawn_blocking(move || f(&mut held(&store))).await?
     }
 }
 

@@ -1,14 +1,14 @@
 //! What the window shows, read from the graph.
 
 use agentmind::secrets::clean;
-use agentmind::store::{Store, clip};
+use agentmind::store::{Store, clip, held};
 pub use agentmind_messaging::Agent;
 use agentmind_messaging::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const PAGE: usize = 60;
 
@@ -201,11 +201,6 @@ impl Graph {
         }
         search(&finder.conn, query)
     }
-}
-
-/// Also after a panic in another call, which leaves nothing half done: SQLite takes back what was not finished.
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Every project, latest activity first.
