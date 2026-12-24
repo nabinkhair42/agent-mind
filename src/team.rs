@@ -48,7 +48,7 @@ const MAX_LINK_BYTES: usize = 256 * 1024;
 const MAX_HELD: i64 = 4 << 30;
 /// Most computers that are known only because a member named them: so many in the team, and so many removed from it. A
 /// member can make them up. One that joins with an invite always gets in, and a known one can always be removed.
-const MAX_COMPUTERS: i64 = 1000;
+pub const MAX_COMPUTERS: i64 = 1000;
 /// So many requests of one computer are remembered for longer than a week.
 const KEPT_REQUESTS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
@@ -207,6 +207,8 @@ impl Store {
         let (mut members, mut gone): (i64, i64) = tx.query_row(count, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let add = |id: &String| tx.prepare_cached("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING")?.execute([id]);
         for id in added {
+            // It may be called before it hears of the new key.
+            tx.prepare_cached("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value = 'old key'")?.execute([id])?;
             // Also all together, or naming and then removing them would make room for more.
             if members < MAX_COMPUTERS && members + gone < 2 * MAX_COMPUTERS {
                 members += add(id)? as i64;
@@ -226,9 +228,14 @@ impl Store {
         Ok(dropped)
     }
 
-    /// Takes in a computer that joined with an invite, which a person made.
+    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over.
     pub fn admit(&self, id: &str) -> Result<()> {
-        self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id]).map(drop)
+        if !self.team()?.iter().any(|peer| peer.id == id) {
+            let now = "INSERT INTO meta VALUES ('joined', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+            self.conn.execute(now, [])?;
+        }
+        self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id])?;
+        self.note_refusal(id, false).map(drop)
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
@@ -259,17 +266,64 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
-    /// Notes whether a computer still knows this one, for `agentmind team`, which cannot ask it.
-    pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<()> {
-        if self.refused_by(peer)? != refused {
-            self.set_meta(&format!("refused:{peer}"), if refused { "1" } else { "0" })?;
-        }
-        Ok(())
+    /// Notes whether a computer still knows this one. Returns whether that is new.
+    pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<bool> {
+        let key = format!("refused:{peer}");
+        Ok((refused || self.meta(&key)?.is_some()) && self.set_meta(&key, if refused { "1" } else { "0" })?)
+    }
+
+    /// Notes that this computer has a new key, so that nobody has refused it yet. Those that refused the old one stay out
+    /// until somebody in the team names them.
+    pub fn note_new_key(&self) -> Result<()> {
+        self.conn.execute("UPDATE meta SET value = 'old key' WHERE key GLOB 'refused:*' AND value = '1'", []).map(drop)
+    }
+
+    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never met, or not since this
+    /// one has a new key. The next `note_refusal` ends that.
+    pub fn note_unknown(&self, peer: &str) -> Result<()> {
+        let key = format!("refused:{peer}");
+        let met = self.peers()?.iter().any(|other| other.id == peer && !other.synced_at.is_empty());
+        let unheard = !met || self.meta(&key)?.as_deref() == Some("unheard");
+        self.set_meta(&key, if unheard { "unheard" } else { "1" }).map(drop)
+    }
+
+    /// Those of `peers` that are in one team with this computer: they are counted, and the others hear of them. Not those
+    /// that refused this one, nor those that it only heard of and that answered that they do not know it. Both stay on the
+    /// list of a computer that was removed, and must not come along into its next team.
+    pub fn team(&self) -> Result<Vec<Peer>> {
+        let mut team = self.peers()?;
+        let mut notes = self.conn.prepare_cached("SELECT substr(key, 9), value FROM meta WHERE key GLOB 'refused:*'")?;
+        let notes: HashMap<String, String> = notes.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        team.retain(|peer| match notes.get(&peer.id).map(String::as_str) {
+            Some("1" | "old key") => false,
+            Some("unheard") => !peer.synced_at.is_empty(),
+            _ => true,
+        });
+        Ok(team)
+    }
+
+    /// How many computers are in this one's `team`, without itself and `except`.
+    pub fn teammates(&self, except: &str) -> Result<usize> {
+        Ok(self.team()?.iter().filter(|peer| peer.id != except).count())
+    }
+
+    /// Those that refused this computer, while somebody new has joined it since they last synced. They get nothing any
+    /// more, or a removed computer would show its former team what it does with the next one. An invite ends that.
+    pub fn former(&self) -> Result<Vec<String>> {
+        let sql = "SELECT id FROM computer c JOIN meta m ON m.key = 'refused:' || c.id
+                   WHERE NOT removed AND (m.value = 'old key' OR m.value = '1' AND c.synced_at <= (SELECT value FROM meta WHERE key = 'joined'))";
+        self.conn.prepare_cached(sql)?.query_map([], |r| r.get(0))?.collect()
+    }
+
+    /// The number of `teammates` when the team of the computer `inviter` is another one, and 0 when this one is in it.
+    pub fn other_team(&self, inviter: &str) -> Result<usize> {
+        let met = self.peers()?.iter().any(|peer| peer.id == inviter && !peer.synced_at.is_empty());
+        if met && !self.refused_by(inviter)? { Ok(0) } else { self.teammates(inviter) }
     }
 
     /// Whether a computer removed this one from the team, as far as this one knows.
     pub fn refused_by(&self, peer: &str) -> Result<bool> {
-        Ok(self.meta(&format!("refused:{peer}"))?.as_deref() == Some("1"))
+        Ok(matches!(self.meta(&format!("refused:{peer}"))?.as_deref(), Some("1" | "old key")))
     }
 
     /// Where to resume reading a peer. Fails for a computer that is not in the team.
@@ -643,6 +697,56 @@ mod tests {
             assert_eq!(from_computer(session).and_then(|n| all.get(&n)).cloned(), one, "{session}");
         }
         assert_eq!(all[&1], ("a".into(), "Desk".into()));
+    }
+
+    #[test]
+    fn a_computer_that_does_not_know_this_one_is_no_teammate() {
+        let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        for id in ["met", "refused", "unheard", "unknown"] {
+            s.admit(id).unwrap();
+        }
+        s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id IN ('met', 'refused')", []).unwrap();
+        assert_eq!((s.teammates("").unwrap(), s.teammates("met").unwrap()), (4, 3));
+        s.note_refusal("refused", true).unwrap();
+        s.note_unknown("unheard").unwrap();
+        assert_eq!((s.teammates("").unwrap(), s.refused_by("unheard").unwrap()), (2, false));
+        assert_eq!((s.other_team("met").unwrap(), s.other_team("refused").unwrap(), s.other_team("new").unwrap()), (0, 2, 2));
+        // They met after all.
+        s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id = 'unheard'", []).unwrap();
+        assert_eq!(s.teammates("").unwrap(), 3);
+        s.conn.execute("UPDATE computer SET synced_at = '' WHERE id = 'unheard'", []).unwrap();
+        s.note_refusal("unheard", false).unwrap();
+        assert_eq!(s.teammates("").unwrap(), 3);
+    }
+
+    #[test]
+    fn a_former_team_stays_out_until_somebody_vouches_for_it() {
+        let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let team = |s: &Store| s.team().unwrap().into_iter().map(|peer| peer.id).collect::<Vec<_>>();
+        for id in ["ben", "bob", "off", "new"] {
+            s.admit(id).unwrap();
+        }
+        let synced = |s: &Store, at: &str| s.conn.execute("UPDATE computer SET synced_at = ?1 WHERE id IN ('ben', 'bob', 'off')", [at]).unwrap();
+        synced(&s, "9999");
+        s.note_unknown("ben").unwrap();
+        s.note_unknown("bob").unwrap();
+        assert_eq!(team(&s), ["off", "new"], "one that is off or never synced still counts");
+        assert!(s.former().unwrap().is_empty(), "nobody new came, so perhaps they only lost their graph");
+        synced(&s, "2000");
+        s.admit("off").unwrap();
+        assert_eq!(s.former().unwrap(), ["ben", "bob"]);
+        // Somebody who names them changes nothing while this computer has the key that they refused.
+        s.update_team(&["ben".into(), "bob".into()], &[]).unwrap();
+        assert_eq!((s.former().unwrap().len(), team(&s).len()), (2, 2));
+        s.note_new_key().unwrap();
+        assert!(s.former().unwrap().len() == 2 && s.refused_by("bob").unwrap());
+        s.update_team(&["bob".into()], &[]).unwrap();
+        s.note_unknown("bob").unwrap();
+        assert_eq!((s.former().unwrap(), team(&s)), (vec!["ben".into()], ["bob", "off", "new"].map(String::from).to_vec()));
+        // An invite is a decision of a person.
+        s.admit("ben").unwrap();
+        assert!(s.former().unwrap().is_empty() && team(&s).len() == 4);
+        assert!(s.removed().unwrap().is_empty());
     }
 
     #[test]

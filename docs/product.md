@@ -93,6 +93,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 |---|---|
 | Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
 | A computer joins with an invite that works once | Built, in Settings and for the command line |
+| Two computers on the same network find each other, and connect after both people compared six digits | Built, in Settings. Tried only on one Mac, with up to three windows on made-up data at a time, and between Linux containers without a window; never between two real computers, and never on Windows |
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
@@ -111,6 +112,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions. Members also learn the last network addresses of each other's computers, also while a computer is closed.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
+- **Two teams never become one**, neither nearby nor with an invite. To move to the other team, a computer first removes the computers of its own team, and AgentMind says so.
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.

@@ -7,9 +7,11 @@
 mod contact;
 mod exchange;
 mod invites;
+mod nearby;
 mod questions;
 
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
+pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Delivery, Fate, Handler, Live, LiveSession, RETRY};
 
 use agentmind::store::{Store, held};
@@ -31,7 +33,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
-const JOIN: &[u8] = b"agentmind/join/5";
+const JOIN: &[u8] = b"agentmind/join/6";
 const SYNC: &[u8] = b"agentmind/sync/5";
 const ASK: &[u8] = b"agentmind/ask/5";
 
@@ -65,6 +67,7 @@ const USED: VarInt = VarInt::from_u32(3);
 const RAN_OUT: VarInt = VarInt::from_u32(4);
 /// The secret filter has not cleaned the graph yet.
 const NOT_READY: VarInt = VarInt::from_u32(5);
+const TWO_TEAMS: VarInt = VarInt::from_u32(6);
 
 /// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -158,6 +161,19 @@ pub fn internet() -> Network {
     })
 }
 
+/// One stream is all we ever need from the other side. The window grows once we know who it is.
+fn limits() -> Res<QuicTransportConfig> {
+    Ok(QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .datagram_receive_buffer_size(None)
+        .max_idle_timeout(Some(SILENCE.try_into()?))
+        .keep_alive_interval(ALIVE)
+        .default_path_keep_alive_interval(ALIVE)
+        .receive_window(VarInt::from_u32(64 * 1024))
+        .build())
+}
+
 /// Whoever holds it goes first.
 type Turn = Arc<tokio::sync::Mutex<()>>;
 
@@ -183,6 +199,10 @@ pub struct Team {
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
+    /// Held while a computer is let in, and never while waiting for it.
+    admitting: tokio::sync::Mutex<()>,
+    /// The names of computers that dropped out because another computer had removed them, since the last nearby attempt.
+    dropped: Mutex<Vec<String>>,
     meeting: Semaphore,
     /// Everyone should be called now.
     wake: watch::Sender<()>,
@@ -211,6 +231,8 @@ impl Team {
             requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
+            admitting: tokio::sync::Mutex::default(),
+            dropped: Mutex::default(),
             meeting: Semaphore::new(MAX_MEETING),
             wake: watch::Sender::new(()),
             moved: watch::Sender::new(()),
@@ -233,16 +255,7 @@ impl Team {
         // Kept from now on, because the graph compares it with the names of teammates.
         let me = self.name().await?;
         self.db(move |s| if s.my_name()?.is_none() { Ok(s.set_my_name(&me)?) } else { Ok(()) }).await?;
-        // One stream is all we ever need from the other side. The window grows once we know who it is.
-        let limits = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(VarInt::from_u32(1))
-            .max_concurrent_uni_streams(VarInt::from_u32(0))
-            .datagram_receive_buffer_size(None)
-            .max_idle_timeout(Some(SILENCE.try_into()?))
-            .keep_alive_interval(ALIVE)
-            .default_path_keep_alive_interval(ALIVE)
-            .receive_window(VarInt::from_u32(64 * 1024))
-            .build();
+        let limits = limits()?;
         let alpns = [JOIN, SYNC, ASK].map(<[u8]>::to_vec).to_vec();
         let last = self.db(|s| Ok(s.meta("port")?.and_then(|port| port.parse().ok()).unwrap_or(0))).await?;
         let bind = |port| {
@@ -292,16 +305,20 @@ impl Team {
             return;
         }
         // Open invites end by themselves, because `Made` counts the removals: the removed computer may have seen them.
-        held(&self.open).retain(|(id, conn)| {
-            let Some(conn) = conn.upgrade() else { return false };
-            if removed.contains(id) {
-                conn.close(REFUSED, b"");
-            }
-            !removed.contains(id)
-        });
+        self.hang_up(removed);
         // Tell the others now instead of at the next interval.
         self.wake.send_replace(());
         self.changed.send_replace(());
+    }
+
+    fn hang_up(&self, on: &[String]) {
+        held(&self.open).retain(|(id, conn)| {
+            let Some(conn) = conn.upgrade() else { return false };
+            if on.contains(id) {
+                conn.close(REFUSED, b"");
+            }
+            !on.contains(id)
+        });
     }
 
     /// Tells when `computers` has something new to say.

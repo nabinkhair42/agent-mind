@@ -105,6 +105,14 @@ _Avoid_: Organization, group
 A code that adds one computer to a team, once.
 _Avoid_: Link, key
 
+**Look for computers**:
+To show this computer to everyone on the same network for ten minutes, and to find others that do the same.
+_Avoid_: Scan, discover, pair
+
+**Compare**:
+To check that two computers show the same six digits, before they connect.
+_Avoid_: Verify, pair
+
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.
 _Avoid_: Memory, database, index

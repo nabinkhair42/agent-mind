@@ -163,7 +163,7 @@ impl Others {
         })
     }
 
-    pub fn with<T>(&self, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
+    pub fn with<T>(&self, ask: impl AsyncFnOnce(&Arc<Team>) -> sync::Res<T>) -> Reply<T> {
         let running = self.started.wait_timeout_while(held(&self.running), WAIT, |running| running.is_none());
         let running = running.unwrap_or_else(|e| e.into_inner()).0.clone();
         let (runtime, team) = running.ok_or("Team sync is not running. Try again in a moment.")?;
@@ -178,7 +178,7 @@ impl Others {
     }
 
     /// Asks one computer, but not when it is known to be offline, because finding that out again takes long.
-    pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
+    pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Arc<Team>) -> sync::Res<T>) -> Reply<T> {
         if let Some(near) = self.near().iter().find(|near| near.peer.id == computer && near.link == Link::Offline) {
             return Err(near.link.problem(&near.peer.name).unwrap_or_default());
         }

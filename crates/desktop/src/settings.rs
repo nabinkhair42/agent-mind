@@ -1,6 +1,6 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
+use crate::app::{AgentState, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME, Over, Step, Why};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, ago, count};
@@ -129,6 +129,90 @@ pub fn time_left(age: Duration) -> Option<String> {
 /// The start of an invite, to recognize it by. The secret is at its end and never drawn.
 pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
+}
+
+/// Where to look when finding fails. Nobody can tell which of the causes it is, so it claims none.
+const CHECK: &str = if cfg!(target_os = "macos") {
+    "Also check that AgentMind is on in System Settings > Privacy & Security > Local Network."
+} else if cfg!(windows) {
+    "Also check that this network is set to Private, and that Windows Firewall allows AgentMind."
+} else {
+    "Also check that your firewall lets in UDP port 5353."
+};
+
+/// What to do while this computer looks for others on the network.
+pub fn searching(found: bool, waited: Duration) -> String {
+    if found || waited < Duration::from_secs(15) {
+        return r#"Press "Look for computers" in Settings > Computers on the other computer too."#.into();
+    }
+    format!("No computer found yet. Both must be on the same network and look at the same time. Guest networks and VPNs often keep computers apart. An invite works there too. {CHECK}")
+}
+
+/// What will be shared once both people confirm. `here` and `there` are the sizes of the two teams, where 1 is no team, and
+/// `removed` is how many computers this one ever removed.
+pub fn sharing(here: usize, there: usize, removed: usize) -> String {
+    const GONE: &str = "What was shared cannot be taken back.";
+    let joins = match (here > 1, there > 1) {
+        (false, false) => format!("Both computers will share all their sessions. {GONE}"),
+        (false, true) => format!("This computer joins a team of {}. All of them will see its sessions, and it will see theirs. {GONE}", words::number(there)),
+        (true, false) => format!("The other computer joins your team of {}. It will see all your team's sessions, and your team will see its sessions. {GONE}", words::number(here)),
+        (true, true) => "Both computers already have a team. If it is the same one, they find each other again. Two different teams cannot be connected.".into(),
+    };
+    match removed {
+        1 if there > 1 => format!("{joins} This computer removed 1 computer before. If it is in that team, it will be out of it."),
+        2.. if there > 1 => format!("{joins} This computer removed {} computers before. If they are in that team, they will be out of it.", words::number(removed)),
+        _ => joins,
+    }
+}
+
+/// The digits to compare: as they are drawn, and as a screen reader says them, one by one.
+pub fn digits(all: &str) -> (String, String) {
+    let all: Vec<String> = all.chars().filter(char::is_ascii_digit).map(String::from).collect();
+    (all.chunks(3).map(|part| part.concat()).collect::<Vec<_>>().join(" "), all.join(", "))
+}
+
+/// What happens after a person pressed "They match", and how connecting ended. None before that.
+pub fn outcome(step: &Step) -> Option<Result<String, String>> {
+    Some(match step {
+        Step::Looking | Step::Calling(_) | Step::Comparing { .. } => return None,
+        Step::Confirmed => Ok(r#"Confirmed here. Now press "They match" on the other computer too."#.into()),
+        Step::Connecting => Ok("Connecting. This can take up to a minute, and goes on if you leave this page.".into()),
+        Step::Connected { dropped } => Ok(match &dropped[..] {
+            [] => "Connected.".into(),
+            [one] => format!("Connected. {one} is out of the team, because another computer had removed it."),
+            [most @ .., last] => format!("Connected. {} and {last} are out of the team, because another computer had removed them.", most.join(", ")),
+        }),
+        Step::Failed(why) => Err(match why {
+            Why::Differs => concat!(
+                "Nothing was shared from this computer. Somebody on this network may be posing as the other one. ",
+                r#"Press "They don't match" there too. If "They match" was already pressed there, look at its team list now and remove the computer that was just added. "#,
+                "What that one already received cannot be taken back."
+            )
+            .into(),
+            Why::DiffersThere => concat!(
+                "The other computer says that the numbers differ. Nothing was shared from that computer. Somebody on this network may be posing as one of the two. ",
+                r#"If "They match" was already pressed here, look at the team list on this page now and remove the computer that was just added. "#,
+                "What that one already received cannot be taken back."
+            )
+            .into(),
+            Why::NoAnswer => "The other computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite.".into(),
+            Why::Busy => "The other computer is busy. Try again in a moment, press Connect on that computer, or use an invite.".into(),
+            Why::Stopped => "The other computer stopped. Nothing was shared.".into(),
+            Why::TooLong => "This took too long. Press Connect again.".into(),
+            Why::OtherVersion => "The other computer has another version of AgentMind. Update AgentMind on both computers.".into(),
+            Why::NotJoinedThere => "The other computer did not join. Its screen says why.".into(),
+            Why::NotJoined(why) => format!("The computers did not connect. {why}"),
+        }),
+    })
+}
+
+/// Why this computer looks no longer, and whether something is wrong.
+pub fn over(over: &Over) -> Result<String, String> {
+    match over {
+        Over::Time => Ok("AgentMind stopped looking.".into()),
+        Over::Attempts => Err("AgentMind stopped looking, because three comparisons failed. Somebody on this network may be disturbing. An invite is safer here.".into()),
+        Over::Broken(why) => Err(format!("This computer cannot look for others. Use an invite. {why}")),
+    }
 }
 
 /// What a page says about one agent.
@@ -288,6 +372,42 @@ mod tests {
         assert_eq!((left(540).unwrap().as_str(), left(600), left(900)), ("1 minute left", None, None));
         assert_eq!(beginning(&format!("agentmind-{}", "x".repeat(300))).chars().count(), 25);
         assert_eq!(beginning("short"), "…");
+    }
+
+    #[test]
+    fn who_joins_whom_is_told_before_anybody_confirms() {
+        let says = |here, there, removed, start: &str, end: &str| {
+            let all = sharing(here, there, removed);
+            assert!(all.starts_with(start) && all.ends_with(end), "{here} and {there}: {all}");
+        };
+        let gone = "What was shared cannot be taken back.";
+        says(1, 1, 0, "Both computers will share all their sessions.", gone);
+        says(1, 4, 0, "This computer joins a team of 4. All of them", gone);
+        says(3, 1, 0, "The other computer joins your team of 3. It will", gone);
+        says(3, 4, 0, "Both computers already have a team.", "Two different teams cannot be connected.");
+        // Removals come along, and matter only to a team.
+        says(1, 1, 2, "Both computers will share", gone);
+        says(3, 1, 2, "The other computer joins", gone);
+        says(1, 4, 1, "This computer joins", "This computer removed 1 computer before. If it is in that team, it will be out of it.");
+        says(3, 4, 2, "Both computers already", "This computer removed 2 computers before. If they are in that team, they will be out of it.");
+    }
+
+    #[test]
+    fn looking_and_connecting_say_what_to_do_next() {
+        let secs = Duration::from_secs;
+        let there = |text: String| text.starts_with("Press \"Look for computers\"");
+        assert!(there(searching(false, secs(14))) && there(searching(true, secs(60))) && !there(searching(false, secs(15))));
+        assert_eq!(digits("482913"), ("482 913".into(), "4, 8, 2, 9, 1, 3".into()));
+        assert_eq!(digits("482 913").0, "482 913");
+
+        let before = [Step::Looking, Step::Calling("a".into()), Step::Comparing { digits: "482913".into(), here: 1, there: 1, removed: 0 }];
+        assert!(before.iter().all(|step| outcome(step).is_none()));
+        let connected = |names: &[&str]| outcome(&Step::Connected { dropped: names.iter().map(|name| name.to_string()).collect() }).unwrap().unwrap();
+        assert_eq!(connected(&[]), "Connected.");
+        assert_eq!(connected(&["Cy's laptop"]), "Connected. Cy's laptop is out of the team, because another computer had removed it.");
+        assert_eq!(connected(&["A", "B", "C"]), "Connected. A, B and C are out of the team, because another computer had removed them.");
+        assert!(outcome(&Step::Failed(Why::Differs)).unwrap().is_err_and(|why| why.contains("remove the computer that was just added")));
+        assert!(over(&Over::Time).is_ok() && over(&Over::Attempts).is_err() && over(&Over::Broken("Made up.".into())).unwrap_err().ends_with("Made up."));
     }
 
     fn session(id: &str, blocked: bool) -> Arc<Session> {

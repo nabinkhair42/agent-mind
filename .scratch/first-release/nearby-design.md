@@ -1,6 +1,6 @@
 # Connecting computers that are near each other
 
-Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. Nothing is built yet: see [issue 30](issues/30-connect-nearby.md).
+Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. What is built, and how it differs from this design, stands in [issue 30](issues/30-connect-nearby.md).
 
 How sure each statement is:
 
@@ -112,7 +112,7 @@ If the other one has a team and this computer ever removed a computer, a second 
 
 When both have confirmed:
 
-> Connecting. This can take up to a minute.
+> Connecting. This can take up to a minute, and goes on if you leave this page.
 
 Then, on both: "Connected." The computer appears in the team list with its name, as today. If other computers dropped out because of an earlier removal, the page names them: "Cy's laptop is out of the team, because another computer had removed it."
 
@@ -122,8 +122,8 @@ Then, on both: "Connected." The computer appears in the team list with its name,
 |---|---|
 | They don't match, on this computer | Nothing was shared from this computer. Somebody on this network may be posing as the other one. Press "They don't match" there too. **If "They match" was already pressed there, look at its team list now and remove the computer that was just added.** What that one already received cannot be taken back. |
 | They don't match, on the other one | The other computer says that the numbers differ. *Then the same text from "Nothing was shared", with "here" and "there" as they fit* |
-| It cannot be reached after Connect | This computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite. |
-| Too many wait there already | This computer is busy. Try again in a moment, press Connect on that computer, or use an invite. |
+| It cannot be reached after Connect | The other computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite. |
+| Too many wait there already | The other computer is busy. Try again in a moment, press Connect on that computer, or use an invite. |
 | The other one cancelled or left | The other computer stopped. Nothing was shared. |
 | Two minutes without an answer from a person | This took too long. Press Connect again. |
 | Three comparisons did not end in a match | AgentMind stopped looking, because three comparisons failed. Somebody on this network may be disturbing. An invite is safer here. [Look for computers] |
@@ -152,7 +152,7 @@ The ordinary "Join with an invite" shows the same two sentences and the same way
 
 ### Finding
 
-Each computer sends a small message to everyone on its own network: "I am here, my name is Ana's MacBook, call me at this address." The technique is mDNS, which printers use too. We use the crate `iroh-mdns-address-lookup` 0.6.1, made by the authors of iroh.
+Each computer sends a small message to everyone on its own network: "I am here, my name is Ana's MacBook, call me at this address." The technique is mDNS, which printers use too. We use the crate `swarm-discovery` 0.6.6, on which the authors of iroh built theirs, `iroh-mdns-address-lookup`.
 
 | Question | Answer | How sure |
 |---|---|---|
@@ -169,7 +169,7 @@ Its limits:
 
 - It sends only on the network that the system picks for such messages. With cable and Wi-Fi, or some VPNs, that can be the wrong one (source: the crate offers no choice of network).
 - It says no goodbye. A row stays after the other person left: about 2 seconds with one or two computers (proved), and about one second for each entry with more, so 20 seconds with 20 (calculated from its source).
-- It has no limit for what it keeps. A stranger with many made-up computers can fill memory: 500 of them already stay for almost nine minutes. So we count the entries. Above 500 we drop the lookup, build a new one, and say that the list is full.
+- It has no limit for what it keeps. A stranger with many made-up computers can fill memory: 500 of them already stay for almost nine minutes. So we count every name, also one that is no key. Above 500 we stop it, wait a second, start a new one, and say that the list is full.
 
 **Alternatives**
 
@@ -491,7 +491,7 @@ Verdict: describe it in the documentation, and make `join` read its input when s
 
 | File | Change |
 |---|---|
-| `crates/sync/Cargo.toml` | `iroh-mdns-address-lookup = "0.6.1"`, `sha2 = "0.11"` |
+| `crates/sync/Cargo.toml` | `swarm-discovery = "0.6.6"`, `sha2 = "0.11"` |
 | `crates/sync/src/nearby.rs`, new | everything under "How it works": look, the list, connect, compare, answer, stop. It uses `send`, `receive`, `clean_name`, `possible`, `name`, `peers`, `invite`, `invited`, `join` and `cancel` |
 | `crates/sync/src/lib.rs` | `mod nearby`; the transport limits as one function for both endpoints; the new code, and `agentmind/join/6` |
 | `crates/sync/src/invites.rs` | the number in `Knock`, the order in `admit`; in `join`, note a refusal and count again before a new key; `Invited::Member`, also in `cancel`; the sentences of `join` |

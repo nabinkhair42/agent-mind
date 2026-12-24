@@ -154,10 +154,6 @@ impl Team {
                 Err(Unclear) if resets < 3 => continue,
                 Err(Unclear) => Link::Offline,
             };
-            if link == Link::Removed {
-                let there = id.to_string();
-                let _ = self.db(move |s| Ok(s.note_refusal(&there, true)?)).await;
-            }
             let was_online = self.touch(id, |t| {
                 t.live = Live::default();
                 std::mem::replace(&mut t.link, link).online()
@@ -201,7 +197,7 @@ impl Team {
             let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
-                Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer)),
+                Err(_) if conn.close_reason().is_some() => return Ok(self.hung_up(&conn, &peer).await),
                 // One slow answer says nothing about the computer.
                 Err(_) if !std::mem::replace(&mut failed, true) => continue,
                 Err(_) => {
@@ -220,10 +216,12 @@ impl Team {
             }
             let there = id.to_string();
             let look = self.db(move |s| {
-                s.note_refusal(&there, false)?;
-                Ok(s.cursor(&there)? < last)
+                Ok((s.note_refusal(&there, false)?, s.cursor(&there)? < last))
             });
-            let behind = look.await.unwrap_or(false);
+            let (back, behind) = look.await.unwrap_or_default();
+            if back {
+                self.wake.send_replace(()); // It counts again, so the others should hear of it.
+            }
             let new = self.touch(id, |t| {
                 let new = t.link != Link::Online || t.live != live;
                 // What could not be stored would only fail again. That waits for the interval.
@@ -239,15 +237,32 @@ impl Team {
                 self.changed.send_replace(());
             }
             tokio::select! {
-                _ = conn.closed() => return Ok(why_closed(&conn, &peer)),
+                _ = conn.closed() => return Ok(self.hung_up(&conn, &peer).await),
                 _ = called.notified() => {}
                 _ = sleep(LIVE) => {}
             }
         }
     }
 
+    /// Why a teammate ended the connection. Notes it when that computer does not know this one.
+    async fn hung_up(&self, conn: &Connection, peer: &Peer) -> Link {
+        if closed_with(conn, REFUSED) {
+            let id = peer.id.clone();
+            let noted = self.db(move |s| {
+                s.note_unknown(&id)?;
+                Ok(s.former()?)
+            });
+            // It can have refused only now, long after somebody new joined.
+            self.hang_up(&noted.await.unwrap_or_default());
+        }
+        why_closed(conn, peer)
+    }
+
     pub(crate) async fn connect(&self, id: &str, protocol: &[u8]) -> Res<(Connection, Peer)> {
         let peer = self.peer(id).await?.ok_or("This computer has not joined that computer. Ask its user for an invite.")?;
+        if self.is_former(id).await? {
+            return Err(cut(Link::Removed, &peer.name));
+        }
         let endpoint = self.endpoint().await?;
         let to = self.address_of(id).await?;
         let mut tried = timeout(CONNECT_WAIT, endpoint.connect(to.clone(), protocol)).await;
@@ -285,6 +300,10 @@ impl Team {
         .await
     }
 
+    pub(crate) async fn is_former(&self, id: &str) -> Res<bool> {
+        Ok(self.db(|s| Ok(s.former()?)).await?.iter().any(|former| former == id))
+    }
+
     /// Who is on the other end, or None if it is not in the team. Everything but joining starts here.
     async fn admitted(&self, conn: &Connection) -> Res<Option<Peer>> {
         let id = conn.remote_id().to_string();
@@ -297,7 +316,7 @@ impl Team {
             }
             open.push((id.clone(), conn.weak_handle()));
         }
-        let peer = self.peer(&id).await?;
+        let peer = if self.is_former(&id).await? { None } else { self.peer(&id).await? };
         if peer.is_some() {
             if !self.db(|s| Ok(is_clean(s))).await? {
                 conn.close(NOT_READY, b"");
@@ -453,8 +472,8 @@ pub(crate) async fn send(tx: &mut SendStream, message: &impl Serialize) -> Res<(
     Ok(())
 }
 
-pub(crate) async fn receive<T: DeserializeOwned>(rx: &mut RecvStream, max: usize) -> Res<T> {
-    let bytes = timeout(MESSAGE_WAIT, async {
+pub(crate) async fn receive<T: DeserializeOwned>(rx: &mut RecvStream, max: usize, wait: Duration) -> Res<T> {
+    let bytes = timeout(wait, async {
         let mut len = [0; 4];
         rx.read_exact(&mut len).await?;
         let len = u32::from_be_bytes(len) as usize;

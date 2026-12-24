@@ -188,7 +188,7 @@ impl Team {
                 conn.close(REFUSED, b"");
                 break;
             };
-            let ask: Ask = receive(&mut rx, MAX_ASK).await?;
+            let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
@@ -362,7 +362,7 @@ pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer
     let reply: Res<Result<T, String>> = async {
         let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
         send(&mut tx, &clean(ask)?).await?;
-        receive(&mut rx, MAX_ANSWER).await
+        receive(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await
     }
     .await;
     let name = &peer.name;

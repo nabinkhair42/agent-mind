@@ -1,7 +1,7 @@
 //! The sync itself: when it is worth a call, and what two computers of a team tell each other then.
 
 use crate::contact::{ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed};
-use crate::{MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, REFUSED, Res, SYNC, Team, clean_name, log_once};
+use crate::{MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once};
 use agentmind::store::{Store, held};
 use agentmind::team::Batch;
 use iroh::endpoint::{Connection, VarInt};
@@ -117,7 +117,7 @@ impl Team {
 
     async fn give(&self, conn: &Connection, id: &str) -> Res<()> {
         let (mut tx, mut rx) = conn.accept_bi().await?;
-        let hello: Hello = receive(&mut rx, MAX_HELLO).await?;
+        let hello: Hello = receive(&mut rx, MAX_HELLO, MESSAGE_WAIT).await?;
         let mut after = hello.cursor;
         self.learn(id, hello).await?;
         // First, so that no session is ever shown without the name of its computer.
@@ -156,17 +156,20 @@ impl Team {
         members.retain(|member| other(&member.id));
         removed.retain(other);
         let id = id.to_string();
-        let (dropped, grew, found) = self
+        let (dropped, names, grew, found) = self
             .db(move |s| {
                 s.cursor(&id)?; // Fails once the computer is removed.
                 keep_address(s, &id, &addr);
-                let before = s.peers()?.len();
+                let (mut before, size) = (s.peers()?, s.teammates("")?);
                 let ids: Vec<String> = members.iter().map(|member| member.id.clone()).collect();
                 let dropped = s.update_team(&ids, &removed)?;
                 let found = take_hints(s, members, &relays)?;
-                Ok((dropped, s.peers()?.len() > before, found))
+                let grew = s.teammates("")? > size;
+                before.retain(|peer| dropped.contains(&peer.id));
+                Ok((dropped, before.into_iter().map(|peer| peer.name), grew, found))
             })
             .await?;
+        held(&self.dropped).extend(names);
         self.shut_out(&dropped);
         for id in found {
             self.touch(&id, |t| if !t.link.online() { t.called.notify_one() });
@@ -183,7 +186,7 @@ impl Team {
         let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
         self.db(move |s| {
             let addr_of = |id: &str| address_at(s, ADDRESS, id, &relays).map(|addr| possible(addr, &relays, MAX_HINTS));
-            let members = s.peers()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
+            let members = s.team()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
             Ok(Hello { cursor: 0, addr, members: members.collect::<Res<_>>()?, removed: s.removed()? })
         })
         .await
@@ -197,12 +200,12 @@ impl Team {
         hello.cursor = self.db(move |s| Ok(s.resume(&peer)?)).await?;
         let (mut tx, mut rx) = conn.open_bi().await?;
         send(&mut tx, &fitting(hello)?).await?;
-        let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT).await?));
+        let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await?));
         self.db(move |s| Ok(s.name_peer(&peer, &name)?)).await?;
         self.changed.send_replace(()); // The name can be new. The rest may take a while to arrive.
         let mut got = 0;
         loop {
-            let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH).await?;
+            let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH, MESSAGE_WAIT).await?;
             got += rows.len() as u64;
             let (peer, batch) = (id.to_string(), Batch { rows, cursor, more: left > 0 });
             let stored = self.db(move |s| s.apply(&peer, &batch)).await;
