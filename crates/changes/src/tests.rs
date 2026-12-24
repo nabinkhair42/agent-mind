@@ -89,6 +89,21 @@ fn lines(diff: &Diff) -> Vec<String> {
     diff.hunks.iter().flat_map(|h| &h.lines).map(|l| format!("{}{}", sign(l), l.text)).collect()
 }
 
+/// Reading all files at once gives the same changes as reading each alone.
+fn same_together(t: &Temp, scope: &Scope) {
+    let files = t.list(scope);
+    let changed = |diff: &Diff| lines(diff).into_iter().filter(|line| !line.starts_with(' ')).collect::<Vec<_>>();
+    let all = diffs(&t.0, scope, &files).unwrap();
+    assert_eq!(all.len(), files.len());
+    for (file, together) in files.iter().zip(all) {
+        let alone = diff(&t.0, scope, file).unwrap();
+        let together = together.unwrap();
+        assert_eq!((changed(&together), together.cut), (changed(&alone), alone.cut), "{file:?}");
+        let notes = |diff: &Diff| diff.hunks.iter().map(|h| h.heading.clone()).filter(|h| !h.starts_with("@@")).collect::<Vec<_>>();
+        assert_eq!(notes(&together), notes(&alone), "{file:?}");
+    }
+}
+
 const NOW: Scope = Scope::Uncommitted;
 
 #[test]
@@ -147,7 +162,7 @@ fn plain_errors() {
     assert!(error(&t.0.join(".git"), &NOW).contains("only git's own data"));
     assert_eq!(error(&t.0, &Scope::Commit("deadbeef".into())), "Commit deadbeef is not in this repository.");
     t.git(&["branch", "-m", "topic"]);
-    assert!(error(&t.0, &Scope::Branch).starts_with("No default branch was found."));
+    assert!(error(&t.0, &Scope::Branch).starts_with("There is no main or master branch"));
     t.git(&["checkout", "-q", "--orphan", "main"]);
     t.git(&["commit", "-q", "--allow-empty", "-m", "unrelated"]);
     t.git(&["checkout", "-q", "topic"]);
@@ -293,6 +308,7 @@ fn odd_paths() {
             assert_eq!(got.last().unwrap(), if tracked { "+more" } else { "+4" }, "{name}");
             assert!(got.len() <= 5, "{name}: {got:?}");
         }
+        same_together(&t, &NOW);
     }
     for name in names {
         fs::rename(t.0.join(name), t.0.join(format!("{name}2"))).unwrap();
@@ -302,6 +318,7 @@ fn odd_paths() {
         assert_eq!(file.kind, Kind::Renamed, "{file:?}");
         assert_eq!(lines(&diff(&t.0, &NOW, file).unwrap()).last().unwrap(), "+more");
     }
+    same_together(&t, &NOW);
 }
 
 #[test]
@@ -346,6 +363,7 @@ fn links_modes_and_swapped_kinds() {
         assert_eq!(t.lines(&NOW, "tofolder"), ["-old"]);
         let mode = diff(&t.0, &NOW, &t.list(&NOW)[2]).unwrap();
         assert_eq!(mode.hunks[0].heading, "File mode changed from 100644 to 100755");
+        same_together(&t, &NOW);
     }
 }
 
@@ -588,6 +606,31 @@ fn large_changes_are_bounded() {
         let diff = diff(&t.0, &NOW, file).unwrap();
         assert!(diff.cut && lines(&diff).len() == DIFF_LINES);
     }
+}
+
+#[test]
+fn many_files_are_read_at_once_with_everything_around_a_change() {
+    let t = Temp::repo();
+    let text = |n: usize, word: &str| (0..n).map(|i| if i == n / 2 { format!("{word}\n") } else { format!("line {i}\n") }).collect::<String>();
+    for i in 0..600 {
+        t.put(&format!("some/rather/long/folder/name/file-{i}.txt"), text(50, "old"));
+    }
+    t.put("long.txt", text(30_000, "old"));
+    let first = t.commit();
+    for i in 0..600 {
+        t.put(&format!("some/rather/long/folder/name/file-{i}.txt"), text(50, "new"));
+    }
+    t.put("long.txt", text(30_000, "new"));
+    t.put("fresh.txt", "fresh\n");
+    let mut files = t.list(&NOW);
+    files.push(change(Kind::Modified, "../outside", None));
+    let all = diffs(&t.0, &NOW, &files).unwrap();
+    let count = |path: &str| lines(all[files.iter().position(|f| f.path == path).unwrap()].as_ref().unwrap()).len();
+    assert_eq!(count("some/rather/long/folder/name/file-7.txt"), 51);
+    assert_eq!((count("long.txt"), count("fresh.txt")), (8, 1), "only the lines near the change of a very long file");
+    assert!(all.iter().take(602).all(Result::is_ok) && all[602].is_err());
+    let commit = Scope::Commit(first);
+    assert_eq!(diffs(&t.0, &commit, &t.list(&commit)).unwrap().len(), 601);
 }
 
 #[test]

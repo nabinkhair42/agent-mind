@@ -60,7 +60,12 @@ fn run() -> Res<()> {
     match command {
         "scan" => {
             let (mut ingester, mut updated) = (ingest::Ingester::new(), 0);
-            for (agent, path) in ingest::transcripts(&folders.claude, &folders.codex) {
+            let db = folders.opencode.join("opencode.db");
+            match agentmind::opencode::read(&mut ingester, &mut store, &db) {
+                Ok(changed) => updated += changed as u32,
+                Err(e) => eprintln!("agentmind: skipped {}: {e}", db.display()),
+            }
+            for (agent, path) in folders.transcripts() {
                 match ingester.file(&mut store, agent, &path) {
                     Ok(changed) => updated += changed as u32,
                     Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),

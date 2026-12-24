@@ -1,6 +1,7 @@
 //! A grey tray around one raised surface. Everything that is a box of its own is one of these.
 
 use crate::theme;
+use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,12 +26,12 @@ pub fn surface(cx: &App) -> Div {
 pub fn size(files: usize, added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();
     let lines = |sign: &str, n: usize, color| {
-        (n > 0).then(|| div().flex_none().text_color(color).child(format!("{sign}{n}")))
+        (n > 0).then(|| div().flex_none().text_color(color).child(format!("{sign}{}", words::number(n))))
     };
     h_flex()
         .gap(theme::CLOSE)
         .font_features(theme::numbers())
-        .child(div().flex_none().child(agentmind_desktop::words::count(files, "file")))
+        .child(div().flex_none().child(words::count(files, "file")))
         .children(lines("+", added, theme::added(theme)))
         .children(lines("−", removed, theme::danger(theme)))
 }

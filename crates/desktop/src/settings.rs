@@ -76,14 +76,25 @@ pub struct Standing {
     pub command: Option<String>,
 }
 
+fn sessions_here(agent: Agent, sessions: &[Arc<Session>]) -> impl Iterator<Item = &Arc<Session>> {
+    sessions.iter().filter(move |s| s.agent == Some(agent) && s.computer.is_none())
+}
+
+/// Neither installed nor ever used on this computer.
+pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bool {
+    *state == AgentState::NotFound && sessions_here(agent, sessions).next().is_none()
+}
+
 /// Whether an agent is on this computer and follow-ups reach it. `install` is the command that installs the mod, when
 /// there is one.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], install: Option<&str>) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
-    let open = || sessions.iter().filter(|s| s.agent == Some(agent) && s.computer.is_none() && !matches!(s.state, State::Finished | State::Elsewhere));
+    let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere));
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
     let follow_ups = match state {
+        // They also run in an editor or an app, without a command.
+        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity) => &FollowUps::Ready,
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
             return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
@@ -114,10 +125,14 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
                 _ => format!("Follow-ups reach {can} of {all} open sessions."),
             };
             match agent {
+                Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
+                Agent::Copilot if all == can => Standing { line: format!("{line} In a terminal, its sessions take none."), ..Standing::default() },
                 _ if all == can => Standing { line, ..Standing::default() },
                 Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
                 // Nothing the person must do: such a session cannot take any.
-                _ => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
+                Agent::Codex => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
+                Agent::Copilot => Standing { line: format!("{line} Only sessions in VS Code take them."), ..Standing::default() },
+                Agent::OpenCode => Standing { line, ..Standing::default() },
             }
         }
     }
@@ -218,6 +233,11 @@ mod tests {
             (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
         };
         let (free, stuck) = (session(false), session(true));
+        assert!(absent(Agent::OpenCode, &AgentState::NotFound, &[free.clone()]), "only another agent was used here");
+        assert!(!absent(Agent::Claude, &AgentState::NotFound, &[free.clone()]) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
+        let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
+        assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
+        assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
