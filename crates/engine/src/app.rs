@@ -3,7 +3,7 @@
 
 use crate::agents::{Agents, Folders};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session, State};
-use agentmind::secrets::clean as hide;
+pub use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
