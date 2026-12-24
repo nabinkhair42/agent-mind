@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 pub type Res<T> = Result<T, Box<dyn Error>>;
 
 pub const PAUSE: Duration = Duration::from_secs(3);
+/// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.
+const LOOK: Duration = Duration::from_millis(1500);
 /// Until a transcript that could not be read is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
@@ -59,9 +61,14 @@ pub struct Agents {
 
 impl Agents {
     pub fn start(self: &Arc<Self>, folders: &Folders, team: &Arc<Others>, changed: impl Fn() + Clone + Send + 'static) {
-        let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
+        let (tell, others) = (changed.clone(), team.clone());
+        let tell_all = move || {
+            tell();
+            others.tell();
+        };
+        let (f, live, tell) = (folders.clone(), self.live.clone(), tell_all.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
-        let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
+        let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
         let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
         let (f, tell) = (folders.clone(), changed.clone());
         let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
@@ -205,7 +212,7 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
             changed();
             let _ = worked.send(());
         }
-        if !wait(woken, PAUSE) {
+        if !wait(woken, LOOK) {
             return Ok(());
         }
     }

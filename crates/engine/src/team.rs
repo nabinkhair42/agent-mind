@@ -11,7 +11,7 @@ use agentmind_sync::{self as sync, Handler, Link, Live, Near, Network, Reach, Te
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::time::timeout;
 
@@ -42,7 +42,7 @@ impl Others {
         woken: &Receiver<()>,
     ) -> Res<()> {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
-        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone() };
+        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default() };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());
         let news = team.changes();
@@ -65,9 +65,13 @@ impl Others {
     }
 
     async fn watch(self: Arc<Self>, team: Arc<Team>, mut news: tokio::sync::watch::Receiver<()>, changed: impl Fn()) {
+        let mut stored = team.stored();
         loop {
             // Another process can change the team too, so look now and then without news.
-            let _ = timeout(PAUSE, news.changed()).await;
+            tokio::select! {
+                Ok(()) = stored.changed() => changed(),
+                _ = timeout(PAUSE, news.changed()) => {}
+            }
             match self.look(&team).await {
                 Ok(true) => changed(),
                 Ok(false) => {}
@@ -141,7 +145,20 @@ struct Here {
     folders: Folders,
     store: Arc<Mutex<Store>>,
     agents: Arc<Agents>,
+    offer: Mutex<Option<Offer>>,
 }
+
+/// Where a new task could start and with which agents, as it was after the last change of this computer's own rows.
+/// Finding that out reads every session, and every teammate asks.
+struct Offer {
+    at: Instant,
+    change: i64,
+    folders: Vec<String>,
+    agents: Vec<String>,
+}
+
+/// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
+const OFFER: Duration = Duration::from_secs(10 * 60);
 
 impl Handler for Here {
     fn follow_up(&self, session: &str, text: &str, sender: &Peer) -> Reply<String> {
@@ -167,11 +184,17 @@ impl Handler for Here {
         let mut sessions: Vec<_> = self.agents.live().into_values().collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let store = held(&self.store);
-        let folders = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| f.path).collect();
-        // An agent that has worked here is installed here.
-        let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
-        agents.sort();
-        agents.dedup();
+        let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
+        let mut offer = held(&self.offer);
+        if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
+            let folders = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| f.path).collect();
+            // An agent that has worked here is installed here.
+            let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
+            agents.sort();
+            agents.dedup();
+            *offer = Some(Offer { at: Instant::now(), change, folders, agents });
+        }
+        let (folders, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.agents.clone())).unwrap_or_default();
         Live { sessions, folders, agents }
     }
 

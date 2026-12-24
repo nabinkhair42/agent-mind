@@ -33,15 +33,20 @@ const ASK: &[u8] = b"agentmind/ask/2";
 const INVITE_PREFIX: &str = "agentmind-";
 /// How long an invite works.
 pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
-/// Between two looks at a teammate that nothing was heard from. News makes it sooner.
-const INTERVAL: Duration = Duration::from_secs(30);
-/// Between two questions to a teammate about what its sessions do.
-const LIVE: Duration = Duration::from_secs(5);
+/// Between two syncs with a teammate that nothing was heard from. News makes it sooner.
+const INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// Between two questions to a teammate about what its sessions do. It calls by itself when that changes, so this only
+/// finds what was missed.
+const LIVE: Duration = Duration::from_secs(30);
+/// Between two looks at whether this computer slept, moved to another network, or lost a teammate.
+const LOOK: Duration = Duration::from_secs(5);
 /// Until a computer that is offline is tried again. It calls by itself when it is back.
 const AGAIN: Duration = Duration::from_secs(10);
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// How long a computer can be silent before it counts as offline. A change of network usually takes less.
 const SILENCE: Duration = Duration::from_secs(15);
+/// Between two signs of life on a connection that is not used. Fewer wake a laptop less often.
+const ALIVE: Duration = Duration::from_secs(7);
 /// For the first contact with a relay, without which an invite works on the same network only.
 const RELAY_WAIT: Duration = Duration::from_secs(3);
 /// For someone we do not know yet.
@@ -298,6 +303,8 @@ pub struct Team {
     wake: watch::Sender<()>,
     /// `computers` has something new to say.
     changed: watch::Sender<()>,
+    /// Something new of a teammate is in the graph.
+    stored: watch::Sender<()>,
     closed: watch::Sender<bool>,
 }
 
@@ -318,6 +325,7 @@ impl Team {
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             wake: watch::Sender::new(()),
             changed: watch::Sender::new(()),
+            stored: watch::Sender::new(()),
             closed: watch::Sender::new(false),
         })
     }
@@ -337,6 +345,8 @@ impl Team {
             .max_concurrent_uni_streams(VarInt::from_u32(0))
             .datagram_receive_buffer_size(None)
             .max_idle_timeout(Some(SILENCE.try_into()?))
+            .keep_alive_interval(ALIVE)
+            .default_path_keep_alive_interval(ALIVE)
             .receive_window(VarInt::from_u32(64 * 1024))
             .build();
         let alpns = [JOIN, SYNC, ASK].map(<[u8]>::to_vec).to_vec();
@@ -346,9 +356,12 @@ impl Team {
         Ok(endpoint)
     }
 
-    /// Syncs with everyone now, for example because this computer has a new name.
+    /// Syncs now with everyone who can be reached, because this computer has something new: a message, a name, or
+    /// another state of a session. They ask for the state themselves once they were called.
     pub fn tell(&self) {
-        self.wake.send_replace(());
+        for touch in held(&self.near).values() {
+            touch.news.notify_one();
+        }
     }
 
     pub async fn name(&self) -> Res<String> {
@@ -392,6 +405,11 @@ impl Team {
     /// Tells when `computers` has something new to say.
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
+    }
+
+    /// Tells when everything new that a teammate had is in the graph.
+    pub fn stored(&self) -> watch::Receiver<()> {
+        self.stored.subscribe()
     }
 
     /// The other computers of the team, as this one knows them now.
@@ -551,14 +569,20 @@ impl Team {
         let (mut tasks, mut known) = (JoinSet::new(), HashSet::new());
         let (mut wake, mut closed) = (self.wake.subscribe(), self.closed.subscribe());
         let (mut seen, mut addr, mut last_error) = (SystemTime::now(), None, String::new());
+        let mut team = Vec::new();
         while !*closed.borrow_and_update() {
             let ready: Res<Option<Endpoint>> = async {
                 let peers = self.peers().await?;
                 let teamless = peers.is_empty();
-                for peer in peers {
-                    if known.insert(peer.id.clone()) {
-                        tasks.spawn(self.clone().keep_up(peer.id));
+                let ids: Vec<_> = peers.into_iter().map(|peer| peer.id).collect();
+                for id in &ids {
+                    if known.insert(id.clone()) {
+                        tasks.spawn(self.clone().keep_up(id.clone()));
                     }
+                }
+                // Another process can remove a computer too, and the others must hear of it.
+                if std::mem::replace(&mut team, ids) != team {
+                    self.wake.send_replace(());
                 }
                 let open = self.net.lock().await.as_ref().map(|(endpoint, _)| endpoint.clone());
                 if open.is_some() || teamless { Ok(open) } else { self.endpoint().await.map(Some) }
@@ -602,7 +626,7 @@ impl Team {
                 }
                 _ = wake.changed() => {}
                 _ = closed.changed() => {}
-                _ = sleep(LIVE) => {}
+                _ = sleep(LOOK) => {}
             }
         }
     }
@@ -679,6 +703,7 @@ impl Team {
             }
             tokio::select! {
                 _ = conn.closed() => return why_closed(&conn, &peer.name),
+                _ = called.notified() => {}
                 _ = sleep(LIVE) => {}
             }
         }
@@ -776,8 +801,16 @@ impl Team {
                 Err(e) => return eprintln!("agentmind: {e}"),
             };
             drop(place);
-            self.touch(&id, |t| t.called.notify_one());
-            let done = if conn.alpn() == SYNC { self.exchange(&conn, &id).await } else { self.reply(&conn, peer).await };
+            let syncs = conn.alpn() == SYNC;
+            let (called, online) = self.touch(&id, |t| (t.called.clone(), t.link.online()));
+            // Asking what it does during a sync would find that this computer is behind, and sync again.
+            if !syncs || !online {
+                called.notify_one();
+            }
+            let done = if syncs { self.exchange(&conn, &id).await } else { self.reply(&conn, peer).await };
+            if syncs {
+                called.notify_one();
+            }
             if let Err(e) = done {
                 return eprintln!("agentmind: a teammate's connection stopped: {e}");
             }
@@ -921,6 +954,9 @@ impl Team {
             }
             stored?;
             if left == 0 {
+                if got > 0 {
+                    self.stored.send_replace(());
+                }
                 return Ok(());
             }
         }
@@ -1232,7 +1268,7 @@ fn address(endpoint: &Endpoint) -> EndpointAddr {
 /// Only helps to find the computer again, so a failure here stops nothing.
 fn keep_address(store: &Store, id: &str, addr: &EndpointAddr) {
     let addr = EndpointAddr::from_parts(addr.id, addr.addrs.iter().take(16).cloned());
-    let sql = "INSERT INTO meta VALUES ('address:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+    let sql = "INSERT INTO meta VALUES ('address:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
     if let Ok(addr) = serde_json::to_string(&addr)
         && let Err(e) = store.conn.execute(sql, [id, &addr])
     {
