@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, Blocked, deliver, enqueue, live_sessions, queued, start};
+use agentmind_messaging::{Agent, Blocked, Prepared, deliver, enqueue, live_sessions, prepared, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -31,7 +31,8 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
-        ("claude", "plugin") => println!(r#"[{{"id":"agentmind@agentmind","enabled":true}}]"#),
+        ("claude", "plugin") => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("codex", "--version") => println!("codex 1"),
         ("claude", "agents") => println!(
             r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}}]"#
         ),
@@ -99,6 +100,18 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let (cwd, text) = (project.to_str().unwrap(), "--resume \"$(id)\" %PATH% ^& \\\"\nsecond line");
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
+
+    fs::write(root.join("plugins"), "not a list").unwrap();
+    assert!(prepared(Agent::Claude).is_err());
+    for (plugins, state) in [
+        ("[]", Prepared::ModMissing),
+        (r#"[{"id":"agentmind@agentmind","enabled":false}]"#, Prepared::ModOff),
+        (r#"[{"id":"agentmind@agentmind","enabled":true}]"#, Prepared::Ready),
+    ] {
+        fs::write(root.join("plugins"), plugins).unwrap();
+        assert_eq!(prepared(Agent::Claude).unwrap(), state);
+    }
+    assert_eq!(prepared(Agent::Codex).unwrap(), Prepared::Ready);
 
     let store = Store::open(&root.join("graph.db")).unwrap();
     let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();

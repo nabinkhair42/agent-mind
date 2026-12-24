@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
+/// The name of a page that has no header.
+pub const HEADING: Pixels = px(20.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
 
@@ -55,6 +57,8 @@ pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.
 pub const INDENT: Pixels = px(31.);
 pub const FOOTER: Pixels = px(52.);
+/// The menu of the user control, as wide as its row.
+pub const MENU: Pixels = px(240.);
 pub const ICON: Pixels = px(16.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
@@ -94,6 +98,9 @@ pub const AFTER_YOU: Pixels = px(40.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
 /// How far the follow-up box lies over the end of the conversation, so that text goes on behind its round corners.
 pub const OVERLAP: Pixels = BUBBLE_RADIUS;
+/// In Settings: the least a row's text takes before its control goes below it, and a field.
+pub const SETTING: Pixels = px(220.);
+pub const FIELD: Pixels = px(240.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);

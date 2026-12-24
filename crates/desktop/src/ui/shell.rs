@@ -4,8 +4,9 @@ use super::board::Board;
 use super::new_task::{self, NewTask as TaskForm};
 use super::results::Results;
 use super::session_view::SessionView;
+use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still};
+use super::{Back, NewTask, NextSession, OpenSession, OpenSettings, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
@@ -35,6 +36,8 @@ pub struct Shell {
     results: Entity<Results>,
     /// The session that is open, in place of the board.
     session: Option<Entity<SessionView>>,
+    /// In front of the board or the session, which stay as they are.
+    settings: Option<Entity<Settings>>,
     search: Entity<InputState>,
     task: Entity<TaskForm>,
     changed: async_channel::Sender<()>,
@@ -99,8 +102,17 @@ impl Shell {
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
+        let (backend, name) = (shared.backend.clone(), shared.name.clone());
+        cx.spawn(async move |this, cx| {
+            // Without it, the sidebar says "This Mac", and Settings tells why.
+            if let Ok(read) = cx.background_spawn(async move { backend.name() }).await {
+                name.replace(Some(read));
+                let _ = this.update(cx, |this, cx| this.sidebar.update(cx, |_, cx| cx.notify()));
+            }
+        })
+        .detach();
         let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
-        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -121,6 +133,9 @@ impl Shell {
         self.arrange(cx);
         if let (Some(session), Some(Ok(overview))) = (&self.session, &self.overview) {
             session.update(cx, |session, cx| session.update(&overview.sessions, window, cx));
+        }
+        if let (Some(settings), Some(Ok(overview))) = (&self.settings, &self.overview) {
+            settings.update(cx, |settings, cx| settings.show(overview.sessions.clone(), cx));
         }
         cx.notify();
     }
@@ -177,13 +192,15 @@ impl Shell {
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
             Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
+            Go::Settings(page) => self.open_settings(page, window, cx),
+            Go::Back => self.back(window, cx),
             Go::Finished(_) => {}
         }
     }
 
     fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
-        (self.session, self.project) = (None, project);
+        (self.session, self.settings, self.project) = (None, None, project);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
@@ -199,12 +216,37 @@ impl Shell {
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
-        self.session = Some(view);
+        (self.session, self.settings) = (Some(view), None);
         cx.notify();
     }
 
-    /// From a session to the board it was opened from, and from one project's board to all of them.
+    fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        match &self.settings {
+            Some(settings) => settings.update(cx, |settings, cx| settings.turn_to(page, window, cx)),
+            None => {
+                let sessions = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|o| o.sessions.clone()).unwrap_or_default();
+                self.settings = Some(cx.new(|cx| Settings::new(self.shared.clone(), sessions, page, window, cx)));
+            }
+        }
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Settings(page), cx));
+        self.sidebar.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// From Settings to where the person was, from a session to the board it was opened from, and from one project's
+    /// board to all of them.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.take().is_some()
+            && let Some(session) = self.session.clone()
+        {
+            let id = session.read(cx).session().id.clone();
+            self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(id), cx));
+            session.update(cx, |session, cx| session.focus(window, cx));
+            return cx.notify();
+        }
         let project = self.project.clone().filter(|_| self.session.is_some());
         self.show_board(project, window, cx);
     }
@@ -281,9 +323,10 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = match &self.session {
-            Some(session) => session.clone().into_any_element(),
-            None => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
+        let page = match (&self.settings, &self.session) {
+            (Some(settings), _) => settings.clone().into_any_element(),
+            (None, Some(session)) => session.clone().into_any_element(),
+            (None, None) => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
         };
         let stale = self.stale.as_ref().map(|why| {
             h_flex()
@@ -307,11 +350,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::Computers, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                if let Some(session) = &this.session {
+                if let (Some(session), None) = (&this.session, &this.settings) {
                     session.update(cx, |session, cx| session.toggle_changes(window, cx));
                 }
             }))

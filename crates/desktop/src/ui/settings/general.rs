@@ -1,0 +1,26 @@
+//! The look, and what closing the window does.
+
+use super::super::Shared;
+use super::{row, section};
+use agentmind_desktop::layout::Look;
+use agentmind_desktop::settings::CLOSING;
+use gpui_kit::component::button::{Toggle, ToggleGroup};
+use gpui_kit::*;
+
+pub fn page(shared: &Shared, cx: &App) -> Div {
+    let (shared, now) = (shared.clone(), shared.layout.get().look);
+    let looks = ToggleGroup::new("look")
+        .single()
+        .accessibility_label("Look")
+        .gap(px(2.))
+        .children(Look::ALL.map(|(name, look)| Toggle::new(name).label(name).checked(look == now)))
+        // A click on the present look would leave none chosen.
+        .on_click(move |chosen, window, cx| {
+            if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
+                shared.look(Look::ALL[ix].1, window, cx);
+            }
+        });
+    let look = row("Look", Ok("System follows this computer, also while AgentMind is open.".into()), looks, cx);
+    let closing = row("Closing the window", Ok(CLOSING.into()), div(), cx);
+    section(None, [look.into_any_element(), closing.into_any_element()], cx)
+}

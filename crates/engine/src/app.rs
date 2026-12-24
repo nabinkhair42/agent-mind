@@ -10,7 +10,9 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
+pub use agentmind_messaging::Prepared;
 use agentmind_sync::{self as sync, Live, Network};
+pub use agentmind_sync::{INVITE_LIFE, Invited, MAX_NAME, OFFLINE};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -66,6 +68,8 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
+    /// Why it did not answer. Ends with `OFFLINE` when it could not be reached; none until it was asked.
+    pub problem: Option<String>,
 }
 
 /// The id of this computer among `computers`.
@@ -223,15 +227,30 @@ impl App {
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, problem: None };
         let team = self.team.near().into_iter();
-        let team = team.map(|(peer, answer)| Computer { id: peer.id, name: peer.name, synced_at: peer.synced_at, online: matches!(answer, Some(Ok(_))) });
+        let team = team.map(|(peer, answer)| Computer {
+            id: peer.id,
+            name: peer.name,
+            synced_at: peer.synced_at,
+            online: matches!(answer, Some(Ok(_))),
+            problem: answer.and_then(Result::err),
+        });
         std::iter::once(here).chain(team).collect()
     }
 
     /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
     pub fn invite(&self) -> Reply<String> {
         self.team.with(async |team| team.invite().await)
+    }
+
+    /// What became of an invite made here.
+    pub fn invited(&self, invite: &str) -> Reply<Invited> {
+        let state = self.team.with(async |team| team.invited(invite).await)?;
+        if state == Invited::Used {
+            self.know_team()?;
+        }
+        Ok(state)
     }
 
     /// Joins the team of the computer that made the invite, and returns that computer's name.
@@ -251,6 +270,11 @@ impl App {
         self.team.know(self.graph()?.store().peers().map_err(text)?);
         self.agents.wake();
         Ok(())
+    }
+
+    /// Whether an agent can be started on this computer, and what is missing for follow-ups. Asks the agent's program.
+    pub fn prepared(&self, agent: Agent) -> Reply<Prepared> {
+        agentmind_messaging::prepared(agent).map_err(|e| hide(&e.to_string()))
     }
 
     /// The name teammates see for this computer.

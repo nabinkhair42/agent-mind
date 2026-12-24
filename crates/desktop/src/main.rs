@@ -26,7 +26,7 @@ fn main() {
     }
     let layout = Layout::load();
     // Outside the window, so what was typed is still there when it opens again.
-    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)) });
+    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), name: Rc::default() });
     let running = shared.as_ref().ok().map(|shared| shared.backend.clone());
     let show = Rc::new(move |cx: &mut App| match shared.clone() {
         Ok(shared) => {
@@ -47,7 +47,7 @@ fn main() {
         ui::bind_keys(cx);
         cx.on_action(|_: &ui::Quit, cx| cx.quit());
         // Closing the window quits everywhere but on a Mac. There the Dock opens it again and this menu quits.
-        cx.set_menus([Menu::new("AgentMind").items([MenuItem::action("Quit AgentMind", ui::Quit)])]);
+        cx.set_menus([Menu::new("AgentMind").items([MenuItem::action("Settings…", ui::OpenSettings), MenuItem::separator(), MenuItem::action("Quit AgentMind", ui::Quit)])]);
         match running {
             Some(engine) => cx.on_app_quit(move |_| {
                 engine.stop();

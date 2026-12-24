@@ -1,6 +1,6 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, Blocked, LiveSession, Res};
+use crate::{Agent, Blocked, LiveSession, Prepared, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -38,6 +38,20 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
+/// Whether an agent can be started here, and what is missing for follow-ups. The error says why it cannot.
+pub fn prepared(agent: Agent) -> Res<Prepared> {
+    if agent == Agent::Codex {
+        return run("codex", &["--version"], None, QUICK)?.checked().map(|_| Prepared::Ready);
+    }
+    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?;
+    let plugins: Vec<Value> = serde_json::from_str(&listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
+    Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
+        Some(plugin) if plugin["enabled"] == true => Prepared::Ready,
+        Some(_) => Prepared::ModOff,
+        None => Prepared::ModMissing,
+    })
+}
+
 /// Remembered for half a minute, because the dashboard asks for the live sessions every few seconds.
 fn plugin_installed() -> bool {
     static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
@@ -47,9 +61,7 @@ fn plugin_installed() -> bool {
     {
         return installed;
     }
-    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK).map(|o| o.out).unwrap_or_default();
-    let plugins: Vec<Value> = serde_json::from_str(&listed).unwrap_or_default();
-    let installed = plugins.iter().any(|p| p["id"] == "agentmind@agentmind" && p["enabled"] == true);
+    let installed = prepared(Agent::Claude).is_ok_and(|state| state == Prepared::Ready);
     *last = Some((Instant::now(), installed));
     installed
 }
