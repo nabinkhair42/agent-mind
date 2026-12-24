@@ -155,7 +155,9 @@ async fn two_teams_do_not_become_one() {
     refused(&d, &open, TWO).await;
     assert_eq!(a.invited(&open).await.unwrap(), Invited::Waiting, "it can still be used");
     assert!(!knows(&d, &a.id()).await && !knows(&a, &d.id()).await);
-    net.start("eve").await.0.join(&open).await.unwrap();
+    let (eve, _) = net.start("eve").await;
+    eve.join(&open).await.unwrap();
+    met(&eve, &a).await;
     assert_eq!(size(&a).await, 3);
 }
 
@@ -311,10 +313,11 @@ async fn only_a_valid_invite_tells_that_there_is_a_team() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_of_one_team_find_each_other_although_only_one_still_knows_the_other() {
     let net = Net::new();
-    let ((ana, _), (cy, _), (ben, _)) = (net.start("ana").await, net.start("cy").await, net.start("ben").await);
+    // Ben calls nobody by himself, or he could hear that ana does not know him before he joins her again.
+    let ((ana, _), (cy, _), ben) = (net.start("ana").await, net.start("cy").await, net.open("ben", ()).await);
     cy.join(&invite(&ana)).await.unwrap();
     ben.join(&invite(&ana)).await.unwrap();
-    met(&ben, &ana).await;
+    ben.sync_with(&ana.id()).await.unwrap();
     // As if ana's graph came from an old backup, in which there is only cy.
     let old = ben.id();
     ana.db(move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?)).await.unwrap();
@@ -370,4 +373,46 @@ async fn one_team_moves_into_another_one_computer_after_the_other() {
         })
         .await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_was_removed_during_its_first_sync_leaves_that_team_behind() {
+    let net = Net::new();
+    let ((ben, _), (ana, _), (eve, _)) = (net.start("ben").await, net.start("ana").await, net.start("eve").await);
+    ana.join(&invite(&ben)).await.unwrap();
+    eventually("online", async || link(&ana, &ben.id()).await.is_some_and(|link| link.online())).await;
+    met(&ana, &ben).await;
+    // As in the middle of a long first sync: they talk, and not everything has arrived.
+    sql(&ana, "UPDATE computer SET synced_at = ''".into()).await;
+    ben.remove(&ana.id()).await.unwrap();
+    eventually("ana to hear of it", async || link(&ana, &ben.id()).await == Some(Link::Removed)).await;
+    assert_eq!(size(&ana).await, 1);
+    eve.join(&invite(&ana)).await.unwrap();
+    met(&eve, &ana).await;
+    takes_back_alone(&ben).await;
+    write(&ana, "new", 1).await;
+    ana.tell();
+    sleep(Duration::from_secs(12)).await; // Ana would try ben again within ten seconds.
+    assert_eq!((messages(&ben, "new").await, knows(&eve, &ben.id()).await), (0, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_before_the_other_one_stored_the_answer_shuts_nobody_out() {
+    let net = Net::new();
+    let ((ben, _), (ana, running)) = (net.start("ben").await, net.start("ana").await);
+    ana.join(&invite(&ben)).await.unwrap();
+    met(&ana, &ben).await;
+    // Ana's graph is lost, and ben hears that she does not know him.
+    stop(ana, running).await;
+    let ana = net.open("ana", ()).await;
+    sql(&ana, "DELETE FROM computer".into()).await;
+    tokio::spawn(ana.clone().run());
+    net.moved(&ana);
+    eventually_in(30, "ben to hear of it", async || held(&ben.store).refused_by(&ana.id()).unwrap()).await;
+    // She joins with ben's invite, and he calls her a moment before his answer is stored.
+    ben.add_peer(ana.id(), "ana".into(), addr(&ana)).await.unwrap();
+    sleep(Duration::from_millis(500)).await;
+    ana.add_peer(ben.id(), "ben".into(), addr(&ben)).await.unwrap();
+    let online = async |one: &Team, other: String| link(one, &other).await == Some(Link::Online);
+    eventually_in(30, "both to be online", async || online(&ana, ben.id()).await && online(&ben, ana.id()).await).await;
 }

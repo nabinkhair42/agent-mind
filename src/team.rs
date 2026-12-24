@@ -228,14 +228,16 @@ impl Store {
         Ok(dropped)
     }
 
-    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over.
+    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over. If it is
+    /// called before it has stored this one too, it refuses once more, and that must not count.
     pub fn admit(&self, id: &str) -> Result<()> {
         if !self.team()?.iter().any(|peer| peer.id == id) {
             let now = "INSERT INTO meta VALUES ('joined', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
             self.conn.execute(now, [])?;
         }
         self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id])?;
-        self.note_refusal(id, false).map(drop)
+        self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
+        self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1", [id]).map(drop)
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
@@ -266,10 +268,11 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
-    /// Notes whether a computer still knows this one. Returns whether that is new.
+    /// Notes whether a computer still knows this one. Returns whether that is another answer than before.
     pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<bool> {
         let key = format!("refused:{peer}");
-        Ok((refused || self.meta(&key)?.is_some()) && self.set_meta(&key, if refused { "1" } else { "0" })?)
+        let first = self.meta(&key)?.is_none();
+        Ok(self.set_meta(&key, if refused { "1" } else { "0" })? && (refused || !first))
     }
 
     /// Notes that this computer has a new key, so that nobody has refused it yet. Those that refused the old one stay out
@@ -278,12 +281,14 @@ impl Store {
         self.conn.execute("UPDATE meta SET value = 'old key' WHERE key GLOB 'refused:*' AND value = '1'", []).map(drop)
     }
 
-    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never met, or not since this
-    /// one has a new key. The next `note_refusal` ends that.
+    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never talked, or not since
+    /// this one has a new key. The next `note_refusal` ends that.
     pub fn note_unknown(&self, peer: &str) -> Result<()> {
         let key = format!("refused:{peer}");
-        let met = self.peers()?.iter().any(|other| other.id == peer && !other.synced_at.is_empty());
-        let unheard = !met || self.meta(&key)?.as_deref() == Some("unheard");
+        let unheard = match self.meta(&key)? {
+            Some(note) => note == "unheard",
+            None => !self.peers()?.iter().any(|other| other.id == peer && !other.synced_at.is_empty()),
+        };
         self.set_meta(&key, if unheard { "unheard" } else { "1" }).map(drop)
     }
 
