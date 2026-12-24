@@ -33,7 +33,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Feature | Status |
 |---|---|
 | The conversation, with the follow-up box below it | In progress |
-| The changed files and the diff of the selected file, beside the conversation | In progress |
+| Between two messages, how long the agent worked, which files it edited and what it committed | In progress |
+| The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | In progress |
 | A choice of changes: this session's files, everything uncommitted, the branch, or one commit | In progress |
 | The project's other sessions, and a way back to the board | In progress |
 | Changes for a session on another computer | In progress: the engine reads them |

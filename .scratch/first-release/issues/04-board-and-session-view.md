@@ -12,3 +12,10 @@
 - [ ] Meets the quality targets on the product page, with measurements
 - [ ] A choice of System, Light or Dark is remembered, and System follows the computer while the app is open
 - [ ] The session page, the side panel and New task follow the shape of Codex, as in `docs/design.md`
+
+## Comments
+
+The session page has the shape of `docs/design.md`: blue bubbles, "Worked for 4 min", the follow-up box, and a side panel with Changes and Commits. Tried on macOS only, with made-up sessions.
+
+- **Time:** "Worked for" is the time between two messages, so waiting for a permission counts too.
+- **Files:** the graph keeps only the latest edit of a file, so a file that was edited twice shows in the later line alone.

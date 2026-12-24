@@ -114,6 +114,20 @@ pub fn ago(at: i64, now: i64) -> String {
     }
 }
 
+/// What the agent did before a message: "Worked for 4 min", or "2 files, 1 commit" when nobody knows how long it took.
+/// None when that is nothing worth a line.
+// shortcut: this is the time between two messages, so waiting for a permission counts, subtract it once agents report it.
+pub fn worked(seconds: Option<i64>, files: usize, commits: usize) -> Option<String> {
+    let changed = files + commits > 0;
+    match seconds {
+        Some(s @ 1..60) if changed => Some(format!("Worked for {s} s")),
+        Some(s @ 60..3600) => Some(format!("Worked for {} min", s / 60)),
+        Some(s @ 3600..) if s % 3600 < 60 => Some(format!("Worked for {} h", s / 3600)),
+        Some(s @ 3600..) => Some(format!("Worked for {} h {} min", s / 3600, s % 3600 / 60)),
+        _ => changed.then(|| [(files, "file"), (commits, "commit")].iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(*n, thing)).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 /// `2026-01-31 14:05` as `14:05` today and `31 Jan, 14:05` on other days.
 pub fn clock(at: &str, today: &str) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -136,6 +150,11 @@ mod tests {
         assert_eq!(["Now", "59 min", "23 h", "3 d", "2 mo"], [59, 3599, 86_399, 260_000, 5_300_000].map(|s| ago(now - s, now)));
         assert_eq!(clock("2026-01-31 14:05", "2026-01-31"), "14:05");
         assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
+        let worked = |seconds, files, commits| worked(seconds, files, commits).unwrap_or_default();
+        assert_eq!([worked(Some(40), 0, 0), worked(None, 0, 0)], ["", ""]);
+        assert_eq!([worked(Some(40), 1, 0), worked(Some(250), 0, 0)], ["Worked for 40 s", "Worked for 4 min"]);
+        assert_eq!([worked(Some(7230), 0, 0), worked(Some(3700), 0, 0)], ["Worked for 2 h", "Worked for 1 h 1 min"]);
+        assert_eq!([worked(None, 2, 1), worked(Some(0), 1, 0)], ["2 files, 1 commit", "1 file"]);
         assert_eq!(["shop", "me/shop", "me/shop"], ["local/shop", "github.com/me/shop", "me/shop"].map(project));
     }
 }
