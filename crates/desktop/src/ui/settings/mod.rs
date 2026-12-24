@@ -4,14 +4,16 @@ mod agents;
 mod computers;
 mod general;
 
-use super::{Shared, header};
+use super::sidebar::Go;
+use super::{Shared, folded, header};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
 use computers::Computers;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
@@ -56,12 +58,21 @@ pub struct Settings {
     page: Page,
     view: View,
     scroll: ScrollHandle,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<Go> for Settings {}
+
+impl Focusable for Settings {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Settings {
     pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let view = View::General;
-        let mut this = Self { shared, sessions, page, view, scroll: ScrollHandle::new() };
+        let mut this = Self { shared, sessions, page, view, scroll: ScrollHandle::new(), focus: cx.focus_handle() };
         this.open(page, window, cx);
         this
     }
@@ -90,6 +101,16 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// The way around Settings when the sidebar is not there to show it.
+    fn ways(&self, cx: &mut Context<Self>) -> Div {
+        let way = |button: Button, go: Go, cx: &mut Context<Self>| button.ghost().small().on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
+        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back").tooltip("Back");
+        let pages = Page::ALL.map(|page| way(Button::new(page.name()).label(page.name()).selected(page == self.page), Go::Settings(page), cx));
+        h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
+    }
+}
+
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = match &self.view {
@@ -99,7 +120,8 @@ impl Render for Settings {
         };
         let title = div().id("title").role(Role::Heading).text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(self.page.name());
         let column = v_flex().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).gap(theme::WIDE).child(title).child(view);
-        v_flex().size_full().text_size(theme::BODY).child(header(div(), &self.shared, window, cx)).child(
+        let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
+        v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY).child(header(ways, &self.shared, window, cx)).child(
             div()
                 .relative()
                 .flex_1()
