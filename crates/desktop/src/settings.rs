@@ -233,8 +233,8 @@ mod tests {
             (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
         };
         let (free, stuck) = (session(false), session(true));
-        assert!(absent(Agent::OpenCode, &AgentState::NotFound, &[free.clone()]), "only another agent was used here");
-        assert!(!absent(Agent::Claude, &AgentState::NotFound, &[free.clone()]) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
+        assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
+        assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
         let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");
