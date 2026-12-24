@@ -2,7 +2,7 @@
 
 About 10 minutes. It uses made-up sessions in a folder of its own. In these windows AgentMind finds neither your real sessions nor your agents.
 
-**Before you start**, make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build. The PC needs nothing else.
+**Before you start**, make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `7b3a7a7`. The PC needs nothing else.
 
 ## 1. In every window you open
 

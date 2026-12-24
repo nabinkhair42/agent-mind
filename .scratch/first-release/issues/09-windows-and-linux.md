@@ -14,7 +14,7 @@
 
 **Checked without a Windows computer.** Some sync test runs end early in Wine because Wine's own server stops; other runs of the same program pass every test. These tests do not run on Windows: the whole engine with stand-in agents (`crates/engine/tests/engine.rs`), links, pipes, hooks, unreadable files and slow git in `crates/changes`, and who may read `machine.key`.
 
-**`agentmind.exe` and a Mac as one team, with the `.exe` in Wine on the same Mac:** joining, history and new sessions pass in both directions, also with spaces, umlauts and Japanese in the paths. A second engine is refused, Ctrl+C stops it, and `remove` works from both sides. After the program was paused for 35 seconds or ended without warning, the PC and the Mac had everything within 3 seconds. Closing the console window was not tried. By the code of the `ctrlc` library, Windows then ends the program at once, like the second case.
+**`agentmind.exe` and a Mac as one team, with the `.exe` in Wine on the same Mac:** joining, history and new sessions pass in both directions, also with spaces, umlauts and Japanese in the paths. A second engine is refused, Ctrl+C stops it, and `remove` works from both sides. After the program was paused for 35 seconds or ended without warning, the PC and the Mac had everything within 6 seconds. Closing the console window was not tried. By the code of the `ctrlc` library, Windows then ends the program at once, like the second case.
 
 **Known on Windows, from reading the code and not from a test:**
 
