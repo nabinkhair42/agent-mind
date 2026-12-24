@@ -1,7 +1,8 @@
 //! What a new task needs before it can start.
 
-use crate::app::{Computer, HERE, MAX_BYTES, Reply};
+use crate::app::{Computer, HERE, MAX_BYTES, Model, Reply};
 use crate::graph::Folder;
+use serde::{Deserialize, Serialize};
 
 /// Where the last task on this computer ran, if that can still be told apart. A single project needs no choice.
 /// Otherwise nothing: a task must not start in a project that nobody chose.
@@ -31,9 +32,58 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
     })
 }
 
+/// The model and the effort that the person chose for an agent. None leaves it to the agent.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Picked {
+    pub model: Option<Model>,
+    pub effort: Option<String>,
+}
+
+impl Picked {
+    /// What is left of it with the models that there are now. Until they are read, it stands as it is.
+    pub fn among(&self, list: Option<&Reply<Vec<Model>>>) -> Self {
+        let models = match list {
+            None => return self.clone(),
+            Some(list) => list.as_deref().unwrap_or_default(),
+        };
+        let model = self.model.as_ref().and_then(|was| models.iter().find(|now| now.id == was.id)).cloned();
+        let effort = self.effort.clone().filter(|effort| efforts(model.as_ref(), models).contains(effort));
+        Self { model, effort }
+    }
+}
+
+/// The efforts to choose from. While the agent decides on the model, only what every model has.
+pub fn efforts(model: Option<&Model>, models: &[Model]) -> Vec<String> {
+    let Some(first) = model.or(models.first()) else { return Vec::new() };
+    let mut efforts = first.efforts.clone();
+    if model.is_none() {
+        efforts.retain(|effort| models.iter().all(|model| model.efforts.contains(effort)));
+    }
+    efforts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_that_is_gone_falls_back_to_the_agent() {
+        let model = |id: &str, efforts: &[&str]| Model { id: id.into(), name: id.to_uppercase(), efforts: efforts.iter().map(|e| e.to_string()).collect(), effort: None };
+        let models = [model("big", &["low", "high", "max"]), model("small", &["low", "high"])];
+        let pick = |id: &str, effort: &str| Picked { model: Some(model(id, &[])), effort: Some(effort.into()) };
+        let left = |picked: &Picked, list: Option<Reply<Vec<Model>>>| {
+            let left = picked.among(list.as_ref());
+            (left.model.map(|m| m.id), left.effort)
+        };
+        let all = || Some(Ok(models.to_vec()));
+        assert_eq!(left(&pick("big", "max"), all()), (Some("big".into()), Some("max".into())));
+        assert_eq!(left(&pick("small", "max"), all()), (Some("small".into()), None));
+        // An effort without a model must fit whatever model the agent takes.
+        assert_eq!([left(&pick("gone", "high"), all()), left(&pick("gone", "max"), all())], [(None, Some("high".into())), (None, None)]);
+        assert_eq!(left(&pick("big", "max"), None), (Some("big".into()), Some("max".into())), "not read yet");
+        assert_eq!([left(&pick("big", "max"), Some(Err("Offline".into()))), left(&pick("big", "max"), Some(Ok(vec![])))], [(None, None), (None, None)]);
+    }
 
     fn folder(project: &str, path: &str) -> Folder {
         Folder { project: project.into(), path: path.into() }

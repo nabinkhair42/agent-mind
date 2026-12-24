@@ -95,7 +95,7 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
 }
 
 /// The kit has one height for the rows of a menu. The space around the icon makes them higher, and sets the words apart.
-fn roomy(icon: Icon) -> Icon {
+pub fn roomy(icon: Icon) -> Icon {
     icon.with_size(theme::ICON).my((theme::NAV_ROW - theme::ICON) / 2.).mr(theme::TIGHT)
 }
 

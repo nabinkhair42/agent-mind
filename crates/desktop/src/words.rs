@@ -26,6 +26,21 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     })
 }
 
+/// How hard a model thinks, from the agent's own word for it.
+pub fn effort(name: &str) -> String {
+    let mut letters = name.chars();
+    match name {
+        "xhigh" => "Extra high".into(),
+        _ => letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default(),
+    }
+}
+
+/// The agent of a session with the model and the effort it last used: "Claude Code · Opus · High".
+pub fn doer(session: &Session) -> String {
+    let parts = [agent(session.agent).map(String::from), session.model.clone(), session.effort.as_deref().map(effort)];
+    parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 /// None for this computer, which needs no mention.
 pub fn computer(session: &Session) -> Option<&str> {
     session.computer.as_deref()

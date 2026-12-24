@@ -1,5 +1,6 @@
 //! The look and the sizes the user chose, and what the last task was for, kept between launches.
 
+use crate::task::Picked;
 use agentmind_engine::Folders;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,8 @@ pub struct LastTask {
     pub agent: String,
     /// By computer: the project and its folder there.
     pub folders: BTreeMap<String, (String, String)>,
+    /// By agent: its model and effort.
+    pub picked: BTreeMap<String, Picked>,
 }
 
 impl LastTask {

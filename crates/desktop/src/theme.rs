@@ -7,6 +7,7 @@ use gpui_kit::{App, FontFeatures, Hsla, Pixels, Point, SharedString, Size, Windo
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Text sizes.
 pub const SMALL: Pixels = px(12.);
@@ -29,6 +30,9 @@ pub const CODE_LINE: Pixels = px(20.);
 /// The bar drawn in place of a secret. Lower than every line of text, so it never moves one.
 pub const SECRET_WIDTH: Pixels = px(56.);
 pub const SECRET_HEIGHT: Pixels = px(9.);
+
+/// How long something takes to go to another place. No time at all when the system asks for less motion.
+pub const MOVE: Duration = Duration::from_millis(120);
 
 pub const RADIUS: Pixels = px(8.);
 pub const SMALL_RADIUS: Pixels = px(4.);
@@ -99,6 +103,13 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// The name of another computer in the composer.
 pub const COMPUTER: Pixels = px(144.);
+/// A list that floats above the composer: at most this high with eight rows, and this part of the window. Its heading,
+/// the menu of the button beside it, and a chosen file in the text.
+pub const CHOICES: Pixels = px(260.);
+pub const CHOICES_SHARE: f32 = 0.4;
+pub const CHOICES_HEADING: Pixels = px(34.);
+pub const ADD_MENU: Pixels = px(330.);
+pub const FILE_CHIP: Pixels = px(20.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
 /// Rows in the list of changed files.
@@ -421,7 +432,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
     // The kit's controls take 0.875 of this for their text, so they get the 13 of everything around them.
     config.font_size = Some(15.);
     config.mono_font_size = Some(12.5);
-    config.radius = Some(6);
+    config.radius = Some(10);
     config.radius_lg = Some(10);
     config.shadow = Some(false);
     let to = &mut config.colors;

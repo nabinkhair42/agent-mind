@@ -56,7 +56,9 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
-| Change the order of waiting follow-ups | Not planned yet |
+| Change the order of waiting follow-ups, by dragging or with the keyboard | Built in the window |
+| Name files, folders and other sessions in a follow-up or a task with `@` | Built in the window |
+| Choose the model and the effort of a new task | Built in the window |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |

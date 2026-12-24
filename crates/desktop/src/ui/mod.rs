@@ -9,6 +9,8 @@ mod icons;
 mod marks;
 mod new_task;
 pub mod panel;
+mod agent_menu;
+mod picker;
 mod results;
 pub mod secret;
 mod session_menu;
@@ -23,6 +25,7 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
@@ -33,10 +36,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, Pin, Rename, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 21] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 23] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -44,6 +47,8 @@ pub fn bind_keys(cx: &mut App) {
         ("enter", Box::new(Open), Some("Cards")),
         ("escape", Box::new(Back), Some("Shell")),
         ("escape", Box::new(StopEditing), Some("Editing")),
+        ("alt-up", Box::new(MoveEarlier), Some("Followup")),
+        ("alt-down", Box::new(MoveLater), Some("Followup")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
         ("secondary-[", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
@@ -79,6 +84,8 @@ pub struct Shared {
     pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
+    /// All sessions with the names they have here, the latest first, to name one in a text.
+    pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
 }
