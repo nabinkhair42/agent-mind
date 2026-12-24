@@ -5,8 +5,9 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
+pub use agents::{CLAUDE_NEEDED, RUNNING, agent, models};
 
+use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -431,20 +432,21 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
-/// knows, because another device can ask for this.
-pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> {
+/// knows, because another device can ask for this. It can also make up the `choice`.
+pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
+    choice.check()?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, text),
-        Agent::Codex => agents::start_codex(&folder, text),
+        Agent::Claude => agents::start_claude(&folder, text, choice),
+        Agent::Codex => agents::start_codex(&folder, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
-pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str) -> Res<String> {
-    start(store, agent, cwd, &signed("Task", sender, text)?)
+pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+    start(store, agent, cwd, &signed("Task", sender, text)?, choice)
 }
 
 /// The folder the graph is in. None for a graph in memory.

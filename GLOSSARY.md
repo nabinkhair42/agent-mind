@@ -22,6 +22,14 @@ _Avoid_: Repo, workspace, folder
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
+**Model**:
+The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent.
+_Avoid_: Engine, agent, provider
+
+**Effort**:
+How long a model thinks before it answers, in the agent's own words, such as `low` or `high`.
+_Avoid_: Reasoning level, variant, thinking
+
 **Follow-up**:
 A message for a session that already exists. It waits until the session is free.
 _Avoid_: Reply, prompt, interrupt

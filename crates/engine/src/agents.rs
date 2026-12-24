@@ -6,6 +6,7 @@ use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
@@ -212,8 +213,8 @@ impl Agents {
     }
 
     /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
-        let id = messaging::start(store, agent, folder, task)?;
+    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::start(store, agent, folder, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }

@@ -2,6 +2,7 @@
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
 use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
@@ -118,10 +119,11 @@ impl Database {
         let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
         let top = above.last();
         let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
+        // A session without `used` is from a graph that knew no models.
         let known: Option<i64> = store
             .conn
-            .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
-            .query_row([key(&session.id)], |r| r.get(0))
+            .prepare_cached("SELECT iif(used IS NULL AND ?2, -1, modified) FROM source WHERE path = ?1")?
+            .query_row((key(&session.id), top.is_none()), |r| r.get(0))
             .optional()?;
         // A graph from before sub-agents reads them again.
         let unknown = match &mut agent {
@@ -142,12 +144,23 @@ impl Database {
         pass.agent = agent;
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
-        let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
+        let from = pass.src.offset as i64;
+        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
+        let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
         let (mut last_at, first) = (String::new(), pass.src.modified == 0);
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
+            if kind == "assistant" {
+                // Version 1 has the names beside each other. What it calls a variant is the effort.
+                let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
+                let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
+                used = if now.model.is_some() { now } else { used };
+            }
+            if updated <= from {
+                continue; // Read before, and only looked at for its model.
+            }
             let at = iso(&tx, &Value::from(created))?;
             if let Some(agent) = &mut pass.agent {
                 agent.seen(&at);
@@ -210,7 +223,7 @@ impl Database {
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
             put_node(&tx, &project_id, "project", &project.label, "", &at)?;
-            put_node(&tx, &pass.session, "session", title, "", &at)?;
+            put_node(&tx, &pass.session, "session", title, &used.body(), &at)?;
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
         }
@@ -218,6 +231,10 @@ impl Database {
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
         }
+        if !pass.subagent {
+            tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+        }
+        pass.src.used = Some(used);
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
@@ -429,7 +446,7 @@ mod tests {
                    CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    INSERT INTO message VALUES ('m1', 'ses_1', 1798091000000, 1798091000000, '{"role":"user"}'),
-                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant"}'),
+                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant","modelID":"gpt-6-sol","providerID":"openai","variant":"high"}'),
                                               ('m3', 'ses_2', 1798091001000, 1798091001000, '{"role":"assistant","agent":"explore","finish":"stop"}'),
                                               ('m4', 'ses_3', 1798091001000, 1798091001000, '{"role":"assistant","finish":"tool-calls"}');
                    INSERT INTO part VALUES
@@ -447,6 +464,13 @@ mod tests {
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Add coupon support", "Coupons work now"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
+        let used = "SELECT body FROM node WHERE kind = 'session'";
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        // A graph from before it knew models looks for them once.
+        store.conn.execute_batch("UPDATE node SET body = '' WHERE kind = 'session'; UPDATE source SET used = NULL").unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
@@ -475,7 +499,7 @@ mod tests {
         let edit = |path: &str| json!({"type":"tool","id":"c1","name":"edit","state":{"status":"completed","input":{"path":path}},"time":{"created":1798091100000_i64}});
         session("ses_one", None, "Add coupons", 1798091200000);
         message("msg_u1", "ses_one", "user", 1, 1798091000000, json!({"text":"Add coupon support"}));
-        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
+        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"model":{"id":"claude-opus-5-5","providerID":"anthropic"},"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
         // A newer row keeps its parts in their own table, with the type as a column.
         message("msg_a2", "ses_one", "assistant", 3, 1798091150000, json!({"content":[]}));
         let patch = json!({"name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
@@ -497,6 +521,7 @@ mod tests {
         let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'session' ORDER BY label"), ["claude-opus-5-5", ""]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
         let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
         let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";

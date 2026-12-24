@@ -12,6 +12,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
+use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
@@ -463,26 +464,26 @@ impl App {
         Ok(())
     }
 
-    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides.
+    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
+    /// the first time, and 10 at most here.
     pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
-        let _ = (computer, agent);
-        Ok(Vec::new())
+        if computer == HERE {
+            return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
+        }
+        Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
-        if *choice != Choice::default() {
-            return Err("A model cannot be chosen yet.".into());
-        }
         if computer != HERE {
-            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task).await;
+            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         // The reason can repeat what the agent printed.
-        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
+        self.agents.start_task(&store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 }
 
@@ -502,6 +503,20 @@ fn their_folders(live: sync::Live) -> Vec<Folder> {
         Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
     };
     live.folders.into_iter().zip(names).map(folder).collect()
+}
+
+/// The names come from the other computer, like those of `their_folders`, and so do the ids.
+fn their_models(models: Vec<Model>) -> Vec<Model> {
+    let short = |name: &str| shown_path(name.trim()).chars().take(100).collect::<String>();
+    let models = models.into_iter().filter(|model| is_id(&model.id)).take(200);
+    let model = |mut model: Model| {
+        model.name = Some(short(&model.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| model.id.clone());
+        model.efforts.retain(|effort| is_id(effort));
+        model.efforts.truncate(20);
+        model.effort = model.effort.filter(|effort| model.efforts.contains(effort));
+        model
+    };
+    models.map(model).collect()
 }
 
 /// The folder of a session on this computer.
@@ -605,6 +620,23 @@ mod tests {
         assert_eq!(names(&["acme/api", "acme/shop"]), ["acme/api", "acme/shop"]);
         assert_eq!(names(&["only one"]), ["api", "shop"], "an older AgentMind, or lists that do not match");
         assert_eq!(names(&["\n", &format!("a\n{}", "b".repeat(200))]), ["api".to_string(), format!("a␊{}", "b".repeat(98))]);
+    }
+
+    #[test]
+    fn a_model_there_cannot_pass_for_more_than_a_name() {
+        let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
+            id: id.into(),
+            name: name.into(),
+            efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+            effort: effort.map(String::from),
+        };
+        let theirs = vec![
+            model("--dangerous", "Fast", &[], None),
+            model("opus", &format!("Opus\n{}", "b".repeat(200)), &["low", "--x", "high"], Some("--x")),
+            model("haiku", " ", &["low"], Some("low")),
+        ];
+        let opus = model("opus", &format!("Opus␊{}", "b".repeat(95)), &["low", "high"], None);
+        assert_eq!(their_models(theirs), [opus, model("haiku", "haiku", &["low"], Some("low"))]);
     }
 
     #[test]
