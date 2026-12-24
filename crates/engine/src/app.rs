@@ -50,6 +50,8 @@ pub struct Followup {
     pub failed: Option<String>,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
+    /// Its agent has it, but its own record does not show it yet. `sending` is true as well.
+    pub given: Option<Given>,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
     /// The computer it is for, when that is not this one, and how far it got.
@@ -58,6 +60,15 @@ pub struct Followup {
     pub at: Option<i64>,
     /// While it is `Way::Here`: the local time at which it is given up, as `2026-01-31 14:05`.
     pub until: Option<String>,
+}
+
+/// How far a follow-up got with an agent that took it. That ends when the agent's own record shows it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Given {
+    /// The agent has not started on it.
+    NotStarted,
+    /// It was sent into the running turn, and the agent has not read it.
+    Now,
 }
 
 /// How far a follow-up for another computer got.
@@ -371,6 +382,23 @@ impl App {
         messaging::move_to(&self.graph()?.store(), bare, id, before).map_err(text)?;
         self.agents.wake();
         Ok(())
+    }
+
+    /// Sends one waiting follow-up into the running turn: the agent reads it after its present step, and nothing is cut
+    /// off. When the turn has ended meanwhile it goes as a normal one. Either way it goes once.
+    pub fn send_now(&self, _session: &str, _id: i64) -> Reply<()> {
+        Err("AgentMind cannot send this now yet. It waits until the session is free.".into())
+    }
+
+    /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last
+    /// call, so the window has to repeat it.
+    pub fn hold_followup(&self, _session: &str, _id: i64, _held: bool) -> Reply<()> {
+        Err("AgentMind cannot hold a follow-up yet. It can go out while you edit it.".into())
+    }
+
+    /// Lets the queue of a session go on that is `paused`.
+    pub fn go_on(&self, _session: &str) -> Reply<()> {
+        Err("AgentMind cannot continue these follow-ups yet. Write in the session itself.".into())
     }
 
     /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is

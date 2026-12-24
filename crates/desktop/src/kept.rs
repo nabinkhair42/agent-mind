@@ -150,6 +150,9 @@ pub(crate) mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            goes_on: false,
+            joinable: false,
+            paused: None,
         }
     }
 

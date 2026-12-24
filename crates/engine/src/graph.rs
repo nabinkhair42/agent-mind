@@ -32,6 +32,21 @@ pub enum State {
     Finished,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
+    /// AgentMind has just started, and its agent was not asked yet.
+    Looking,
+    /// Its agent did not answer, so nobody can tell whether it is open.
+    Unknown,
+}
+
+/// Why the queue of a session waits although the session is free. `App::go_on` ends it, and so does an answer of the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paused {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
+    Credit { until: Option<String> },
 }
 
 /// Open sessions by node id.
@@ -61,6 +76,11 @@ pub struct Session {
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
+    /// It is finished, and a follow-up starts it again.
+    pub goes_on: bool,
+    /// `App::send_now` is possible at this moment. Never for a teammate's session.
+    pub joinable: bool,
+    pub paused: Option<Paused>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -250,6 +270,9 @@ impl Graph {
                     queued: 0,
                     failed: None,
                     followup: None,
+                    goes_on: false,
+                    joinable: false,
+                    paused: None,
                 });
             }
         }

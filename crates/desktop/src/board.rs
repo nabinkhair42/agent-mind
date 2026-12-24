@@ -26,7 +26,8 @@ impl Column {
             State::Working => Self::Working,
             // Its agents go on without the person, and it goes on by itself when they are done.
             State::Ready | State::Open if session.agents_working > 0 => Self::Working,
-            State::Ready | State::Open => Self::Ready,
+            // Nobody knows yet whether it is open, so it does not count as finished.
+            State::Ready | State::Open | State::Looking | State::Unknown => Self::Ready,
             State::Finished | State::Elsewhere => Self::Finished,
         }
     }
@@ -56,7 +57,8 @@ pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> [V
     // By the minute, so two busy sessions do not swap places every few seconds.
     shown.sort_by_key(|s| (Reverse(s.at / 60), &s.id));
     COLUMNS.map(|column| {
-        let recent = |s: &Session| column != Column::Finished || project.is_some() || now - s.at < RECENT;
+        let open = |s: &Session| column != Column::Finished && !matches!(s.state, State::Looking | State::Unknown);
+        let recent = |s: &Session| open(s) || project.is_some() || now - s.at < RECENT;
         shown.iter().filter(|s| Column::of(s) == column && recent(s)).map(|s| Arc::clone(s)).collect()
     })
 }
@@ -97,6 +99,9 @@ mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            goes_on: false,
+            joinable: false,
+            paused: None,
         }
     }
 

@@ -64,6 +64,8 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (State::Working, _) => Ok(Some("Working. It gets your follow-up when it finishes.".into())),
         (State::Ready, _) => Ok(None),
         (State::Open, _) => Ok(Some("It gets your follow-up as soon as it is free.".into())),
+        (State::Looking, _) => Ok(Some("Looking for this session. Your follow-up waits for it.".into())),
+        (State::Unknown, _) => Ok(Some("Its agent did not answer. Your follow-up waits until it does.".into())),
     }
 }
 
@@ -76,6 +78,8 @@ pub fn brief(session: &Session) -> String {
         _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
         (State::Working, _) => "Working".into(),
         (State::Ready | State::Open, _) => "Ready".into(),
+        (State::Looking, _) => "Looking".into(),
+        (State::Unknown, _) => "Unknown".into(),
     }
 }
 
@@ -225,6 +229,8 @@ pub fn state(session: &Session) -> &'static str {
     match Column::of(session) {
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
+        Column::Ready if session.state == State::Looking => "Looking",
+        Column::Ready if session.state == State::Unknown => "Unknown",
         column => column.name(),
     }
 }
@@ -286,6 +292,7 @@ mod tests {
             from: None,
             failed: None,
             sending: way == Way::Leaving,
+            given: None,
             editable: way == Way::Here,
             to: Some(("Ben".into(), way)),
             at: None,

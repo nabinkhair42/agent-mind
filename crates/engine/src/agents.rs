@@ -239,7 +239,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && text == q.text;
     let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
     let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
-    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable, to, at: q.at, until: q.until })
+    Some(Followup { id: q.id, text, from, failed, sending: q.sending, given: None, editable, to, at: q.at, until: q.until })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
