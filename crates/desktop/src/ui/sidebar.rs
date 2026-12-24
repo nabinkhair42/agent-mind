@@ -40,6 +40,8 @@ pub enum Go {
     Board,
     Project(String),
     Session(String),
+    /// The projects without an open session, which it shows or hides.
+    More,
     Settings(Page),
     /// Out of Settings.
     Back,
@@ -67,6 +69,8 @@ pub struct Sidebar {
     resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
+    /// The projects without an open session are shown. Not at a start, and nothing remembers it.
+    more: bool,
 }
 
 impl EventEmitter<Go> for Sidebar {}
@@ -94,6 +98,7 @@ impl Sidebar {
             card: None,
             resting: Task::ready(()),
             pointed: false,
+            more: false,
         }
     }
 
@@ -151,8 +156,12 @@ impl Sidebar {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let current = if let Go::Session(id) = &self.page { Some(id.as_str()) } else { None };
-        let new = lines(&self.sessions, &self.shared.kept().pinned, current);
+        let (current, project) = match &self.page {
+            Go::Session(id) => (Some(id.as_str()), None),
+            Go::Project(name) => (None, Some(name.as_str())),
+            _ => (None, None),
+        };
+        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, self.more);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -202,6 +211,10 @@ impl Sidebar {
 
     fn press(&mut self, go: Go, cx: &mut Context<Self>) {
         (self.cursor, self.button) = (go.clone(), None);
+        if go == Go::More {
+            self.more = !self.more;
+            return self.arrange(cx);
+        }
         cx.emit(go);
     }
 
@@ -316,6 +329,12 @@ impl Sidebar {
                             .test_support(),
                     )
                     .into_any_element()
+            }
+            Line::More { count, open } => {
+                let text = words::count(*count, "more project");
+                let icon = if *open { IconName::ChevronDown } else { IconName::ChevronRight };
+                let button = self.button("more-projects", Go::More, text.clone(), window, cx).aria_expanded(*open).text_color(theme::label(cx.theme()));
+                row.pt(theme::CLOSE).child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support()).into_any_element()
             }
             Line::Session(session) => {
                 let go = Go::Session(session.id.clone());
@@ -476,6 +495,7 @@ fn target(line: &Line) -> Option<Go> {
         Line::Pinned => None,
         Line::Project { name, .. } => Some(Go::Project(name.clone())),
         Line::Session(session) => Some(Go::Session(session.id.clone())),
+        Line::More { .. } => Some(Go::More),
     }
 }
 
