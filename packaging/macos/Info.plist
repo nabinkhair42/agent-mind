@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>AgentMind</string>
+	<key>CFBundleDisplayName</key>
+	<string>AgentMind</string>
+	<!-- Choose the final id before the first release: macOS ties a person's permissions to it. -->
+	<key>CFBundleIdentifier</key>
+	<string>local.agentmind.desktop</string>
+	<!-- Not "AgentMind": Mac disks ignore case, so it would replace the agentmind command beside it. -->
+	<key>CFBundleExecutable</key>
+	<string>agentmind-desktop</string>
+	<key>CFBundleIconFile</key>
+	<string>agentmind</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<!-- build.sh fills in these three. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 AgentMind contributors. MIT License.</string>
+	<!-- Team sync sends to teammates' local addresses too, and macOS asks before an app may do that. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AgentMind connects directly to the other computers of your team.</string>
+	<!-- macOS shows these when AgentMind runs git in a project inside one of these folders. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>AgentMind reads the changed files of projects your agents worked on.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>AgentMind reads the changed files of projects your agents worked on.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>AgentMind reads the changed files of projects your agents worked on.</string>
+</dict>
+</plist>
