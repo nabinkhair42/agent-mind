@@ -1,7 +1,7 @@
 //! The rows of the sidebar: the pinned sessions, and each project with its open ones.
 
 use crate::board::Column;
-use crate::graph::Session;
+use crate::graph::{Session, State};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,8 +41,11 @@ pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>
     lines
 }
 
-/// Brings the sessions up to date where they stand, without moving a row. Says no while there is no row to keep.
+/// Brings the sessions up to date where they stand, without moving a row. Says no while there is no row to keep, and when
+/// the first open session is known: at launch each one counts as finished until its agent was asked.
 pub fn hold(lines: &mut [Line], sessions: &[Arc<Session>]) -> bool {
+    let open = |s: &Session| !matches!(s.state, State::Finished | State::Elsewhere);
+    let known = lines.iter().any(|line| matches!(line, Line::Session(s) if open(s)));
     for line in lines.iter_mut() {
         if let Line::Session(session) = line
             && let Some(now) = sessions.iter().find(|s| s.id == session.id)
@@ -50,13 +53,13 @@ pub fn hold(lines: &mut [Line], sessions: &[Arc<Session>]) -> bool {
             *session = now.clone();
         }
     }
-    !lines.is_empty()
+    !lines.is_empty() && (known || !sessions.iter().any(|s| open(s)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{Latest, State};
+    use crate::graph::Latest;
 
     fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
         Arc::new(Session {
@@ -79,10 +82,17 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_held_only_when_there_are_some() {
+    fn rows_are_held_unless_the_first_open_session_is_missing() {
         let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
         let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Finished)];
         assert!(!hold(&mut [], &after));
+        // At launch, also with a pin or a follow-up that failed.
+        let unknown = [session("a", "shop", 9, State::Finished)];
+        assert!(!hold(&mut lines(&unknown, &[], None), &after));
+        assert!(!hold(&mut lines(&unknown, &["a".into()], None), &after));
+        let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
+        assert!(!hold(&mut lines(&failed, &[], None), &after));
+        assert!(hold(&mut lines(&unknown, &[], None), &unknown));
         let mut held = lines(&before, &[], None);
         assert!(hold(&mut held, &after));
         assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
