@@ -111,8 +111,9 @@ impl Imports {
             rows.push(h_flex().min_h(theme::NAV_ROW).py(theme::CLOSE).gap(theme::WIDE).child(name).child(about).into_any_element());
         }
         if !others.is_empty() {
-            let names: Vec<_> = others.iter().map(|agent| name(agent.agent)).collect();
-            rows.push(div().py(theme::NEAR).text_color(quiet).child(format!("No sessions on this computer: {}", names.join(", "))).into_any_element());
+            let others = others.iter().map(|agent| h_flex().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent)));
+            let line = h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::TIGHT).py(theme::NEAR).text_color(quiet);
+            rows.push(line.child("No sessions on this computer").children(others).into_any_element());
         }
         if let Some((files, folders)) = unread(&import.unread) {
             let folders = folders.into_iter().map(|line| div().text_color(quiet).child(line));

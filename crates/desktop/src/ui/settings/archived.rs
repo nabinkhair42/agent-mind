@@ -1,7 +1,7 @@
 //! The archived sessions, the latest first.
 
 use super::super::session_menu::{Asked, What};
-use super::super::{Down, Open, Shared, Up, now, panel, secret};
+use super::super::{Down, Open, Shared, Up, icons::mark, now, panel, secret};
 use super::{Go, Page, column, heading, line, named, quiet_button, say};
 use crate::theme;
 use agentmind_desktop::board::difference;
@@ -153,7 +153,7 @@ impl Archived {
                 cx.stop_propagation();
                 this.unarchive(ix, window, cx);
             }));
-        let below = div().truncate().text_color(theme.muted_foreground).child(about);
+        let below = h_flex().gap(theme::CLOSE).child(mark(session.agent, cx)).child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(about));
         line(secret::line("title", &session.title, cx), below, button)
             .id(("archived", ix))
             .role(Role::Button)

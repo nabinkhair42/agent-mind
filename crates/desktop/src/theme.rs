@@ -85,6 +85,8 @@ pub const KEY: Pixels = px(20.);
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
 pub const COLUMN_GAP: Pixels = px(14.);
+/// The least that shows of a column which does not fit on the page, so that nobody misses it.
+pub const PEEK: Pixels = px(24.);
 /// What a card is taken to need until it has been drawn once, for the scrollbar.
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
@@ -128,6 +130,9 @@ pub const CARD_RADIUS: Pixels = px(14.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
+/// Copy below an answer with the space above it, and how far its icon stands inside the button.
+pub const COPY: Pixels = px(28.);
+pub const COPY_SIDE: Pixels = px(4.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
 /// The composer's corners share their center with those of its round button: half a button and the space around it.
 pub const COMPOSER_RADIUS: Pixels = px(22.);

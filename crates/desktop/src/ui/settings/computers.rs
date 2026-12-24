@@ -354,7 +354,7 @@ impl Computers {
                 let this = cx.entity().downgrade();
                 let rename = more("more-here", name, cx).track_focus(&self.rename).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     let this = this.clone();
-                    menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+                    menu.item(PopupMenuItem::new("Rename").icon(roomy(assets::IconName::Pencil)).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |this, cx| this.start_renaming(window, cx));
                     }))
                 });
@@ -383,7 +383,7 @@ impl Computers {
             let (this, asked) = (cx.entity().downgrade(), other.clone());
             let remove = more(("more", ix), &other.name, cx).loading(busy).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (this, asked) = (this.clone(), asked.clone());
-                menu.item(PopupMenuItem::new("Remove").on_click(move |_, window, cx| {
+                menu.item(PopupMenuItem::new("Remove").icon(roomy(assets::IconName::Trash)).on_click(move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.ask_to_remove(&asked, window, cx));
                 }))
             });
@@ -496,6 +496,11 @@ fn more(id: impl Into<ElementId>, name: &str, cx: &App) -> Button {
     Button::new(id).ghost().small().icon(icon).accessibility_label(format!("More for {name}")).tooltip("More")
 }
 
+/// The icon of a row in a menu. The space around it makes the row as high as those of the session menu.
+fn roomy(icon: assets::IconName) -> Icon {
+    Icon::new(icon).with_size(theme::ICON).my((theme::NAV_ROW - theme::ICON) / 2.).mr(theme::TIGHT)
+}
+
 /// Two computers that are not connected yet.
 fn drawing(cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
@@ -508,7 +513,7 @@ impl Render for Computers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let alone = self.team.is_empty();
         let connect = (alone || self.connecting).then(|| self.connect(cx));
-        let cards = v_flex().gap(theme::APART);
+        let cards = v_flex().gap(theme::NEAR);
         // Connecting is what this page is for while there is no team.
         let cards = if alone { cards.children(connect).child(self.list(cx)) } else { cards.child(self.list(cx)).children(connect) };
         v_flex().w_full().child(heading(Page::Computers, cx)).child(cards)

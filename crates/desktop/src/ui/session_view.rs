@@ -3,6 +3,7 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Sent};
+use super::icons::mark;
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
@@ -304,13 +305,15 @@ impl SessionView {
             .text_size(theme::SMALL)
             .child(self.title(window, cx))
             .child(
-                div()
+                h_flex()
                     .flex_none()
+                    .gap(theme::CLOSE)
                     .px(px(7.))
                     .py(px(2.))
                     .rounded(px(6.))
                     .bg(cx.theme().muted)
                     .text_color(cx.theme().muted_foreground)
+                    .child(mark(session.agent, cx))
                     .child(words::state(session)),
             )
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
