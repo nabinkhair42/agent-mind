@@ -48,15 +48,21 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     found
 }
 
-/// The Copilot sessions every running editor lists, with what they are doing.
+/// The Copilot sessions every running editor lists, with what they are doing. The editor lists every session it
+/// ever had, so an idle one counts as open for a day, like in OpenCode.
 pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
     let mut found = Vec::new();
+    let recent = |at: &Value| {
+        let clock = rusqlite::Connection::open_in_memory()?;
+        clock.query_row("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)", [at.as_str()], |r| r.get::<_, bool>(0))
+    };
     for endpoint in endpoints(user_data) {
         let Ok(mut host) = Host::connect(&endpoint) else { continue };
         let Ok(listed) = host.sessions() else { continue };
         found.extend(listed.into_iter().filter_map(|(item, id)| {
             let status = item["status"].as_u64().unwrap_or(0);
-            if status & ARCHIVED != 0 {
+            let old = status & IN_PROGRESS == 0 && !recent(&item["modifiedAt"]).unwrap_or(false);
+            if status & ARCHIVED != 0 || old {
                 return None;
             }
             let folder = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
@@ -76,7 +82,8 @@ pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
 
 /// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
 /// current one finishes, and at once when the session is idle.
-pub fn send(user_data: &Path, session: &str, id: i64, text: &str) -> Res<()> {
+pub fn send(user_data: &Path, session: &str, text: &str) -> Res<()> {
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(); // A used id would replace that message.
     for endpoint in endpoints(user_data) {
         let Ok(mut host) = Host::connect(&endpoint) else { continue };
         let Some((item, _)) = host.sessions()?.into_iter().find(|(_, found)| found == session) else { continue };
@@ -96,20 +103,11 @@ pub fn send(user_data: &Path, session: &str, id: i64, text: &str) -> Res<()> {
 /// A `file:` URI as a path.
 fn file_path(uri: &str) -> String {
     let path = uri.strip_prefix("file://").unwrap_or(uri);
-    let mut out = Vec::with_capacity(path.len());
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                out.push(u8::from_str_radix(&path[i + 1..i + 3], 16).unwrap_or(b'%'));
-                i += 3;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
+    let (mut out, mut i) = (Vec::with_capacity(path.len()), 0);
+    while let Some(&byte) = path.as_bytes().get(i) {
+        let coded = path.get(i + 1..i + 3).filter(|_| byte == b'%').and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(coded.unwrap_or(byte));
+        i += if coded.is_some() { 3 } else { 1 };
     }
     let path = String::from_utf8_lossy(&out).into_owned();
     // `file:///c:/work` names a Windows folder.
@@ -289,17 +287,21 @@ mod tests {
         assert_eq!(file_path("file:///Users/me/my%20shop"), "/Users/me/my shop");
         assert_eq!(file_path("file:///c%3A/work/shop"), "c:/work/shop");
         assert_eq!(file_path("file:///c:/work"), "c:/work");
+        assert_eq!(file_path("file:///a%é/100%"), "/a%é/100%");
     }
 
     /// A stand-in agent host: it checks the token, lists made-up sessions and records every action.
     fn host(calls: Arc<Mutex<Vec<Value>>>) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let clock = rusqlite::Connection::open_in_memory().unwrap();
+        let now: String = clock.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let mut stream = BufReader::new(stream);
                 let mut line = String::new();
                 stream.read_line(&mut line).unwrap();
+                assert!(line.starts_with("GET /?tkn=quokka-77 "), "the editor lets nobody in without its token");
                 while line != "\r\n" {
                     line.clear();
                     stream.read_line(&mut line).unwrap();
@@ -342,11 +344,12 @@ mod tests {
                     let answer = match request["method"].as_str().unwrap() {
                         "initialize" => json!({ "id": id, "result": { "protocolVersion": "1.1.0" } }),
                         "listSessions" => json!({ "id": id, "result": { "items": [
-                            { "resource": "ahp-session:/1111", "provider": "copilot", "status": 1,
+                            { "resource": "ahp-session:/1111", "provider": "copilot", "status": 1, "modifiedAt": now,
                               "workingDirectories": ["file:///Users/me/my%20shop"], "defaultChat": "ahp-chat:/c1" },
                             { "resource": "ahp-session:/2222", "provider": "copilot", "status": 24, "workingDirectories": ["file:///w"] },
-                            { "resource": "ahp-session:/3333", "provider": "copilot", "status": 65 },
-                            { "resource": "ahp-session:/4444", "provider": "other", "status": 1 },
+                            { "resource": "ahp-session:/3333", "provider": "copilot", "status": 65, "modifiedAt": now },
+                            { "resource": "ahp-session:/4444", "provider": "other", "status": 1, "modifiedAt": now },
+                            { "resource": "ahp-session:/6666", "provider": "copilot", "status": 1, "modifiedAt": "2026-01-02T03:04:05.000Z" },
                             { "resource": "ahp-session:/5555", "backingSession": "copilot:/5555-sdk", "provider": "copilot",
                               "status": 8, "chats": [{ "resource": "ahp-chat:/gone" }] } ] } }),
                         "subscribe" if request["params"]["channel"] == "ahp-chat:/c1" => json!({ "id": id, "result": {} }),
@@ -383,10 +386,10 @@ mod tests {
             ("5555-sdk".into(), String::new(), Some(true), false),
         ]);
 
-        send(&dir, "1111", 3, "hello").unwrap();
-        let error = send(&dir, "5555-sdk", 4, "hello").unwrap_err().to_string();
+        send(&dir, "1111", "hello").unwrap();
+        let error = send(&dir, "5555-sdk", "hello").unwrap_err().to_string();
         assert!(error.contains("Resource not found"), "{error}");
-        assert!(send(&dir, "nope", 5, "hello").unwrap_err().to_string().contains("not running"));
+        assert!(send(&dir, "nope", "hello").unwrap_err().to_string().contains("not running"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
@@ -395,7 +398,8 @@ mod tests {
         assert_eq!(actions.len(), 1, "nothing is sent to a chat that does not exist");
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/c1");
         let action = &actions[0]["params"]["action"];
-        assert_eq!((action["type"].as_str(), action["kind"].as_str(), action["id"].as_str()), (Some("chat/pendingMessageSet"), Some("queued"), Some("agentmind-3")));
+        assert_eq!((action["type"].as_str(), action["kind"].as_str()), (Some("chat/pendingMessageSet"), Some("queued")));
+        assert!(action["id"].as_str().unwrap().starts_with("agentmind-"));
         assert_eq!((action["message"]["text"].as_str(), action["message"]["origin"]["kind"].as_str()), (Some("hello"), Some("user")));
         let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/c1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());

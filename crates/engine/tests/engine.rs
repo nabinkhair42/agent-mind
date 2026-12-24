@@ -88,7 +88,7 @@ fn wait_for(app: &App, changes: &Receiver<()>, limit: u64, right: &dyn Fn(Find) 
 fn sessions_here_and_on_another_computer_take_follow_ups() {
     let root = std::env::temp_dir().join(format!("agentmind-engine-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex") };
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), ..Default::default() };
     let (bin, shop, day) = (root.join("bin"), root.join("shop"), folders.codex.join("sessions/2026/01/02"));
     let (locks, project) = (folders.codex.join("thread-writer-locks"), folders.claude.join("projects/shop"));
     for dir in [&bin, &shop, &day, &locks, &project, &folders.data] {
@@ -180,7 +180,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // A second computer with a Codex session of its own.
     let blog = root.join("blog");
-    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex") };
+    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex"), ..Default::default() };
     let (day, locks) = (ben.codex.join("sessions/2026/01/02"), ben.codex.join("thread-writer-locks"));
     for dir in [&blog, &day, &locks, &ben.data, &ben.claude] {
         fs::create_dir_all(dir).unwrap();

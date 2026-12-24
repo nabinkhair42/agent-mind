@@ -64,11 +64,10 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
         .collect()
 }
 
-/// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn. The same
-/// message id is answered with the first item again, so a repeat after a lost answer does not send it twice.
-pub fn send(state: &Path, session: &str, id: i64, text: &str) -> Res<()> {
+/// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn.
+pub fn send(state: &Path, session: &str, text: &str) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let body = json!({ "id": format!("msg_agentmind{id:020}"), "text": text, "delivery": "queue" });
+    let body = json!({ "text": text, "delivery": "queue" });
     let (status, answer) = server.request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))?;
     match status {
         200 => Ok(()),
@@ -191,7 +190,7 @@ mod tests {
         let service = |password: &str| json!({ "url": format!("http://127.0.0.1:{port}"), "password": password }).to_string();
         std::fs::write(dir.join("service.json"), service("wrong")).unwrap();
         assert!(sessions(&dir).is_empty(), "a refused list is no list");
-        let error = send(&dir, "ses_a", 1, "hi").unwrap_err().to_string();
+        let error = send(&dir, "ses_a", "hi").unwrap_err().to_string();
         assert!(error.contains("401") && !error.contains("wrong"), "{error}");
 
         std::fs::write(dir.join("service.json"), service("quokka-77")).unwrap();
@@ -201,14 +200,14 @@ mod tests {
             ("ses_a".into(), "/w".into(), Some(false), Some("It needs your permission to continue.".into())),
             ("ses_busy".into(), "/b".into(), Some(true), None),
         ]);
-        send(&dir, "ses_a", 7, "do this next").unwrap();
-        assert!(send(&dir, "ses_gone", 8, "hi").unwrap_err().to_string().contains("does not know this session"));
+        send(&dir, "ses_a", "do this next").unwrap();
+        assert!(send(&dir, "ses_gone", "hi").unwrap_err().to_string().contains("does not know this session"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let requests = requests.lock().unwrap();
         let sent = requests.iter().rfind(|r| r.starts_with("POST /api/session/ses_a/prompt")).unwrap();
         let body: Value = serde_json::from_str(sent.splitn(4, ' ').nth(3).unwrap()).unwrap();
-        assert_eq!(body, json!({ "id": "msg_agentmind00000000000000000007", "text": "do this next", "delivery": "queue" }));
+        assert_eq!(body, json!({ "text": "do this next", "delivery": "queue" }));
         assert!(requests.iter().all(|r| !r.contains("quokka-77")), "the password is only in the header, never in a path");
     }
 }

@@ -272,6 +272,7 @@ name = "agentmind-messaging"
 version = "0.1.0"
 dependencies = [
  "agentmind",
+ "data-encoding",
  "rusqlite",
  "ruzstd",
  "serde_json",

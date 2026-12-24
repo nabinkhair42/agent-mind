@@ -221,13 +221,12 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
 }
 
 /// The agent and folder of every session whose transcript is on this computer.
-/// The graph does not name the agent, but Codex names its transcripts `rollout-…`.
+/// The graph does not name the agent, but each agent's transcripts are named its own way.
 pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
     conn.prepare_cached("SELECT session, path, cwd FROM source")?
         .query_map([], |r| {
             let (session, path, cwd): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            let codex = path.rsplit(['/', '\\']).next().is_some_and(|f| f.starts_with("rollout-"));
-            Ok((format!("session:{session}"), (if codex { Agent::Codex } else { Agent::Claude }, cwd.into())))
+            Ok((format!("session:{session}"), (Agent::of_source(&path), cwd.into())))
         })?
         .collect()
 }

@@ -27,11 +27,20 @@ const RETRY: Duration = Duration::from_secs(60);
 const LONGEST_STOP: Duration = Duration::from_secs(35);
 
 /// Where AgentMind keeps its data, and where the agents keep theirs.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Folders {
     pub data: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// OpenCode's data folder, which holds its database.
+    pub opencode: PathBuf,
+    /// OpenCode's state folder, where its background server leaves its address.
+    pub opencode_state: PathBuf,
+    pub copilot: PathBuf,
+    /// Google's folder, where Antigravity keeps its conversations.
+    pub gemini: PathBuf,
+    /// VS Code's user data folder.
+    pub vscode: PathBuf,
 }
 
 impl Folders {
@@ -41,7 +50,32 @@ impl Folders {
         let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
         let data = folder("AGENTMIND_HOME", ".agentmind");
         create_private(&data)?;
-        Ok(Self { data, claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex") })
+        // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
+        let xdg = |var: &str, default: &str| folder(var, default).join("opencode");
+        let vscode = match std::env::consts::OS {
+            "macos" => home.join("Library").join("Application Support").join("Code"),
+            "windows" => std::env::var_os("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("Code"),
+            _ => folder("XDG_CONFIG_HOME", ".config").join("Code"),
+        };
+        Ok(Self {
+            data,
+            claude: folder("CLAUDE_CONFIG_DIR", ".claude"),
+            codex: folder("CODEX_HOME", ".codex"),
+            opencode: xdg("XDG_DATA_HOME", ".local/share"),
+            opencode_state: xdg("XDG_STATE_HOME", ".local/state"),
+            copilot: folder("COPILOT_HOME", ".copilot"),
+            gemini: home.join(".gemini"),
+            vscode,
+        })
+    }
+
+    /// Every transcript file the agents keep here.
+    pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
+        transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
+    }
+
+    fn homes(&self) -> messaging::Homes {
+        messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
 
     pub fn graph(&self) -> PathBuf {
@@ -163,14 +197,19 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
     loop {
         let (mut updated, mut last) = (false, Instant::now());
-        for (agent, path) in transcripts(&folders.claude, &folders.codex) {
+        let db = folders.opencode.join("opencode.db");
+        let sources = folders.transcripts().into_iter().map(|(agent, path)| (Some(agent), path)).chain([(None, db)]);
+        for (agent, path) in sources {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
             if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
                 continue;
             }
-            let done = safely(|| Ok(ingester.file(&mut store, agent, &path)));
+            let done = safely(|| match agent {
+                Some(agent) => Ok(ingester.file(&mut store, agent, &path)),
+                None => Ok(agentmind::opencode::read(&mut ingester, &mut store, &path)),
+            });
             if done.is_err() {
                 ingester = Ingester::new(); // It may be left half changed by the panic.
             }
@@ -202,7 +241,7 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
 fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     loop {
         let asked = Instant::now();
-        let sessions = messaging::live_sessions(&folders.data, &folders.codex);
+        let sessions = messaging::live_sessions(&folders.homes());
         let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect();
         let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
         if std::mem::replace(&mut *held(live), now.clone()) != now {
@@ -224,7 +263,7 @@ fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<
     let store = Store::open(&folders.graph())?;
     let mut seen = (0, 0);
     loop {
-        messaging::deliver(&store, &folders.codex)?;
+        messaging::deliver(&store, &folders.homes())?;
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {
