@@ -59,14 +59,14 @@ impl AddressLookup for Entry {
 
 fn local() -> Network {
     let lookup = Lookup::default();
-    Arc::new(move || {
+    Arc::new(move |port| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
             .address_lookup(lookup.0.clone())
             .address_lookup(lookup.clone())
             .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
+            .bind_addr(("127.0.0.1", port))
             .unwrap()
     })
 }
@@ -302,7 +302,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     drop(other);
 
     // A network that fails again and again stops only team sync.
-    let other = App::open_on(ben, Arc::new(|| panic!("made up"))).unwrap();
+    let other = App::open_on(ben, Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});
     other.send(&format!("session:{THEIRS}"), "Without a network").unwrap();
     let begun = Instant::now();

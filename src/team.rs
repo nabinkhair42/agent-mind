@@ -111,7 +111,7 @@ impl Store {
     pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {
         let mut all: Vec<(i64, String, String, bool)> = self
             .conn
-            .prepare_cached("SELECT c.n, c.id, coalesce(t.label, ?1), c.removed FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
+            .prepare_cached("SELECT c.n, c.id, coalesce(t.label, (SELECT value FROM meta WHERE key = 'name:' || c.id), ?1), c.removed FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
             .query_map([UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_>>()?;
         let mut taken: HashMap<String, usize> = HashMap::new();
@@ -135,12 +135,11 @@ impl Store {
 
     /// The name teammates see for this computer, once its user has picked one.
     pub fn my_name(&self) -> Result<Option<String>> {
-        self.conn.query_row("SELECT value FROM meta WHERE key = 'name'", [], |r| r.get(0)).optional()
+        self.meta("name")
     }
 
     pub fn set_my_name(&self, name: &str) -> Result<()> {
-        self.conn.execute("INSERT INTO meta VALUES ('name', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [name])?;
-        Ok(())
+        self.set_meta("name", name).map(drop)
     }
 
     /// Everyone in the team except this computer.
@@ -179,6 +178,28 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         put_node(&tx, &format!("teammate:@{}", number(&tx, peer)?), "teammate", name, "", "")?;
         tx.commit()
+    }
+
+    /// What a computer calls itself. None until the two have met.
+    pub fn given_name(&self, peer: &str) -> Result<Option<String>> {
+        let sql = "SELECT t.label FROM computer c JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.id = ?1";
+        self.conn.prepare_cached(sql)?.query_row([peer], |r| r.get(0)).optional()
+    }
+
+    /// What another computer calls it. Nobody has confirmed this name, so it only shows until the computer gives its own.
+    pub fn hint_name(&self, peer: &str, name: &str) -> Result<()> {
+        self.set_meta(&format!("name:{peer}"), name).map(drop)
+    }
+
+    /// One of this computer's own notes, which are never shared.
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        self.conn.prepare_cached("SELECT value FROM meta WHERE key = ?1")?.query_row([key], |r| r.get(0)).optional()
+    }
+
+    /// Returns whether it was something else before.
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<bool> {
+        let sql = "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
+        Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
     /// Where to resume reading a peer. Fails for a computer that is not in the team.

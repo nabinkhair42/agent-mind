@@ -17,8 +17,21 @@ We considered signing every row, so that teammates could pass on each other's ro
 - History of a teammate arrives only while that teammate is awake, and stays missing for a new computer if that teammate is gone.
 - A computer that comes back with a new key is a new computer. Teammates see its earlier sessions twice.
 - When a direct connection is impossible, a relay passes the encrypted data along. It cannot read it.
+- The public servers of iroh help in two ways: they know where a computer is now, and they relay. Computers of a team that can reach each other directly also work without them, as "Without the public servers" says.
 - Something shared with a team cannot reliably be taken back, because every computer has a copy.
 - One computer can send at most 4 GB of history and 1,000 follow-ups and tasks a week. A team can have had at most 1,000 computers.
+
+## Without the public servers
+
+Every computer remembers where the others were last, keeps its own port, and tells its team where the members it has met are. A member can say anything about others, so that is only a place to look: the key proves who answers, a computer calls at most eight that it never met at a time, and at most four addresses that others named for each.
+
+| Works without the servers | Needs them |
+|---|---|
+| Making and using an invite on the same network | An invite for a computer on another network that lets nothing in |
+| Everyone finds everyone, however they joined | |
+| Coming back after a restart, sleep, or a new address | Two computers that both got a new address, or lost their port, while neither was on, and no third member that is on has met both since |
+
+A team of two without internet has no third member. When both moved, one of them needs a new invite from the other. It keeps its key, so it stays the same computer.
 
 ## After a theft
 

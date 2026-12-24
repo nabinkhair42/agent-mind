@@ -26,9 +26,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
-const JOIN: &[u8] = b"agentmind/join/3";
-const SYNC: &[u8] = b"agentmind/sync/3";
-const ASK: &[u8] = b"agentmind/ask/3";
+const JOIN: &[u8] = b"agentmind/join/4";
+const SYNC: &[u8] = b"agentmind/sync/4";
+const ASK: &[u8] = b"agentmind/ask/4";
 
 const INVITE_PREFIX: &str = "agentmind-";
 /// How long an invite works.
@@ -39,6 +39,8 @@ const INTERVAL: Duration = Duration::from_secs(30);
 const LIVE: Duration = Duration::from_secs(5);
 /// Until a computer that is offline is tried again. It calls by itself when it is back.
 const AGAIN: Duration = Duration::from_secs(10);
+/// News that comes within this time travels together.
+const TOGETHER: Duration = Duration::from_millis(200);
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// How long a computer can be silent before it counts as offline. A change of network usually takes less.
 const SILENCE: Duration = Duration::from_secs(15);
@@ -53,8 +55,8 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 /// Room for a full batch of changes even if every character has to be escaped.
 const MAX_BATCH: usize = 8 * 1024 * 1024;
 const MAX_SHORT: usize = 4 * 1024;
-/// Room for the ids of every computer a team can have had.
-const MAX_HELLO: usize = 128 * 1024;
+/// Room for every computer a team can have had, each with a name and a few addresses.
+const MAX_HELLO: usize = 1024 * 1024;
 const MAX_ASK: usize = 512 * 1024;
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
@@ -72,6 +74,10 @@ const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// of one teammate.
 const MAX_STRANGERS: usize = 32;
 const MAX_JOINING: usize = 8;
+/// Computers that were only heard of and are being called now. A member can make up computers and give them the
+/// address of somebody else, so this and `MAX_HINTS` keep what is sent there small.
+const MAX_MEETING: usize = 8;
+const MAX_HINTS: usize = 4;
 const MAX_OPEN: usize = 16;
 /// Follow-ups and tasks from one teammate in a week.
 const MAX_REQUESTS: i64 = 1000;
@@ -150,6 +156,15 @@ struct Knock {
     addr: EndpointAddr,
 }
 
+/// What one computer says about another. Only its id counts. The rest helps until the two have met, because a member
+/// could say anything, and the key alone proves who answers.
+#[derive(Serialize, Deserialize)]
+struct Member {
+    id: String,
+    name: Option<String>,
+    addr: Option<EndpointAddr>,
+}
+
 /// What each side says first on a sync connection.
 #[derive(Serialize, Deserialize)]
 struct Hello {
@@ -157,7 +172,7 @@ struct Hello {
     cursor: i64,
     /// Where it is, for when no server can be asked.
     addr: EndpointAddr,
-    members: Vec<String>,
+    members: Vec<Member>,
     removed: Vec<String>,
 }
 
@@ -272,12 +287,16 @@ impl Made {
     }
 }
 
-/// Makes the way to the other computers.
-pub type Network = Arc<dyn Fn() -> Builder + Send + Sync>;
+/// Makes the way to the other computers, if possible at the port that they know from last time. 0 is any port.
+pub type Network = Arc<dyn Fn(u16) -> Builder + Send + Sync>;
 
 /// Straight to the other computer where that works, otherwise through iroh's public relays.
 pub fn internet() -> Network {
-    Arc::new(|| Endpoint::builder(presets::N0))
+    Arc::new(|port| {
+        let builder = Endpoint::builder(presets::N0);
+        // The other family gets any port, as both could not always have the same one.
+        builder.bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).expect("a valid address")
+    })
 }
 
 /// Whoever holds it goes first.
@@ -305,6 +324,7 @@ pub struct Team {
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
+    meeting: Semaphore,
     /// Everyone should be called now.
     wake: watch::Sender<()>,
     /// `computers` has something new to say.
@@ -328,6 +348,7 @@ impl Team {
             requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
+            meeting: Semaphore::new(MAX_MEETING),
             wake: watch::Sender::new(()),
             changed: watch::Sender::new(()),
             closed: watch::Sender::new(false),
@@ -356,7 +377,14 @@ impl Team {
             .receive_window(VarInt::from_u32(64 * 1024))
             .build();
         let alpns = [JOIN, SYNC, ASK].map(<[u8]>::to_vec).to_vec();
-        let endpoint = (self.network)().secret_key(key).alpns(alpns).transport_config(limits).bind().await?;
+        let last = self.db(|s| Ok(s.meta("port")?.and_then(|port| port.parse().ok()).unwrap_or(0))).await?;
+        let bind = |port| (self.network)(port).secret_key(key.clone()).alpns(alpns.clone()).transport_config(limits.clone()).bind();
+        let endpoint = match bind(last).await {
+            Err(_) if last != 0 => bind(0).await?, // Another program has it now.
+            bound => bound?,
+        };
+        let port = endpoint.bound_sockets().iter().find(|at| at.is_ipv4()).map(|at| at.port());
+        self.db(move |s| Ok(port.map(|port| s.set_meta("port", &port.to_string())).transpose()?)).await?;
         *net = Some((endpoint.clone(), file));
         self.wake.send_replace(());
         Ok(endpoint)
@@ -674,11 +702,14 @@ impl Team {
 
     /// Asks a computer again and again what its sessions do, until the connection ends. Returns why it did.
     async fn follow(&self, id: &str, called: &Notify) -> Result<Link, Unclear> {
+        let new = matches!(self.peer(id).await, Ok(Some(peer)) if peer.synced_at.is_empty());
+        let _place = if new { self.meeting.acquire().await.ok() } else { None };
         let conn = tokio::select! {
             conn = self.connect(id, ASK) => conn,
             // It is back, maybe at another address than the one being tried.
             _ = called.notified() => self.connect(id, ASK).await,
         };
+        drop(_place);
         let (conn, peer) = match conn {
             Ok(conn) => conn,
             Err(e) => return Ok(e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0)),
@@ -727,6 +758,11 @@ impl Team {
                 _ = news.notified() => true,
                 _ = sleep(INTERVAL) => false,
             };
+            if now {
+                // When many join, their news comes in one go instead of one by one.
+                sleep(TOGETHER).await;
+                wake.borrow_and_update();
+            }
             // One connection carries both directions, so on the timer only one side needs to call.
             let calls = now || self.endpoint().await.is_ok_and(|endpoint| *endpoint.id().to_string() < *id);
             if calls && self.touch(id, |t| t.link.online()) {
@@ -762,14 +798,15 @@ impl Team {
         }
     }
 
-    /// Where a computer was last. The servers that iroh asks know better, but cannot always be reached.
+    /// Where a computer said it was, and where others saw it. The servers that iroh asks know better, but cannot
+    /// always be reached.
     async fn address_of(&self, id: &str) -> Res<EndpointAddr> {
-        let key: EndpointId = id.parse()?;
-        let last = format!("address:{id}");
-        let sql = "SELECT value FROM meta WHERE key = ?1";
-        let last: Option<String> = self.db(move |s| Ok(s.conn.query_row(sql, [last], |r| r.get(0)).ok())).await?;
-        let last = last.and_then(|last| serde_json::from_str::<EndpointAddr>(&last).ok());
-        Ok(last.filter(|last| last.id == key).unwrap_or_else(|| key.into()))
+        let (key, id) = (id.parse::<EndpointId>()?, id.to_string());
+        self.db(move |s| {
+            let known = [address_at(s, ADDRESS, &id), address_at(s, HINT, &id)];
+            Ok(EndpointAddr::from_parts(key, known.into_iter().flatten().flat_map(|addr| addr.addrs)))
+        })
+        .await
     }
 
     /// Who is on the other end, or None if it is not in the team. Everything but joining starts here.
@@ -914,22 +951,27 @@ impl Team {
     async fn learn(&self, id: &str, hello: Hello) -> Res<()> {
         let me = self.endpoint().await?.id().to_string();
         let addr = hello.addr;
-        let others = |mut ids: Vec<String>| {
-            // One key can be written in more than one way.
-            ids.retain(|id| *id != me && id.parse::<EndpointId>().is_ok_and(|key| key.to_string() == *id));
-            ids
-        };
-        let (id, members, removed) = (id.to_string(), others(hello.members), others(hello.removed));
-        let (dropped, grew) = self
+        // One key can be written in more than one way.
+        let other = |id: &String| *id != me && id.parse::<EndpointId>().is_ok_and(|key| key.to_string() == *id);
+        let (mut members, mut removed) = (hello.members, hello.removed);
+        members.retain(|member| other(&member.id));
+        removed.retain(other);
+        let id = id.to_string();
+        let (dropped, grew, found) = self
             .db(move |s| {
                 s.cursor(&id)?; // Fails once the computer is removed.
                 keep_address(s, &id, &addr);
                 let before = s.peers()?.len();
-                let dropped = s.update_team(&members, &removed)?;
-                Ok((dropped, s.peers()?.len() > before))
+                let ids: Vec<String> = members.iter().map(|member| member.id.clone()).collect();
+                let dropped = s.update_team(&ids, &removed)?;
+                let found = take_hints(s, members)?;
+                Ok((dropped, s.peers()?.len() > before, found))
             })
             .await?;
         self.shut_out(&dropped);
+        for id in found {
+            self.touch(&id, |t| if !t.link.online() { t.called.notify_one() });
+        }
         if grew {
             self.wake.send_replace(());
             self.changed.send_replace(());
@@ -943,7 +985,8 @@ impl Team {
         let peer = id.to_string();
         let addr = address(&self.endpoint().await?);
         let hello = self.db(move |s| {
-            let members = s.peers()?.into_iter().map(|p| p.id).collect();
+            let members = s.peers()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: address_at(s, ADDRESS, &p.id).map(few), id: p.id }));
+            let members = members.collect::<Res<_>>()?;
             Ok(Hello { cursor: s.resume(&peer)?, addr, members, removed: s.removed()? })
         });
         let (mut tx, mut rx) = conn.open_bi().await?;
@@ -1292,15 +1335,54 @@ fn address(endpoint: &Endpoint) -> EndpointAddr {
     EndpointAddr::from_parts(addr.id, addr.addrs.into_iter().take(16))
 }
 
+/// Where a computer said it was, and where another one saw it.
+const ADDRESS: &str = "address";
+const HINT: &str = "hint";
+
+fn address_at(store: &Store, kind: &str, id: &str) -> Option<EndpointAddr> {
+    serde_json::from_str(&store.meta(&format!("{kind}:{id}")).ok()??).ok()
+}
+
 /// Only helps to find the computer again, so a failure here stops nothing.
 fn keep_address(store: &Store, id: &str, addr: &EndpointAddr) {
     let addr = EndpointAddr::from_parts(addr.id, addr.addrs.iter().take(16).cloned());
-    let sql = "INSERT INTO meta VALUES ('address:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
     if let Ok(addr) = serde_json::to_string(&addr)
-        && let Err(e) = store.conn.execute(sql, [id, &addr])
+        && let Err(e) = store.set_meta(&format!("{ADDRESS}:{id}"), &addr)
     {
         eprintln!("agentmind: the address of a teammate was not saved: {e}");
     }
+}
+
+/// The relay, and the first addresses that can belong to an AgentMind.
+fn few(addr: EndpointAddr) -> EndpointAddr {
+    let possible = |addr: &iroh::TransportAddr| match addr {
+        iroh::TransportAddr::Ip(at) => {
+            let ip = at.ip();
+            let one = !ip.is_multicast() && !ip.is_unspecified() && ip != std::net::Ipv4Addr::BROADCAST;
+            one && at.port() >= 1024 // Below are the well-known services, which could be made to answer.
+        }
+        _ => true,
+    };
+    EndpointAddr::from_parts(addr.id, addr.addrs.into_iter().filter(possible).take(MAX_HINTS))
+}
+
+/// Keeps what a teammate says about others. Returns those with a new address.
+fn take_hints(store: &Store, members: Vec<Member>) -> Res<Vec<String>> {
+    let mut found = Vec::new();
+    for Member { id, name, addr } in members {
+        if store.cursor(&id).is_err() {
+            continue; // Removed, or one too many.
+        }
+        if let Some(name) = name {
+            store.hint_name(&id, &agentmind::secrets::clean(&clean_name(&name)))?;
+        }
+        if let Some(addr) = addr.map(few).filter(|addr| addr.id.to_string() == id && !addr.is_empty())
+            && store.set_meta(&format!("{HINT}:{id}"), &serde_json::to_string(&addr)?)?
+        {
+            found.push(id);
+        }
+    }
+    Ok(found)
 }
 
 fn clean_name(name: &str) -> String {
