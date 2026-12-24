@@ -461,7 +461,7 @@ impl Repo {
             }
         }
         if starts.is_empty() {
-            return Err("No default branch was found. AgentMind looks for the remote's default branch, then main, then master.".into());
+            return Err("There is no main or master branch to compare with.".into());
         }
         // Given both the remote and the local copy, git picks the later of the two starting points.
         let mut args = vec!["merge-base", "HEAD"];

@@ -45,7 +45,7 @@ impl Row {
         if self.file.path.ends_with('/') {
             Some("This is another git project inside this one. Its own changes are not shown here.")
         } else if self.file.binary {
-            Some("This is a binary file, or a very large one, so it has no lines to show.")
+            Some("This file is binary or too large, so it has no lines to show.")
         } else {
             None
         }
@@ -81,7 +81,7 @@ pub fn kind(kind: Kind) -> &'static str {
 pub fn scopes() -> [(Compare, &'static str, &'static str); 3] {
     [
         (Compare::Session, "This session", "files it edited"),
-        (Compare::Uncommitted, "Uncommitted", "every file not committed yet"),
+        (Compare::Uncommitted, "Uncommitted", "all since the last commit"),
         (Compare::Branch, "Whole branch", "since the default branch"),
     ]
 }

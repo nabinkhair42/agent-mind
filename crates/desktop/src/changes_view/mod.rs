@@ -392,12 +392,13 @@ impl Changes {
         let lines = |file: &File| file.diff.source_lines().map(|(at, text)| (at, text.clone())).collect::<Vec<_>>();
         let before = lines(old.file(top.path())?);
         let ix = before.iter().position(|(at, _)| at.side() == top.side() && at.line() == top.line())?;
-        if ix == 0 {
+        let shown = |(at, _): &&(DiffLinePosition, SharedString)| old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))));
+        // Nothing of this file is above the first line, so its header is what has to stay.
+        if !before[..ix].iter().any(|line| shown(&line)) {
             return (old.files.first()?.diff.path() != top.path()).then(|| Err(top.path().clone()));
         }
         // The kit puts a line below the header that stays at the top. The one below it now is about two lines further.
         let file = new.file(top.path())?;
-        let shown = |(at, _): &&(DiffLinePosition, SharedString)| old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))));
         let (at, text) = before[ix..].iter().take(3).rfind(shown).unwrap_or(&before[ix]);
         let after = lines(file);
         let numbered = after.iter().filter(|(other, _)| other.side() == at.side()).map(|(other, text)| (other.line(), text.as_ref()));
@@ -718,7 +719,7 @@ impl Changes {
         let size = cx.theme().mono_font_size;
         let (heads, view) = (self.heads.clone(), cx.entity());
         let (for_head, for_note, for_notice, for_marker) = (shown.clone(), shown.clone(), shown.clone(), shown.clone());
-        let retry = cx.entity();
+        let (retry, width) = (cx.entity(), self.width);
         let diff = Diff::new(&self.diff)
             .hunk_separator(DiffHunkSeparator::Simple)
             .soft_wrap(self.wrap)
@@ -746,7 +747,7 @@ impl Changes {
                 let above = ix.checked_sub(1).is_some_and(|above| closed.contains(for_head.files[above].diff.path()));
                 head(&for_head.files[*ix], above, &heads, &view, cx)
             })
-            .notice(move |file, _, cx| Some(notice(for_notice.file(file.path())?, &retry, cx)));
+            .notice(move |file, _, cx| Some(notice(for_notice.file(file.path())?, width, &retry, cx)));
         div()
             .relative()
             .size_full()
@@ -796,8 +797,8 @@ fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedS
     // What the kit leaves free around this content, so that the grey under the pointer fills the whole header.
     let (around, side) = (rems(-0.25), px(-60.));
     let fill = div().absolute().top(around).bottom(around).left(side).right(rems(-0.75)).group_hover("head", |d| d.bg(theme.list_hover));
-    // A closed file has a line below it already.
-    let cover = below_closed.then(|| div().absolute().top(rems(-0.25)).mt(px(-1.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar));
+    // The line below a closed file and the one above this would lie next to each other. This header is drawn later, so it can hide the first.
+    let cover = below_closed.then(|| div().absolute().top(rems(-0.25)).mt(px(-2.)).left(side).right(rems(-0.75)).h(px(1.)).bg(theme.title_bar));
     let why = file.closed.filter(|why| !why.is_empty());
     let why = why.map(|why| div().flex_none().text_size(theme::SMALL).text_color(theme.muted_foreground).child(why));
     let content = h_flex()
@@ -822,9 +823,9 @@ fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedS
     div().w_full().min_w_0().child(content)
 }
 
-/// Below the header of a file that has no lines.
-fn notice(file: &File, view: &Entity<Changes>, cx: &App) -> AnyElement {
-    let quiet = h_flex().w_full().gap(theme::NEAR).px(theme::NEAR).py(px(10.)).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
+/// Below the header of a file that has no lines. The row is as wide as the longest line, so the text gets a width of its own.
+fn notice(file: &File, width: Pixels, view: &Entity<Changes>, cx: &App) -> AnyElement {
+    let quiet = h_flex().w(width).gap(theme::NEAR).px(theme::NEAR).py(px(10.)).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
     match &file.body {
         Body::Waiting => quiet.child("Reading the lines").into_any_element(),
         Body::Nothing(why) => quiet.child(div().min_w_0().child(why.clone())).into_any_element(),
