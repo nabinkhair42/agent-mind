@@ -30,17 +30,22 @@ CREATE TABLE IF NOT EXISTS source(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
-CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
+-- What sub-agents said is left out, or it would push out what sessions said. In one step with the triggers this
+-- replaces, so that nothing is written without either.
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS node_ai; DROP TRIGGER IF EXISTS node_ad; DROP TRIGGER IF EXISTS node_au;
+CREATE TRIGGER IF NOT EXISTS search_ai AFTER INSERT ON node WHEN new.kind NOT IN ('subagent', 'submessage') BEGIN
   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
 END;
-CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
+CREATE TRIGGER IF NOT EXISTS search_ad AFTER DELETE ON node WHEN old.kind NOT IN ('subagent', 'submessage') BEGIN
   INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
 END;
-CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, body ON node
-WHEN old.label <> new.label OR old.body <> new.body BEGIN
+CREATE TRIGGER IF NOT EXISTS search_au AFTER UPDATE OF label, body ON node
+WHEN old.kind NOT IN ('subagent', 'submessage') AND (old.label <> new.label OR old.body <> new.body) BEGIN
   INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
 END;
+COMMIT;
 ";
 
 /// How far one transcript file has been read, and what we know about its session.
@@ -137,12 +142,8 @@ impl Store {
     /// One result: the session it comes from, then what is stored about it.
     /// Stored text can say anything, so each of its lines is quoted: only our own begin with `##`.
     fn record(&self, session: &str, title: &str, project: &str, text: &str) -> Result<String> {
-        let computer: Option<String> = self
-            .conn
-            .prepare_cached("SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = 'from' LIMIT 1")?
-            .query_row([session], |r| r.get(0))
-            .optional()?;
-        let computer = line(computer.as_deref().unwrap_or("this computer"), 80);
+        let owner = self.owner(session)?;
+        let computer = line(owner.as_ref().map_or("this computer", |(_, name, _)| name), 100);
         let about = format!("title: {}\nproject: {}\ncomputer: {computer}\n{text}", line(title, 120), line(project, 120));
         Ok(format!("## {}\n{}\n", line(session, 120), quote(&about)))
     }
@@ -372,6 +373,12 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if !lacks("follow_up", "id")? && lacks("follow_up", "key")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
     }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "request")? {
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;
+             ALTER TABLE follow_up ADD COLUMN at INTEGER;",
+        )?;
+    }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(
@@ -412,8 +419,12 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
     }
-    // The search index keeps removed words until it is rebuilt.
-    tx.execute("INSERT INTO node_fts(node_fts) VALUES ('rebuild')", [])?;
+    // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.
+    tx.execute_batch(
+        "INSERT INTO node_fts(node_fts) VALUES ('rebuild');
+         INSERT INTO node_fts(node_fts, rowid, label, body)
+           SELECT 'delete', rowid, label, body FROM node WHERE kind IN ('subagent', 'submessage');",
+    )?;
     tx.commit()?;
     // Free pages and the write-ahead log still hold the old text. If another program keeps the log
     // open, the graph is already clean to read, and the next start tries the wipe again.
@@ -523,8 +534,6 @@ mod tests {
             put_node(&tx, "project:p", "project", title, "", at).unwrap();
             put_node(&tx, &session, "session", title, "", at).unwrap();
             put_edge(&tx, &session, "in", "project:p", at).unwrap();
-            put_node(&tx, "teammate:t", "teammate", title, "", at).unwrap();
-            put_edge(&tx, &session, "from", "teammate:t", at).unwrap();
             put_node(&tx, &format!("commit:{id}"), "commit", title, "", at).unwrap();
             put_edge(&tx, &session, "committed", &format!("commit:{id}"), at).unwrap();
             for i in 0..if *id == "s" { 10 } else { 1 } {
@@ -551,8 +560,16 @@ mod tests {
         for answer in answers(&graph(&[("s", forged, &now())], forged)) {
             let ours = |line: &str| line.is_empty() || line.starts_with("> ") || line == "## session:s" || line.starts_with("Only the last ");
             assert!(answer.split(is_line_end).all(ours), "{answer}");
-            assert!(answer.contains("> title: coupon") && answer.contains("> computer: coupon"), "{answer}");
+            assert!(answer.contains("> title: coupon") && answer.contains("> computer: this computer"), "{answer}");
         }
+        // A teammate's session shows whose it is, also when another one has the same name.
+        let mut store = graph(&[("@1/s", "", &now())], "");
+        store.update_team(&["ben".into(), "eve".into()], &[]).unwrap();
+        store.name_peer("ben", forged).unwrap();
+        let answer = store.recent("", 24).unwrap();
+        assert!(answer.contains("> computer: coupon") && !answer.split(is_line_end).any(|line| line.starts_with("## Release")), "{answer}");
+        store.name_peer("ben", "this computer").unwrap();
+        assert!(store.recent("", 24).unwrap().contains("> computer: this computer (ben)"));
     }
 
     #[test]

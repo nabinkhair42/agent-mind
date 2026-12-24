@@ -1,15 +1,13 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::{Down, Open, Shared, Up, icons, secret, toggle_at};
+use super::settings::Page;
+use super::{Down, Open, OpenSettings, Shared, Up, icons, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::layout::Look;
 use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
@@ -35,6 +33,9 @@ pub enum Go {
     Session(String),
     /// Shows or folds the finished sessions of a project.
     Finished(String),
+    Settings(Page),
+    /// Out of Settings.
+    Back,
 }
 
 pub struct Sidebar {
@@ -44,7 +45,7 @@ pub struct Sidebar {
     unfolded: HashSet<String>,
     lines: Vec<Line>,
     list: ListState,
-    /// The page on screen: the board, the board of one project, or a session.
+    /// The page on screen: the board, the board of one project, a session, or a page of Settings.
     page: Go,
     /// The row the arrow keys are on.
     cursor: Go,
@@ -123,6 +124,10 @@ impl Sidebar {
         ids.get(at.checked_add_signed(step)?).map(|id| id.to_string())
     }
 
+    fn in_settings(&self) -> bool {
+        matches!(self.page, Go::Settings(_))
+    }
+
     fn reveal(&self) {
         if let Some(ix) = self.lines.iter().position(|line| target(line) == self.cursor) {
             self.list.scroll_to_reveal_item(ix);
@@ -131,7 +136,13 @@ impl Sidebar {
 
     fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
-        rows.extend(self.lines.iter().map(target));
+        if self.in_settings() {
+            rows = vec![Go::Back];
+            rows.extend(Page::ALL.map(Go::Settings));
+        } else {
+            rows.extend(self.lines.iter().map(target));
+            rows.push(Go::Settings(Page::Computers));
+        }
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
             self.cursor = row.clone();
@@ -178,7 +189,7 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, _, cx| this.press(go.clone(), cx)))
     }
 
-    /// New task, Search and Board.
+    /// New task, Search and Board, or the pages of Settings.
     fn action(&self, go: Go, name: &'static str, key: &'static str, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let here = self.page == go;
         // The shortcut shows under the pointer, and on the row the arrow keys are on.
@@ -251,18 +262,16 @@ impl Sidebar {
         }
     }
 
-    fn settings(&self, cx: &App) -> impl IntoElement + use<> {
-        let shared = self.shared.clone();
-        Button::new("settings").ghost().icon(Icon::new(IconName::Settings).text_color(theme::label(cx.theme()))).tooltip("Settings").accessibility_label("Settings").dropdown_menu(move |menu, _, _| {
-            let now = shared.layout.get().look;
-            [("System", Look::System), ("Light", Look::Light), ("Dark", Look::Dark)].into_iter().fold(menu.label("Look"), |menu, (name, look)| {
-                let shared = shared.clone();
-                menu.item(PopupMenuItem::new(name).checked(look == now).on_click(move |_, window, cx| {
-                    shared.keep_layout(|layout| layout.look = look, cx);
-                    theme::show(look, Some(window), cx);
-                }))
-            })
-        })
+    /// This computer, by its name: AgentMind has no accounts. It leads to Settings.
+    fn user(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let name = self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into());
+        let quiet = theme::label(cx.theme());
+        self.button("user", Go::Settings(Page::Computers), format!("{name}, settings"), window, cx)
+            .tooltip(|window, cx| Tooltip::new("Settings").action(&OpenSettings, Some("Shell")).build(window, cx))
+            .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(Icon::new(IconName::Settings).with_size(theme::ICON).flex_none().text_color(quiet))
+            .test_support()
     }
 }
 
@@ -305,11 +314,17 @@ fn shortcut(key: &str) -> String {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = [
+        let actions = if self.in_settings() {
+            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
+            rows.extend(Page::ALL.map(|page| self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx)));
+            rows
+        } else {
+            vec![
             self.action(Go::NewTask, "New task", "N", Icon::new(IconName::Plus), window, cx),
             self.action(Go::Search, "Search", "K", Icon::new(IconName::Search), window, cx),
             self.action(Go::Board, "Board", "", Icon::new(assets::IconName::SquareKanban), window, cx),
-        ];
+            ]
+        };
         let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);
         let theme = cx.theme();
         let (side, line) = (theme.sidebar, theme.border);
@@ -332,13 +347,18 @@ impl Render for Sidebar {
 
         let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
         let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON)).child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind"));
-        let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
-        view.bg(side)
+        let view = view
+            .bg(side)
             .border_r_1()
             .border_color(line)
             // The window can be moved by its top row, where its button lies.
             .child(div().id("sidebar-top").flex_none().w_full().child(top.child(name)))
-            .child(actions)
+            .child(actions);
+        if self.in_settings() {
+            return view;
+        }
+        let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
+        view
             .child(
                 div()
                     .id("projects")
@@ -350,16 +370,6 @@ impl Render for Sidebar {
                     .child(rows)
                     .child(Scrollbar::vertical(&self.list)),
             )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .h(theme::FOOTER)
-                    .pl(theme::APART)
-                    .pr(theme::NEAR)
-                    .gap(theme::CLOSE)
-                    .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).text_color(theme::label(cx.theme())))
-                    .child(div().flex_1().min_w_0().truncate().child(app::THIS_COMPUTER))
-                    .child(self.settings(cx)),
-            )
+            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(window, cx)))
     }
 }

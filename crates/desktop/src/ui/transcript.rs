@@ -82,6 +82,8 @@ pub struct Transcript {
     shared: Shared,
     session: Option<String>,
     agent: &'static str,
+    /// Who wrote the prompts of a sub-agent. None for a session, where the person did.
+    lead: Option<&'static str>,
     rows: Rc<Vec<Row>>,
     /// The messages whose line of work is open.
     opened: Rc<HashSet<i64>>,
@@ -101,8 +103,9 @@ impl EventEmitter<OpenFile> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
+    /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
+    pub fn new(shared: Shared, side: ListAlignment, cx: &mut Context<Self>) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(side));
         let watch = cx.observe(&scroller, |this, _, cx| {
             this.fill(cx);
             cx.notify();
@@ -111,6 +114,7 @@ impl Transcript {
             shared,
             session: None,
             agent: "Agent",
+            lead: None,
             rows: Rc::default(),
             opened: Rc::default(),
             older: false,
@@ -132,6 +136,12 @@ impl Transcript {
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
         cx.notify();
+    }
+
+    /// The conversation of an agent that `lead` started.
+    pub fn open_agent(&mut self, id: String, agent: &'static str, lead: &'static str, cx: &mut Context<Self>) {
+        self.open(id, agent, None, cx);
+        self.lead = Some(lead);
     }
 
     /// Adds what was said since. A reader who is further up is not moved.
@@ -328,7 +338,7 @@ fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) 
         .into_any_element()
 }
 
-fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, theme) = (&rows[ix], cx.theme());
     let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
         (_, None) => px(0.),
@@ -337,7 +347,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         (false, Some(false)) => theme::WIDE,
         (true, Some(true)) => theme::CLOSE,
     };
-    let name = if row.you { "You" } else { agent };
+    let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = TextView::markdown(("message", row.key as u64), row.body.clone())
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
@@ -382,6 +392,16 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         });
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
+        // No person wrote this, so it is no blue bubble.
+        true if lead.is_some() => v_flex()
+            .w_full()
+            .px(theme::APART)
+            .py(theme::NEAR)
+            .gap(theme::TIGHT)
+            .rounded(theme::TRAY_RADIUS)
+            .bg(theme.muted)
+            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(name))
+            .child(text),
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
     };
@@ -420,10 +440,13 @@ impl Render for Transcript {
         match &self.answer {
             None => return div().into_any_element(),
             Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
-            Some(Ok(())) if empty => return note("Nothing was said in this session yet.".into()),
+            Some(Ok(())) if empty => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
         let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
+        let lead = self.lead;
+        // The composer lies over the end of a session's conversation.
+        let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         self.drawn.borrow_mut().rows.clear();
         let (drawn, place, all) = (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
         let (seen_rows, scroller, this) = (self.rows.clone(), self.scroller.clone(), cx.entity());
@@ -435,7 +458,7 @@ impl Render for Transcript {
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, _, cx| match rows.get(ix) {
                     Some(_) => {
                         let drawn = drawn.clone();
-                        let row = div().child(message(&rows, ix, agent, &opened, &view, cx));
+                        let row = div().child(message(&rows, ix, agent, lead, &opened, &view, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
                     None => div().into_any_element(),
@@ -443,9 +466,9 @@ impl Render for Transcript {
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + theme::OVERLAP))
+                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + over))
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
-                .with_jump_button_style(StyleRefinement::default().mb(theme::OVERLAP).border_0().bg(theme::composer(cx.theme())))
+                .with_jump_button_style(StyleRefinement::default().mb(over).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
             // After the rows, so it knows where they are now.

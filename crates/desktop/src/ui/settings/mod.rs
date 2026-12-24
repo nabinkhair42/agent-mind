@@ -1,0 +1,194 @@
+//! Settings: one calm column for each page, with one thing that can be set in each row.
+
+mod agents;
+mod computers;
+mod general;
+
+use super::sidebar::Go;
+use super::{Shared, folded, header, panel};
+use crate::theme;
+use agentmind_desktop::graph::Session;
+use agents::Agents;
+use computers::Computers;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Computers,
+    Agents,
+    General,
+}
+
+impl Page {
+    pub const ALL: [Self; 3] = [Self::Computers, Self::Agents, Self::General];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Computers => "Computers",
+            Self::Agents => "Agents",
+            Self::General => "General",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
+            Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
+            Self::General => "How AgentMind looks and behaves on this computer.",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Computers => Icon::new(assets::IconName::Laptop),
+            Self::Agents => Icon::new(IconName::SquareTerminal),
+            Self::General => Icon::new(IconName::Settings2),
+        }
+    }
+}
+
+enum View {
+    Computers(Entity<Computers>),
+    Agents(Entity<Agents>),
+    General,
+}
+
+/// Only the page on screen exists, so an invite is forgotten when its page closes.
+pub struct Settings {
+    shared: Shared,
+    sessions: Vec<Arc<Session>>,
+    page: Page,
+    view: View,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<Go> for Settings {}
+
+impl Focusable for Settings {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Settings {
+    pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let view = View::General;
+        let mut this = Self { shared, sessions, page, view, scroll: ScrollHandle::new(), focus: cx.focus_handle() };
+        this.open(page, window, cx);
+        this
+    }
+
+    pub fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.open(page, window, cx);
+        }
+    }
+
+    fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = match page {
+            Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
+            Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
+            Page::General => View::General,
+        };
+        (self.page, self.scroll) = (page, ScrollHandle::new());
+        cx.notify();
+    }
+
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
+        if let View::Agents(agents) = &self.view {
+            agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx));
+        }
+        self.sessions = sessions;
+    }
+}
+
+impl Settings {
+    /// The way around Settings when the sidebar is not there to show it.
+    fn ways(&self, cx: &mut Context<Self>) -> Div {
+        let way = |button: Button, go: Go, cx: &mut Context<Self>| button.ghost().small().on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
+        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back to app").tooltip("Back to app");
+        let pages = Page::ALL.map(|page| way(Button::new(page.name()).label(page.name()).selected(page == self.page), Go::Settings(page), cx));
+        h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = match &self.view {
+            View::Computers(view) => view.clone().into_any_element(),
+            View::Agents(view) => view.clone().into_any_element(),
+            View::General => general::page(&self.shared, cx).into_any_element(),
+        };
+        let column = div().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
+        let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
+        v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY).child(header(ways, &self.shared, window, cx)).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(h_flex().w_full().justify_center().px(theme::PAGE).child(column)))
+                .child(Scrollbar::vertical(&self.scroll)),
+        )
+    }
+}
+
+/// What a row says below its name, and whether that is a problem.
+type Note = Result<SharedString, SharedString>;
+
+/// The name of a page, and what it is for.
+fn heading(page: Page, cx: &App) -> Div {
+    let name = div().id("title").role(Role::Heading).text_size(theme::HEADING).line_height(theme::SETTING_TITLE).child(page.name());
+    let about = div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(page.about());
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).child(about)
+}
+
+/// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
+fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>, foot: Option<&'static str>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let quiet = || h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    panel::tray(cx)
+        .w_full()
+        .child(quiet().min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state))
+        .child(panel::surface(cx).children(rows))
+        .children(foot.map(|foot| quiet().pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
+}
+
+/// What it is and its present state, and one control. In a narrow window the control goes below.
+fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(say(id, note, cx));
+    h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
+}
+
+/// Read aloud when it changes. `about` tells one such line from the others.
+fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
+    div().id(about).role(role).text_color(color).child(note.unwrap_or_else(|why| why))
+}
+
+/// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
+fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
+    Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
+}
+
+/// Shows how something ended that began on a page, and still tells of a failure when the page has closed.
+fn finish<V: 'static>(
+    page: &WeakEntity<V>,
+    failed: Option<String>,
+    cx: &mut AsyncWindowContext,
+    show: impl FnOnce(&mut V, &mut Window, &mut Context<V>),
+) {
+    if page.update_in(cx, show).is_err()
+        && let Some(why) = failed
+    {
+        let _ = cx.update(|window, cx| window.push_notification(Notification::error(why), cx));
+    }
+}

@@ -1,13 +1,14 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, Blocked, LiveSession, Res};
+use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -16,8 +17,9 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
+const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
-const CLAUDE_NEEDED: [u32; 3] = [2, 1, 333];
+pub const CLAUDE_NEEDED: &str = "2.1.333";
 
 pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
@@ -41,6 +43,62 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
+/// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
+/// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
+pub fn agent(agent: Agent, restart: bool) -> AgentState {
+    type Last = Arc<Mutex<Option<(Instant, AgentState)>>>;
+    static LAST: Mutex<BTreeMap<&str, Last>> = Mutex::new(BTreeMap::new());
+    // Its own lock for each, because one may take long to answer.
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
+        *last = None;
+        let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
+        *last = Some((Instant::now(), state));
+    }
+    match last.as_ref().unwrap().1.clone() {
+        AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => AgentState::Found { version, follow_ups: FollowUps::RestartNeeded },
+        state => state,
+    }
+}
+
+fn ask_agent(agent: Agent) -> Res<AgentState> {
+    if agent == Agent::Antigravity {
+        // Nothing says how to ask it for its version, and its sessions are only read.
+        return Ok(AgentState::NotFound);
+    }
+    let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
+    let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().to_string();
+    let follow_ups = match agent {
+        // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
+        Agent::Claude if older(&version, CLAUDE_NEEDED) => FollowUps::UpdateNeeded,
+        Agent::Claude => claude_mod()?,
+        // They need no preparation. Which of their sessions take follow-ups is known for each session.
+        _ => FollowUps::Ready,
+    };
+    Ok(AgentState::Found { version, follow_ups })
+}
+
+/// False when one of the two cannot be read.
+fn older(version: &str, needed: &str) -> bool {
+    let parts = |version: &str| version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>();
+    parts(version).zip(parts(needed)).is_some_and(|(version, needed)| version < needed)
+}
+
+/// Whether Claude Code has the AgentMind mod, which its follow-ups need.
+fn claude_mod() -> Res<FollowUps> {
+    mod_in(&run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?)
+}
+
+fn mod_in(listed: &str) -> Res<FollowUps> {
+    let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
+    Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
+        Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
+        Some(_) => FollowUps::ModOff,
+        None => FollowUps::ModMissing,
+    })
+}
+
 /// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
 /// sessions every few seconds.
 fn no_plugin() -> Blocked {
@@ -51,24 +109,13 @@ fn no_plugin() -> Blocked {
     {
         return why;
     }
-    let ask = |args: &[&str]| run("claude", args, None, QUICK).map(|o| o.out).unwrap_or_default();
-    let why = why_silent(&ask(&["--version"]), &ask(&["plugin", "list", "--json"]));
+    let why = match ask_agent(Agent::Claude) {
+        Ok(AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. }) => Blocked::UpdateClaude,
+        Ok(AgentState::Found { follow_ups: FollowUps::Ready, .. }) => Blocked::RestartSession,
+        _ => Blocked::InstallPlugin,
+    };
     *last = Some((Instant::now(), why));
     why
-}
-
-/// An old Claude Code does not load the plugin, or loads it and never says when the session is idle.
-fn why_silent(version: &str, plugins: &str) -> Blocked {
-    let number = version.split([' ', '-']).next().unwrap_or_default();
-    let number: Option<Vec<u32>> = number.split('.').map(|part| part.parse().ok()).collect();
-    let plugins: Vec<Value> = serde_json::from_str(plugins).unwrap_or_default();
-    if number.is_some_and(|number| number.as_slice() < CLAUDE_NEEDED.as_slice()) {
-        Blocked::UpdateClaude
-    } else if plugins.iter().any(|p| p["id"] == "agentmind@agentmind" && p["enabled"] == true) {
-        Blocked::RestartSession
-    } else {
-        Blocked::InstallPlugin
-    }
 }
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
@@ -167,6 +214,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
             (_, Some("idle")) => Some(false),
             _ => None,
         },
+        started_at: row["startedAt"].as_i64().map(|ms| ms / 1000),
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
@@ -214,6 +262,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 agent: Agent::Codex,
                 cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
                 busy: None,
+                started_at: None,
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
@@ -264,7 +313,9 @@ fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> 
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("{program} did not answer in time, so this may have arrived. Check before you try again.").into());
+            // Only what changes something gets the longer time.
+            let next = if limit == SLOW { ", so this may have arrived. Check before you try again." } else { ". Try again in a moment." };
+            return Err(format!("{program} did not answer in time{next}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -295,11 +346,22 @@ fn collect(pipe: Receiver<Vec<u8>>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+#[derive(Debug)]
+struct NotFound(String);
+
+impl std::error::Error for NotFound {}
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "The {} command was not found on this computer.", self.0)
+    }
+}
+
 type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
 fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => format!("The {program} command was not found on this computer.").into(),
+        ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),
     })
 }
@@ -371,9 +433,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_mod_is_on_off_or_missing() {
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap(), FollowUps::Ready);
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap(), FollowUps::ModOff);
+        assert_eq!(mod_in(r#"[{"id":"another@one","enabled":true}]"#).unwrap(), FollowUps::ModMissing);
+        assert!(mod_in("not a list").is_err());
+    }
+
+    #[test]
     fn claude_listing_keeps_running_sessions_and_reads_busy() {
         let rows: Vec<Value> = serde_json::from_str(
-            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle"},
+            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle","startedAt":1798091000500},
                 {"pid":2,"sessionId":"b","cwd":"/w","kind":"interactive","status":"busy"},
                 {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting","waitingFor":"permission prompt"},
                 {"pid":4,"sessionId":"d","cwd":"/w","kind":"background","state":"working","status":"idle"},
@@ -384,26 +454,21 @@ mod tests {
         let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
         let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
+        assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
     }
 
     #[test]
-    fn a_silent_plugin_has_a_reason() {
-        let on = r#"[{"id":"agentmind@agentmind","enabled":true}]"#;
-        for old in ["2.1.332 (Claude Code)\n", "2.1.99 (Claude Code)", "2.0.400", "1.9.999"] {
-            assert_eq!((why_silent(old, on), why_silent(old, "[]")), (Blocked::UpdateClaude, Blocked::UpdateClaude), "{old}");
+    fn a_claude_code_that_is_too_old_is_noticed() {
+        for old in ["2.1.332", "2.1.99", "2.0.400", "1.9.999", "2.1.332-beta.1"] {
+            assert!(older(old, CLAUDE_NEEDED), "{old}");
         }
-        // A version it cannot read is no reason to ask for an update.
-        for new in ["2.1.333 (Claude Code)\n", "2.1.1000", "2.2.0-beta.1", "3.0.0", "", "what?"] {
-            assert_eq!((why_silent(new, on), why_silent(new, "[]")), (Blocked::RestartSession, Blocked::InstallPlugin), "{new}");
+        for new in ["2.1.333", "2.1.1000", "2.2.0-beta.1", "3.0.0", "", "what?"] {
+            assert!(!older(new, CLAUDE_NEEDED), "{new}");
         }
-        assert_eq!(why_silent("2.1.333", &on.replace("true", "false")), Blocked::InstallPlugin);
-        // The same version stands in three other files.
-        let needed = CLAUDE_NEEDED.map(|part| part.to_string()).join(".");
-        assert!(include_str!("../claude-mod/.claude-plugin/plugin.json").contains(&format!(r#""claude-code": ">={needed}""#)));
-        assert!(include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {needed} or later")));
-        assert!(Blocked::UpdateClaude.to_string().contains(&needed));
+        assert!(include_str!("../claude-mod/.claude-plugin/plugin.json").contains(&format!(r#""claude-code": ">={CLAUDE_NEEDED}""#)));
+        assert!(include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {CLAUDE_NEEDED} or later")));
     }
 
     #[test]
