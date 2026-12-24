@@ -620,6 +620,7 @@ impl Changes {
             .h(theme::SEND)
             .px(px(10.))
             .border_0()
+            .bg(cx.theme().sidebar_accent)
             .rounded(theme::ROW_RADIUS)
             .accessibility_label(format!("Compare: {now}"))
             .child(name)

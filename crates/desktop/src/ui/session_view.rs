@@ -260,7 +260,8 @@ impl SessionView {
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
             .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx));
         // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the button always stays.
-        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().overflow_hidden()).child(self.toggle(window, cx).flex_none());
+        // The space around the tabs is for the focus ring.
+        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden()).child(self.toggle(window, cx).flex_none());
         let row = div().relative().flex_1().h_full().child(row);
         let canvas = cx.theme().title_bar;
         let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
