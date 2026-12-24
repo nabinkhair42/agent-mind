@@ -14,6 +14,8 @@ arch=$(dpkg --print-architecture)
 rm -rf "$out"
 install -Dm755 -t "$root/usr/bin" "$target/release/agentmind-desktop" "$target/release/agentmind"
 install -Dm644 -t "$root/usr/share/applications" packaging/linux/agentmind.desktop
+install -Dm644 -t "$root/usr/share/icons/hicolor/scalable/apps" packaging/icon/agentmind.svg
+install -Dm644 -t "$root/usr/share/icons/hicolor/512x512/apps" packaging/icon/agentmind.png
 install -Dm644 LICENSE "$root/usr/share/doc/agentmind/copyright"
 install -Dm644 -t "$root/usr/share/doc/agentmind" packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt \
     "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"

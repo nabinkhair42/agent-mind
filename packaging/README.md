@@ -39,20 +39,19 @@ Two things only a person can check, because they need the window's close button 
 
 ## Status
 
-On 24 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image and `check.sh` passed on it: the window showed 1.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no icon and no real signature.
+On 24 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image and `check.sh` passed on it: the window showed 1.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no real signature.
 
 ## Icon
 
-There is no icon yet, so each system shows its default. These files are needed:
+The mark is two sessions that overlap, with what they both know in the part they share. `crates/desktop/icons/agentmind.svg` is the mark alone, in one color. The files here were made from it and are put into the packages:
 
-| System | File | Sizes in pixels |
-|---|---|---|
-| macOS 26 and later | an [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons) file, `.icon`, with separate layers, preferably SVG | 1024 square, corners not rounded |
-| Older macOS | `.icns` | 16, 32, 128, 256 and 512, and each at double size (up to 1024) |
-| Windows | [`.ico`](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-construction) with all sizes, transparent background | at least 16, 24, 32, 48 and 256; better also 20, 30, 36, 40, 60, 64, 72, 80 and 96 |
-| Linux | [PNG](https://specifications.freedesktop.org/icon-theme/latest/), and SVG if there is one | 48 at least; better also 128, 256 and 512 |
+| System | File |
+|---|---|
+| macOS | `icon/agentmind.icns`, 16 to 1024 pixels, with the margin that macOS expects |
+| Windows | `icon/agentmind.ico`, 16 to 256 pixels |
+| Linux | `icon/agentmind.svg` and `icon/agentmind.png`, 512 pixels |
 
-One square drawing of 1024 pixels, or better an SVG in layers, is enough to make them all. Look at the 16 pixel version by itself, because it often needs a simpler drawing.
+macOS 26 and later can also show a light, a dark and a tinted version. That needs a file from Apple's [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons), which does not exist yet. On Windows, the program file itself has no icon yet; the installer, the Start menu and the list of installed apps do. No package has been built since the icon was added.
 
 ## Signing a release
 

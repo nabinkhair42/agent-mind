@@ -7,7 +7,8 @@
 **Status:** ready-for-human
 
 - [ ] The owner's Windows PC runs a build from GitHub
-- [ ] The window opens on Linux
+- [x] The window opens on Linux, on virtual X11 and Wayland screens
+- [ ] The window opens on a real Linux desktop
 - [ ] Problems found become issues of their own
 - [x] Everything except the window compiles for Windows without warnings, and its tests pass in Wine
 
@@ -24,3 +25,19 @@
 5. Build and open the window in all three looks. For a minute, watch for console windows that flash.
 6. In a throwaway project, start a Codex task with two lines, quotes and `%PATH%`. The text must arrive unchanged.
 7. Join a team with a Mac. Windows may ask to let AgentMind through its firewall.
+
+### Linux
+
+**Proved in Ubuntu 24.04 containers, with made-up sessions and stand-in agents:**
+
+- Lint and all tests pass with only the packages that `.github/workflows/check.yml` installs, also as a normal user.
+- `agentmind run` starts, refuses a second one, and stops cleanly on Ctrl+C and on a termination signal.
+- The window opens on X11 (Openbox) and Wayland (Sway). The board, a session and its diff look right in light and dark.
+- System starts in the desktop's look and follows a change while the app is open. Light and Dark ignore the desktop.
+- Closing the window quits.
+
+**Found:** the sidebar can stay empty after launch, issue 25.
+
+**Still to try:** a real desktop with a graphics card, such as GNOME and KDE; an Intel or AMD processor; screens with scaling; a real mouse and input methods; the real `claude` and `codex`; the package in `packaging/linux`.
+
+A debug build reads its icons from the source and Cargo folders. Without them it opens with icons missing.
