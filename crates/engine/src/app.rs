@@ -10,7 +10,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::Prepared;
+pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
 use agentmind_sync::{self as sync, Live, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, MAX_NAME, OFFLINE};
 use std::fs::{File, TryLockError};
@@ -275,6 +275,15 @@ impl App {
     /// Whether an agent can be started on this computer, and what is missing for follow-ups. Asks the agent's program.
     pub fn prepared(&self, agent: Agent) -> Reply<Prepared> {
         agentmind_messaging::prepared(agent).map_err(|e| hide(&e.to_string()))
+    }
+
+    /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
+    pub fn agent(&self, agent: Agent) -> AgentState {
+        let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
+        match agentmind_messaging::agent(agent, restart && agent == Agent::Claude) {
+            AgentState::Failed(why) => AgentState::Failed(hide(&why)),
+            state => state,
+        }
     }
 
     /// The name teammates see for this computer.
