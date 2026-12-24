@@ -41,6 +41,7 @@ impl Folders {
         let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
         let data = folder("AGENTMIND_HOME", ".agentmind");
         create_private(&data)?;
+        std::fs::create_dir_all(data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
         Ok(Self { data, claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex") })
     }
 
@@ -109,9 +110,9 @@ impl Agents {
 
     /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
     pub fn send_again(&self, store: &Store, session: &str, id: i64) -> Res<()> {
-        let queued = messaging::queued(store, bare(session))?;
-        let failed = queued.iter().find(|q| q.id == id).ok_or("That follow-up no longer exists.")?;
-        self.send(store, session, &failed.text)
+        messaging::send_again(store, bare(session), id)?;
+        self.wake();
+        Ok(())
     }
 
     /// Starts a task on this computer and returns its session's id.
