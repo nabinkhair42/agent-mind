@@ -885,6 +885,8 @@ impl Team {
             if calls && self.touch(id, |t| t.link.online()) {
                 match self.sync_with(id).await {
                     Ok(()) => last_error.clear(),
+                    // It was removed meanwhile, so there is nothing to resume.
+                    Err(_) if matches!(self.peer(id).await, Ok(None)) => return,
                     Err(e) => log_once(&mut last_error, e.to_string()),
                 }
             }
@@ -983,7 +985,10 @@ impl Team {
             self.touch(&id, |t| t.called.notify_one());
             let done = if conn.alpn() == SYNC { self.exchange(&conn, &id).await } else { self.reply(&conn, peer).await };
             if let Err(e) = done {
-                return eprintln!("agentmind: a teammate's connection stopped: {e}");
+                if !matches!(self.peer(&id).await, Ok(None)) {
+                    eprintln!("agentmind: a teammate's connection stopped: {e}");
+                }
+                return;
             }
         }
         // The caller closes once it has everything; closing here could cut off the last bytes.
