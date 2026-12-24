@@ -409,14 +409,20 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
 /// What the person asked in a session, oldest first: everything, or from one question on.
 pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
     // Who spoke first, without the texts: most messages are neither a question nor the start of an answer.
+    // The time alone comes first, because only that is in the index: the messages before it are never looked at.
     let said: Vec<(i64, bool)> = conn
         .prepare_cached(
             "SELECT n.rowid, n.label = 'user' FROM edge e JOIN node n ON n.id = e.src
-             WHERE e.dst = ?1 AND e.rel = 'said_in' AND (?2 IS NULL OR (e.at, n.rowid) >= (SELECT at, rowid FROM node WHERE rowid = ?2))
+             WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at >= coalesce((SELECT at FROM node WHERE rowid = ?2), '')
+               AND (?2 IS NULL OR (e.at, n.rowid) >= (SELECT at, rowid FROM node WHERE rowid = ?2))
              ORDER BY e.at, n.rowid",
         )?
         .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_>>()?;
+    if said.is_empty() && from.is_some() {
+        // That question is gone.
+        return questions(conn, session, None);
+    }
     let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
     let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
     let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
@@ -751,6 +757,7 @@ mod tests {
         let next = read(Some(first[1].key));
         assert_eq!((next[0].key, text(&next)), (first[1].key, vec![pair("Also", "Next"), pair("Next", "")]));
         assert_eq!(read(None)[1..], next[..]);
+        assert_eq!(read(Some(-1)), read(None));
         assert_eq!(questions(&graph.store().conn, "session:a", None).unwrap().len(), 150);
     }
 
