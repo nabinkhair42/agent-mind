@@ -19,6 +19,7 @@
 #   asleep [team] [minutes]   a computer is paused, 1 minute unless you say 20
 #   messages [team] [count]   follow-ups from every computer to every other at once
 #   away [team] [count]       follow-ups for a computer that is closed, while the senders are closed and killed too
+#   lost-answer [team] [count]   the network goes away after a follow-up arrived and before the sender hears of it
 #   rough 10 [count]          a team in two networks, with some killed and some cut off at the same moment
 #   remove-offline, remove-syncing, remove-sending
 #   mac              this computer joins the team too (macOS only)
@@ -250,6 +251,12 @@ got() {
     local count=$1 said; shift
     if said=$(eye received "$count" "$limit" $(names "$@") 2>&1); then say "ok     $said"; else say "FAULT  $said"; failed=1; fi
 }
+# settled <number>: it hears that all its follow-ups reached their agents.
+settled() {
+    local end=$(($(date +%s) + limit)) said
+    until said=$(eye queued "c$1"); [[ $said == "sent "* && $said != *,* ]]; do [ "$(date +%s)" -lt $end ] || { say "FAULT  follow-ups of c$1 have no end: $said"; failed=1; return; }; done
+    say "ok     c$1 knows the end of all: $said"
+}
 away() {
     local count=${1:-20} n
     begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
@@ -262,8 +269,31 @@ away() {
     since=$(now); start 2 run; until [ "$(eye arrived c1 c2)" -gt 0 ]; do [ "$(($(date +%s) - begun))" -lt 900 ] || break; done
     kill_hard 1; say "c2 is open, and c1 was killed while it hands over: $(eye queued c1)"; start 1 run
     up 2; write 1 $((2 * count)) 2; got $((2 * count)) $(all)
-    say "follow-ups of c1: $(eye queued c1)"
+    settled 1
     step "and all in step, since c2 is open" "$limit" $(all)
+}
+# lose_answer: cuts off c2 at a moment when it has answered a follow-up of c1 and c1 does not know that.
+# What c2 sends takes 300 ms, and all that is still on its way is lost with the network.
+lose_answer() {
+    local try
+    c 2 tc qdisc replace dev eth0 root netem delay 300ms
+    for try in $(seq 60); do
+        c 2 ip link set eth0 down; sleep .2
+        ! eye answer-lost c1 c2 2>/dev/null || { say "try $try: c2 took a follow-up and its answer is lost: $(eye queued c1)"; return; }
+        c 2 ip link set eth0 up; sleep "1.$((RANDOM % 10))"
+    done
+    say "FAULT  no answer was lost, so this proves nothing"; failed=1
+}
+lost-answer() {
+    local count=${1:-40} writing
+    begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
+    c 2 tc qdisc replace dev eth0 root netem delay 300ms
+    write 1 "$count" 1 & writing=$!; sleep 1
+    lose_answer; kill_hard 1; start 1 run; c 2 ip link set eth0 up; up 1; say "c1 was killed and opened, and the network is back"; sleep 3
+    lose_answer; sleep 25; c 2 ip link set eth0 up; say "the network is back after 25 s, and c1 went on running"; sleep 3
+    lose_answer; kill_hard 1; sleep 25; start 1 run; up 1; c 2 ip link set eth0 up; say "c1 was killed, and both are back after 25 s"
+    wait $writing; c 2 tc qdisc del dev eth0 root
+    write 1 "$count" $(but 1); got "$count" $(all); settled 1
 }
 # Odd and even numbers are in two networks with only a relay between them. c3 and c4 are killed, c5 and c6 are cut off.
 rough() {
@@ -359,7 +389,7 @@ mac() {
 begun=$(date +%s)
 case $case in
     clean) clean "${2:-}"; exit ;;
-    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | away | rough | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
+    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | away | lost-answer | rough | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
     *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
 say "what the programs said:"

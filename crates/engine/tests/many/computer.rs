@@ -6,7 +6,7 @@ use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -45,6 +45,7 @@ fn main() {
         ["received", count, limit, ..] => until_received(number(count), number(limit), &args[3..]),
         ["arrived", from, ..] => arrived(from, &args[2..]),
         ["queued", name] => queued(name),
+        ["answer-lost", from, to] => answer_lost(from, to),
         ["check", name] => check(name),
         ["logs", ..] => logs(&args[1..]),
         _ => Err("see crates/engine/tests/many/run.sh".into()),
@@ -521,6 +522,15 @@ fn queued(name: &str) -> Res<()> {
     let all: Vec<String> = all.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     println!("{}", all.join(", "));
     Ok(())
+}
+
+/// Fails unless `to` took and answered a follow-up of which `from` does not know that it arrived.
+fn answer_lost(from: &str, to: &str) -> Res<()> {
+    let sql = "SELECT request FROM follow_up WHERE status = 'sending' AND computer = ?1";
+    let sending: Option<String> = read_only(from)?.query_row(sql, [look(to)?.id], |r| r.get(0)).optional()?;
+    let sql = "SELECT EXISTS (SELECT 1 FROM request WHERE peer = ?1 AND id = ?2 AND reply IS NOT NULL)";
+    let taken: bool = read_only(to)?.query_row(sql, [Some(look(from)?.id), sending], |r| r.get(0))?;
+    if taken { Ok(()) } else { Err("no answer was lost".into()) }
 }
 
 fn check(name: &str) -> Res<()> {
