@@ -118,6 +118,15 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
+/// Where the content of the side panel starts, and the menus that open in it.
+pub const PANEL_SIDE: Pixels = px(10.);
+pub const MENU_WIDTH: Pixels = px(320.);
+pub const MENU_LEAST: Pixels = px(200.);
+/// What the check mark and the edges of a menu take beside its words.
+pub const MENU_AROUND: Pixels = px(48.);
+pub const FINDER_HEIGHT: Pixels = px(340.);
+/// A commit in the list: what it says, and below it which one it is and when it was made.
+pub const COMMIT_ROW: Pixels = px(48.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 
