@@ -195,8 +195,9 @@ fn network() -> Network {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let relay = var("RELAY").map(|url| RelayMap::from(url.parse::<RelayUrl>().expect("RELAY is a URL")));
     let server = var("ADDRESSES");
-    Arc::new(move || {
-        let mut builder = Endpoint::builder(presets::Minimal).relay_mode(relay.clone().map_or(RelayMode::Disabled, RelayMode::Custom));
+    Arc::new(move |port| {
+        let builder = Endpoint::builder(presets::Minimal).bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).expect("a valid address");
+        let mut builder = builder.relay_mode(relay.clone().map_or(RelayMode::Disabled, RelayMode::Custom));
         if let Some(url) = &server {
             let url = || url.parse().expect("ADDRESSES is a URL");
             builder = builder.address_lookup(PkarrPublisher::builder(url())).address_lookup(PkarrResolver::builder(url()));
