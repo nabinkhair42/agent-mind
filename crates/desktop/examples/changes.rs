@@ -1,6 +1,6 @@
 //! The changes panel alone, with a made-up project in a temporary folder.
 //!
-//! `cargo run -p agentmind-desktop --example changes [project|huge|empty|no-git|gone|elsewhere] [still]`
+//! `cargo run -p agentmind-desktop --example changes [project|huge|empty|lost|no-git|gone|elsewhere] [still]`
 
 #![allow(dead_code)]
 
@@ -37,6 +37,8 @@ fn main() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&data).unwrap();
     let source = make(&case, &project, &data);
+    // Its commits are known, but git finds nothing of them.
+    let lost = case == "lost";
     // It is not started, so it reads no sessions and asks no agents.
     let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone(), ..Default::default() }).unwrap());
     gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
@@ -57,6 +59,7 @@ fn main() {
         let open = |window: &mut Window, cx: &mut App| {
             let panel = cx.new(|cx| {
                 let mut panel = Changes::new(backend, Layout::default(), window, cx);
+                panel.remember(lost, lost, cx);
                 panel.show(source, window, cx);
                 panel
             });
@@ -131,7 +134,7 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
             git(root, &["init", "-q", "-b", "main"]);
             before(root);
             commit(root, "Start the shop");
-            if case != "empty" {
+            if case != "empty" && case != "lost" {
                 git(root, &["checkout", "-q", "-b", "cents"]);
                 put(root, "src/cart/total.rs", in_cents());
                 commit(root, "Count money in cents");

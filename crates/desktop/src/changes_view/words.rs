@@ -87,7 +87,7 @@ pub fn kind(kind: Kind) -> &'static str {
 /// The choices of the menu: what is compared, its name, and what it holds.
 pub fn scopes() -> [(Compare, &'static str, &'static str); 3] {
     [
-        (Compare::Session, "This session", "files it edited"),
+        (Compare::Session, "This session", "files it edited, with later work in them"),
         (Compare::Uncommitted, "Uncommitted", "all since the last commit"),
         (Compare::Branch, "Whole branch", "since the default branch"),
     ]
@@ -203,13 +203,19 @@ pub fn groups(diff: &str) -> Vec<Group> {
     groups
 }
 
-pub fn no_files(compare: &Compare) -> &'static str {
-    match compare {
-        Compare::Session => "This session has not changed any files.",
+/// What to say when git lists no files. `edited` and `committed` are what is known of the session itself.
+pub fn no_files(compare: &Compare, edited: bool, committed: bool) -> (&'static str, &'static str) {
+    let words = match compare {
+        Compare::Session if committed => {
+            return ("No changes found", "AgentMind found no changes in the files this session edited. Its commits show what it did.");
+        }
+        Compare::Session if edited => return ("No changes found", "This session edited files, but AgentMind found no changes in them."),
+        Compare::Session | Compare::Between { .. } => "This session has not changed any files.",
         Compare::Uncommitted => "Everything is committed.",
         Compare::Branch => "This branch has not changed any files.",
         Compare::Commit(_) => "This commit did not change any files.",
-    }
+    };
+    ("No changes", words)
 }
 
 /// The row of a file the agent edited. The graph has its path from the project, from the session's folder, or in full.
@@ -282,6 +288,16 @@ mod tests {
         assert_eq!(groups(diff), [group(2, 2, 1, 2), group(10, 11, 0, 1)]);
         let changed: Vec<_> = changed(diff).into_iter().map(|c| (c.added, c.old, c.new, &diff[c.text])).collect();
         assert_eq!(changed, [(false, 2, 2, "b"), (true, 3, 2, "c"), (true, 3, 3, "d"), (true, 10, 11, "h")]);
+    }
+
+    #[test]
+    fn a_session_that_edited_or_committed_is_never_said_to_have_changed_nothing() {
+        let says = |edited, committed| no_files(&Compare::Session, edited, committed).1;
+        assert!(says(false, false).contains("has not changed any files"));
+        for (edited, committed) in [(true, false), (false, true), (true, true)] {
+            assert!(!says(edited, committed).contains("has not changed"));
+            assert_eq!(says(edited, committed).contains("commits"), committed);
+        }
     }
 
     #[test]
