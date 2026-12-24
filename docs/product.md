@@ -90,7 +90,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads OpenCode sessions, versions 1 and 2 | Built |
 | Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
 | Reads Antigravity sessions | Built, not tried on a real conversation |
-| Reads Kiro sessions | Planned |
+| Reads Kiro sessions, from its editor and the command line | Built, not tried with a real Kiro |
 
 ### Team
 
@@ -122,7 +122,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
-- **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
+- **Copilot sessions in a terminal, and Antigravity and Kiro sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **Sub-agents that Codex starts show as sessions of their own.**

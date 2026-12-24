@@ -12,7 +12,7 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         // No agent can be found, and the person's own folders are out of reach.
         command.args(args).env("PATH", &home).env("SHELL", home.join("none")).env("HOME", &home).env("USERPROFILE", &home);
         command.env("AGENTMIND_HOME", home.join("data")).env("CLAUDE_CONFIG_DIR", &home).env("CODEX_HOME", &home);
-        for folder in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "COPILOT_HOME", "APPDATA"] {
+        for folder in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "COPILOT_HOME", "KIRO_HOME", "APPDATA"] {
             command.env(folder, &home);
         }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -32,7 +32,7 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         "windows" => Some("APPDATA"),
         _ => Some("XDG_CONFIG_HOME"),
     };
-    let everywhere = ["AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+    let everywhere = ["AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
     for var in everywhere.into_iter().chain(only_here) {
         let refused = call(&["team"]).current_dir(&home).env(var, foreign).output().unwrap();
         let says = String::from_utf8_lossy(&refused.stderr).into_owned();

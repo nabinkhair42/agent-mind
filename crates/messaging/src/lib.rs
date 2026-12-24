@@ -426,7 +426,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
         Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
-        Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 

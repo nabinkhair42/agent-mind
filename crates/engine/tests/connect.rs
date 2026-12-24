@@ -69,6 +69,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         opencode_state: folder("opencode-state"),
         copilot: folder("copilot"),
         gemini: folder("gemini"),
+        kiro: folder("kiro"),
         vscode: folder("vscode"),
     };
     fs::create_dir_all(&folders.data).unwrap();
@@ -134,7 +135,7 @@ fn computers_connect_and_come_back_by_themselves() {
     unsafe {
         // No agent can be found.
         std::env::set_var("PATH", &root);
-        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             std::env::set_var(var, root.join("home"));
         }
         std::env::set_var("SHELL", root.join("none"));
