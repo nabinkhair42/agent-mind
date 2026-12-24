@@ -319,8 +319,11 @@ messages() {
     got "$count" $(all)
     c 1 computer ask send "$(printf '%08d' 2)-0000-4000-9000-000000000000" "please refuse this" >/dev/null; sleep 5
     say "a follow-up that c2's agent refused. c2 shows: $(c 2 computer ask queue 00000002-0000-4000-9000-000000000000)"
-    said=$(c 1 computer ask queue 00000002-0000-4000-9000-000000000000)
-    if [ "$said" != "[]" ]; then say "ok     c1, who sent it, shows: $said"; else say "FAULT  c1, who sent it, shows nothing about it"; failed=1; fi
+    local end=$(($(date +%s) + limit))
+    until said=$(c 1 computer ask queue 00000002-0000-4000-9000-000000000000); [[ $said == *refused:* ]]; do
+        [ "$(date +%s)" -lt $end ] || { say "FAULT  c1, who sent it, does not hear why: $said"; failed=1; return; }
+    done
+    say "ok     c1, who sent it, shows: $said"
 }
 # The last computer is removed by c1: in the program that runs, as the app does it, or with REAL=1 by the command beside it.
 put_out() { if [ $program = computer ]; then c 1 computer ask remove "c$team" >/dev/null; else c 1 agentmind remove "c$team"; fi; }
