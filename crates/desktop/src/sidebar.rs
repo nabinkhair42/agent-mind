@@ -46,32 +46,55 @@ pub fn lines(sessions: &[Arc<Session>], unfolded: &HashSet<String>, current: Opt
     lines
 }
 
+/// Brings the sessions up to date where they stand, without moving a row. Says no while there is no row to keep.
+pub fn hold(lines: &mut [Line], sessions: &[Arc<Session>]) -> bool {
+    for line in lines.iter_mut() {
+        if let Line::Session(session) = line
+            && let Some(now) = sessions.iter().find(|s| s.id == session.id)
+        {
+            *session = now.clone();
+        }
+    }
+    !lines.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::{Latest, State};
 
+    fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
+        Arc::new(Session {
+            id: id.into(),
+            title: id.into(),
+            project: project.into(),
+            at: at * 60,
+            agent: None,
+            computer: None,
+            state,
+            needs_you: None,
+            blocked: None,
+            folder: None,
+            latest: Latest::default(),
+            agents_working: 0,
+            queued: 0,
+            failed: false,
+            followup: None,
+        })
+    }
+
+    #[test]
+    fn rows_are_held_only_when_there_are_some() {
+        let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
+        let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Ready)];
+        assert!(!hold(&mut [], &after));
+        let mut held = lines(&before, &HashSet::new(), None);
+        assert!(hold(&mut held, &after));
+        assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
+    }
+
     #[test]
     fn projects_follow_the_board_and_finished_sessions_fold() {
-        let session = |id: &str, project: &str, at: i64, state: State| {
-            Arc::new(Session {
-                id: id.into(),
-                title: id.into(),
-                project: project.into(),
-                at: at * 60,
-                agent: None,
-                computer: None,
-                state,
-                needs_you: None,
-                blocked: None,
-                folder: None,
-                latest: Latest::default(),
-                agents_working: 0,
-                queued: 0,
-                failed: false,
-                followup: None,
-            })
-        };
         let sessions = [
             session("old", "shop", 1, State::Finished),
             session("done", "shop", 9, State::Finished),
