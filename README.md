@@ -2,7 +2,7 @@
 
 See every coding agent session on your team's computers, read what changed, and send the next instruction. Agents can ask what other sessions already did.
 
-**AgentMind is not ready to use.** The knowledge graph and the command line run. The window, team sync and follow-ups for Claude Code are being built. The current secret filter still misses some secrets, so do not share a graph yet. [The product page](docs/product.md) lists what is built, in progress and planned.
+**AgentMind is not ready to use.** The knowledge graph, follow-ups, team sync and the window run on a Mac, but only made-up sessions have been tried in the window. Windows and Linux are not finished, and there is nothing to install yet. The secret filter cannot recognize every secret, so share a graph only with people you trust. [The product page](docs/product.md) lists what is built, in progress and planned.
 
 ## Try the command line
 

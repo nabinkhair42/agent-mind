@@ -5,7 +5,7 @@
 //! Projects with a git remote, and their files, are the same thing on every computer. They are never sent:
 //! a session names them, and their label and time follow from that, so nobody can rename or remove them.
 
-use crate::store::{Store, put_edge, put_node};
+use crate::store::{LATEST_TIME, Store, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -293,9 +293,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64)
 }
 
-/// A day ahead, for clocks that differ. Later times are not accepted.
 fn latest_time(tx: &Transaction) -> Result<String> {
-    tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')", [], |r| r.get(0))
+    tx.query_row(&format!("SELECT {LATEST_TIME}"), [], |r| r.get(0))
 }
 
 fn valid(row: &Row, limit: &str) -> bool {

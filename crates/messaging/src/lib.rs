@@ -109,6 +109,18 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str) -> 
     insert(store, session, &signed("Follow-up", sender, text)?, Some(&sender.id))
 }
 
+/// Queues a failed follow-up again as it was written, and still from whoever sent it.
+pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
+    store.conn.execute_batch(SCHEMA)?;
+    let saved = change(store, session, |db| {
+        let sql = "INSERT INTO follow_up(session, text, sender) SELECT session, text, sender FROM follow_up
+                   WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%'
+                     AND (sender IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = sender AND NOT removed)) RETURNING id";
+        db.query_row(sql, params![id, session], |r| r.get(0)).optional()
+    })?;
+    saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it left the team.".into())
+}
+
 fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
     let name: String = sender.name.chars().filter(|c| !c.is_control()).take(60).collect();
     if name.trim().is_empty() {
@@ -520,5 +532,40 @@ mod tests {
         assert!(claude_next(&store, "a").unwrap().unwrap().contains("mine"));
         let error = enqueue_from(&store, "a", &sam("Sam"), "again").unwrap_err().to_string();
         assert!(error.contains("not in the team"), "{error}");
+    }
+
+    #[test]
+    fn sending_again_keeps_the_sender() {
+        let mut store = memory();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        let next = || serde_json::from_str::<serde_json::Value>(&claude_next(&store, "a").unwrap().unwrap()).unwrap();
+        let id = enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap();
+        assert!(send_again(&store, "a", id).is_err(), "it has not failed");
+        let first = next();
+        claude_done(&store, id, "dropped", "a hook said no").unwrap();
+        assert!(send_again(&store, "b", id).is_err(), "another session's");
+        let again = send_again(&store, "a", id).unwrap();
+        let second = next();
+        assert_eq!((&second["text"], &second["asUser"]), (&first["text"], &false.into()));
+        claude_done(&store, again, "dropped", "a hook said no").unwrap();
+        store.update_team(&[], &["sam".into()]).unwrap();
+        assert!(send_again(&store, "a", again).is_err(), "its sender was removed");
+    }
+
+    #[test]
+    fn a_queue_from_the_first_version_still_sends() {
+        let dir = std::env::temp_dir().join(format!("agentmind-old-queue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.db");
+        let old = "CREATE TABLE follow_up(id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, text TEXT NOT NULL,
+                     status TEXT NOT NULL DEFAULT 'waiting', claimed_at INTEGER);
+                   INSERT INTO follow_up(session, text) VALUES ('a', 'old');";
+        Store::open(&path).unwrap().conn.execute_batch(&format!("{old}{SCHEMA}")).unwrap();
+        let store = Store::open(&path).unwrap();
+        enqueue(&store, "a", "new").unwrap();
+        assert!(claude_next(&store, "a").unwrap().unwrap().contains("old"));
+        assert_eq!(statuses(&store, "a"), ["waiting", "waiting"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,6 +1,8 @@
 # How AgentMind looks
 
-Almost black and white, in the manner of Vercel and Linear. Blue is the only accent. The colors come from the neutral and blue themes of [shadcn/ui](https://ui.shadcn.com/docs/theming).
+Calm and almost without color, with Codex as the reference: soft greys, small text, few lines and much space. Blue is the only accent.
+
+This page says how the window should be. The window does not follow all of it yet: issues 21, 17 and 22 in `.scratch/first-release/issues/` list what is missing.
 
 All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere else.
 
@@ -9,29 +11,57 @@ All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere 
 - Offer three looks on macOS, Windows and Linux: System, Light and Dark. System is the default and follows the computer while the app is open. Design and check every screen in both light and dark.
 - Use blue for the main action, focus, links and the marker of the current selection. Hovered and selected rows are grey.
 - Use red and green only for errors and diffs. Never let color be the only sign of something.
-- Separate things with space and thin lines. The panel below is the only box inside a box, and has the only shadow.
-- Use few text sizes. Weight and grey show what matters most.
-- Text needs a contrast of at least 4.5 to 1, in light and in dark, also on hovered and selected rows.
+- Separate things with space first, then with a slightly different grey. Lines are hardly visible, and only between the sidebar, the page and the side panel. The composer, code blocks and selected rows have no border.
+- Keep text small and light, as in the table below. Position and grey show what matters most, not weight.
+- Text needs a contrast of at least 4.5 to 1, in light and in dark, also on hovered and selected rows and in placeholders.
 - Nothing jumps: a secret's bar, a count or a loading state never changes the height of its row.
+
+## Text
+
+| Where | Size | Weight |
+|---|---|---|
+| Conversation | 14, with a line height of about 22 | regular |
+| Sidebar, board, side panel, Settings | 13 | regular |
+| Quiet details | 12 | regular |
+| Code | 12 to 12.5 | regular |
+| Page titles, card titles, column names | as their surroundings | medium |
+
+## Greys of the dark look
+
+Measured in the owner's Codex screenshots. The light look uses matching light greys, with the same roles.
+
+| Role | Color |
+|---|---|
+| Page, side panel and changes | `#181818` |
+| Sidebar | about `#1f2225` |
+| Selected row | about `#313538` |
+| Composer | `#343434` |
+| Cards and chips | `#252525` to `#303030` |
+| Lines | `#252525` to `#2e2e2e` |
+| The person's bubble | about `#183e76` |
+| Titles in the sidebar | `#d2d6d7` |
+| Labels | `#909497` |
 
 ## The window
 
 A sidebar on the left, and one page beside it. The board is the first page. Choosing a session, on the board or in the sidebar, opens it as a page of its own, as in Codex.
 
-- **Sidebar:** the same on every page, 256 px wide, after the one in Tallwatch. From the top: New task, Search, Board; then each project with its open sessions; at the bottom the user control. A blue dot means that a session needs the person, a ring that it is working. Finished sessions are one quiet row that opens. The sidebar is always there: it can fold to a strip of icons, 48 px wide, but never disappears.
-- **User control:** the row at the bottom of the sidebar. It opens a menu with Settings, the look, Add a computer and the shortcuts. AgentMind has no accounts, so it names this computer, not a user.
-- **Settings:** pages of their own. The sidebar changes to the list of settings with "Back to app" at the top, as in Tallwatch. A page is a column of panels, each with one setting in a row: what it is, its present state, and one control. Show only what AgentMind really knows.
+- **Sidebar:** the same on every page, 256 px wide, with rows of 30 px. From the top: New task, Search, Board; then each project as a folder with its open sessions indented below it; at the bottom the user control. A session shows only its title, and a mark at the right when it is working (a ring), needs the person (a blue dot) or has failed (a red dot). Finished sessions are one quiet row that opens. Shortcuts show on hover. The sidebar is always there: it can fold to a strip of icons, 48 px wide, but never disappears.
+- **User control:** the row at the bottom of the sidebar, with the name of this computer. It opens a menu with Settings and the look. AgentMind has no accounts, so it names a computer, not a user.
+- **Settings:** three pages of their own: Computers, Agents and General. The sidebar changes to their list, with a way back at the top, and Escape goes back too. A page is one calm column with a setting in each row: what it is, its present state, and one control. Computers is the most important: people connect, name and remove their computers there. Show only what AgentMind really knows, and no page for something that does not work yet.
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
 - **One project:** a click on a project's name in the sidebar shows the board for that project alone. A click on Board shows all again.
-- **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is a column of at most 620 px on the plain page, with the follow-up box at its foot. The person's messages are blue bubbles on the right; the agent's text has no box. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits. The follow-up box names the agent, and the computer when it is another one.
-- **Side panel:** to the right of the conversation, full height, with a thin line instead of a tray. It has two tabs, Changes and Commits, and one button hides it.
-- **New task:** a page, not a dialog. One box in the middle, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
+- **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is one column in the middle, at most about 700 px wide, with about 64 px above a person's message and 40 px below it. The person's messages are blue bubbles on the right; the agent's text has no box. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits.
+- **Composer:** one box, as wide as the conversation, that floats over its end. It names the agent, and the computer when it is another one. What the person should know, such as that the agent waits for them, is one short quiet line inside it. Nothing stands above or below it.
+- **Side panel:** to the right of the conversation, full height. It has two tabs, Changes and Commits. It is closed when a session is first opened, one button opens it, and the person's choice is remembered. A file under "Worked for" opens it at that file. Added and removed lines have soft fills, and changed words only a weak tint.
+- **New task:** a page, not a dialog, with the heading "What needs doing?". It has one composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
 - **Narrow window:** the sidebar folds to its strip first, then the changes take turns with the conversation.
 
 ## The panel
 
 The panel holds one session on the board, and one section elsewhere. It follows the Panel component of Tallwatch, another product of the owner: a grey tray around one raised surface.
 
+- The tray and the surface are told apart by their greys, not by two borders.
 - The header, on the tray, says where: agent, project, another computer's name, and time.
 - The raised surface says what: the title, and the one thing that matters now.
 - The footer, on the tray, says what is next: a question, a waiting follow-up, or the size of the change. Leave it out when there is nothing to say.
@@ -49,10 +79,10 @@ Show only what is known. Never fill a gap with invented text.
 
 ## What comes from Tallwatch
 
-The owner's Tallwatch design system is the model for the whole app. It is built for the web in TypeScript, so we rebuild its shapes in Rust with the kit's controls and copy no code. Look there before you design something new: a second look for a solved problem is a mistake.
+Codex is the reference for the window as a whole. The owner's Tallwatch design system is the model for the parts in it, such as cards, buttons and states. Where the two differ, follow Codex. Tallwatch is built for the web in TypeScript, so we rebuild its shapes in Rust with the kit's controls and copy no code. Look there before you design something new: a second look for a solved problem is a mistake.
 
 - **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
-- **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
+- **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. They stand on the board, in the composer and in Settings, not in the sidebar. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
 - **Panel:** a header has one height and names one thing. Never put a tray in a tray.
 - **Buttons:** one main button in blue. On a tray, buttons are flat and grey.
 - **Status:** a small badge beside the title, with a word in it. Nothing pulses.
@@ -77,4 +107,4 @@ GPUI names its styles much like Tailwind, so most of a component reads the same.
 
 ## Contrast
 
-Quiet text and the bright blue of the dark look are the ones to watch, because panels put them on a grey tray. In the dark look, blue text on a tray is `#5b9bff`, since the usual `#2b7fff` is too dark there (4.0 to 1). In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
+Quiet text and the bright blue of the dark look are the ones to watch, because cards put them on a lighter grey. Measure them again whenever a grey changes. In the dark look, blue text on a tray is `#5b9bff`, because the usual `#2b7fff` is too dark there. In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
