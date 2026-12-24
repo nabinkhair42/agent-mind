@@ -3,6 +3,7 @@
 
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -31,13 +32,21 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
     let Some(server) = server(state) else { return Vec::new() };
     let Ok(listed) = server.get("/api/session?limit=50&archived=false") else { return Vec::new() };
     let running = server.get("/api/session/active").unwrap_or_default();
-    let asks = |path: &str, what: &str| -> Vec<(String, String)> {
-        let rows = server.get(path).unwrap_or_default();
-        let rows = rows["data"].as_array().cloned().unwrap_or_default();
-        rows.iter().filter_map(|r| Some((r["sessionID"].as_str()?.to_string(), what.to_string()))).collect()
+    let asks = |id: &str, what: &str| {
+        let answer = server.get(&format!("/api/session/{id}/{what}")).unwrap_or_default();
+        answer["data"].as_array().is_some_and(|open| !open.is_empty())
     };
-    let mut waiting = asks("/api/permission/request", "It needs your permission to continue.");
-    waiting.extend(asks("/api/form", "It asked you a question."));
+    // Only a running session can wait. What a helper agent asks counts for the session that started it.
+    let mut waiting = HashMap::new();
+    for s in listed["data"].as_array().into_iter().flatten() {
+        let Some(id) = s["id"].as_str().filter(|id| !running["data"][id].is_null()) else { continue };
+        let what = match () {
+            _ if asks(id, "permission") => "It needs your permission to continue.",
+            _ if asks(id, "form") => "It asked you a question.",
+            _ => continue,
+        };
+        waiting.insert(s["parentID"].as_str().unwrap_or(id), what);
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.);
     listed["data"]
         .as_array()
@@ -46,7 +55,7 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
         .filter_map(|s| {
             let id = s["id"].as_str()?;
             let busy = !running["data"][id].is_null();
-            let needs_you = waiting.iter().find(|(session, _)| session == id).map(|(_, what)| what.clone());
+            let needs_you = waiting.get(id).map(|what| what.to_string());
             let recent = s["time"]["updated"].as_f64().is_some_and(|ms| now - ms < RECENT.as_millis() as f64);
             if !(recent || busy || needs_you.is_some()) || s["parentID"].is_string() {
                 return None;
@@ -168,10 +177,12 @@ mod tests {
                         { "id": "ses_a", "time": { "updated": now }, "location": { "directory": "/w" } },
                         { "id": "ses_old", "time": { "updated": 1 }, "location": { "directory": "/o" } },
                         { "id": "ses_child", "parentID": "ses_a", "time": { "updated": now } },
+                        { "id": "ses_asks", "time": { "updated": now }, "location": { "directory": "/q" } },
                         { "id": "ses_busy", "time": { "updated": 1 }, "location": { "directory": "/b" } } ] }).to_string()),
-                    _ if line.starts_with("GET /api/session/active") => ("200 OK", json!({ "data": { "ses_busy": { "type": "running" } } }).to_string()),
-                    _ if line.starts_with("GET /api/permission/request") => ("200 OK", json!({ "data": [{ "sessionID": "ses_a" }] }).to_string()),
-                    _ if line.starts_with("GET /api/form") => ("200 OK", json!({ "data": [] }).to_string()),
+                    _ if line.starts_with("GET /api/session/active") => ("200 OK", json!({ "data": { "ses_busy": { "type": "running" }, "ses_child": { "type": "running" }, "ses_asks": { "type": "running" } } }).to_string()),
+                    _ if line.starts_with("GET /api/session/ses_child/permission ") => ("200 OK", json!({ "data": [{ "id": "per_1" }] }).to_string()),
+                    _ if line.starts_with("GET /api/session/ses_asks/form ") => ("200 OK", json!({ "data": [{ "id": "frm_1" }] }).to_string()),
+                    _ if line.contains("/permission ") || line.contains("/form ") => ("200 OK", json!({ "data": [] }).to_string()),
                     _ if line.starts_with("POST /api/session/ses_a/prompt") => ("200 OK", "{}".into()),
                     _ => ("404 Not Found", json!({ "name": "SessionNotFoundError" }).to_string()),
                 };
@@ -199,6 +210,7 @@ mod tests {
         got.sort();
         assert_eq!(got, [
             ("ses_a".into(), "/w".into(), Some(false), Some("It needs your permission to continue.".into())),
+            ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
             ("ses_busy".into(), "/b".into(), Some(true), None),
         ]);
         send(&dir, "ses_a", "do this next").unwrap();

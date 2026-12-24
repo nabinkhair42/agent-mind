@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** needs-info
 
-- [ ] Conversations of the app, the command line and the editor are read
+- [x] Conversations of the app, the command line and the editor are read
 - [ ] It is tested whether a follow-up waits while the agent is busy, before any is promised
 
 ## Facts
@@ -18,3 +18,10 @@ From antigravity.google/docs and what its files look like. Closed source.
 - State: hooks in `~/.gemini/config/hooks.json`; `Stop` reports `fullyIdle`.
 - Follow-up: `agentapi send-message`, from a background program that the person enables in the app.
 - Its terms allow hooks, plugins and ACP, and forbid using its login tokens elsewhere.
+
+## Comments
+
+The reader is built and tested with made-up rows. Two things need a computer where someone is signed in to Antigravity:
+
+- Whether rows of the agent's answers are really called `PLANNER_RESPONSE`. If not, only what the person typed is shown, with the files and commits.
+- Whether `agentapi send-message` waits while the agent is busy. Until that is known, AgentMind sends nothing to Antigravity.

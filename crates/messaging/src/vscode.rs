@@ -3,9 +3,11 @@
 
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -48,37 +50,24 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     found
 }
 
-/// The Copilot sessions every running editor lists, with what they are doing. The editor lists every session it
-/// ever had, so an idle one counts as open for a day, like in OpenCode.
+/// The Copilot sessions every running editor lists, with what they are doing.
 pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
-    let mut found = Vec::new();
-    let recent = |at: &Value| {
-        let clock = rusqlite::Connection::open_in_memory()?;
-        clock.query_row("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)", [at.as_str()], |r| r.get::<_, bool>(0))
-    };
-    for endpoint in endpoints(user_data) {
-        let Ok(mut host) = Host::connect(&endpoint) else { continue };
-        let Ok(listed) = host.sessions() else { continue };
-        found.extend(listed.into_iter().filter_map(|(item, id)| {
-            let status = item["status"].as_u64().unwrap_or(0);
-            let old = status & IN_PROGRESS == 0 && !recent(&item["modifiedAt"]).unwrap_or(false);
-            if status & ARCHIVED != 0 || old {
-                return None;
-            }
-            let folder = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
-            Some(LiveSession {
-                agent: Agent::Copilot,
-                session: id,
-                cwd: folder,
-                busy: Some(status & IN_PROGRESS != 0),
-                started_at: None,
-                needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
-                can_send: true,
-                blocked: None,
-            })
-        }));
-    }
-    found
+    let listed = |endpoint| Host::connect(endpoint)?.sessions();
+    let all = endpoints(user_data).iter().filter_map(|endpoint| listed(endpoint).ok()).flatten().collect::<Vec<_>>();
+    let live = all.into_iter().map(|(item, session, _)| {
+        let status = item["status"].as_u64().unwrap_or(0);
+        LiveSession {
+            agent: Agent::Copilot,
+            session,
+            cwd: item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default(),
+            busy: Some(status & IN_PROGRESS != 0),
+            started_at: None,
+            needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
+            can_send: true,
+            blocked: None,
+        }
+    });
+    live.collect()
 }
 
 /// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
@@ -87,8 +76,7 @@ pub fn send(user_data: &Path, session: &str, text: &str) -> Res<()> {
     let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(); // A used id would replace that message.
     for endpoint in endpoints(user_data) {
         let Ok(mut host) = Host::connect(&endpoint) else { continue };
-        let Some((item, _)) = host.sessions()?.into_iter().find(|(_, found)| found == session) else { continue };
-        let chat = item["defaultChat"].as_str().or(item["chats"][0]["resource"].as_str()).ok_or("This session has no chat to write in.")?.to_string();
+        let Some((_, _, chat)) = host.sessions()?.into_iter().find(|(_, found, _)| found == session) else { continue };
         // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
         host.call("subscribe", json!({ "channel": chat }))?;
         let action = json!({
@@ -99,6 +87,14 @@ pub fn send(user_data: &Path, session: &str, text: &str) -> Res<()> {
         return Ok(());
     }
     Err("VS Code is not running this session now. Open it there to send a follow-up.".into())
+}
+
+/// The id Copilot files the transcript under. The editor gives a session an id of its own and names Copilot's only
+/// in the chat, beside what each answer used, so there is none before the first answer.
+fn copilot_id(chat: &Value) -> Option<String> {
+    let turns = chat["snapshot"]["state"]["turns"].as_array()?;
+    let id = turns.iter().rev().find_map(|turn| turn["usage"]["_meta"]["vscode.modelCall"]["sdkSessionId"].as_str())?;
+    Some(id.to_string())
 }
 
 /// A `file:` URI as a path.
@@ -146,10 +142,11 @@ impl Host {
         Ok(host)
     }
 
-    /// The WebSocket opening handshake. The token goes in the query, as the editor requires.
+    /// The WebSocket opening handshake. The token goes in the query, as the editor requires. The key only has to be
+    /// 16 bytes: it guards against caches, which a connection on this computer does not pass.
     fn handshake(&mut self, token: &str) -> Res<()> {
         let request = format!(
-            "GET /?tkn={token} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWFnZW50bWluZA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET /?tkn={token} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWNsaWVudA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
         self.stream.get_mut().write_all(request.as_bytes())?;
         let mut line = String::new();
@@ -166,20 +163,28 @@ impl Host {
         Ok(())
     }
 
-    /// Copilot sessions as the host lists them, each with the id its transcript is filed under. That is the
-    /// session the editor wraps when it names one, otherwise the host's own.
-    fn sessions(&mut self) -> Res<Vec<(Value, String)>> {
+    /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
+    /// every session it ever had, so an idle one counts as open for a day, like in OpenCode.
+    fn sessions(&mut self) -> Res<Vec<(Value, String, String)>> {
+        /// Copilot's id for each chat. Reading a chat to find it is slow and the id stays, so it is done once.
+        static IDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 }))?;
-        let items = listed["items"].as_array().cloned().unwrap_or_default();
-        Ok(items
-            .into_iter()
-            .filter(|item| item["provider"] == "copilot")
-            .filter_map(|item| {
-                let uri = item["backingSession"].as_str().or(item["resource"].as_str())?;
-                let id = uri.rsplit('/').next()?.to_string();
-                Some((item, id))
-            })
-            .collect())
+        let clock = rusqlite::Connection::open_in_memory()?;
+        let mut recent = clock.prepare("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)")?;
+        let mut found = Vec::new();
+        for item in listed["items"].as_array().into_iter().flatten().filter(|item| item["provider"] == "copilotcli") {
+            let status = item["status"].as_u64().unwrap_or(0);
+            let open = status & IN_PROGRESS != 0 || recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
+            let chat = item["defaultChat"].as_str().or(item["chats"][0]["resource"].as_str());
+            let Some(chat) = chat.filter(|_| open && status & ARCHIVED == 0) else { continue };
+            let known = IDS.lock().unwrap_or_else(|e| e.into_inner()).get(chat).cloned();
+            let id = known.or_else(|| copilot_id(&self.call("subscribe", json!({ "channel": chat })).ok()?));
+            if let Some(id) = id {
+                IDS.lock().unwrap_or_else(|e| e.into_inner()).insert(chat.into(), id.clone());
+                found.push((item.clone(), id, chat.into()));
+            }
+        }
+        Ok(found)
     }
 
     /// One JSON-RPC request and its answer. Notifications that arrive in between are left aside.
@@ -281,7 +286,7 @@ fn socket(path: &str) -> Res<Box<dyn Stream>> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[test]
     fn folders_come_out_of_file_uris() {
@@ -306,6 +311,9 @@ mod tests {
                 while line != "\r\n" {
                     line.clear();
                     stream.read_line(&mut line).unwrap();
+                    if let Some(key) = line.strip_prefix("Sec-WebSocket-Key: ") {
+                        assert_eq!(data_encoding::BASE64.decode(key.trim().as_bytes()).unwrap().len(), 16, "the editor refuses any other length");
+                    }
                 }
                 stream.get_mut().write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n").unwrap();
                 let write = |stream: &mut BufReader<TcpStream>, text: &str| {
@@ -344,17 +352,25 @@ mod tests {
                     write(&mut stream, &json!({ "jsonrpc": "2.0", "method": "event", "params": {} }).to_string());
                     let answer = match request["method"].as_str().unwrap() {
                         "initialize" => json!({ "id": id, "result": { "protocolVersion": "1.1.0" } }),
-                        "listSessions" => json!({ "id": id, "result": { "items": [
-                            { "resource": "ahp-session:/1111", "provider": "copilot", "status": 1, "modifiedAt": now,
-                              "workingDirectories": ["file:///Users/me/my%20shop"], "defaultChat": "ahp-chat:/c1" },
-                            { "resource": "ahp-session:/2222", "provider": "copilot", "status": 24, "workingDirectories": ["file:///w"] },
-                            { "resource": "ahp-session:/3333", "provider": "copilot", "status": 65, "modifiedAt": now },
-                            { "resource": "ahp-session:/4444", "provider": "other", "status": 1, "modifiedAt": now },
-                            { "resource": "ahp-session:/6666", "provider": "copilot", "status": 1, "modifiedAt": "2026-01-02T03:04:05.000Z" },
-                            { "resource": "ahp-session:/5555", "backingSession": "copilot:/5555-sdk", "provider": "copilot",
-                              "status": 8, "chats": [{ "resource": "ahp-chat:/gone" }] } ] } }),
-                        "subscribe" if request["params"]["channel"] == "ahp-chat:/c1" => json!({ "id": id, "result": {} }),
-                        "subscribe" => json!({ "id": id, "error": { "code": -32001, "message": "Resource not found" } }),
+                        "listSessions" => {
+                            let row = |n: u8, provider: &str, status: u8, at: &str| {
+                                json!({ "resource": format!("ahp-session:/{n}"), "provider": provider, "status": status, "modifiedAt": at,
+                                        "workingDirectories": ["file:///Users/me/my%20shop"], "defaultChat": format!("ahp-chat:/{n}") })
+                            };
+                            let old = "2026-01-02T03:04:05.000Z";
+                            let rows = [
+                                row(1, "copilotcli", 1, &now), row(2, "copilotcli", 24, old), row(3, "copilotcli", 65, &now),
+                                row(4, "claude", 1, &now), row(5, "copilotcli", 8, &now), row(6, "copilotcli", 1, old),
+                            ];
+                            json!({ "id": id, "result": { "items": rows } })
+                        }
+                        "subscribe" => {
+                            let chat = request["params"]["channel"].as_str().unwrap();
+                            // The fifth has no answer yet.
+                            let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("sdk-{}", &chat[10..]) } } } }, {}]);
+                            let turns = if chat == "ahp-chat:/5" { json!([]) } else { used };
+                            json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns } } } })
+                        }
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
                     write(&mut stream, &answer.to_string());
@@ -382,27 +398,24 @@ mod tests {
         let mut got: Vec<_> = sessions(&dir).into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you.is_some())).collect();
         got.sort();
         assert_eq!(got, [
-            ("1111".into(), "/Users/me/my shop".into(), Some(false), false),
-            ("2222".into(), "/w".into(), Some(true), true),
-            ("5555-sdk".into(), String::new(), Some(true), false),
+            ("sdk-1".into(), "/Users/me/my shop".into(), Some(false), false),
+            ("sdk-2".into(), "/Users/me/my shop".into(), Some(true), true),
         ]);
 
-        send(&dir, "1111", "hello").unwrap();
-        let error = send(&dir, "5555-sdk", "hello").unwrap_err().to_string();
-        assert!(error.contains("Resource not found"), "{error}");
+        send(&dir, "sdk-1", "hello").unwrap();
         assert!(send(&dir, "nope", "hello").unwrap_err().to_string().contains("not running"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
         assert!(calls.iter().all(|c| c["jsonrpc"] == "2.0"));
         let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").collect();
-        assert_eq!(actions.len(), 1, "nothing is sent to a chat that does not exist");
-        assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/c1");
+        assert_eq!(actions.len(), 1, "only the known session gets it");
+        assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
         let action = &actions[0]["params"]["action"];
         assert_eq!((action["type"].as_str(), action["kind"].as_str()), (Some("chat/pendingMessageSet"), Some("queued")));
         assert!(action["id"].as_str().unwrap().starts_with("agentmind-"));
         assert_eq!((action["message"]["text"].as_str(), action["message"]["origin"]["kind"].as_str()), (Some("hello"), Some("user")));
-        let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/c1").unwrap();
+        let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());
     }
 }

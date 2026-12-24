@@ -1,6 +1,6 @@
-# Working with Claude Code and Codex
+# Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352 and Codex 0.178.0. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -9,8 +9,11 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | Claude Code | `~/.claude/projects/<project>/<id>.jsonl` | the file name |
 | Claude Code subagents | deeper folders, below the parent session's folder | the parent folder's name |
 | Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` | the last 36 characters of the name |
+| OpenCode | `~/.local/share/opencode/opencode.db`, a SQLite database | the session's row |
+| GitHub Copilot, in the terminal and in VS Code | `~/.copilot/session-state/<id>/events.jsonl` | the folder's name |
+| Antigravity | `~/.gemini/<app>/brain/<id>/.system_generated/logs/`, where the app is `antigravity`, `antigravity-cli` or `antigravity-ide` | the folder below `brain` |
 
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` and `COPILOT_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
 
 Things that surprised us in real history:
 
@@ -20,14 +23,51 @@ Things that surprised us in real history:
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).
 - Agents often commit in git's quiet mode, which prints nothing, so the output alone misses commits.
 
+OpenCode:
+
+- The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
+- Version 2 has `session_v2`, `session_message` and `session_part`. Version 1 has `session`, `message` and `part`, and version 2 copies them when it first starts. AgentMind reads version 2 when its tables exist, otherwise version 1. Version 1 was checked against OpenCode's source, not by running it.
+- A message's parts can be in `session_part`, in the message itself, or in both.
+- A session's `time_updated` moves with every message, so a quiet session costs one comparison.
+
+GitHub Copilot:
+
+- A message that an agent or an automation wrote has a `source`. A helper agent's rows have an `agentId`. Copilot's own "go on" has `isAutopilotContinuation`. None of these counts as typed.
+- Text that a hook adds at the end of a turn is stored exactly like typed text. AgentMind cannot tell them apart.
+- `tool.execution_complete` names the edited files.
+
+Antigravity:
+
+- The row format is not documented. A step can be written again or out of order, so `step_index` is the key.
+- `transcript_full.jsonl` has the same rows uncut, and is read when it exists.
+- No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
+- Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
+
 ## Live states
 
 | Agent | Source | Tells us |
 |---|---|---|
 | Claude Code | `claude agents --json` | open sessions, whether each is busy, and what it waits for (`waitingFor`) |
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
+| OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
+| Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
+| Copilot in the terminal, Antigravity | nothing is read | they show as Finished |
 
 The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind.
+
+Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
+
+OpenCode and VS Code never close a session: they can continue any of them. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule.
+
+**OpenCode's server:** `~/.local/state/opencode/service.json` holds its address and a password, which `XDG_STATE_HOME` moves. It speaks HTTP with basic login, user `opencode`. The password must not reach a log, the graph or an error.
+
+- `/api/permission/request` and `/api/form` answer for one folder only, by default OpenCode's own. Ask `/api/session/<id>/permission` and `/api/session/<id>/form` instead.
+
+**VS Code's agent host:** each running host leaves a file in `agent-host/local-endpoint/entries/` in VS Code's user data folder, with an address and a token. It speaks the Agent Host Protocol: JSON-RPC over a WebSocket. The token must stay as secret as the password above. A host that quit can leave its file behind.
+
+- The documentation calls the Copilot provider `copilot`. The program calls it `copilotcli`.
+- The host gives a session an id of its own. Copilot's id, which names the transcript, is only in the chat: `usage._meta["vscode.modelCall"].sdkSessionId` of an answered turn. It is not documented. Without it the session is not shown as open, so a new session shows as Finished until its first answer.
+- The host also lists Claude and Codex sessions that run inside VS Code. AgentMind leaves them out.
 
 ## Sending a follow-up
 
@@ -47,6 +87,21 @@ The Codex lock folder is not documented. A lock file without a lock means nothin
 - `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
+**OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. Leave out the message `id`. Ids are shared by all sessions, and a used one is refused.
+
+**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first.
+
+**Copilot in the terminal:** read only for now. Both routes were tried in a real terminal session with a stand-in model:
+
+| Route | While it works | While it is idle | Catch |
+|---|---|---|---|
+| An extension that calls `session.send` with `mode: "enqueue"` | sent after the turn | sent at once | JavaScript, only with `--experimental`, and Copilot asks before it starts one |
+| The `agentStop` hook, answering `{"decision":"block","reason":"<text>"}` | sent after the turn | not sent until another turn ends | stored as if the person typed it |
+
+The extension is the one to build, once Copilot no longer calls extensions experimental.
+
+**Antigravity:** read only. Its app has `agentapi send-message`, but nothing says whether that waits for a busy agent, and it could not be tried without signing in.
+
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 
 ## Starting a task
@@ -63,6 +118,10 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 
+- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there.
+
 ## Rules for testing
+
+A real agent can be tried without an account: give it a stand-in model on this computer and folders of its own. OpenCode takes one as a provider in `opencode.json`, Copilot in the terminal through `COPILOT_PROVIDER_BASE_URL`, and VS Code through the action `root/modelSourceRegisterRequested`. Several of the surprises above only showed that way.
 
 Use stand-in programs, as `crates/messaging/tests/` does. A test must never reach a real session: it would spend someone's agent credit and could change their code.
