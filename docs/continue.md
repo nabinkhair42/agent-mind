@@ -32,7 +32,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Joining the parts
 
-Several parts were written at the same time, each in its own place. Issue 06 joins them.
+Tasks that other sessions can do at the same time are in `.scratch/first-release/parallel-work.md`. Several parts were written at the same time, each in its own place. Issue 06 joins them.
 
 1. **Show the team in the window**: invites, joining, the list of computers and removing one. The engine can do all of it; today only the command line offers it.
 2. **Try a team on two real computers**, also through a relay (issue 05).
