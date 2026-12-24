@@ -69,6 +69,10 @@ _Avoid_: Dashboard, home
 The screen for one session: its conversation, with the side panel next to it when it is open.
 _Avoid_: Workspace, detail page
 
+**Mark**:
+A short line beside the conversation that stands for one message a person sent, and leads to it.
+_Avoid_: Tick, minimap, bookmark
+
 **Side panel**:
 The part of the session view that shows the session's changes and commits.
 _Avoid_: Drawer, inspector
