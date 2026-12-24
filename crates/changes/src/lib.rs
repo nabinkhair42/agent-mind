@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -94,6 +95,13 @@ const DIFF_BYTES: usize = 4 << 20;
 const DIFF_LINES: usize = 20_000;
 const LINE_CHARS: usize = 4_000;
 const BIG_FILE: u64 = 64 << 20;
+/// How much one git may say about many files at once.
+const TOGETHER_BYTES: usize = 32 << 20;
+/// Windows takes about 32,000 characters in one command.
+const COMMAND_CHARS: usize = 16_000;
+/// More lines around a change than any file has, so that the unchanged ones can be shown too.
+const WHOLE_FILE: &str = "--unified=10000000";
+const NEAR_CHANGES: &str = "--unified=3";
 
 const DIFF: [&str; 9] = [
     "diff",
@@ -138,49 +146,66 @@ pub fn changed_files(folder: &Path, scope: &Scope) -> Res<Vec<FileChange>> {
 }
 
 pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
-    // The request may come from another computer. An empty path would match every file.
+    inside(file)?;
+    let repo = Repo::open(folder)?;
+    let (base, target) = repo.range(scope)?;
+    repo.diff(&base, target.as_deref(), file)
+}
+
+/// The same for many files, in their order, and much faster than one after the other. Where it is not too much, a diff
+/// has the whole file and not only the lines near a change.
+pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Result<Diff, String>>> {
+    let repo = Repo::open(folder)?;
+    let (base, target) = repo.range(scope)?;
+    let untracked = match target {
+        None => repo.need(&["ls-files", "--others", "--exclude-standard", "-z"], LIST_BYTES)?.out,
+        Some(_) => Vec::new(),
+    };
+    let untracked: HashSet<_> = untracked.split(|b| *b == 0).map(String::from_utf8_lossy).collect();
+    let mut found: Vec<Option<Diff>> = vec![None; files.len()];
+    for context in [WHOLE_FILE, NEAR_CHANGES] {
+        let missing: Vec<usize> = (0..files.len()).filter(|ix| found[*ix].is_none() && !untracked.contains(files[*ix].path.as_str()) && inside(&files[*ix]).is_ok()).collect();
+        let mut rest = &missing[..];
+        while !rest.is_empty() {
+            let mut chars = 0;
+            let fits = rest.iter().take_while(|ix| {
+                chars += files[**ix].path.len() + files[**ix].old_path.as_ref().map_or(0, String::len) + 32;
+                chars <= COMMAND_CHARS
+            });
+            let (now, later) = rest.split_at(fits.count().max(1));
+            repo.together(&base, target.as_deref(), files, now, context, &mut found)?;
+            rest = later;
+        }
+    }
+    // New files, odd names and very large changes need a git of their own.
+    let missing: Vec<usize> = (0..files.len()).filter(|ix| found[*ix].is_none()).collect();
+    let (next, alone) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    thread::scope(|scope| {
+        for _ in 0..missing.len().min(8) {
+            scope.spawn(|| {
+                while let Some(&ix) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let diff = inside(&files[ix]).and_then(|_| repo.diff(&base, target.as_deref(), &files[ix]));
+                    alone.lock().unwrap().push((ix, diff.map_err(|e| e.to_string())));
+                }
+            });
+        }
+    });
+    let mut all: Vec<Result<Diff, String>> = found.into_iter().map(|diff| Ok(diff.unwrap_or_default())).collect();
+    for (ix, diff) in alone.into_inner().unwrap() {
+        all[ix] = diff;
+    }
+    Ok(all)
+}
+
+/// The request may come from another computer. An empty path would match every file.
+fn inside(file: &FileChange) -> Res<()> {
     for path in std::iter::once(&file.path).chain(&file.old_path) {
         let inside = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
         if path.is_empty() || path.contains('\0') || !inside {
             return Err(format!("\"{}\" is not a path inside this repository.", visible(path)).into());
         }
     }
-    let repo = Repo::open(folder)?;
-    let (base, target) = repo.range(scope)?;
-    let only = format!(":(literal){}", file.path);
-    let mut args = DIFF.to_vec();
-    args.push("--unified=3");
-
-    if file.kind == Kind::Added && target.is_none() {
-        let untracked = repo.need(&["ls-files", "--others", "--exclude-standard", "-z", "--", &only], LIST_BYTES)?;
-        // Exactly this file: a folder's name would match everything in it.
-        if untracked.out.split(|b| *b == 0).any(|name| String::from_utf8_lossy(name) == file.path) {
-            if file.path.ends_with('/') {
-                return Ok(Diff::default());
-            }
-            // Git would follow a link to a folder here.
-            if let Ok(target) = repo.root.join(&file.path).read_link() {
-                let target = target.to_string_lossy().replace('\n', "␊");
-                let out = format!("@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n").into_bytes();
-                return Ok(parse_diff(&Out { out, ..Out::default() }, false));
-            }
-            let path = format!("./{}", file.path);
-            args.extend(["--no-index", "--", "/dev/null", &path]);
-            let out = repo.git(&args, DIFF_BYTES)?;
-            // With --no-index, 1 means the files differ.
-            return if out.cut || matches!(out.code, Some(0 | 1)) { Ok(parse_diff(&out, false)) } else { Err(explain(&out.err)) };
-        }
-    }
-
-    // A file replaced by a folder of the same name would otherwise match everything in that folder. This is a
-    // pattern because the literal "name/" would also drop a submodule of that name.
-    let escaped = file.path.replace('\\', r"\\").replace('[', r"\[").replace('*', r"\*").replace('?', r"\?");
-    let not_inside = format!(":(exclude,glob){escaped}/**");
-    let old = file.old_path.as_ref().map(|p| format!(":(literal){p}"));
-    args.push(&base);
-    args.extend(target.as_deref());
-    args.extend(["--", &only, old.as_deref().unwrap_or(&not_inside)]);
-    Ok(parse_diff(&repo.need(&args, DIFF_BYTES)?, old.is_some()))
+    Ok(())
 }
 
 /// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
@@ -258,6 +283,7 @@ impl Repo {
             ("core.fsmonitor", "false"),
             ("core.hooksPath", "/dev/null"),
             ("core.bigFileThreshold", "64m"),
+            ("core.quotePath", "false"),
             ("diff.renameLimit", "1000"),
             ("diff.suppressBlankEmpty", "false"),
             ("filter.agentmind.clean", ""),
@@ -310,6 +336,80 @@ impl Repo {
     fn need(&self, args: &[&str], limit: usize) -> Res<Out> {
         let out = self.git(args, limit)?;
         if out.cut || out.code == Some(0) { Ok(out) } else { Err(explain(&out.err)) }
+    }
+
+    fn diff(&self, base: &str, target: Option<&str>, file: &FileChange) -> Res<Diff> {
+        let only = format!(":(literal){}", file.path);
+        let mut args = DIFF.to_vec();
+        args.push(NEAR_CHANGES);
+
+        if file.kind == Kind::Added && target.is_none() {
+            let untracked = self.need(&["ls-files", "--others", "--exclude-standard", "-z", "--", &only], LIST_BYTES)?;
+            // Exactly this file: a folder's name would match everything in it.
+            if untracked.out.split(|b| *b == 0).any(|name| String::from_utf8_lossy(name) == file.path) {
+                if file.path.ends_with('/') {
+                    return Ok(Diff::default());
+                }
+                // Git would follow a link to a folder here.
+                if let Ok(target) = self.root.join(&file.path).read_link() {
+                    let target = target.to_string_lossy().replace('\n', "␊");
+                    let out = format!("@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n").into_bytes();
+                    return Ok(parse_diff(&Out { out, ..Out::default() }, false));
+                }
+                let path = format!("./{}", file.path);
+                args.extend(["--no-index", "--", "/dev/null", &path]);
+                let out = self.git(&args, DIFF_BYTES)?;
+                // With --no-index, 1 means the files differ.
+                return if out.cut || matches!(out.code, Some(0 | 1)) { Ok(parse_diff(&out, false)) } else { Err(explain(&out.err)) };
+            }
+        }
+
+        // A file replaced by a folder of the same name would otherwise match everything in that folder. This is a
+        // pattern because the literal "name/" would also drop a submodule of that name.
+        let escaped = file.path.replace('\\', r"\\").replace('[', r"\[").replace('*', r"\*").replace('?', r"\?");
+        let not_inside = format!(":(exclude,glob){escaped}/**");
+        let old = file.old_path.as_ref().map(|p| format!(":(literal){p}"));
+        args.push(base);
+        args.extend(target);
+        args.extend(["--", &only, old.as_deref().unwrap_or(&not_inside)]);
+        Ok(parse_diff(&self.need(&args, DIFF_BYTES)?, old.is_some()))
+    }
+
+    /// Fills `found` for the files at `which`. Leaves out what it cannot tell apart for sure, or not completely.
+    fn together(&self, base: &str, target: Option<&str>, files: &[FileChange], which: &[usize], context: &str, found: &mut [Option<Diff>]) -> Res<()> {
+        let mut args: Vec<String> = DIFF.iter().chain(&["--src-prefix=a/", "--dst-prefix=b/", context, base]).map(|a| a.to_string()).collect();
+        args.extend(target.map(String::from));
+        args.push("--".into());
+        let mut parts = HashMap::new();
+        for &ix in which {
+            let (path, old) = (&files[ix].path, files[ix].old_path.as_ref());
+            args.extend([Some(path), old].into_iter().flatten().map(|path| format!(":(literal){path}")));
+            parts.insert(format!("diff --git a/{} b/{path}\n", old.unwrap_or(path)), (ix, Vec::new()));
+        }
+        let out = self.need(&args.iter().map(String::as_str).collect::<Vec<_>>(), TOGETHER_BYTES)?;
+        // Lines of a file start with a space or a sign, so this starts only a new file.
+        let mut starts: Vec<usize> = Vec::new();
+        let mut at = 0;
+        for line in out.out.split_inclusive(|b| *b == b'\n') {
+            if line.starts_with(b"diff --git ") {
+                starts.push(at);
+            }
+            at += line.len();
+        }
+        let ends = starts.iter().skip(1).copied().chain((!out.cut).then_some(out.out.len()));
+        for (start, end) in starts.iter().zip(ends) {
+            let part = &out.out[*start..end];
+            let header = part.split_inclusive(|b| *b == b'\n').next().unwrap_or_default();
+            // A file that became a link has two parts.
+            if let Some((_, text)) = std::str::from_utf8(header).ok().and_then(|header| parts.get_mut(header)) {
+                text.extend_from_slice(part);
+            }
+        }
+        for (ix, text) in parts.into_values().filter(|(_, text)| !text.is_empty()) {
+            let diff = parse_diff(&Out { out: text, ..Out::default() }, files[ix].old_path.is_some());
+            found[ix] = Some(diff).filter(|diff| !diff.cut);
+        }
+        Ok(())
     }
 
     fn commit(&self, name: &str) -> Res<Option<String>> {

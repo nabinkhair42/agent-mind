@@ -77,6 +77,8 @@ pub struct Latest {
 pub struct Commit {
     pub hash: String,
     pub message: String,
+    /// When the session made it, in local time as `2026-01-31 14:05`, or empty.
+    pub at: String,
 }
 
 /// A project's folder, where a new task can run.
@@ -296,14 +298,25 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
     Ok(found)
 }
 
+/// The newest first.
+// shortcut: shows the newest 500 commits, add paging if a session ever has more.
 pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
-    let labels = linked(conn, session, "committed")?;
-    Ok(labels.iter().map(|label| commit(label)).collect())
+    conn.prepare_cached(
+        "SELECT n.label, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel = 'committed' ORDER BY e.at DESC, n.label LIMIT 500",
+    )?
+    .query_map([session], |r| Ok(commit(&r.get::<_, String>(0)?, r.get(1)?)))?
+    .collect()
 }
 
-fn commit(label: &str) -> Commit {
+fn commit(label: &str, at: String) -> Commit {
     let (hash, message) = label.split_once(' ').unwrap_or((label, ""));
-    Commit { hash: hash.into(), message: message.into() }
+    Commit { hash: hash.into(), message: message.into(), at }
+}
+
+/// The local date.
+pub fn today(conn: &Connection) -> Result<String> {
+    conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
 /// Where a session on this computer runs. None when its transcript is not here.
@@ -313,23 +326,19 @@ pub fn folder(conn: &Connection, session: &str) -> Result<Option<PathBuf>> {
         .optional()
 }
 
+// shortcut: shows the newest 500 files, add paging if a session ever has more.
 pub fn files(conn: &Connection, session: &str) -> Result<Vec<String>> {
-    linked(conn, session, "edited")
-}
-
-// shortcut: shows the newest 500 commits or files, add paging if a session ever has more.
-fn linked(conn: &Connection, session: &str, rel: &str) -> Result<Vec<String>> {
     conn.prepare_cached(
         "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst
-         WHERE e.src = ?1 AND e.rel = ?2 ORDER BY n.at DESC, n.label LIMIT 500",
+         WHERE e.src = ?1 AND e.rel = 'edited' ORDER BY n.at DESC, n.label LIMIT 500",
     )?
-    .query_map([session, rel], |r| r.get(0))?
+    .query_map([session], |r| r.get(0))?
     .collect()
 }
 
 /// One page of a session, oldest message first.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
-    let today = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
+    let today = today(conn)?;
     let (read, older, newer) = match place {
         Place::Latest => {
             let (messages, older) = read(conn, session, "", None)?;
@@ -360,15 +369,15 @@ type Timed = (Message, String, String);
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
     if let (Some((_, _, from)), Some((_, to, _))) = (read.first(), read.last()) {
         let mut stmt = conn.prepare_cached(
-            "SELECT e.rel, n.label, e.at FROM edge e JOIN node n ON n.id = e.dst
+            "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
              WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
         )?;
-        let work: Vec<(String, String, String)> =
-            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_>>()?;
-        for (rel, label, at) in work {
+        let work: Vec<(String, String, String, String)> =
+            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+        for (rel, label, at, local) in work {
             let next = read.partition_point(|(_, said, _)| *said < at);
             let message = &mut read[next].0;
-            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label)) }
+            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
         }
     }
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
@@ -617,6 +626,7 @@ mod tests {
         let store = graph.store();
         let commits = commits(&store.conn, "session:a").unwrap();
         assert_eq!((commits[0].hash.as_str(), commits[0].message.as_str()), ("1a2b3c4", "Add coupons"));
+        assert!(commits[0].at.starts_with("2026-0"), "{}", commits[0].at);
         assert!(files(&store.conn, "session:a").unwrap().is_empty());
     }
 }

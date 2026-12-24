@@ -152,7 +152,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
     let files = app.changed_files(&asks, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
-    assert!(app.diff(&asks, &Compare::Session, &files[0]).unwrap().text.contains("+let cents = 0;"));
+    assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(&asks).unwrap().added, 1);
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
@@ -224,20 +224,21 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let words = "sent through AgentMind and not typed by this computer's user:\n\n";
     assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message=Follow-up from ana, {words}Shorter please, password=[secret removed: password]|")), "{}", got());
 
+    let diff = |compare: &Compare, file: &_| app.diffs(&there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text;
     let files = app.changed_files(&there, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["post.md"]);
-    let text = app.diff(&there, &Compare::Session, &files[0]).unwrap().text;
+    let text = diff(&Compare::Session, &files[0]);
     assert!(text.contains("+Hello") && text.contains("+password=[secret removed: password]"), "{text}");
     let files = app.changed_files(&there, &Compare::Uncommitted).unwrap();
     let file = files.iter().find(|f| f.path == "key.pem").unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() > 60 && !text.contains("Made"), "{text}");
     // One line in the middle changes, far from the lines that say what it is.
     for args in ["add key.pem", "-c user.name=b -c user.email=b -c commit.gpgsign=false commit -q -m key"] {
         assert!(Command::new("git").args(args.split(' ')).current_dir(&blog).status().unwrap().success());
     }
     fs::write(blog.join("key.pem"), pem.replace(&key[30], &key[59])).unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
     // Ids that are not a session of that computer.
