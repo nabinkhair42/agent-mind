@@ -6,9 +6,9 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Split the large file of the connection, `crates/sync/src/lib.rs` | `settings-engine` | Everything else on this branch is in `main`. Starts when the relay fault is settled, because both touch this file |
+| Split the large file of the connection, `crates/sync/src/lib.rs` | `settings-engine` | Starts now, as the invites are corrected |
 | Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
-| **First invites that work only on the same network** | `settings-engine` | Proven in 10 of 10 runs: the app stops waiting for the relay just before it is there. Being corrected, and such an invite will say so |
+| First invites that worked only on the same network | `settings-engine` | Corrected, in `main`. Left: ten more runs with separate computers, and new programs for the Mac and Windows test |
 | Test with many separate computers | `many-computers` | The other cases run on the newest `main`: bad network, lost answers, removals, a computer that sleeps, and the Mac beside the others. Then the invites again, with the correction. Then into `main` |
 | Speed of a team of ten | `team-speed` | In `main`. The numbers are in issue 05. Left: one measurement of the first reading of 5,000 sessions, on a quiet Mac |
 | Test between a Mac and a Windows PC | `windows-team` | In `main`. Both programs are built from `7b3a7a7`, and every step but sleep passed in Wine on the Mac. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC |
@@ -21,6 +21,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - Prompt box: drawing A or B, and what comes first (`@` files, order of the queue, `/` commands, pictures)
 - The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). Both programs are ready
 - A private GitHub repository (issue 08)
+- **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
 - Search: each session once with its provider's icon, and what was found below it. A trial with pictures is ready
@@ -30,7 +31,6 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 - A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
-- Follow-ups from the window to a real session, tried with the owner
 - Windows and Linux with real screens (issue 09)
 - From the Codex menu on a session: mark as unread, and fork, which needs a function of each agent
 - Kiro (issue 16), and Antigravity with a real conversation (issue 15)
