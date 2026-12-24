@@ -163,8 +163,7 @@ impl Marks {
         let away = active.map_or(rest, |active| active.abs_diff(ix).min(rest));
         let length = transition(ElementId::from(("mark", question.key as u64)), theme::MARK_LENGTHS[away], Transition::new(MOTION), window, cx);
         let (pointed, here) = (active == Some(ix), self.here == Some(ix));
-        // While one is chosen, only that one is dark.
-        let color = theme::mark(cx.theme(), pointed, here && active.is_none());
+        let color = theme::mark(cx.theme(), pointed, here);
         div()
             .id(("question", question.key as u64))
             .role(Role::ListBoxOption)
