@@ -281,6 +281,13 @@ pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
+/// Changes when a follow-up from a teammate arrives, ends or is removed: the last one, how many, and how many ended.
+pub fn from_teammates(store: &Store) -> Res<(i64, i64, i64)> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%') FROM follow_up WHERE sender IS NOT NULL";
+    Ok(store.conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
+}
+
 /// Another computer remembers a request for 7 days, so it can also not say later what became of it, and what may have arrived there must not go again after that. The day
 /// less is for clocks that change. And what nobody could take for a week is probably no longer wanted.
 fn fail_old(store: &Store) -> Res<()> {
@@ -975,6 +982,27 @@ mod tests {
             set_status(&store, "a", id, "failed: no answer").unwrap();
         }
         assert!(keys[0] == keys[1] && keys[1] == keys[2] && keys[2] != keys[3], "{keys:?}");
+    }
+
+    #[test]
+    fn a_teammate_is_told_about_its_own_follow_ups_only() {
+        let mut store = memory();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        let mut last = from_teammates(&store).unwrap();
+        let mut news = |store: &Store| std::mem::replace(&mut last, from_teammates(store).unwrap()) != from_teammates(store).unwrap();
+        let own = enqueue(&store, "a", "one").unwrap();
+        set_status(&store, "a", own, "sent").unwrap();
+        assert!(!news(&store), "this computer's own");
+        // It can be sent before anybody looks.
+        let theirs = [(); 2].map(|_| enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap());
+        set_status(&store, "a", theirs[0], "sent").unwrap();
+        assert!(news(&store) && !news(&store));
+        assert_eq!(claim(&store, "a").unwrap().unwrap().id, theirs[1]);
+        assert!(!news(&store), "it still waits for its end");
+        set_status(&store, "a", theirs[1], "failed: no answer").unwrap();
+        assert!(news(&store), "it failed");
+        remove(&store, "a", theirs[1]).unwrap();
+        assert!(news(&store) && !news(&store), "it was removed");
     }
 
     #[test]

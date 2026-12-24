@@ -23,10 +23,25 @@ The engine's test joins two engines over local connections: a session of the sec
 Known limits of the connected engine:
 
 - A follow-up for another computer that waited there for 6 days without an end shows as failed, and can still arrive.
-- What a teammate's sessions do is up to 5 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
+- What a teammate's sessions do arrives when that computer calls. When a call is lost, it is up to 30 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
 - When no lookup server can be reached, two computers that both moved while closed find each other only through a third one. ADR 0004 says what works without the servers.
 
 `crates/engine/tests/connect.rs` runs whole engines on made-up data: joining, a first sync of 20,000 messages, a restart at another port, a new name, a removal, two computers that reach each other only through a relay inside the test, one of them moving to another relay, and a program that is stopped for half a minute like a computer that sleeps. Real networks, iroh's public relays, Windows and Linux were not tried.
+
+Speed, measured on 24 December 2026 with `crates/engine/examples/team_cost.rs`: whole engines of a release build, all on one Mac, each in a program and folder of its own, over the Mac's own network, with stand-in agents. Each computer has 1,000 made-up sessions with 100,000 messages. So real networks, relays and other computers are not in these numbers.
+
+| What | Team of 2 | 5 | 10 | Before, for 2 / 5 / 10 |
+|---|---|---|---|---|
+| A new computer has everything | 3.6 s | 14.3 s | 34.9 s | 6.6 / 26.3 / 103 s |
+| A new message shows on another computer, middle | 1.0 s | 0.9 s | 1.1 s | 7.1 s / not measured |
+| The same, longest of 20 messages; the target is 2 s | 1.9 s | 1.6 s | 1.7 s | 9.3 s / not measured |
+| A computer is back, with 5,000 new messages on each side | 1.1 s | 1.7 s | 3.7 s | 3.0 / 7.0 / 15.1 s |
+| A follow-up is in the other computer's queue, middle | 3 ms | not measured | 4 ms | not comparable |
+
+- The new version ran on a quiet Mac, 95 to 98 % idle except once at 86 %. A person used the Mac during some of the runs of the version before, so those numbers can be too high. That version is commit 825aac8.
+- While a new computer gets everything from nine others, it needs at most 113 MB, and its board answers within 14 ms.
+- **A quiet team of ten**, measured for five minutes, costs each computer about 0.6 % of one processor core, 13 wake-ups and 2 kB sent a second, and 41 MB. An engine without a team needs 0.4 to 0.5 %. Nearly all of that is looking every 1.5 seconds whether a transcript changed, so it grows with the number of transcripts. In another run, while the Mac's screen was off, the same work took 1.1 %. The likely reason is that the processor ran slower: at low priority the same work takes 1.15 %.
+- Not measured: a real laptop on battery, and a quiet computer with many thousand transcripts.
 
 Known limits of what a stranger or a wrong clock can do:
 

@@ -2,7 +2,7 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 use crate::secrets::clean;
-use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
+use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use regex::{Regex, bytes};
@@ -91,7 +91,7 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
             if depth < 8 {
                 collect(&path, agent, depth + 1, out);
             }
-        } else if wanted_file(agent, &path, depth) && path.exists() {
+        } else if wanted_file(agent, &path, depth) && (entry.file_type().is_ok_and(|t| t.is_file()) || path.exists()) {
             // A link can point at a transcript that is gone.
             out.push((agent, path));
         }
@@ -227,6 +227,8 @@ pub struct Ingester {
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
+    /// Size and time of every transcript that has nothing new. The graph knows them too, but asking it takes longer.
+    seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
 }
@@ -248,9 +250,13 @@ impl Ingester {
             let changed = about.as_ref().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
             state = (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
         }
+        if self.seen.get(path) == Some(&state) {
+            return Ok(false);
+        }
         let key = plain.to_string_lossy();
         let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
         if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1), |r| r.get(0))? {
+            self.seen.insert(path.into(), state);
             return Ok(false);
         }
         let changed = self.read(store, agent, path, &plain, state);
@@ -300,7 +306,9 @@ impl Ingester {
             // Forgetting the subagents' files has them read again, so their edits come back.
             let below = format!("{}{}", plain.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
+            self.seen.clear();
         }
+        index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
         loop {
@@ -396,6 +404,7 @@ impl Ingester {
         }
         let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
+        index_now(&tx)?;
         pass.src.hash = fingerprint(&tail);
         self.tail = tail;
         (pass.src.size, pass.src.modified) = state;

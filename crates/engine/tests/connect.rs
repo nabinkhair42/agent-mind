@@ -180,7 +180,7 @@ fn on_the_same_network(root: &Path) {
     until("both are online", 10, || ben.link() == Some(Link::Online));
 
     work(&ana.folders, 3, 1);
-    until("a new session shows on the other computer", 15, || ben.sees(3, 1));
+    until("a new session shows on the other computer", 5, || ben.sees(3, 1));
     ben.app.set_name("Ben's PC").unwrap();
     until("a new name shows on the other computer", 5, || ana.app.computers()[1].name == "Ben's PC");
 
