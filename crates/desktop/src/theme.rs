@@ -73,7 +73,7 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(48.);
+pub const FINISHED_ROW: Pixels = px(56.);
 
 /// The most the list of queued follow-ups takes before it scrolls.
 pub const QUEUE: Pixels = px(168.);

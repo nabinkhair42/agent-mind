@@ -40,7 +40,7 @@ Measured in the owner's Codex screenshots. The light look uses matching light gr
 | Lines | `#282828` |
 | The person's bubble | `#183e76` |
 | Text | `#ededed` |
-| Titles in the sidebar and in Finished | `#d2d6d7` |
+| Titles in the sidebar | `#d2d6d7` |
 | Labels in the sidebar | `#909497` |
 | Quiet text everywhere else | `#a3a6a8` |
 | Blue for text, marks and focus | `#629fff` |
@@ -78,7 +78,7 @@ Each column shows something else, because each needs something else from the per
 | Needs you | What the agent asks | The kind of request, in blue |
 | Working | What it is doing now | The next follow-up |
 | Ready | Its last message | Files and lines changed |
-| Finished | No panel: a plain row for each session, close together, because nothing here waits for the person | Nothing |
+| Finished | One panel for all of them, with a row for each session and a thin line between two rows | Nothing |
 
 Show only what is known. Never fill a gap with invented text.
 

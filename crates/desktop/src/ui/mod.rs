@@ -98,7 +98,9 @@ fn on_mac(window: &Window) -> bool {
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let left = if folded(shared, window) { toggle_at(window) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
     let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
-    div().id("page-header").flex_none().w_full().child(bar.child(h_flex().flex_1().min_w_0().pr(theme::NEAR).gap(px(10.)).child(content)))
+    // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
+    let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
+    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)))
 }
 
 fn now() -> i64 {
