@@ -3,6 +3,9 @@
 use crate::app::{AgentState, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
 use crate::graph::{Agent, Session, State};
 use crate::words::{self, ago, count};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +16,26 @@ pub const CLOSING: &str = if cfg!(target_os = "macos") {
 } else {
     "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again."
 };
+
+/// How many bytes the files in a folder have. It reads the disk.
+pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
+    let sizes = fs::read_dir(folder)?.map(|entry| {
+        let entry = entry?;
+        let about = entry.metadata()?;
+        if about.is_dir() { folder_size(&entry.path()) } else { Ok(about.len()) }
+    });
+    // A file can be gone since its folder was read.
+    Ok(sizes.flatten().sum())
+}
+
+/// "312 MB", "1.2 GB".
+pub fn room(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => "Less than 1 MB".into(),
+        1_000_000..1_000_000_000 => format!("{} MB", bytes / 1_000_000),
+        _ => format!("{:.1} GB", bytes as f64 / 1e9),
+    }
+}
 
 /// Why this cannot be the name of a computer.
 pub fn name_problem(name: &str) -> Option<String> {
@@ -25,11 +48,7 @@ pub fn name_problem(name: &str) -> Option<String> {
 
 /// Whether a teammate's computer can be reached, in a word, and how old its sessions here are or what is wrong.
 pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, String) {
-    let synced = match seconds(&computer.synced_at).map(|at| ago(at, now)) {
-        None => "Never synced".into(),
-        Some(ago) if ago == "Now" => "Synced just now".into(),
-        Some(ago) => format!("Synced {ago} ago"),
-    };
+    let synced = seconds(&computer.synced_at).map_or("Never synced".into(), |at| since("Synced", at, now));
     let wrong = || link.problem(&computer.name).unwrap_or_default();
     match link {
         Link::Connecting => ("Connecting", synced),
@@ -40,6 +59,22 @@ pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, Stri
         Link::Removed => ("Removed", wrong()),
         Link::Stopped(_) => ("Not syncing", wrong()),
     }
+}
+
+/// "Synced just now", "Archived 3 h ago".
+pub fn since(what: &str, at: i64, now: i64) -> String {
+    match ago(at, now).as_str() {
+        "Now" => format!("{what} just now"),
+        ago => format!("{what} {ago} ago"),
+    }
+}
+
+/// The archived sessions that match, the latest archived first. `when` says by the id of each when it was archived.
+pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, query: &str) -> Vec<(Arc<Session>, i64)> {
+    let wanted = words::matches(query);
+    let mut found: Vec<_> = sessions.iter().filter_map(|s| when.get(&s.id).filter(|_| wanted(s)).map(|at| (s.clone(), *at))).collect();
+    found.sort_by(|(a, x), (b, y)| (Reverse(x), &a.id).cmp(&(Reverse(y), &b.id)));
+    found
 }
 
 /// `2026-01-31T14:05:00.000Z` as seconds since 1970. None for a computer that never synced.
@@ -202,6 +237,18 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_says_how_much_room_it_takes() {
+        assert_eq!([0, 999_999, 1_000_000, 312_900_000, 1_240_000_000].map(room), ["Less than 1 MB", "Less than 1 MB", "1 MB", "312 MB", "1.2 GB"]);
+        let folder = std::env::temp_dir().join(format!("agentmind-room-{}", std::process::id()));
+        fs::create_dir_all(folder.join("inner")).unwrap();
+        fs::write(folder.join("a"), [0; 10]).unwrap();
+        fs::write(folder.join("inner/b"), [0; 5]).unwrap();
+        assert_eq!(folder_size(&folder).unwrap(), 15);
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(folder_size(&folder).is_err());
+    }
+
+    #[test]
     fn an_invite_counts_down_and_keeps_its_secret() {
         let left = |secs| time_left(Duration::from_secs(secs));
         assert_eq!([left(0), left(1), left(541)].map(Option::unwrap), ["10 minutes left", "10 minutes left", "Less than a minute left"]);
@@ -210,33 +257,45 @@ mod tests {
         assert_eq!(beginning("short"), "…");
     }
 
+    fn session(id: &str, blocked: bool) -> Arc<Session> {
+        Arc::new(Session {
+            id: id.into(),
+            title: format!("Fix {id}"),
+            project: "acme/shop".into(),
+            at: 0,
+            agent: Some(Agent::Claude),
+            computer: None,
+            state: State::Ready,
+            needs_you: None,
+            blocked: blocked.then(|| "made up".into()),
+            folder: None,
+            latest: Default::default(),
+            agents_working: 0,
+            queued: 0,
+            failed: false,
+            followup: None,
+        })
+    }
+
+    #[test]
+    fn the_latest_archived_session_is_first() {
+        let sessions = ["a", "b", "c", "d"].map(|id| session(id, false));
+        let when = BTreeMap::from([("a".into(), 5), ("b".into(), 9), ("d".into(), 5), ("gone".into(), 7)]);
+        let ids = |query| archived(&sessions, &when, query).iter().map(|(s, at)| format!("{} {at}", s.id)).collect::<Vec<_>>();
+        assert_eq!(ids(""), ["b 9", "a 5", "d 5"]);
+        assert_eq!(ids(" SHOP  fix d "), ["d 5"]);
+        assert!(ids("shop cart").is_empty(), "every word must match");
+        assert_eq!([since("Archived", 100, 130), since("Archived", 100, 7300)], ["Archived just now", "Archived 2 h ago"]);
+    }
+
     #[test]
     fn an_agent_says_what_it_needs() {
-        let session = |blocked: bool| {
-            Arc::new(Session {
-                id: "a".into(),
-                title: "a".into(),
-                project: "shop".into(),
-                at: 0,
-                agent: Some(Agent::Claude),
-                computer: None,
-                state: State::Ready,
-                needs_you: None,
-                blocked: blocked.then(|| "made up".into()),
-                folder: None,
-                latest: Default::default(),
-                agents_working: 0,
-                queued: 0,
-                failed: false,
-                followup: None,
-            })
-        };
         let found = |follow_ups| AgentState::Found { version: "2.1.0".into(), follow_ups };
         let says = |state: AgentState, sessions: &[Arc<Session>]| {
             let all = standing(Agent::Claude, &state, sessions, None);
             (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
         };
-        let (free, stuck) = (session(false), session(true));
+        let (free, stuck) = (session("a", false), session("a", true));
         assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
         assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
         let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;

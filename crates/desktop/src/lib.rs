@@ -3,6 +3,7 @@
 pub use agentmind_engine::{app, graph};
 pub mod agents;
 pub mod board;
+pub mod kept;
 pub mod layout;
 pub mod marks;
 pub mod settings;

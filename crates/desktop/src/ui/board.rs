@@ -1,12 +1,14 @@
 //! The first screen: every session as a panel, in one column for each state.
 
 use super::icons::mark;
+use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
@@ -35,6 +37,7 @@ pub struct Board {
 }
 
 impl EventEmitter<OpenSession> for Board {}
+impl EventEmitter<Asked> for Board {}
 
 impl Focusable for Board {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -230,13 +233,20 @@ impl Board {
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
-            return finished(&session, self.place_name(&session), selected, first, last, cx).on_click(click).test_support().into_any_element();
+            let row = finished(&session, self.place_name(&session), selected, first, last, cx).on_click(click);
+            return self.with_menu(row, &session, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
         }
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        div().w_full().pb(theme::NEAR).child(card(&session, self.place_name(&session), COLUMNS[column], size, selected, cx).on_click(click).test_support()).into_any_element()
+        let card = card(&session, self.place_name(&session), COLUMNS[column], size, selected, cx).on_click(click);
+        div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, cx)).into_any_element()
+    }
+
+    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, cx: &mut Context<Self>) -> AnyElement {
+        let (board, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
+        session_menu::letters(card, &board, &session).test_support().context_menu(move |menu, window, cx| session_menu::menu(menu, &board, &session, &shared, window, cx)).into_any_element()
     }
 }
 
@@ -445,7 +455,7 @@ impl Render for Board {
                     cx.emit(OpenSession { id, message: None });
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.pressed = true))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))
             .size_full()
