@@ -65,8 +65,18 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
-pub const SEARCH_WIDTH: Pixels = px(620.);
-pub const SEARCH_HEIGHT: Pixels = px(460.);
+/// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
+pub const PALETTE: Pixels = px(576.);
+pub const PALETTE_TOP: Pixels = px(80.);
+pub const PALETTE_FIELD: Pixels = px(40.);
+pub const PALETTE_LIST: Pixels = px(320.);
+/// The most of the window's height that the list takes.
+pub const PALETTE_SHARE: f32 = 0.6;
+pub const PALETTE_ROW: Pixels = px(32.);
+pub const PALETTE_HEADING: Pixels = px(28.);
+pub const PALETTE_KEYS: Pixels = px(32.);
+pub const PALETTE_ICON_GAP: Pixels = px(10.);
+pub const KEY: Pixels = px(20.);
 
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
@@ -85,9 +95,8 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the search results and the list of changed files.
-pub const HIT_ROW: Pixels = px(60.);
-pub const FILE_ROW: Pixels = px(30.);
+/// Rows in the list of changed files.
+pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(7.);
@@ -137,6 +146,16 @@ pub const MENU_LEAST: Pixels = px(200.);
 /// What the check mark and the edges of a menu take beside its words.
 pub const MENU_AROUND: Pixels = px(48.);
 pub const FINDER_HEIGHT: Pixels = px(340.);
+/// The list of files beside their lines, and the width that a panel needs to have both.
+pub const FILE_LIST: Pixels = px(250.);
+pub const WITH_FILE_LIST: Pixels = px(680.);
+/// The header of a file is this high, and what the kit leaves free around its content.
+pub const FILE_HEADER: Pixels = px(32.);
+/// The colored edge of a changed line.
+pub const CHANGED_EDGE: Pixels = px(3.);
+/// From this width up the names of the compared branches stand beside the menu.
+pub const WITH_BRANCHES: Pixels = px(460.);
+pub const BRANCHES: Pixels = px(240.);
 /// A commit in the list: what it says, and below it which one it is and when it was made.
 pub const COMMIT_ROW: Pixels = px(48.);
 /// From this width up there is room for a diff side by side.
