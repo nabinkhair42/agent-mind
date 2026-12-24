@@ -27,6 +27,7 @@ use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
+use shell::window_buttons;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -119,9 +120,9 @@ fn folded(shared: &Shared, window: &Window) -> bool {
     window.viewport_size().width < theme::ROOMY || !shared.layout.get().sidebar_open
 }
 
-/// Where the sidebar's button starts. It never moves, whether the sidebar is open or not.
-fn toggle_at(window: &Window) -> Pixels {
-    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE }
+/// Where the sidebar's button starts, after the window's buttons when they are at the left. It is the same whether the sidebar is open or not.
+fn toggle_at(window: &Window, cx: &App) -> Pixels {
+    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE + shell::WINDOW_BUTTON * window_buttons(window, cx)[0].len() as f32 }
 }
 
 /// Whether the Mac's three window buttons lie in the top left corner of the page.
@@ -129,13 +130,16 @@ fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
-/// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons.
+/// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
-    let left = if folded(shared, window) { toggle_at(window) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
-    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
+    let left = if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
+    // The kit would draw the left ones here, so then the right ones are drawn here too.
+    let [at_left, at_right] = window_buttons(window, cx);
+    let ours = (!at_left.is_empty()).then(|| h_flex().flex_none().children(at_right.into_iter().map(|button| shell::window_button(button, window, cx))));
+    let bar = TitleBar::new().window_controls(at_left.is_empty()).h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
     // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
     let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
-    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)))
+    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)).children(ours))
 }
 
 fn now() -> i64 {

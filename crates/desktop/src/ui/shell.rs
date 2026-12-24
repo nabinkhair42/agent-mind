@@ -121,7 +121,10 @@ impl Shell {
                 if look == Look::System {
                     theme::show(look, Some(window), cx);
                 }
+                // On Linux this also comes when the desktop begins or stops to draw the title bar. The sidebar is drawn from its last picture until then.
+                window.refresh();
             }),
+            cx.observe_button_layout_changed(window, |_, window, _| window.refresh()),
         ];
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
@@ -489,6 +492,63 @@ impl Shell {
     }
 }
 
+/// The width that the kit gives a window button at the right.
+pub const WINDOW_BUTTON: Pixels = px(34.);
+
+/// The window's buttons at the left and at the right that are in the page itself on Linux, where people choose the side. Both are empty when the desktop draws them, and on other systems.
+pub fn window_buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
+    let ours = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
+    cx.button_layout().filter(|_| ours).map(|layout| possible(layout, window.window_controls())).unwrap_or_default()
+}
+
+/// A desktop may be able to do less than its setting names.
+fn possible(layout: WindowButtonLayout, can: WindowControls) -> [Vec<WindowButton>; 2] {
+    let can = |button: &WindowButton| match button {
+        WindowButton::Minimize => can.minimize,
+        WindowButton::Maximize => can.maximize,
+        WindowButton::Close => true,
+    };
+    [layout.left, layout.right].map(|side| side.into_iter().flatten().filter(can).collect())
+}
+
+/// Looks and works as the kit's own. The kit cannot draw one side alone.
+pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let (name, icon) = match button {
+        WindowButton::Minimize => ("Minimize", IconName::WindowMinimize),
+        WindowButton::Maximize if window.is_maximized() => ("Restore", IconName::WindowRestore),
+        WindowButton::Maximize => ("Maximize", IconName::WindowMaximize),
+        WindowButton::Close => ("Close", IconName::WindowClose),
+    };
+    let theme = cx.theme();
+    let (words, hovered, pressed) = match button {
+        WindowButton::Close => (theme.danger_foreground, theme.danger, theme.danger_active),
+        _ => (theme.secondary_foreground, theme.secondary_hover, theme.secondary_active),
+    };
+    div()
+        .id(name)
+        .role(Role::Button)
+        .aria_label(name)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(WINDOW_BUTTON)
+        .h(theme::HEADER)
+        .hover(|d| d.bg(hovered).text_color(words))
+        .active(|d| d.bg(pressed).text_color(words))
+        // A press here does not move the window.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, _| match button {
+            WindowButton::Minimize => window.minimize_window(),
+            WindowButton::Maximize => window.zoom_window(),
+            WindowButton::Close => window.remove_window(),
+        })
+        .child(Icon::new(icon).small())
+        .test_support()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match (&self.settings, &self.session) {
@@ -540,6 +600,8 @@ impl Render for Shell {
             .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
+        let [at_left, _] = window_buttons(window, cx);
+        let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
         div()
             .id("shell")
             .key_context("Shell")
@@ -573,6 +635,22 @@ impl Render for Shell {
                     (false, false) => d.child(page),
                 }
             })
-            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window)).occlude().child(toggle).children(dot))
+            .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
+            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::possible;
+    use gpui_kit::{WindowButton, WindowButtonLayout, WindowControls};
+
+    #[test]
+    fn window_buttons_keep_their_side_and_only_those_that_work_are_shown() {
+        let shown = |setting: &str, can| possible(WindowButtonLayout::parse(setting).unwrap(), can);
+        let all = WindowControls::default();
+        assert_eq!(shown("close,minimize:maximize", all), [vec![WindowButton::Close, WindowButton::Minimize], vec![WindowButton::Maximize]]);
+        assert_eq!(shown("appmenu:close", all), [vec![], vec![WindowButton::Close]]);
+        assert_eq!(shown("close,minimize,maximize:", WindowControls { minimize: false, maximize: false, ..all }), [vec![WindowButton::Close], vec![]]);
     }
 }

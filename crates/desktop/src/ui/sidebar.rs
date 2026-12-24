@@ -433,7 +433,7 @@ impl Render for Sidebar {
             .text_size(theme::BODY)
             .text_color(cx.theme().sidebar_foreground);
 
-        let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
+        let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
         let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON)).child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind"));
         let view = view
             .bg(side)
