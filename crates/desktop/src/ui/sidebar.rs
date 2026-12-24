@@ -5,8 +5,9 @@ use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
-use agentmind_desktop::sidebar::{Line, lines};
+use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
@@ -14,8 +15,15 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
+
+/// The space inside a row at its sides, and what it leaves for the icon and the text.
+const PAD: Pixels = px(7.);
+/// SIDEBAR without the line at its side, twice CLOSE around the row, the row's own ring and twice PAD.
+const ROW: Pixels = px(224.);
 
 /// Where a row leads.
 #[derive(Clone, PartialEq)]
@@ -69,15 +77,8 @@ impl Sidebar {
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
         self.sessions = sessions;
-        if self.pointed {
-            // The marks stay true; the order waits until the pointer has left.
-            for line in &mut self.lines {
-                if let Line::Session(session) = line
-                    && let Some(now) = self.sessions.iter().find(|s| s.id == session.id)
-                {
-                    *session = now.clone();
-                }
-            }
+        // The marks stay true; the order waits until the pointer has left.
+        if self.pointed && hold(&mut self.lines, &self.sessions) {
             return cx.notify();
         }
         self.arrange(cx);
@@ -158,7 +159,7 @@ impl Sidebar {
             .w_full()
             .min_w_0()
             .h(theme::NAV_ROW)
-            .px(px(7.))
+            .px(PAD)
             .gap(theme::CLOSE)
             .rounded(theme::RADIUS)
             .border_1()
@@ -199,12 +200,15 @@ impl Sidebar {
             Line::Project { name, open } => {
                 let short = words::project(name).to_string();
                 let icon = if *open > 0 || self.unfolded.contains(name) { IconName::FolderOpen } else { IconName::Folder };
+                let room = ROW - theme::ICON - theme::CLOSE;
                 let button = self.button(ElementId::Name(format!("project:{name}").into()), go, format!("{short}, {open} open"), window, cx);
+                let (title, cut) = secret::fading("project", &short, room, window, cx);
                 row.pt(theme::CLOSE)
                     .child(
                         button
                             .child(Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())))
-                            .child(div().min_w_0().truncate().child(short))
+                            .child(div().flex_1().min_w_0().child(title))
+                            .when(cut, |d| in_full(d, short.into()))
                             .test_support(),
                     )
                     .into_any_element()
@@ -225,14 +229,16 @@ impl Sidebar {
             }
             Line::Session(session) => {
                 let label = format!("{}, {}", session.title, words::state(session));
-                let title = SharedString::from(session.title.clone());
+                let state = state(session, cx);
+                let room = ROW + PAD - theme::INDENT - if state.is_some() { theme::CLOSE + theme::SMALL_ICON } else { px(0.) };
+                let (title, cut) = secret::fading("title", &session.title, room, window, cx);
                 let button = self.button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx);
                 row.child(
                     button
-                        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                         .pl(theme::INDENT)
-                        .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
-                        .children(state(session, cx).map(|state| div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(state)))
+                        .child(div().flex_1().min_w_0().child(title))
+                        .when(cut, |d| in_full(d, session.title.clone().into()))
+                        .children(state.map(|state| div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(state)))
                         .test_support(),
                 )
                 .into_any_element()
@@ -253,6 +259,18 @@ impl Sidebar {
             })
         })
     }
+}
+
+/// The whole text beside the row, where it covers no other row.
+fn in_full(row: Stateful<Div>, text: SharedString) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let now = place.clone();
+    row.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
+        // It would appear at the pointer.
+        let (row, pointer) = (place.get(), window.mouse_position());
+        let tip = Tooltip::new(text.clone()).max_w(theme::DIALOG_WIDTH);
+        tip.ml(theme::SIDEBAR + theme::TIGHT - pointer.x).mt(row.top() - pointer.y).build(window, cx)
+    })
 }
 
 fn target(line: &Line) -> Go {

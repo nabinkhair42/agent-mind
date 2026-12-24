@@ -62,6 +62,37 @@ pub fn line(id: &'static str, text: &str, cx: &App) -> AnyElement {
     parts.child(div().min_w_0().truncate().child(text[from..].to_string())).into_any_element()
 }
 
+/// One line of plain text in a known width, which fades out when it does not fit. Also says whether it was cut.
+pub fn fading(id: &'static str, text: &str, room: Pixels, window: &Window, cx: &App) -> (AnyElement, bool) {
+    if !markers(text).is_empty() {
+        return (line(id, text, cx), true);
+    }
+    let text = SharedString::from(text.replace('\n', " "));
+    let run = TextRun {
+        len: text.len(),
+        font: font(cx.theme().font_family.clone()),
+        color: cx.theme().foreground,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let drawn = window.text_system().shape_line(text.clone(), theme::BODY, &[run], None);
+    if drawn.width() <= room {
+        return (div().min_w_0().truncate().child(text).into_any_element(), false);
+    }
+    // The letters themselves fade, so it works on every grey behind them.
+    let ends = text.char_indices().map(|(ix, c)| (ix..ix + c.len_utf8(), drawn.x_for_index(ix + c.len_utf8())));
+    let faded = fades(ends, room).into_iter().map(|(at, fade)| (at, HighlightStyle { fade_out: Some(fade), ..Default::default() }));
+    let shown = StyledText::new(text.clone()).with_highlights(faded.collect::<Vec<_>>());
+    (div().min_w_0().overflow_hidden().whitespace_nowrap().child(shown).into_any_element(), true)
+}
+
+/// How much each letter near the end of the room has faded, from where each letter ends.
+fn fades(ends: impl Iterator<Item = (Range<usize>, Pixels)>, room: Pixels) -> Vec<(Range<usize>, f32)> {
+    let fade = |x: Pixels| ((x - (room - theme::FADE)) / theme::FADE).min(1.);
+    ends.map(|(at, x)| (at, fade(x))).filter(|(_, fade)| *fade > 0.).collect()
+}
+
 /// The same over a few lines.
 // shortcut: text with a secret stays on one line, wrap around the bar if that ever hides something that matters.
 pub fn lines(id: &'static str, text: &str, most: usize, cx: &App) -> AnyElement {
@@ -243,6 +274,15 @@ mod tests {
             found,
             [("[secret removed: Slack token]", "secret removed: Slack token"), ("[secret removed]", "secret removed")]
         );
+    }
+
+    #[test]
+    fn a_title_fades_only_at_its_end() {
+        let ends = (0..8).map(|ix| (ix..ix + 1, px(10. * (ix + 1) as f32)));
+        let found = fades(ends, px(64.));
+        assert_eq!(found.iter().map(|(at, _)| at.start).collect::<Vec<_>>(), [4, 5, 6, 7]);
+        assert!(found.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        assert_eq!(found.last().unwrap().1, 1.);
     }
 
     #[test]

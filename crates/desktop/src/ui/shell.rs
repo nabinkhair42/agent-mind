@@ -9,6 +9,7 @@ use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Sh
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -249,6 +250,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// How many sessions need the person that the page on screen does not show.
+    fn waiting_elsewhere(&self, cx: &App) -> usize {
+        let Some(Ok(overview)) = &self.overview else { return 0 };
+        let here = |s: &Session| match (&self.session, &self.project) {
+            (Some(open), _) => open.read(cx).session().id == s.id,
+            (None, Some(project)) => *project == s.project,
+            (None, None) => true,
+        };
+        overview.sessions.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
+    }
+
     /// The keyboard would be lost with the sidebar, so its button takes over.
     fn leave_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.over || !folded(&self.shared, window) {
@@ -332,6 +344,13 @@ impl Render for Shell {
         let (beside, over) = (!folded(&self.shared, window), self.over);
         let sidebar = div().flex_none().w(theme::SIDEBAR).h_full().child(still(&self.sidebar, window));
         let words = if beside || over { "Hide the sidebar" } else { "Show the sidebar" };
+        let waiting = if beside || over { 0 } else { self.waiting_elsewhere(cx) };
+        let label = match waiting {
+            0 => words.to_string(),
+            1 => format!("{words}. 1 other session needs you"),
+            n => format!("{words}. {n} other sessions need you"),
+        };
+        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).size(theme::DOT).rounded_full().bg(cx.theme().link));
         // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
         let toggle = Button::new("sidebar-toggle")
             .ghost()
@@ -339,7 +358,7 @@ impl Render for Shell {
             .icon(Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())))
             .track_focus(&self.toggle)
             .tab_index(-1)
-            .accessibility_label(words)
+            .accessibility_label(label)
             .aria_expanded(beside || over)
             .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
@@ -374,6 +393,6 @@ impl Render for Shell {
                     (false, false) => d.child(page),
                 }
             })
-            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window)).occlude().child(toggle))
+            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window)).occlude().child(toggle).children(dot))
     }
 }
