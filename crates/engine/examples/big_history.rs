@@ -388,7 +388,9 @@ fn main() {
 
     let (cpu, begun) = (cpu_seconds(), Instant::now());
     app.start(|| {});
-    std::thread::sleep(Duration::from_secs(30));
+    std::thread::sleep(Duration::from_secs(2));
+    println!("memory just after the engine started: {} kB", memory_kb());
+    std::thread::sleep(Duration::from_secs(28));
     let used = cpu_seconds() - cpu;
     println!("idle for {:.0?}: {used:.2} s of processor time, {:.1}%", begun.elapsed(), 100.0 * used / begun.elapsed().as_secs_f64());
     app.stop();

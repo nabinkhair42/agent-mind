@@ -91,14 +91,16 @@ impl Agents {
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
-        let mut all = messaging::queued(store, bare(session))?;
-        let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
-        let mut ix = 0;
-        all.retain(|q| {
-            ix += 1;
-            !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
-        });
-        Ok(all.into_iter().filter_map(followup).collect())
+        Ok(shown(messaging::queued(store, bare(session))?))
+    }
+
+    /// The same for every session at once, by the graph's id of the session.
+    pub fn queues(&self, store: &Store) -> Res<HashMap<String, Vec<Followup>>> {
+        let mut by_session: HashMap<String, Vec<messaging::Queued>> = HashMap::new();
+        for queued in messaging::all_queued(store)? {
+            by_session.entry(format!("session:{}", queued.session)).or_default().push(queued);
+        }
+        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all))).collect())
     }
 
     pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
@@ -120,6 +122,17 @@ impl Agents {
         self.wake();
         Ok(format!("session:{id}"))
     }
+}
+
+/// Leaves out what was delivered, and a failure that was sent again since.
+fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
+    let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
+    let mut ix = 0;
+    all.retain(|q| {
+        ix += 1;
+        !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
+    });
+    all.into_iter().filter_map(followup).collect()
 }
 
 fn followup(q: messaging::Queued) -> Option<Followup> {

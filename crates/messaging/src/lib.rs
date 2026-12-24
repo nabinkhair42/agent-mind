@@ -136,12 +136,20 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res
 
 /// Every follow-up for one session, oldest first.
 pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
+    select(store, "WHERE session = ?1 ORDER BY id", [session])
+}
+
+/// Every follow-up of every session, oldest first within a session.
+pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
+    select(store, "ORDER BY session, id", [])
+}
+
+fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
     store.conn.execute_batch(SCHEMA)?;
-    let mut stmt = store.conn.prepare_cached(
-        "SELECT id, session, text, CASE status WHEN 'sending' THEN 'waiting' ELSE status END
-         FROM follow_up WHERE session = ?1 ORDER BY id",
-    )?;
-    let rows = stmt.query_map([session], |r| {
+    let mut stmt = store.conn.prepare_cached(&format!(
+        "SELECT id, session, text, CASE status WHEN 'sending' THEN 'waiting' ELSE status END FROM follow_up {rest}"
+    ))?;
+    let rows = stmt.query_map(params, |r| {
         Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)? })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

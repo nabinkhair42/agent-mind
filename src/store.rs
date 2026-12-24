@@ -13,10 +13,14 @@ CREATE TABLE IF NOT EXISTS node(
   body TEXT NOT NULL,
   at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS node_kind_at ON node(kind, at);
+-- Small indexes that hold everything a list or a search of one kind needs, so that neither reads the table.
+-- SQLite only picks them when a query names them: without statistics it sees no gain over node_kind_at.
+CREATE INDEX IF NOT EXISTS node_session_scan ON node(at DESC, id, label) WHERE kind = 'session';
+CREATE INDEX IF NOT EXISTS node_commit_scan ON node(at, label, id) WHERE kind = 'commit';
+CREATE INDEX IF NOT EXISTS node_file_scan ON node(at, label, id) WHERE kind = 'file';
 CREATE TABLE IF NOT EXISTS edge(
   src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(src, rel, dst)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS edge_dst ON edge(dst, rel, src);
 CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
@@ -342,6 +346,8 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              UPDATE edge SET at = min(coalesce((SELECT at FROM node WHERE id = src), ''), coalesce((SELECT at FROM node WHERE id = dst), ''));",
         )?;
     }
+    // With the time, a session's latest message is found without reading all of them. A few seconds, once, for a large graph.
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
     if lacks("source", "hash")? {
         tx.execute_batch(
             "ALTER TABLE source ADD COLUMN size INTEGER NOT NULL DEFAULT -1;
