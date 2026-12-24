@@ -73,7 +73,7 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(48.);
+pub const FINISHED_ROW: Pixels = px(56.);
 
 /// The queue stands on a tray behind the top of the composer, a little narrower than it. It takes at most this height,
 /// and this part of the window, before it scrolls. The half row at its end shows that there is more.
