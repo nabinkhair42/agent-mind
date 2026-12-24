@@ -2,7 +2,7 @@
 
 use super::icons::mark;
 use super::session_menu::{self, Asked};
-use super::{Down, Left, Open, OpenSession, Right, Shared, Up, now, panel, secret};
+use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
@@ -34,6 +34,8 @@ pub struct Board {
     /// Sessions that wait for Git, the last one first.
     unmeasured: Vec<Arc<Session>>,
     measuring: Option<Task<()>>,
+    /// How far the board is scrolled to the side, where its columns do not all fit.
+    sideways: ScrollHandle,
 }
 
 impl EventEmitter<OpenSession> for Board {}
@@ -59,6 +61,7 @@ impl Board {
             sizes: HashMap::new(),
             unmeasured: Vec::new(),
             measuring: None,
+            sideways: ScrollHandle::new(),
         }
     }
 
@@ -120,6 +123,13 @@ impl Board {
         if !list.bounds_for_item(row).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()) {
             list.scroll_to_reveal_item(row);
         }
+        // The whole column, with the space beside it. The drawing keeps this within the board.
+        let page = self.sideways.bounds().size.width;
+        let width = column_width(page);
+        let left = (width + theme::COLUMN_GAP) * column as f32;
+        let right = left + width + theme::PAGE * 2.;
+        let from = (-self.sideways.offset().x).min(left).max(right - page);
+        self.sideways.set_offset(point(-from, px(0.)));
         cx.notify();
     }
 
@@ -184,7 +194,7 @@ impl Board {
         }));
     }
 
-    fn column(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn column(&self, ix: usize, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (column, count) = (COLUMNS[ix], self.columns[ix].len());
         let theme = cx.theme();
         let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
@@ -194,7 +204,7 @@ impl Board {
             .role(Role::List)
             .aria_label(format!("{}, {count}", column.name()))
             .flex_1()
-            .min_w(theme::COLUMN_WIDTH)
+            .min_w(width)
             .h_full()
             .child(
                 h_flex()
@@ -272,7 +282,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     let quiet = theme.muted_foreground;
     let latest = &session.latest;
     let followup = session.followup.as_deref().unwrap_or_default();
-    let small = || h_flex().px(px(10.)).gap(px(7.)).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
+    let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
 
     let (said, lines, color) = match column {
         Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
@@ -406,7 +416,7 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
         .px(theme::NEAR)
         .flex()
         .pt(px(9.))
-        .gap(px(9.))
+        .gap(theme::CLOSE)
         // The first and the last row follow the corners of the surface, which does not cut them off.
         .when(first, |d| d.rounded_t(theme::SURFACE_RADIUS))
         .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
@@ -444,7 +454,8 @@ fn quiet(text: String, cx: &App) -> Div {
 }
 
 impl Render for Board {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = column_width(page_width(&self.shared, window));
         div()
             .id("board")
             .key_context("Cards")
@@ -463,22 +474,38 @@ impl Render for Board {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))
             .size_full()
             .overflow_x_scroll()
+            .track_scroll(&self.sideways)
             .child(
                 div()
                     .flex()
                     .items_stretch()
                     .h_full()
-                    .min_w(theme::COLUMN_WIDTH * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2.)
+                    .min_w(width * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2.)
                     .px(theme::PAGE)
                     .gap(theme::COLUMN_GAP)
-                    .children((0..COLUMNS.len()).map(|ix| self.column(ix, cx))),
+                    .children((0..COLUMNS.len()).map(|ix| self.column(ix, width, cx))),
             )
     }
 }
 
+fn page_width(shared: &Shared, window: &Window) -> Pixels {
+    window.viewport_size().width - if folded(shared, window) { px(0.) } else { theme::SIDEBAR }
+}
+
+/// The least width of a column on a page this wide. Where they do not all fit, a piece of the next one always shows.
+fn column_width(page: Pixels) -> Pixels {
+    let (step, room) = (theme::COLUMN_WIDTH + theme::COLUMN_GAP, page - theme::PAGE);
+    // A column that is hardly cut off looks like a whole one, so it counts as one.
+    let whole = ((room + theme::COLUMN_GAP + theme::PEEK) / step).floor();
+    if whole >= 4. {
+        return ((room - theme::PAGE - theme::COLUMN_GAP * 3.) / 4.).floor().min(theme::COLUMN_WIDTH);
+    }
+    if room - step * whole >= theme::PEEK { theme::COLUMN_WIDTH } else { ((room - theme::PEEK) / whole - theme::COLUMN_GAP).floor() }
+}
+
 /// The board's own shape while the first reading takes place.
-pub fn loading(cx: &App) -> impl IntoElement + use<> {
-    let quiet = cx.theme().muted;
+pub fn loading(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let (quiet, width) = (cx.theme().muted, column_width(page_width(shared, window)));
     h_flex()
         .id("loading")
         .role(Role::Status)
@@ -491,16 +518,35 @@ pub fn loading(cx: &App) -> impl IntoElement + use<> {
         .children(COLUMNS.map(|column| {
             v_flex()
                 .flex_1()
-                .min_w(theme::COLUMN_WIDTH)
-                .gap(theme::NEAR)
+                .min_w(width)
                 .child(
                     h_flex()
                         .h(theme::COLUMN_HEADER)
-                        .pl(theme::MARKER)
+                        .pt(theme::TIGHT)
+                        .px(theme::TIGHT)
                         .text_size(theme::BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .child(column.name()),
                 )
-                .children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet)))
+                .child(v_flex().gap(theme::NEAR).children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet))))
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_board_shows_that_it_goes_on() {
+        for page in (560..1400).map(|page| px(page as f32)) {
+            let width = column_width(page);
+            assert!(width >= px(210.) && width <= theme::COLUMN_WIDTH, "{width} on {page}");
+            if width * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2. > page {
+                let piece = (page - theme::PAGE) % (width + theme::COLUMN_GAP);
+                assert!(piece >= theme::PEEK && piece <= width - theme::PEEK, "{piece} of {width} on {page}");
+            }
+        }
+    }
 }

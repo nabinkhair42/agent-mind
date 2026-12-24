@@ -466,7 +466,7 @@ impl Shell {
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let message = |title: &str, text: String| {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
@@ -474,14 +474,14 @@ impl Shell {
             Empty::new().header(header)
         };
         match &self.overview {
-            None => super::board::loading(cx).into_any_element(),
+            None => super::board::loading(&self.shared, window, cx).into_any_element(),
             Some(Err(e)) => {
                 let retry = Button::new("retry").outline().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh()));
                 message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(retry)).into_any_element()
             }
             Some(Ok(overview)) if overview.sessions.is_empty() => message(
                 "No sessions yet",
-                "Start Claude Code or Codex in a project. Its session appears here a few seconds later.".into(),
+                "Start Claude Code, Codex, OpenCode, GitHub Copilot or Antigravity in a project. Its session appears here a few seconds later.".into(),
             )
             .into_any_element(),
             Some(Ok(_)) => self.board.clone().into_any_element(),
@@ -499,7 +499,7 @@ impl Render for Shell {
                 let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
                 // The shortcuts need a focus also while no board is drawn.
                 let focus = self.board.focus_handle(cx);
-                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(cx));
+                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));
                 v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
             }
         };
