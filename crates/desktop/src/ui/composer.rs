@@ -51,6 +51,9 @@ pub struct Composer {
     /// The follow-ups in the queue that show all of their text.
     unfolded: Vec<i64>,
     scroll: ScrollHandle,
+    /// One for each row, to know which one the keyboard is in.
+    rows: Vec<FocusHandle>,
+    reached: Option<usize>,
     /// By session. The draft waits meanwhile and comes back.
     edits: HashMap<String, Edit>,
     input: Entity<TextareaState>,
@@ -59,7 +62,8 @@ pub struct Composer {
     error: Option<String>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
     ringed: bool,
-    _watch: [Subscription; 2],
+    focused: bool,
+    _watch: Subscription,
 }
 
 impl EventEmitter<Sent> for Composer {}
@@ -81,23 +85,22 @@ impl Composer {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
             _ => {}
         });
-        let entered = cx.on_focus(&input.focus_handle(cx), window, |this, window, cx| {
-            this.ringed = window.last_input_was_keyboard();
-            cx.notify();
-        });
         Self {
             shared,
             session: None,
             queue: Vec::new(),
             unfolded: Vec::new(),
             scroll: ScrollHandle::new(),
+            rows: Vec::new(),
+            reached: None,
             edits: HashMap::new(),
             input,
             sending: false,
             checking: Task::ready(()),
             error: None,
             ringed: false,
-            _watch: [watch, entered],
+            focused: false,
+            _watch: watch,
         }
     }
 
@@ -139,6 +142,7 @@ impl Composer {
             self.scroll.scroll_to_item(queue.len() - 1);
         }
         self.queue = queue;
+        self.rows.resize_with(self.queue.len(), || cx.focus_handle());
         let Some(session) = self.session.as_ref().map(|s| s.id.clone()) else { return };
         if self.edits.get(&session).is_some_and(|edit| !self.queue.iter().any(|f| f.id == edit.followup && f.editable))
             && let Some(edit) = self.edits.remove(&session)
@@ -292,7 +296,7 @@ impl Composer {
     }
 
     /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, followup: &Followup, place: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn followup(&self, followup: &Followup, row: &FocusHandle, place: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
         let (open, edited) = (self.unfolded.contains(&id), self.edit().is_some_and(|edit| edit.followup == id));
         let (says, icon) = match &followup.failed {
@@ -361,6 +365,7 @@ impl Composer {
         h_flex()
             .id(("followup", id as u64))
             .role(Role::ListItem)
+            .track_focus(row)
             .flex_none()
             .w_full()
             .min_h(theme::QUEUE_ROW)
@@ -377,9 +382,15 @@ impl Composer {
             .child(first(div()).child(actions))
     }
 
-    fn tray(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn tray(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
-        let rows: Vec<_> = self.queue.iter().enumerate().map(|(ix, f)| self.followup(f, format!("{} of {count}", ix + 1), cx).into_any_element()).collect();
+        // The row that the keyboard comes to may be out of sight.
+        let reached = self.rows.iter().position(|row| row.contains_focused(window, cx));
+        if let Some(ix) = reached.filter(|_| reached != self.reached && window.last_input_was_keyboard()) {
+            self.scroll.scroll_to_item(ix);
+        }
+        self.reached = reached;
+        let rows: Vec<_> = self.queue.iter().zip(&self.rows).enumerate().map(|(ix, (f, row))| self.followup(f, row, format!("{} of {count}", ix + 1), cx).into_any_element()).collect();
         let list = v_flex()
             .id("queue")
             .role(Role::List)
@@ -469,6 +480,9 @@ impl Render for Composer {
         };
         let (tray, editing, open) = (self.tray(window, cx), self.edit().is_some(), self.open());
         let focused = self.input.focus_handle(cx).is_focused(window);
+        if focused != self.focused {
+            (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
+        }
         let empty = self.input.read(cx).value().trim().is_empty();
         let theme = cx.theme();
         // Who receives the text, and on which computer when it is not this one.
@@ -515,7 +529,7 @@ impl Render for Composer {
             .loading(self.sending && !empty)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
-        let field = field(focused && self.ringed, cx)
+        let field = field(self.ringed, cx)
             .children(self.error.clone().map(|e| problem(e, cx)))
             .child(text)
             .child(h_flex().w_full().pt(theme::ROW_SIDE).pl(theme::ROW_SIDE).gap(theme::CLOSE).child(receiver).children(cancel).child(send));
