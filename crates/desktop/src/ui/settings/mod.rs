@@ -46,7 +46,7 @@ impl Page {
             Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
             Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
             Self::General => "How AgentMind looks and behaves on this computer.",
-            Self::Data => "What AgentMind keeps on this computer, and the sessions you archived.",
+            Self::Data => "What AgentMind imports and keeps on this computer, and the sessions you archived.",
         }
     }
 

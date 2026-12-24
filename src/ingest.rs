@@ -59,6 +59,9 @@ impl Agent {
     }
 }
 
+/// The folders Antigravity's programs have in Google's.
+pub const ANTIGRAVITY: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
+
 /// Transcript files in the agents' home folders. A session comes before its subagents, which sit in a folder
 /// named after it. A missing folder just means that agent is not installed.
 pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
@@ -70,7 +73,7 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
             Agent::Copilot => collect(&home.join("session-state"), agent, 0, &mut found),
             // The App, the command line and the editor each keep their own folder under `~/.gemini`.
             Agent::Antigravity => {
-                for app in ["antigravity", "antigravity-cli", "antigravity-ide"] {
+                for app in ANTIGRAVITY {
                     collect(&home.join(app).join("brain"), agent, 0, &mut found);
                 }
             }
@@ -257,16 +260,8 @@ impl Ingester {
             return Ok(false);
         }
         let changed = self.read(store, agent, path, &plain, state);
-        if let Err(e) = &changed {
+        if changed.is_err() {
             self.projects.clear(); // It can hold ids that were rolled back.
-            if e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::InvalidData) {
-                // Unpacking it again gives the same, so wait until it changes.
-                let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let mut src = load_source(&tx, &key)?;
-                (src.size, src.modified) = state;
-                save_source(&tx, &key, &src)?;
-                tx.commit()?;
-            }
         }
         changed
     }
@@ -403,12 +398,13 @@ impl Ingester {
                 tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
             }
         }
+        let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
         }
+        let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
         index_now(&tx)?;
-        let changed = pass.src.offset != start || rewritten || pass.agent.is_some();
         pass.src.hash = fingerprint(&tail);
         self.tail = tail;
         (pass.src.size, pass.src.modified) = state;
@@ -1314,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_compressed_transcript_is_skipped_once() {
+    fn a_damaged_compressed_transcript_is_an_error_until_it_changes() {
         let (dir, mut store) = setup("damaged");
         let zst = dir.join("rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl.zst");
         let row = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"hello"}]}});
@@ -1323,7 +1319,6 @@ mod tests {
         for bad in [&good[..good.len() - 9], b"no zstd", &[&good[..], b"more"].concat()] {
             std::fs::write(&zst, bad).unwrap();
             assert!(ingester.file(&mut store, Agent::Codex, &zst).is_err());
-            assert!(!ingester.file(&mut store, Agent::Codex, &zst).unwrap(), "not unpacked again");
             assert!(messages(&store).is_empty());
         }
         std::fs::write(&zst, &good).unwrap();

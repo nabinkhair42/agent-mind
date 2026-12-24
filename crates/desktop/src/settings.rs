@@ -2,6 +2,7 @@
 
 use crate::app::{AgentState, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
 use crate::graph::{Agent, Session, State};
+use crate::import::{Import, Imported, Unread};
 use crate::words::{self, ago, count};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -67,6 +68,34 @@ pub fn since(what: &str, at: i64, now: i64) -> String {
         "Now" => format!("{what} just now"),
         ago => format!("{what} {ago} ago"),
     }
+}
+
+/// How far the reading is, or what the last look that was asked for found. `asked` says that this page saw it begin.
+pub fn look(import: &Import, asked: bool) -> Option<String> {
+    match (import.progress, import.found) {
+        (Some((checked, all)), _) if import.reading && all > 0 => Some(format!("{} of {}", words::number(checked), count(all, "file"))),
+        _ if import.reading => Some("Reading…".into()),
+        (_, Some(0)) if asked => Some("Everything was imported already".into()),
+        (_, Some(new)) if asked => Some(count(new, "new session")),
+        _ => None,
+    }
+}
+
+/// "214 sessions · Imported 5 min ago".
+pub fn imported(agent: &Imported, now: i64) -> String {
+    let sessions = if agent.sessions == 0 { "No sessions yet".into() } else { count(agent.sessions, "session") };
+    agent.at.map(|at| format!("{sessions} · {}", since("Imported", at, now))).unwrap_or(sessions)
+}
+
+/// How many files could not be read, then a line for each of the first folders and one for the rest.
+pub fn unread(all: &[Unread]) -> Option<(String, Vec<String>)> {
+    const SHOWN: usize = 3;
+    let files: usize = all.iter().map(|u| u.files).sum();
+    let mut lines: Vec<String> = all.iter().take(SHOWN).map(|u| format!("{} · {}", u.folder, u.why)).collect();
+    if all.len() > SHOWN {
+        lines.push(format!("And in {}.", count(all.len() - SHOWN, "more folder")));
+    }
+    (files > 0).then(|| (format!("{} could not be read", count(files, "file")), lines))
 }
 
 /// The archived sessions that match, the latest archived first. `when` says by the id of each when it was archived.
@@ -290,6 +319,26 @@ mod tests {
         assert_eq!(ids(" SHOP  fix d "), ["d 5"]);
         assert!(ids("shop cart").is_empty(), "every word must match");
         assert_eq!([since("Archived", 100, 130), since("Archived", 100, 7300)], ["Archived just now", "Archived 2 h ago"]);
+    }
+
+    #[test]
+    fn the_import_says_how_far_it_is_and_what_it_found() {
+        let at = |reading, progress, found| Import { reading, progress, found, ..Import::default() };
+        let look = |import: Import| super::look(&import, true);
+        assert_eq!(
+            [at(true, None, None), at(true, Some((312, 1204)), None), at(true, Some((0, 0)), None), at(false, None, Some(0)), at(false, None, Some(18)), at(false, None, None)].map(look),
+            [Some("Reading…"), Some("312 of 1,204 files"), Some("Reading…"), Some("Everything was imported already"), Some("18 new sessions"), None].map(|text| text.map(String::from))
+        );
+        assert_eq!(super::look(&at(false, None, Some(18)), false), None, "an older answer is no news");
+
+        let agent = |sessions, at| imported(&Imported { agent: Agent::Codex, here: true, sessions, at }, 7300);
+        assert_eq!([agent(0, None), agent(1, None), agent(1204, Some(100))], ["No sessions yet", "1 session", "1,204 sessions · Imported 2 h ago"]);
+
+        let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
+        assert_eq!(unread(&[]), None);
+        assert_eq!(unread(&[folder(1)]), Some(("1 file could not be read".into(), vec!["~/made-up/1 · It is damaged.".into()])));
+        let (files, lines) = unread(&[1, 2, 3, 4, 5].map(folder)).unwrap();
+        assert_eq!((files.as_str(), lines.len(), lines[3].as_str()), ("15 files could not be read", 4, "And in 2 more folders."));
     }
 
     #[test]

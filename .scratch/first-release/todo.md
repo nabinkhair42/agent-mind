@@ -6,7 +6,6 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Settings > Data controls: Import from every agent | `settings` | The archive is in `main`. Import is written. Its tests, pictures and a speed check are left |
 | Split the large file of the connection, `crates/sync/src/lib.rs` | `settings-engine` | Everything else on this branch is in `main`. Starts when the relay fault is settled, because both touch this file |
 | Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
 | Test with many separate computers | `many-computers` | One fault: with a relay but without an address server, some invites do not work. The cause is suspected, not proven. Left: some cases on the new engine, a computer that sleeps, and the Mac beside the others |
