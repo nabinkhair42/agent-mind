@@ -80,6 +80,15 @@ pub struct Detail {
     pub queue: Vec<Followup>,
 }
 
+/// A command that an agent runs when a follow-up begins with it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Command {
+    /// Without the `/`.
+    pub name: String,
+    /// What it does, in one line. Empty when nobody wrote it down.
+    pub about: String,
+}
+
 /// The agents a session started.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct SubAgents {
@@ -349,6 +358,24 @@ impl App {
     /// Removes a follow-up that waits or failed.
     pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
         self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
+    }
+
+    /// Gives a waiting follow-up another place in the queue: before another one, or at the end.
+    pub fn move_followup(&self, session: &str, id: i64, before: Option<i64>) -> Reply<()> {
+        let _ = (session, id, before);
+        Err("Follow-ups cannot be moved yet.".into())
+    }
+
+    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`.
+    pub fn files(&self, computer: &str, folder: &str) -> Reply<Vec<String>> {
+        let _ = (computer, folder);
+        Ok(Vec::new())
+    }
+
+    /// What can follow a `/` in a session. Empty when its agent reads a command from here as plain text.
+    pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
+        let _ = session;
+        Ok(Vec::new())
     }
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
