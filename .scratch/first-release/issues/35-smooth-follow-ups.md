@@ -19,6 +19,7 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other
 - [ ] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
 - [ ] Words appear as they come, where the agent allows a second program to follow. Elsewhere the page says that the agent is at work
+- [ ] **Sub-agents are as live as the session.** An open sub-agent shows its thinking, its words and what it does at the moment, and its row in the list says the step it is at. The owner asked for this on 25 December 2026
 - [ ] The time and duration of a turn are shown
 - [ ] Streamed text passes the secret filter too, also when a secret comes in two pieces
 
@@ -28,5 +29,7 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - No code reads thinking today, for any agent. It is not to be stored: only its time is kept, and the text is read from the transcript when somebody opens it.
 - The window reads transcripts only. An agent writes a piece there when it is finished, so words cannot appear one by one.
 - AgentMind already connects to VS Code's agent host to send a follow-up, but does not stay to listen.
+- The page of a sub-agent is read again only when its last message or its state changes, compared by the second (`take` in `crates/desktop/src/ui/agents.rs`). Sub-agents mostly run tools and seldom write, and tools are not shown, so the page seems to stand still.
+- The live part is kept in memory for the page on screen only. It never reaches the graph, the search, agents over MCP or other computers' stores.
 
 Related: [33](33-follow-ups-after-an-error.md), [34](34-follow-ups-to-claude-without-effort.md), and [32](32-what-the-agent-did.md) for how steps look.
