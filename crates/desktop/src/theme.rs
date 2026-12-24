@@ -171,6 +171,11 @@ pub const WITH_BRANCHES: Pixels = px(460.);
 pub const BRANCHES: Pixels = px(240.);
 /// A commit in the list: what it says, and below it which one it is and when it was made.
 pub const COMMIT_ROW: Pixels = px(48.);
+/// An agent in the list, and how far the agents it started stand to the right of it.
+pub const AGENT_ROW: Pixels = px(32.);
+pub const AGENT_INDENT: Pixels = px(24.);
+/// From this width up a row also says what kind of agent it is, and its commits.
+pub const WITH_KIND: Pixels = px(560.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 

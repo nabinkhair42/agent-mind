@@ -24,6 +24,8 @@ impl Column {
         }
         match session.state {
             State::Working => Self::Working,
+            // Its agents go on without the person, and it goes on by itself when they are done.
+            State::Ready | State::Open if session.agents_working > 0 => Self::Working,
             State::Ready | State::Open => Self::Ready,
             State::Finished | State::Elsewhere => Self::Finished,
         }
@@ -91,6 +93,7 @@ mod tests {
             blocked: None,
             folder: None,
             latest: Latest::default(),
+            agents_working: 0,
             queued: 0,
             failed: false,
             followup: None,
@@ -108,9 +111,12 @@ mod tests {
         asked.needs_you = Some("permission".into());
         let mut undelivered = session("undelivered", "blog", week * 3, State::Finished);
         undelivered.failed = true;
+        let mut leading = session("leading", "blog", 2, State::Ready);
+        leading.agents_working = 2;
         let sessions = [
             asked,
             undelivered,
+            leading,
             session("busy", "shop", 1, State::Working),
             session("free", "blog", 9, State::Ready),
             session("open", "shop", 3, State::Open),
@@ -122,7 +128,7 @@ mod tests {
         .map(Arc::new);
         let board = columns(&sessions, None, NOW);
         assert_eq!(ids(&board[0]), ["asked", "undelivered"]);
-        assert_eq!(ids(&board[1]), ["busy"]);
+        assert_eq!(ids(&board[1]), ["busy", "leading"], "its agents still work");
         assert_eq!(ids(&board[2]), ["open", "free"]);
         assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop"]);
         let shop = columns(&sessions, Some("shop"), NOW);

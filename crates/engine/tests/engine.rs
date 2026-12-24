@@ -3,7 +3,7 @@
 
 use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Place, Session, State};
+use agentmind_engine::graph::{Agent, Place, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -136,6 +136,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         ),
     )
     .unwrap();
+    // Two agents of that session. The first waits for a tool, and the second, which it started, has ended.
+    let agents = project.join(ASKS).join("subagents");
+    fs::create_dir_all(&agents).unwrap();
+    let prompt = |text: &str| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{cwd}","message":{{"content":"{text}"}}}}"#);
+    let edit = format!(r#"{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}"#);
+    let edit = format!(r#"{{"type":"assistant","timestamp":"2026-01-02T03:04:06Z","message":{{"content":[{edit}]}}}}"#);
+    fs::write(agents.join("agent-a1.jsonl"), format!("{}\n{edit}\n", prompt("Round once, password=zebrafish1"))).unwrap();
+    fs::write(agents.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Fix the rounding"}"#).unwrap();
+    fs::write(agents.join("agent-a2.jsonl"), prompt("Test it") + "\n").unwrap();
+    fs::write(agents.join("agent-a2.meta.json"), r#"{"description":"Test the rounding","parentAgentId":"a1","finished":true}"#).unwrap();
     let rollout = day.join(format!("rollout-2026-01-02T03-04-05-{OPEN}.jsonl"));
     let said = |time: &str, text: &str| {
         let content = format!(r#"[{{"text":"{text}"}}]"#);
@@ -145,7 +155,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(&rollout, format!("{meta}\n{}", said("03:04:05", "Fix the login"))).unwrap();
     let lock = fs::File::create(locks.join(format!("{OPEN}.lock"))).unwrap();
     lock.lock().unwrap();
-    fs::write(root.join("claude-agents"), format!(r#"[{{"pid":1,"sessionId":"{ASKS}","cwd":"{cwd}","status":"waiting","waitingFor":"input needed"}}]"#)).unwrap();
+    let asking = format!(r#"[{{"pid":1,"sessionId":"{ASKS}","cwd":"{cwd}","startedAt":1000,"status":"waiting","waitingFor":"input needed"}}]"#);
+    fs::write(root.join("claude-agents"), asking).unwrap();
     // It comes first and cannot be read.
     let broken = project.join("00000000-0000-0000-0000-000000000000.jsonl");
     fs::write(&broken, "x").unwrap();
@@ -172,7 +183,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     let until = |limit: u64, right: &dyn Fn(Find) -> bool| wait_for(&app, &changes, limit, right);
     until(10, &|find| {
-        find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question."))
+        find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question.") && s.agents_working == 1)
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
             && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
     });
@@ -181,6 +192,18 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let (asks, open) = (format!("session:{ASKS}"), format!("session:{OPEN}"));
     let messages = app.messages(&asks, Place::Latest).unwrap().messages;
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
+    let agents = |app: &App, session: &str| -> Vec<_> {
+        let agents = app.sub_agents(session).unwrap();
+        agents.agents.into_iter().map(|a| (a.id, a.task, a.role, a.state, a.parent, a.files)).collect()
+    };
+    let listed = |owner: &str, state| {
+        let id = |n: u8| format!("subagent:{owner}{ASKS}/agent-a{n}");
+        let lead = (id(1), "Fix the rounding".into(), "Explore".into(), state, None, 1);
+        [lead, (id(2), "Test the rounding".into(), String::new(), SubAgentState::Finished, Some(id(1)), 0)]
+    };
+    assert_eq!(agents(&app, &asks), listed("", SubAgentState::Working));
+    let words = |app: &App, agent: &str| app.messages(agent, Place::Latest).unwrap().messages.into_iter().map(|m| m.body).collect::<Vec<_>>();
+    assert_eq!(words(&app, &listed("", SubAgentState::Working)[0].0), ["Round once, password=[secret removed: password]"]);
     let files = app.changed_files(&asks, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
@@ -338,6 +361,18 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    // The agents of a teammate's session, while it is open and after it is closed.
+    let shared = format!("@1/{ASKS}");
+    wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
+    let received = listed("@1/", SubAgentState::Working);
+    assert_eq!(agents(&other, &format!("session:{shared}")), received);
+    assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);
+    assert_eq!(other.detail(&received[0].0).unwrap().files, ["cart.rs"]);
+    fs::write(root.join("claude-agents"), "[]").unwrap();
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Finished && s.agents_working == 0));
+    wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 0));
+    assert_eq!(agents(&other, &format!("session:{shared}")), listed("@1/", SubAgentState::Unknown));
+    assert!(app.sub_agents(&asks).unwrap().complete, "everything was read once");
     changes.try_iter().for_each(drop);
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);

@@ -42,12 +42,17 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 |---|---|---|
 | `in` | session | project |
 | `said_in` | message | session |
-| `committed` | session | commit |
-| `edited` | session | file |
+| `committed` | session, sub-agent | commit |
+| `edited` | session, sub-agent | file |
+| `part_of` | sub-agent | session; its time is when the sub-agent started |
+| `started_by` | sub-agent | the sub-agent that started it |
+| `said_in` | sub-agent's message | sub-agent |
 
+- **Sub-agents are kinds of their own**, `subagent` and `submessage`, and the search leaves them out. What they edit and commit counts for their session too. [Decision 0006](adr/0006-sub-agents-in-the-graph.md) has the reason.
+- **Whether a sub-agent works is decided when someone looks**, from its last rows and from whether its session is open. In an open session it is Working when it waits for a tool or wrote something in the last ten minutes. It is Finished only when its transcript says that it ended. Everything else is Unknown, which the window calls "unfinished".
 - **Only projects with a git remote, and their files, have the same id on every computer.** Everything else from a teammate is kept under that computer's number, as in `session:@2/<id>`. [Decision 0004](adr/0004-direct-team-sync.md) has the reason.
 - **The `source` table is private to one computer.** It remembers how far each transcript was read, and is never shared.
-- **Reading is incremental.** The reader continues where it stopped, and leaves a half-written row for next time.
+- **Reading is incremental.** The reader continues where it stopped, and leaves a half-written row for next time. Sub-agents come last, and after ten seconds of them the sessions get another turn. So when an update has to read all of them again, that takes a while, but what open sessions say arrives as usual.
 - **Search uses SQLite's full-text index.** Triggers keep it in step with the nodes, so change nodes with plain INSERT, UPDATE and DELETE.
 - **A message and its `said_in` edge carry the same time.** The board relies on it to find a session's latest message from an index, without reading the others.
 
