@@ -88,10 +88,10 @@ fn wait_for(app: &App, changes: &Receiver<()>, limit: u64, right: &dyn Fn(Find) 
 fn sessions_here_and_on_another_computer_take_follow_ups() {
     let root = std::env::temp_dir().join(format!("agentmind-engine-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex") };
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), ..Default::default() };
     let (bin, shop, day) = (root.join("bin"), root.join("shop"), folders.codex.join("sessions/2026/01/02"));
     let (locks, project) = (folders.codex.join("thread-writer-locks"), folders.claude.join("projects/shop"));
-    for dir in [&bin, &shop, &day, &locks, &project, &folders.data] {
+    for dir in [&bin, &shop, &day, &locks, &project, &folders.data, &folders.opencode] {
         fs::create_dir_all(dir).unwrap();
     }
     // The stand-in shell keeps a missing program from leading to a real agent.
@@ -136,6 +136,19 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(&broken, "x").unwrap();
     fs::set_permissions(&broken, fs::Permissions::from_mode(0o000)).unwrap();
 
+    // OpenCode's sessions are read one by one, and the first of these cannot be.
+    let theirs = rusqlite::Connection::open(folders.opencode.join("opencode.db")).unwrap();
+    theirs
+        .execute_batch(&format!(
+            r#"CREATE TABLE session_v2(id, parent_id, directory, title, time_created, time_updated);
+               CREATE TABLE session_message(id, session_id, type, seq, time_created, time_updated, data);
+               CREATE TABLE session_part(message_id, session_id, ordinal, type, time_updated, data);
+               INSERT INTO session_v2 VALUES (1, 2, 3, 4, 5, 6), ('ses_made_up', NULL, '{cwd}', 'Expiry', 1, 1767323045000);
+               INSERT INTO session_message VALUES ('m', 'ses_made_up', 'user', 1, 1767323045000, 1767323045000, '{{"text":"Add expiry dates"}}');"#
+        ))
+        .unwrap();
+    drop(theirs);
+
     let network = local();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
     assert!(App::open(folders.clone()).is_err_and(|e| e.contains("already running")));
@@ -146,6 +159,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(10, &|find| {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question."))
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
+            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
     });
     let (asks, open) = (format!("session:{ASKS}"), format!("session:{OPEN}"));
     let messages = app.messages(&asks, Place::Latest).unwrap().messages;
@@ -193,7 +207,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // A second computer with a Codex session of its own.
     let blog = root.join("blog");
-    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex") };
+    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex"), ..Default::default() };
     let (day, locks) = (ben.codex.join("sessions/2026/01/02"), ben.codex.join("thread-writer-locks"));
     for dir in [&blog, &day, &locks, &ben.data, &ben.claude] {
         fs::create_dir_all(dir).unwrap();
