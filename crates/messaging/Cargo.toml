@@ -8,3 +8,6 @@ license = "MIT"
 agentmind = { path = "../.." }
 rusqlite.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+ruzstd.workspace = true
