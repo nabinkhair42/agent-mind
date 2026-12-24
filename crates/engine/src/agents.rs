@@ -52,27 +52,32 @@ impl Folders {
     /// This person's own. Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-        let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
-        let data = folder("AGENTMIND_HOME", ".agentmind");
-        create_private(&data)?;
-        std::fs::create_dir_all(data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
+        let folder = |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
+            None => Ok(home.join(default)),
+            Some(path) if path.is_absolute() => Ok(path),
+            // It would become a folder inside the one AgentMind was started from.
+            Some(path) => Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display())),
+        };
         // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
-        let xdg = |var: &str, default: &str| folder(var, default).join("opencode");
+        let xdg = |var: &str, default: &str| folder(var, default).map(|path| path.join("opencode"));
         let vscode = match std::env::consts::OS {
             "macos" => home.join("Library").join("Application Support").join("Code"),
-            "windows" => std::env::var_os("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("Code"),
-            _ => folder("XDG_CONFIG_HOME", ".config").join("Code"),
+            "windows" => folder("APPDATA", r"AppData\Roaming")?.join("Code"),
+            _ => folder("XDG_CONFIG_HOME", ".config")?.join("Code"),
         };
-        Ok(Self {
-            data,
-            claude: folder("CLAUDE_CONFIG_DIR", ".claude"),
-            codex: folder("CODEX_HOME", ".codex"),
-            opencode: xdg("XDG_DATA_HOME", ".local/share"),
-            opencode_state: xdg("XDG_STATE_HOME", ".local/state"),
-            copilot: folder("COPILOT_HOME", ".copilot"),
+        let found = Self {
+            data: folder("AGENTMIND_HOME", ".agentmind")?,
+            claude: folder("CLAUDE_CONFIG_DIR", ".claude")?,
+            codex: folder("CODEX_HOME", ".codex")?,
+            opencode: xdg("XDG_DATA_HOME", ".local/share")?,
+            opencode_state: xdg("XDG_STATE_HOME", ".local/state")?,
+            copilot: folder("COPILOT_HOME", ".copilot")?,
             gemini: home.join(".gemini"),
             vscode,
-        })
+        };
+        create_private(&found.data)?;
+        std::fs::create_dir_all(found.data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
+        Ok(found)
     }
 
     /// Every transcript file the agents keep here.

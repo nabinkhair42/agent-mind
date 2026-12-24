@@ -248,6 +248,7 @@ dependencies = [
  "agentmind",
  "agentmind-engine",
  "async-channel",
+ "embed-resource",
  "gpui-kit",
  "rust-embed",
  "serde",
