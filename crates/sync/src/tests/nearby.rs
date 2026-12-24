@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::nearby::*;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 
 const TIMES: Times = Times { visible: Duration::from_secs(60), person: Duration::from_secs(20), join: Duration::from_secs(20) };
 
@@ -11,7 +11,6 @@ struct Pc {
     look: Looking,
     endpoint: Endpoint,
     seen: mpsc::Sender<Seen>,
-    again: Arc<Notify>,
 }
 
 async fn loopback() -> Endpoint {
@@ -25,10 +24,10 @@ fn at(endpoint: &Endpoint) -> EndpointAddr {
 /// Looks, with the permanent endpoint still closed when the computer has no team.
 async fn look_as(team: &Arc<Team>, times: Times) -> Pc {
     let endpoint = loopback().await;
-    let ((seen, found), again) = (mpsc::channel(1000), Arc::new(Notify::new()));
+    let (seen, found) = mpsc::channel(1000);
     let name = shown_name(&team.name().await.unwrap());
-    let look = team.look(endpoint.clone(), name, Finder { seen: found, again: again.clone(), _task: JoinSet::new() }, times);
-    Pc { team: team.clone(), look, endpoint, seen, again }
+    let look = team.look(endpoint.clone(), name, Finder { seen: found, _task: JoinSet::new() }, times);
+    Pc { team: team.clone(), look, endpoint, seen }
 }
 
 async fn pc(net: &Net, name: &str) -> Pc {
@@ -123,7 +122,10 @@ impl Stranger {
 
     /// Waits for a call of this computer, which finds it under this name.
     async fn is_called(pc: &Pc, name: &str) -> Self {
-        let endpoint = loopback().await;
+        Self::is_called_at(loopback().await, pc, name).await
+    }
+
+    async fn is_called_at(endpoint: Endpoint, pc: &Pc, name: &str) -> Self {
         pc.sees(&endpoint, name).await;
         pc.look.connect(&endpoint.id().to_string());
         let conn = endpoint.accept().await.unwrap().await.unwrap();
@@ -171,8 +173,17 @@ async fn two_people_compare_and_are_in_one_team() {
     assert!(connected(&ana.ends().await) && connected(&ben.ends().await));
     assert!(knows(&ana.team, &ben.team.id()).await && knows(&ben.team, &ana.team.id()).await);
     assert!(ana.team.reach().await != Reach::Off && ben.look.now().over.is_none());
+    // Whoever just joined is not offered again, also not when it is announced again. Others are.
+    let cy = loopback().await;
+    for (one, other) in [(&ana, &ben), (&ben, &ana)] {
+        eventually("the row to be gone", async || one.look.now().found.is_empty()).await;
+        one.seen.send(Seen::There(at(&other.endpoint), "again".into())).await.unwrap();
+        one.sees(&cy, "cy").await;
+        assert_eq!(one.look.now().found.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["cy"]);
+    }
     ana.look.cancel();
     ana.is(Step::Looking).await;
+    assert_eq!(ana.look.now().found.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -195,6 +206,94 @@ async fn somebody_in_the_middle_causes_other_digits() {
     assert_eq!((ana.ends().await, to_ana.code().await), (Step::Failed(Why::Differs), DIFFERS));
     to_ben.conn.close(DIFFERS, b"");
     assert_eq!(ben.ends().await, Step::Failed(Why::DiffersThere));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_who_only_passes_everything_on_is_noticed() {
+    let net = Net::without_servers();
+    let (ana, ben) = (pc(&net, "ana").await, pc(&net, "ben").await);
+    let mut to_ana = Stranger::is_called(&ana, "ben").await;
+    let mut to_ben = Stranger::calls(&ben, "ana").await;
+    ben.called_by(&to_ben.id()).await;
+    ben.look.compare(&to_ben.id());
+    let promise: [u8; 32] = to_ben.hear().await;
+    to_ana.say(&promise).await;
+    let anas: ([u8; 32], usize) = to_ana.hear().await;
+    to_ben.say(&anas).await;
+    let bens: ([u8; 32], usize) = to_ben.hear().await;
+    to_ana.say(&bens).await;
+    // The promise names both keys, and ana talks to another one than ben has.
+    assert_eq!(ana.ends().await, Step::Failed(Why::Stopped));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_digits_are_made_of_the_keys_that_really_talk() {
+    let net = Net::without_servers();
+    let (ana, ben) = (pc(&net, "ana").await, pc(&net, "ben").await);
+    let (me, number) = (ana.endpoint.id(), [7; 32]);
+    let mut stranger = Stranger::is_called(&ana, "ben").await;
+    let key = stranger.endpoint.id();
+    stranger.say(&commitment(&key, &me, &number)).await;
+    let (anas, _): ([u8; 32], usize) = stranger.hear().await;
+    stranger.say(&(number, 1)).await;
+    assert_eq!(ana.comparing().await.0, digits(&me, &key, &anas, &number));
+
+    let mut stranger = Stranger::calls(&ben, "ana").await;
+    let (me, key) = (ben.endpoint.id(), stranger.endpoint.id());
+    ben.called_by(&stranger.id()).await;
+    ben.look.compare(&stranger.id());
+    let promise: [u8; 32] = stranger.hear().await;
+    stranger.say(&(number, 1)).await;
+    let (bens, _): ([u8; 32], usize) = stranger.hear().await;
+    assert_eq!((ben.comparing().await.0, promise), (digits(&key, &me, &number, &bens), commitment(&me, &key, &bens)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn they_match_counts_only_once_there_are_digits() {
+    let net = Net::without_servers();
+    let ana = pc(&net, "ana").await;
+    let mut stranger = Stranger::is_called(&ana, "ben").await;
+    ana.look.answer(true);
+    sleep(Duration::from_millis(200)).await;
+    stranger.say(&commitment(&stranger.endpoint.id(), &ana.endpoint.id(), &[7; 32])).await;
+    let _: ([u8; 32], usize) = stranger.hear().await;
+    stranger.say(&([7u8; 32], 1)).await;
+    ana.comparing().await;
+    assert!(timeout(Duration::from_millis(300), stranger.hear::<bool>()).await.is_err());
+    assert!(matches!(ana.step(), Step::Comparing { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_crosses_gives_no_second_guess() {
+    let net = Net::without_servers();
+    let ana = pc(&net, "ana").await;
+    // Of two calls that cross, that of the smaller key counts.
+    let mut endpoint = loopback().await;
+    while endpoint.id() > ana.endpoint.id() {
+        endpoint = loopback().await;
+    }
+    let mut stranger = Stranger::is_called_at(endpoint.clone(), &ana, "ben").await;
+    stranger.say(&commitment(&endpoint.id(), &ana.endpoint.id(), &[7; 32])).await;
+    // It has ana's number, and could compute whether its own is a match.
+    let _: ([u8; 32], usize) = stranger.hear().await;
+    let conn = endpoint.connect(at(&ana.endpoint), NEARBY).await.unwrap();
+    let (tx, rx) = conn.open_bi().await.unwrap();
+    let mut again = Stranger { endpoint, conn, tx, rx };
+    again.say(&"ben").await;
+    assert_eq!(again.code().await, BUSY);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_announced_address_that_could_be_somebody_elses_service_is_not_called() {
+    let net = Net::without_servers();
+    let ana = pc(&net, "ana").await;
+    let endpoint = loopback().await;
+    let service = EndpointAddr::from_parts(endpoint.id(), [TransportAddr::Ip("127.0.0.1:631".parse().unwrap())]);
+    ana.seen.send(Seen::There(service, "ben".into())).await.unwrap();
+    eventually("a row", async || ana.look.now().found.len() == 1).await;
+    ana.look.connect(&endpoint.id().to_string());
+    // A call that nobody answers would take ten seconds.
+    eventually_in(5, "an end at once", async || ana.step() == Step::Failed(Why::NoAnswer)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -322,13 +421,35 @@ async fn calls_and_rows_have_limits() {
     eventually("a full list", async || ana.look.now().full).await;
     assert_eq!(ana.look.now().found.len(), MAX_ROWS);
     assert_eq!(Stranger::calls(&ana, "ben").await.code().await, BUSY, "nobody could see it");
-    let again = ana.again.clone();
-    let restarted = tokio::spawn(async move { again.notified().await });
-    for _ in 0..MAX_SEEN {
-        ana.seen.send(Seen::There(made_up(), "x".into())).await.unwrap();
+    ana.seen.send(Seen::Nobody { crowded: true }).await.unwrap();
+    eventually("only the one that calls", async || ana.look.now().found.len() == 1).await;
+    assert!(ana.look.now().full && ana.look.now().found[0].calls);
+}
+
+#[test]
+fn every_name_on_the_network_counts_also_one_that_is_no_key() {
+    let (notice, mut noticed) = mpsc::channel(8);
+    let (mut names, at) = (Names::new(notice), [("192.168.1.7".parse().unwrap(), 5000)]);
+    let key = SecretKey::generate().public();
+    assert!(names.hear(&key.to_string(), &at, "ben"));
+    assert!(matches!(noticed.try_recv().unwrap(), Seen::There(addr, name) if addr.id == key && name == "ben" && addr.ip_addrs().count() == 1));
+    // One that says the same again and again takes no more room, and neither does one that is gone.
+    for i in 0..3 * MAX_SEEN {
+        assert!(names.hear(&key.to_string(), &at, "ben") && names.hear("no key", &at, ""));
+        assert!(names.hear(&format!("gone {i}"), &at, "") && names.hear(&format!("gone {i}"), &[], ""));
     }
-    timeout(Duration::from_secs(5), restarted).await.expect("looking starts again").unwrap();
-    assert!(ana.look.now().full && ana.look.now().found.iter().any(|row| row.calls));
+    while noticed.try_recv().is_ok() {}
+    assert!(names.hear(&key.to_string(), &[], "") && matches!(noticed.try_recv().unwrap(), Seen::Gone(id) if id == key));
+
+    let last = (0..2 * MAX_SEEN).find(|i| !names.hear(&format!("made up {i}"), &at, "")).unwrap();
+    assert_eq!(last + 2, MAX_SEEN + 1, "with the one that is no key");
+    assert!(!names.hear(&key.to_string(), &at, "ben") && noticed.is_closed());
+
+    // Nobody would hear again that it is gone, so without room for that it starts again too.
+    let (notice, mut noticed) = mpsc::channel(1);
+    let mut names = Names::new(notice);
+    assert!(names.hear(&key.to_string(), &at, "ben") && !names.hear(&key.to_string(), &[], ""));
+    assert!(noticed.try_recv().is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -377,6 +498,8 @@ async fn one_alone_shares_nothing() {
     compare(&ana, &ben).await;
     ana.look.answer(true);
     ana.is(Step::Confirmed).await;
+    // Until here nobody joined, so the row is still there.
+    assert_eq!(ana.look.now().found.len(), 1);
     ana.look.cancel();
     assert_eq!(ben.ends().await, Step::Failed(Why::Stopped));
     for one in [&ana, &ben] {
@@ -482,7 +605,10 @@ async fn two_that_are_in_one_team_already_hear_that() {
     let (a, b) = both(&ana, &ben).await;
     assert!(connected(&a) && connected(&b));
     eventually("both to be online", async || link(&ana.team, &ben.team.id()).await == Some(Link::Online)).await;
-    eventually("the name to be known", async || ana.look.now().found.iter().all(|row| row.same_name == (row.name == "ben"))).await;
+    // They look once more, so nobody recognizes the other.
+    let (ana, ben) = (look_as(&ana.team, TIMES).await, look_as(&ben.team, TIMES).await);
+    ana.sees(&ben.endpoint, "ben").await;
+    eventually("the name to be known", async || ana.look.now().found[0].same_name).await;
     let (a, b) = both(&ana, &ben).await;
     assert_eq!(a, Step::Failed(Why::NotJoined("Both computers are already in one team.".into())));
     assert!(connected(&b) && held(&ben.team.invites).values().all(|made| made.used));
