@@ -493,7 +493,10 @@ Verdict: describe it in the documentation, and make `join` read its input when s
 |---|---|
 | `crates/sync/Cargo.toml` | `iroh-mdns-address-lookup = "0.6.1"`, `sha2 = "0.11"` |
 | `crates/sync/src/nearby.rs`, new | everything under "How it works": look, the list, connect, compare, answer, stop. It uses `send`, `receive`, `clean_name`, `possible`, `name`, `peers`, `invite`, `invited`, `join` and `cancel` |
-| `crates/sync/src/lib.rs` | `mod nearby`; the transport limits as one function for both endpoints; the number in `Knock`, the order in `admit`, the new code, and `agentmind/join/6`; in `join`, note a refusal and count again before a new key; `keep_in_touch` sets the new mark, `follow` clears it; `Invited::Member`, also in `cancel`; the time limit of `receive` as a parameter; the sentences of `join`; `learn` keeps the names of those that dropped out |
+| `crates/sync/src/lib.rs` | `mod nearby`; the transport limits as one function for both endpoints; the new code, and `agentmind/join/6` |
+| `crates/sync/src/invites.rs` | the number in `Knock`, the order in `admit`; in `join`, note a refusal and count again before a new key; `Invited::Member`, also in `cancel`; the sentences of `join` |
+| `crates/sync/src/contact.rs` | `keep_in_touch` sets the new mark, `follow` clears it; the time limit of `receive` as a parameter |
+| `crates/sync/src/exchange.rs` | `learn` keeps the names of those that dropped out |
 | `src/team.rs` | make `MAX_COMPUTERS` public; the mark for "never met, and has not heard of this computer"; the count of computers without the two kinds that do not count |
 | `crates/engine/src/team.rs`, `app.rs` | pass it on: `look_nearby()` returns a handle with `now()`, `connect(id)`, `compare(id)` and `answer(yes)`. Dropping it stops looking. The last part of an attempt runs in the engine |
 | `crates/desktop/src/settings.rs` | the sentences and the table of who joins whom, without window code |
