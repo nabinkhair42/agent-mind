@@ -1,6 +1,6 @@
 //! Reads the changed files and makes them ready to draw. Everything here runs in the background.
 
-use super::words::{self, Group, Row};
+use super::words::{self, Changed, Group, Row};
 use crate::ui::secret::{self, Cover};
 use agentmind_desktop::app::{App, Compare, Diff, FileChange};
 use gpui_kit::SharedString;
@@ -19,10 +19,24 @@ pub struct File {
     /// It was too large to be shown completely.
     pub cut: bool,
     pub groups: Vec<Group>,
+    pub changed: Vec<Changed>,
     pub covers: Vec<Cover>,
     /// The highest line number.
     last: usize,
     text: String,
+}
+
+impl File {
+    /// The changed line with this number.
+    pub fn changed(&self, added: bool, number: usize) -> Option<&Changed> {
+        let of = |c: &Changed| if added { c.new } else { c.old };
+        let rest = &self.changed[self.changed.partition_point(|c| of(c) < number)..];
+        rest.iter().take_while(|c| of(c) == number).find(|c| c.added == added)
+    }
+
+    pub fn text(&self, line: &Changed) -> &str {
+        &self.text[line.text.clone()]
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -94,7 +108,7 @@ fn waiting(row: Row, closed: Option<&'static str>) -> File {
     let empty = |path: &str| DiffFile::parse(&format!("--- a/{path}\n+++ b/{path}\n")).ok()?.into_iter().next();
     let diff = empty(&path).or_else(|| empty(&name)).expect("a diff without lines is a diff");
     let body = row.no_lines().map_or(Body::Waiting, |why| Body::Nothing(why.into()));
-    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), covers: Vec::new(), last: 0, text: String::new() }
+    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), changed: Vec::new(), covers: Vec::new(), last: 0, text: String::new() }
 }
 
 fn read(file: &mut File, diff: Result<Diff, String>) {
@@ -114,5 +128,5 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
     }
     (file.about, file.cut, file.groups) = (about.map(Into::into), diff.cut, words::groups(&text));
     file.last = words::lines(&text).map(|(mark, _, old, new)| if mark == "-" { old } else if mark == "+" { new } else { old.max(new) }).max().unwrap_or(0);
-    (file.covers, file.text) = (covers, text);
+    (file.changed, file.covers, file.text) = (words::changed(&text), covers, text);
 }

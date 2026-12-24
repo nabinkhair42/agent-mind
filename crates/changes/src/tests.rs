@@ -171,6 +171,21 @@ fn plain_errors() {
 }
 
 #[test]
+fn the_compared_branches_have_their_real_names() {
+    let t = Temp::repo();
+    t.put("a", "1\n");
+    let commit = t.commit();
+    t.git(&["branch", "-M", "main"]);
+    t.git(&["checkout", "-q", "-b", "feature/cents"]);
+    let names = || branches(&t.0).unwrap();
+    assert_eq!(names(), ("feature/cents".into(), "main".into()));
+    t.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(names(), ("feature/cents".into(), "origin/main".into()));
+    t.git(&["checkout", "-q", "--detach"]);
+    assert!(commit.starts_with(&names().0), "{}", names().0);
+}
+
+#[test]
 fn values_from_another_computer() {
     let t = Temp::repo();
     t.put("dir/secret", "1\n");
