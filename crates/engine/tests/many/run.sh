@@ -83,7 +83,7 @@ invite() {
 }
 # join <number> <invite>: returns once it is in the team, or says why not.
 join() {
-    if [ $program = computer ]; then up "$1"; c "$1" computer ask join "$2" >/dev/null && return; c "$1" computer ask join "$2" | sed "s/^/c$1 did not join: /"; return 1; fi
+    if [ $program = computer ]; then up "$1"; local said; said=$(c "$1" computer ask join "$2" 2>/dev/null) || { echo "c$1 did not join: $said"; return 1; }; return 0; fi
     stop "$1"; c "$1" sh -c ': >"$HOME/log"'
     start "$1" join "$2"
     c "$1" timeout 40 sh -c 'until grep -q "joined the team" "$HOME/log"; do pgrep -x agentmind >/dev/null || { sleep .2; grep -q "joined the team" "$HOME/log" && break; tail -1 "$HOME/log"; exit 1; }; sleep .05; done' \
@@ -212,6 +212,7 @@ killed() {
     first_sync
     kill_hard "$team"; say "c$team is killed with $(eye held "c$team" c1) rows of c1"; start "$team" run
     say "$(eye until-held "c$team" c1 14000 60)"; kill_hard 1; say "c1 is killed"; start 1 run
+    say "$(eye until-held "c$team" c1 $(($(eye held "c$team" c1) + 1)) 60), so it goes on"
     since=$(now); step "both run again" "$limit" $(all)
     local i; for i in 1 2 3; do
         eye more "$team" 6000; eye until-held "c$team" "c$team" $((i * 6000 - 4500)) 30 >/dev/null; kill_hard "$team"; start "$team" run
@@ -250,34 +251,38 @@ messages() {
     said=$(c 1 computer ask queue 00000002-0000-4000-9000-000000000000)
     if [ "$said" != "[]" ]; then say "ok     c1, who sent it, shows: $said"; else say "FAULT  c1, who sent it, shows nothing about it"; failed=1; fi
 }
-# The last computer is removed by c1.
+# The last computer is removed by c1: in the program that runs, as the app does it, or with REAL=1 by the command beside it.
+put_out() { if [ $program = computer ]; then c 1 computer ask remove "c$team" >/dev/null; else c 1 agentmind remove "c$team"; fi; }
 shut_out() {
     local had; had=$(eye held "c$team" c1); more 1; sleep 12
     if [ "$had" = "$(eye held "c$team" c1)" ]; then say "ok     c$team gets nothing new"; else say "FAULT  c$team still gets new rows of c1"; failed=1; fi
 }
 remove-offline() {
     together
-    stop "$team"; c 1 agentmind remove "c$team"; since=$(now); step "c$team was removed while closed, the others" "$limit" $(but "$team")
+    stop "$team"; put_out; since=$(now); step "c$team was removed while closed, the others" "$limit" $(but "$team")
     start "$team" run; sleep 5; shut_out
-    say "c$team is told: $(c "$team" agentmind team | tr '\n' ';') log: $(c "$team" sh -c 'tail -2 "$HOME/log"' | tr '\n' ';')"
+    [ $program = agentmind ] || say "c$team shows: $(links "$team")"
+    say "agentmind team on c$team says: $(c "$team" agentmind team | tr '\n' ';')"
 }
 remove-syncing() {
     first_sync
-    c 1 agentmind remove "c$team"; since=$(now); step "c$team was removed while it syncs, the others" "$limit" $(but "$team")
+    put_out; since=$(now); step "c$team was removed while it syncs, the others" "$limit" $(but "$team")
     say "c$team has $(eye held "c$team" c1) rows of c1"; shut_out
 }
 remove-sending() {
     local n
     begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
     (say "c$team was told: $(c "$team" computer ask flood "c$team" 200 12)") & local sending=$!
-    sleep 2; since=$(now); c 1 computer ask remove "c$team"; step "c$team was removed while it sends, the others" "$limit" $(but "$team")
+    sleep 2; since=$(now); put_out; step "c$team was removed while it sends, the others" "$limit" $(but "$team")
     local then; then=$(eye arrived "c$team" $(names $(but "$team"))); wait $sending
     sleep 3; say "follow-ups of c$team that arrived: $then when all knew, $(eye arrived "c$team" $(names $(but "$team"))) at the end"
     for n in $(but "$team"); do say "c$n: $(c "$n" sh -c 'grep -c . "$HOME/received"') received; its queue: $(eye queued "c$n")"; done; shut_out
 }
-# This computer is c99. Its folders are temporary, its agents are stand-ins, and a sandbox keeps the program from looking up
-# names and from everything but UDP, so that it cannot reach the public relays. Its graph is copied for the comparison.
+# This computer is c99. All run the real program. Its folders are temporary, its agents are stand-ins, and a sandbox keeps the
+# program from looking up names, from everything but UDP, and from asking the router to open a port, so that it cannot reach the
+# public servers. Its graph is copied for the comparison. Build it first: cargo build --release -p agentmind-cli
 mac() {
+    program=agentmind servers=none
     local mac n at; mac=$(mktemp -d); mkdir -p "$mac/bin"
     begin; docker network create "$p-m" >/dev/null
     for n in $(all); do computer "$n" m & done
@@ -286,9 +291,9 @@ mac() {
     on_mac() {
         env -i HOME="$mac/c99" USER= AGENTMIND_HOME="$mac/c99/data" CLAUDE_CONFIG_DIR="$mac/c99/claude" CODEX_HOME="$mac/c99/codex" \
             SHELL=/bin/sh PATH="$mac/bin:/usr/bin:/bin" sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote tcp "*:*"))
-            (deny network-outbound (remote udp "*:53"))(deny network-outbound (literal "/private/var/run/mDNSResponder"))' \
+            (deny network-outbound (remote udp "*:53") (remote udp "*:1900") (remote udp "*:5351"))(deny network-outbound (literal "/private/var/run/mDNSResponder"))' \
             "$here/../../../../target/release/agentmind" "$@" >"$mac/out" 2>>"$mac/log" &
-        program=$!
+        on_this=$!
     }
     copies() {
         while [ -d "$mac/c99" ]; do
@@ -299,14 +304,14 @@ mac() {
         done
     }
     docker exec "$p-eye" mkdir -p /team/c99/data
-    on_mac invite; until grep -q '^agentmind-' "$mac/out"; do sleep .1; kill -0 $program || { cat "$mac/log"; return; }; done
+    on_mac invite; until grep -q '^agentmind-' "$mac/out"; do sleep .1; kill -0 $on_this || { cat "$mac/log"; return; }; done
     copies 2>/dev/null & local copying=$!
     join 1 "$(cat "$mac/out")"; since=$(now); step "a container joined this Mac" "$limit" 1 99
     gather 1 "$team"; since=$(now); step "the others joined that container" "$limit" $(all) 99
     since=$(now); more $(all); step "everyone has new messages" "$limit" $(all) 99
-    kill -INT $program; wait $program; say "the program on this Mac stopped with $?"; more $(all); sleep 5
+    kill -INT $on_this; wait $on_this; say "the program on this Mac stopped with $?"; more $(all); sleep 5
     on_mac run; since=$(now); step "this Mac is back" "$limit" $(all) 99
-    kill -INT $program; wait $program; say "this Mac says: $(sort "$mac/log" | uniq -c | tr '\n' ';')"
+    kill -INT $on_this; wait $on_this; say "this Mac says: $(sort "$mac/log" | uniq -c | tr '\n' ';')"
     rm -rf "$mac"; wait $copying
 }
 
