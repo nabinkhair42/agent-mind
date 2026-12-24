@@ -11,15 +11,13 @@ pub fn tray(cx: &App) -> Div {
 
 pub fn surface(cx: &App) -> Div {
     let theme = cx.theme();
-    // In the dark look the grey around it is enough.
+    // In the dark look its lighter grey is enough.
     let shadow = BoxShadow { color: black().opacity(0.05), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false };
     v_flex()
         .min_w_0()
         .overflow_hidden()
         .rounded(theme::SURFACE_RADIUS)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.popover)
         .when(!theme.is_dark(), |d| d.shadow(vec![shadow]))
 }
 
@@ -27,12 +25,12 @@ pub fn surface(cx: &App) -> Div {
 pub fn size(files: usize, added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();
     let lines = |sign: &str, n: usize, color| {
-        (n > 0).then(|| div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(format!("{sign}{n}")))
+        (n > 0).then(|| div().flex_none().text_color(color).child(format!("{sign}{n}")))
     };
     h_flex()
         .gap(theme::CLOSE)
         .font_features(theme::numbers())
         .child(div().flex_none().child(agentmind_desktop::words::count(files, "file")))
-        .children(lines("+", added, theme.success))
-        .children(lines("−", removed, theme::red_on_tray(theme)))
+        .children(lines("+", added, theme::added(theme)))
+        .children(lines("−", removed, theme::danger(theme)))
 }

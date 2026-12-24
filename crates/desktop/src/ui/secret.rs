@@ -175,7 +175,7 @@ impl MarkdownPlugin for InMarkdown {
             .when(code, |d| {
                 d.px(theme::TIGHT)
                     .rounded(theme::SMALL_RADIUS)
-                    .bg(cx.theme().muted)
+                    .bg(cx.theme().sidebar_accent)
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(cx.theme().mono_font_size)
             })

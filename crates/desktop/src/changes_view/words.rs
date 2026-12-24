@@ -87,6 +87,15 @@ pub fn no_files(compare: &Compare) -> &'static str {
     }
 }
 
+/// The row of a file the agent edited. The graph has its path from the project, from the session's folder, or in full.
+pub fn row_of(rows: &[Row], path: &str) -> Option<usize> {
+    let path = &path.replace('\\', "/");
+    let inside = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
+    let same = |row: &Row| [Some(&row.file.path), row.file.old_path.as_ref()].into_iter().flatten().any(|p| inside(p, path) || inside(path, p));
+    let near = |(_, row): &(usize, &Row)| row.file.path.len().abs_diff(path.len());
+    rows.iter().enumerate().filter(|(_, row)| same(row)).min_by_key(near).map(|(ix, _)| ix)
+}
+
 /// The line to keep at the top after a file changed: the closest one with the same text, or else the same number.
 /// `lines` are the new lines of the new diff, with their numbers.
 pub fn same_line<'a>(number: usize, text: &str, lines: impl Iterator<Item = (usize, &'a str)>) -> Option<usize> {
@@ -131,5 +140,12 @@ mod tests {
         assert_eq!(same_line(5, "fn b() {", lines.into_iter()), Some(8));
         assert_eq!(same_line(10, "gone", lines.into_iter()), Some(9));
         assert_eq!(same_line(10, "gone", [].into_iter()), None);
+    }
+
+    #[test]
+    fn an_edited_file_finds_its_row_however_its_path_is_written() {
+        let rows = ["cart.rs", "src/cart.rs", "tests/cart.rs", "src/smart.rs"].map(|path| row(path, Kind::Modified));
+        let found = ["src/cart.rs", "/work/shop/tests/cart.rs", "src\\cart.rs", "cart.rs", "art.rs", "README.md"].map(|path| row_of(&rows, path));
+        assert_eq!(found, [Some(1), Some(2), Some(1), Some(0), None, None]);
     }
 }

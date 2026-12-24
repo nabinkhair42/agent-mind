@@ -8,7 +8,7 @@ use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -24,6 +24,9 @@ const NAMED: usize = 20;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
 
+/// Someone wants to see what became of a file the agent edited.
+pub struct OpenFile(pub String);
+
 struct Row {
     key: i64,
     you: bool,
@@ -35,8 +38,8 @@ struct Row {
 
 struct Work {
     label: SharedString,
-    /// Names with their folders, and hashes with their messages.
-    files: Vec<(String, String)>,
+    /// Paths as the graph has them, and hashes with their messages.
+    files: Vec<String>,
     commits: Vec<(String, String)>,
 }
 
@@ -65,6 +68,8 @@ pub struct Transcript {
     again: bool,
     _watch: Subscription,
 }
+
+impl EventEmitter<OpenFile> for Transcript {}
 
 impl Transcript {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
@@ -206,7 +211,7 @@ fn rows(page: Page) -> Rows {
         let body = if you { m.body.replace('\n', "  \n") } else { m.body };
         let work = words::worked(m.after.filter(|_| !you), m.files.len(), m.commits.len()).map(|label| Work {
             label: label.into(),
-            files: m.files.iter().map(|path| in_folder(&shown_path(path))).collect(),
+            files: m.files,
             commits: m.commits.into_iter().map(|c| (c.hash, shown_path(&c.message))).collect(),
         });
         Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), work }
@@ -221,7 +226,7 @@ fn in_folder(path: &str) -> (String, String) {
 
 /// "Worked for 4 min", which opens to the files and commits of that time.
 fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (quiet, view) = (cx.theme().muted_foreground, view.clone());
+    let (quiet, view, files_view) = (cx.theme().muted_foreground, view.clone(), view.clone());
     let line = v_flex().w_full().pb(theme::NEAR).text_size(theme::BODY).text_color(quiet);
     if work.files.is_empty() && work.commits.is_empty() {
         return line.child(work.label.clone()).into_any_element();
@@ -239,34 +244,60 @@ fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) 
     let row = |icon: Icon, first: AnyElement, second: AnyElement| {
         h_flex().w_full().min_w_0().gap(theme::CLOSE).child(icon.with_size(theme::SMALL_ICON).flex_none()).child(first).child(second)
     };
-    let name = |name: &str| div().flex_none().max_w(relative(0.7)).text_color(cx.theme().foreground).child(secret::line("name", name, cx)).into_any_element();
-    let files = work.files.iter().take(NAMED).map(|(file, folder)| {
-        row(Icon::new(IconName::File), name(file), div().min_w_0().truncate().text_size(theme::SMALL).child(folder.clone()).into_any_element())
+    let files = work.files.iter().take(NAMED).enumerate().map(|(ix, path)| {
+        let ((name, folder), path, view) = (in_folder(&shown_path(path)), path.clone(), files_view.clone());
+        let label = format!("Show the changes of {name}");
+        let name = div().flex_none().max_w(relative(0.7)).text_color(cx.theme().foreground).child(secret::line("name", &name, cx));
+        let folder = div().min_w_0().truncate().text_size(theme::SMALL).child(folder);
+        Button::new(("file", ix))
+            .ghost()
+            .small()
+            .max_w_full()
+            .ml(-theme::CLOSE)
+            .px(theme::CLOSE)
+            .accessibility_label(label)
+            .child(row(Icon::new(IconName::File), name.into_any_element(), folder.into_any_element()).text_size(theme::BODY).text_color(quiet))
+            .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone()))))
     });
     let more = work.files.len().saturating_sub(NAMED);
     let commits = work.commits.iter().map(|(hash, message)| {
         let hash = div().flex_none().text_size(theme::SMALL).font_family(cx.theme().mono_font_family.clone()).child(hash.clone());
         let message = div().min_w_0().text_color(cx.theme().foreground).child(secret::line("commit", message, cx));
-        row(Icon::new(assets::IconName::GitCommitHorizontal), message.into_any_element(), hash.into_any_element())
+        row(Icon::new(assets::IconName::GitCommitHorizontal), message.into_any_element(), hash.into_any_element()).h(theme::WIDE)
     });
     line.items_start()
         .child(button)
         .when(open, |d| {
             let more = (more > 0).then(|| h_flex().pl(theme::SMALL_ICON + theme::CLOSE).child(format!("{} more", words::count(more, "file"))));
-            d.child(v_flex().id("done").w_full().pt(theme::TIGHT).gap(px(6.)).children(files).children(more).children(commits))
+            d.child(v_flex().id(("done", key as u64)).w_full().items_start().pt(theme::TIGHT).children(files).children(more).children(commits))
         })
         .into_any_element()
 }
 
 fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, theme) = (&rows[ix], cx.theme());
-    let last = rows.get(ix + 1).is_none_or(|next| next.you != row.you);
+    let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
+        (_, None) => px(0.),
+        (false, Some(true)) => theme::BEFORE_YOU,
+        (true, Some(false)) => theme::AFTER_YOU,
+        (false, Some(false)) => theme::WIDE,
+        (true, Some(true)) => theme::CLOSE,
+    };
     let name = if row.you { "You" } else { agent };
     let text = TextView::markdown(("message", row.key as u64), row.body.clone())
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
         .selectable(true)
+        .style(TextViewStyle::default().code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS)))
+        .inline_code_style(
+            StyleRefinement::default()
+                .bg(theme.sidebar_accent)
+                .rounded(px(5.))
+                .px(theme::TIGHT)
+                .font_family(theme.mono_font_family.clone())
+                .text_size(theme.mono_font_size),
+        )
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())))
         .on_link_click(|url, event, _, cx| {
@@ -289,7 +320,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
             v_flex()
                 .w_full()
                 .max_w(theme::MEASURE)
-                .pb(if last { theme::CLOSE } else { px(0.) })
+                .pb(below)
                 .children(row.work.as_ref().map(|done| work(row.key, done, opened.contains(&row.key), view, cx)))
                 .child(said.w_full().flex().child(text)),
         )
@@ -336,14 +367,15 @@ impl Render for Transcript {
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(ENDS).py(ENDS))
-                .with_row_style(StyleRefinement::default().pb(theme::APART))
+                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + theme::OVERLAP))
+                .with_row_style(StyleRefinement::default().pb(px(0.)))
+                .with_jump_button_style(StyleRefinement::default().mb(theme::OVERLAP).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
             // Opened from a search: the end of the conversation is not loaded, so the kit's own button cannot reach it.
             .when(partial, |d| {
                 d.child(
-                    div().absolute().bottom(theme::NEAR).left_0().right_0().flex().justify_center().child(
+                    div().absolute().bottom(theme::OVERLAP + theme::NEAR).left_0().right_0().flex().justify_center().child(
                         Button::new("latest")
                             .outline()
                             .small()

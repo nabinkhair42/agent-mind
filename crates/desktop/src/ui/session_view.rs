@@ -1,7 +1,7 @@
 //! The page of one session: the conversation and its changes.
 
 use super::composer::{Composer, Sent};
-use super::transcript::Transcript;
+use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
 use crate::changes_view::{self, Arranged, Changes, Place, Source};
 use crate::theme;
@@ -51,6 +51,14 @@ impl SessionView {
                     |layout| (layout.files_height, layout.side_by_side) = (arranged.files_height, arranged.side_by_side),
                     cx,
                 )
+            }),
+            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path): &OpenFile, window, cx| {
+                if !this.changes_seen(window) {
+                    this.toggle_changes(window, cx);
+                }
+                this.tab = Tab::Changes;
+                this.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
+                cx.notify();
             }),
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
@@ -139,7 +147,7 @@ impl SessionView {
             self.on_changes ^= true;
             self.focus(window, cx);
         } else {
-            self.shared.keep_layout(|layout| layout.changes_shown ^= true, cx);
+            self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
         }
         self.show_changes(window, cx);
         cx.notify();
@@ -152,7 +160,7 @@ impl SessionView {
     }
 
     fn changes_seen(&self, window: &Window) -> bool {
-        if self.narrow(window) { self.on_changes } else { self.shared.layout.get().changes_shown }
+        if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
     }
 
     /// Shows or hides the changes. It is in the row of tabs, and in the header while there are no tabs.
@@ -183,7 +191,7 @@ impl SessionView {
                     .id("open-title")
                     .min_w_0()
                     .text_size(theme::READING)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                     .child(secret::line("title", &session.title, cx)),
             )
@@ -194,12 +202,12 @@ impl SessionView {
                     .py(px(2.))
                     .rounded(px(6.))
                     .bg(cx.theme().muted)
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().muted_foreground)
                     .child(words::state(session)),
             )
             .child(div().flex_1())
             .children((!self.changes_seen(window)).then(|| self.toggle(window, cx)));
-        header(content, transparent_black(), &self.shared, window, cx).into_any_element()
+        header(content, &self.shared, window, cx).into_any_element()
     }
 
     fn commits(&self) -> &[Commit] {
@@ -219,12 +227,12 @@ impl SessionView {
                 .role(Role::Tab)
                 .aria_selected(here)
                 .accessibility_label(if count > 0 { format!("{name}, {count}") } else { name.into() })
-                .when(here, |b| b.bg(theme.muted))
+                .when(here, |b| b.bg(theme.sidebar_accent))
                 .child(
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
-                        .child(div().font_weight(FontWeight::MEDIUM).when(!here, |d| d.text_color(quiet)).child(name))
+                        .child(div().when(!here, |d| d.text_color(quiet)).child(name))
                         .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(count.to_string()))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -240,8 +248,8 @@ impl SessionView {
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
             .child(tab(Tab::Commits, "Commits", self.commits().len(), cx));
         let row = h_flex().flex_1().min_w_0().pr(theme::NEAR).child(tabs).child(div().flex_1()).child(self.toggle(window, cx));
-        let (canvas, line) = (cx.theme().title_bar, cx.theme().border);
-        let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_color(line);
+        let canvas = cx.theme().title_bar;
+        let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
         let body = match self.tab {
             Tab::Changes => still(&self.changes, window),
             Tab::Commits => self.commit_list(cx),

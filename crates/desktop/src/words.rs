@@ -40,17 +40,14 @@ pub fn project(name: &str) -> &str {
 
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
-    let name = agent(session.agent).unwrap_or("The agent");
     match (session.state, &session.blocked) {
         (State::Elsewhere, _) => Err(format!("{} cannot be reached now. Open AgentMind there to send a follow-up.", computer(session).unwrap_or("The computer of this session"))),
         (State::Finished, _) => Err("This session is finished. Open it again to send a follow-up.".into()),
         (_, Some(why)) => Err(why.clone()),
-        _ if session.needs_you.is_some() => {
-            Ok(Some(format!("{name} is waiting for you. Answer it in the session; your follow-up is delivered after that.")))
-        }
-        (State::Working, _) => Ok(Some(format!("{name} is working. Your follow-up will be delivered when it finishes."))),
+        _ if session.needs_you.is_some() => Ok(Some(format!("{}. Answer it in the session.", asks(session).unwrap_or_default()))),
+        (State::Working, _) => Ok(Some("Working. It gets your follow-up when it finishes.".into())),
         (State::Ready, _) => Ok(None),
-        (State::Open, _) => Ok(Some(format!("{name} does not say whether it is working. If it is, your follow-up waits until it finishes."))),
+        (State::Open, _) => Ok(Some("It gets your follow-up as soon as it is free.".into())),
     }
 }
 
@@ -76,16 +73,6 @@ pub fn asks(session: &Session) -> Option<&str> {
         "" | "It needs you before it can continue." => "Waits for you",
         other => other,
     })
-}
-
-/// "Claude Code asks a question", above the follow-up box.
-pub fn asks_line(session: &Session) -> Option<String> {
-    let asks = asks(session).filter(|_| session.needs_you.is_some())?;
-    let (verb, rest) = asks.split_once(' ').unwrap_or((asks, ""));
-    // Whatever does not begin with one of these words is a sentence of its own.
-    let joined = ["Needs", "Asks", "Wants", "Proposes", "Waits"].contains(&verb);
-    let name = agent(session.agent).unwrap_or("The agent");
-    Some(if joined { format!("{name} {} {rest}", verb.to_lowercase()) } else { asks.into() })
 }
 
 /// The file with the folder it is in.

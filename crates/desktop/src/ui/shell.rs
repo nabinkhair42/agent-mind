@@ -242,7 +242,7 @@ impl Shell {
         let content = h_flex()
             .min_w_0()
             .gap(px(10.))
-            .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::SEMIBOLD).child(of(&self.project)))
+            .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(of(&self.project)))
             .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
             .children(self.project.is_some().then(|| {
                 Button::new("all-projects")
@@ -253,7 +253,7 @@ impl Shell {
                     .tooltip("Show all projects")
                     .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx)))
             }));
-        header(content, cx.theme().border, &self.shared, window, cx).into_any_element()
+        header(content, &self.shared, window, cx).into_any_element()
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -296,7 +296,7 @@ impl Render for Shell {
                 .text_size(theme::BODY)
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().danger))
+                .child(Icon::new(IconName::CircleAlert).small().text_color(theme::danger(cx.theme())))
                 .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
                 .child(Button::new("again").outline().small().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh())))
         });

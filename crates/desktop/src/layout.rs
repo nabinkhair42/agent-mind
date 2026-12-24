@@ -20,7 +20,8 @@ pub struct Layout {
     pub look: Look,
     /// The sidebar in full, and not as a strip of icons.
     pub sidebar_open: bool,
-    pub changes_shown: bool,
+    /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
+    pub panel_open: bool,
     pub changes_width: f32,
     pub files_height: f32,
     pub side_by_side: bool,
@@ -31,7 +32,7 @@ impl Default for Layout {
         Self {
             look: Look::System,
             sidebar_open: true,
-            changes_shown: true,
+            panel_open: false,
             changes_width: 480.,
             files_height: 180.,
             side_by_side: false,

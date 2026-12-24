@@ -201,7 +201,7 @@ impl Board {
                     .px(theme::TIGHT)
                     .gap(theme::CLOSE)
                     .text_size(theme::BODY)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(column.name()))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
                     .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(count.to_string())),
             )
             .child(if count == 0 {
@@ -212,7 +212,7 @@ impl Board {
                 div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
             } else if ix == FINISHED {
                 // As high as its rows, until the column ends.
-                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. + px(2.);
+                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2.;
                 let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
                 div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
             } else {
@@ -229,8 +229,7 @@ impl Board {
             cx.emit(OpenSession { id: id.clone(), message: None });
         });
         if column == FINISHED {
-            let last = row + 1 == self.columns[column].len();
-            return finished(&session, self.place_name(&session), selected, last, cx).on_click(click).test_support().into_any_element();
+            return finished(&session, self.place_name(&session), selected, cx).on_click(click).test_support().into_any_element();
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
@@ -295,10 +294,10 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
 
     let footer = match column {
         Column::NeedsYou => words::asks(session).map(|asks| {
-            let color = if session.needs_you.is_some() { theme::blue_on_tray(theme) } else { theme::red_on_tray(theme) };
+            let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
             small()
                 .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
-                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(color).child(asks.to_string()))
+                .child(div().min_w_0().truncate().text_color(color).child(asks.to_string()))
         }),
         _ if !followup.is_empty() => Some(
             small()
@@ -315,11 +314,11 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     };
 
     let title = SharedString::from(session.title.clone());
-    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false };
-    let strong = theme::strong_line(theme);
+    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false };
     let asks = words::asks(session).unwrap_or_default();
     pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
         panel::tray(cx)
+            .map(|d| if selected { d.shadow(vec![ring]) } else { d.group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover))) })
             .child(
                 small()
                     .pt(px(5.))
@@ -330,7 +329,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .flex_1()
                             .min_w_0()
                             .gap(px(6.))
-                            .child(div().min_w_0().truncate().child(place))
+                            .child(name_of(place))
                             .children(computer(session, cx)),
                     )
                     .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
@@ -340,12 +339,11 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                     .p(theme::NEAR)
                     .text_size(theme::BODY)
                     .line_height(px(20.))
-                    .map(|d| if selected { d.border_color(theme.ring).shadow(vec![ring]) } else { d.group_hover("card", move |d| d.border_color(strong)) })
+                    
                     .child(
                         div()
                             .id("title")
-                            .text_size(theme::READING)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                             .child(secret::lines("title", &session.title, 2, cx)),
                     )
@@ -355,14 +353,19 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     )
 }
 
+/// The project keeps its room; the computer beside it is cut first.
+fn name_of(place: String) -> Div {
+    div().flex_none().max_w(relative(0.7)).truncate().child(place)
+}
+
 /// Named only when it is not this one.
 fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
     let name = words::computer(session)?.to_string();
     let icon = Icon::new(assets::IconName::Monitor).with_size(px(13.)).text_color(cx.theme().muted_foreground);
-    Some(h_flex().flex_none().gap(theme::TIGHT).child("·").child(icon).child(name))
+    Some(h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name)))
 }
 
-fn finished(session: &Session, place: String, selected: bool, last: bool, cx: &App) -> Stateful<Div> {
+fn finished(session: &Session, place: String, selected: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Another computer's commits may simply not be known here.
@@ -378,10 +381,8 @@ fn finished(session: &Session, place: String, selected: bool, last: bool, cx: &A
         .gap(px(9.))
         .border_1()
         .border_color(transparent_black())
-        .map(|d| match selected {
-            true => d.rounded(theme::CLOSE).border_color(theme.ring),
-            false => d.when(!last, |d| d.border_b_1().border_color(theme.border).border_x_0().border_t_0()),
-        })
+        .rounded(theme::SURFACE_RADIUS)
+        .when(selected, |d| d.border_color(theme.ring))
         .hover(|d| d.bg(theme.list_hover))
         .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
         .child(
@@ -402,7 +403,7 @@ fn finished(session: &Session, place: String, selected: bool, last: bool, cx: &A
                         .text_size(theme::SMALL)
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
-                        .child(div().min_w_0().truncate().child(place))
+                        .child(name_of(place))
                         .children(computer(session, cx))
                         .child(div().flex_1())
                         .child(quiet(commits, cx)),
@@ -469,7 +470,7 @@ pub fn loading(cx: &App) -> impl IntoElement + use<> {
                         .h(theme::COLUMN_HEADER)
                         .pl(theme::MARKER)
                         .text_size(theme::BODY)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(column.name()),
                 )
                 .children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet)))
