@@ -63,7 +63,16 @@ struct Computer {
 
 fn open(root: &Path, name: &str, network: &Network) -> Computer {
     let folder = |part: &str| root.join(name).join(part);
-    let folders = Folders { data: folder("data"), claude: folder("claude"), codex: folder("codex") };
+    let folders = Folders {
+        data: folder("data"),
+        claude: folder("claude"),
+        codex: folder("codex"),
+        opencode: folder("opencode"),
+        opencode_state: folder("opencode-state"),
+        copilot: folder("copilot"),
+        gemini: folder("gemini"),
+        vscode: folder("vscode"),
+    };
     fs::create_dir_all(&folders.data).unwrap();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
     app.start(|| {});
