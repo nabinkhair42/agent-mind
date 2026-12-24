@@ -4,7 +4,7 @@ AgentMind runs entirely on each person's computer. It reads the files that agent
 
 ## Parts
 
-One engine on each computer does the work; the window shows it. Team sync is not connected to it yet (issue 05).
+One engine on each computer does the work; the window shows it.
 
 ```mermaid
 flowchart LR
@@ -54,8 +54,11 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 
 - **One for each data folder.** A lock file keeps a second one from starting.
 - **It runs without a window.** On a Mac it keeps running when the window is closed, and the Dock opens the window again. On Windows and Linux there would be no way back to the window, so closing it quits. On every system, `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
-- **The parts fail separately.** Reading, watching agents and sending follow-ups each have their own thread and their own connection to the graph, and start again after a failure.
-- **It hides where a session lives.** The window names a session, never a folder. Today the engine answers for this computer only. `App::folder` in `crates/engine/src/app.rs` is where it will ask the other one.
+- **The parts fail separately.** Reading, watching agents, sending follow-ups and team sync each have their own thread and their own connection to the graph, and start again after a failure.
+- **It hides where a session lives.** The window names a session, never a folder or a computer. `App::elsewhere` in `crates/engine/src/app.rs` finds out whose it is, and the engine asks that computer when it is not this one.
+- **A teammate that is offline holds up nothing.** The engine asks each one every 10 seconds what its sessions do, and remembers the answer. The overview only reads that, and a request to a computer known to be offline fails at once.
+- **Without a team there is no network.** The first invite, made or used, opens it.
+- **A second process cannot use the network**, because the computer's key belongs to the running engine. So `agentmind invite` and `agentmind join` are engines themselves, and refuse to start beside another one. `agentmind team` and `agentmind remove` only need the graph and work at any time.
 
 ## Follow-ups
 
@@ -77,7 +80,7 @@ The window's thread only draws. It asks the engine in the background and gets fi
 
 - **Transcripts, synced data and file contents** can contain anything, including text written to steer an agent. Show them as text, and tell agents that ask through MCP that it is quoted information.
 - **A project folder** can hold git settings that run programs. Switch those off for every git command.
-- **Another computer in the team** may ask only for a session by name, never for a folder or file path of its choice.
+- **Another computer in the team** may ask only for one of this computer's own sessions by name, never for a folder or file path of its choice. A new task can only start in a folder that this computer offered.
 - **Secrets** pass through the filter before text is stored, shown or shared.
 
 ## Data on disk

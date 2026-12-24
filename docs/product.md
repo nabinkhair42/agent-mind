@@ -36,7 +36,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The changed files and the diff of the selected file, beside the conversation | In progress |
 | A choice of changes: this session's files, everything uncommitted, the branch, or one commit | In progress |
 | The project's other sessions, and a way back to the board | In progress |
-| Changes for a session on another computer | Planned |
+| Changes for a session on another computer | In progress: the engine reads them |
 
 The session view is for reading. It does not edit, stage or undo changes.
 
@@ -75,9 +75,12 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them | Built and tested on one computer, not yet in the app |
-| A computer joins with an invite that works once | In progress |
-| See, and send to, sessions on another computer | In progress |
+| Computers in a team share the knowledge graph directly, encrypted between them | Built, tried only between two engines on one computer |
+| A computer joins with an invite that works once | Built for the command line, planned for the window |
+| List the computers of the team, and remove one | Built for the command line, planned for the window |
+| See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
+| Start a task on another computer | Built, tried only between two engines on one computer |
+| Learn that a follow-up failed later on another computer | Planned: today it shows only there |
 
 ## Platforms
 

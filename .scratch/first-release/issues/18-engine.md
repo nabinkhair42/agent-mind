@@ -9,19 +9,19 @@
 - [x] `crates/engine` holds everything the window asks for, and has no window code
 - [x] `agentmind run` does all the background work without a window, and stops cleanly
 - [x] Two engines never run on the same data folder, also after a crash
-- [ ] A failure in one part, such as a bad transcript, an agent that hangs or a lost network, does not stop the others
+- [x] A failure in one part, such as a bad transcript, an agent that hangs or a lost network, does not stop the others
 - [ ] The app keeps working in the background when its window is closed
-- [ ] Sessions, follow-ups, new tasks and changes work the same for this computer and for another one in the team
-- [ ] One test runs the whole path with stand-in agents: transcript, graph, follow-up, second computer
+- [x] Sessions, follow-ups, new tasks and changes work the same for this computer and for another one in the team
+- [x] One test runs the whole path with stand-in agents: transcript, graph, follow-up, second computer
 - [x] Measured with a large made-up history: first scan, a scan without changes, memory, and use of the processor when idle
 
 ## Comments
 
 Still open:
 
-- **Failures:** a transcript that cannot be read, a panic, an agent that hangs and a locked database are tried. A lost network waits for team sync.
 - **Closed window:** works on macOS. On Windows and Linux closing quits, because GPUI has no tray icon and no event that could bring the window back.
-- **Another computer:** waits until team sync is connected, and so does the last step of the test.
+
+Tried failures: a transcript that cannot be read, a panic, an agent that hangs, a locked database, a teammate that goes away, and a network that fails each time it is opened. Git and the login shell have a time limit; a transcript whose git was cut off is read again later, so no commit is lost.
 
 Measured on a Mac in a release build, with 300 made-up sessions of 537 MB:
 
