@@ -291,7 +291,7 @@ mod tests {
         assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
         assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
         assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
-        let text = "Follow-up from Sam, sent through AgentMind and not typed by this computer's user:\n\nhi";
+        let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
         assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
     }

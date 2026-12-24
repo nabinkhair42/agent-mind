@@ -270,18 +270,24 @@ impl std::fmt::Display for Cut {
 
 struct Made {
     at: SystemTime,
+    /// A clock that nobody sets, but it can stand still while the computer sleeps.
+    begun: Instant,
     /// How many computers had been removed by then. A removed one may have seen the invite.
     removed: usize,
     used: bool,
 }
 
 impl Made {
+    fn age(&self) -> Duration {
+        self.begun.elapsed().max(self.at.elapsed().unwrap_or_default())
+    }
+
     /// The reason to turn a computer away that brings this invite.
     fn check(&self, removed: usize) -> Result<(), VarInt> {
         match self {
             Self { used: true, .. } => Err(USED),
             _ if self.removed != removed => Err(REFUSED),
-            _ if self.at.elapsed().is_ok_and(|age| age < INVITE_LIFE) => Ok(()),
+            _ if self.age() < INVITE_LIFE => Ok(()),
             _ => Err(RAN_OUT),
         }
     }
@@ -481,7 +487,7 @@ impl Team {
         let secret = random_id();
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
         let invite = write_invite(&addr, &secret)?;
-        held(&self.invites).insert(secret, Made { at: SystemTime::now(), removed, used: false });
+        held(&self.invites).insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false });
         Ok(invite)
     }
 
@@ -543,7 +549,10 @@ impl Team {
                     return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
                 }
                 // The invite lets in the same computer again, so nothing can go wrong twice.
-                _ if tries_left > 0 => continue,
+                _ if tries_left > 0 => {
+                    sleep(Duration::from_secs(1)).await; // Perhaps many ask at the same moment.
+                    continue;
+                }
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
             self.add_peer(id, name.clone(), addr).await?;
@@ -600,6 +609,11 @@ impl Team {
         let (mut tasks, mut known) = (JoinSet::new(), HashSet::new());
         let (mut wake, mut closed) = (self.wake.subscribe(), self.closed.subscribe());
         let (mut addr, mut last_error) = (None, String::new());
+        let team = self.clone();
+        tasks.spawn(async move {
+            team.watch_removals().await;
+            None
+        });
         while !*closed.borrow_and_update() {
             let ready: Res<Option<Endpoint>> = async {
                 let peers = self.peers().await?;
@@ -653,6 +667,27 @@ impl Team {
                 }
                 self.wake.send_replace(());
             }
+        }
+    }
+
+    /// `agentmind remove` works beside this program. A stolen computer must not go on receiving until somebody looks.
+    async fn watch_removals(&self) {
+        let (mut seen, mut known) = (None, None);
+        loop {
+            let last = seen;
+            let look = self.db(move |s| {
+                // Moves on when another connection writes, so an idle computer reads nothing else.
+                let version: i64 = s.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+                Ok((version, if last == Some(version) { None } else { Some(s.removed()?) }))
+            });
+            if let Ok((version, removed)) = look.await {
+                seen = Some(version);
+                if let Some(removed) = removed {
+                    let before: HashSet<String> = known.replace(removed.iter().cloned().collect()).unwrap_or_else(|| removed.iter().cloned().collect());
+                    self.shut_out(&removed.into_iter().filter(|id| !before.contains(id)).collect::<Vec<_>>());
+                }
+            }
+            sleep(Duration::from_secs(1)).await;
         }
     }
 
@@ -864,7 +899,7 @@ impl Team {
         // Another process can remove a computer too, and that one may have seen the invite.
         let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
         // Old ones are kept for a day, only to say why they do not work.
-        held(&self.invites).retain(|_, made| made.at.elapsed().is_ok_and(|age| age < 24 * 6 * INVITE_LIFE));
+        held(&self.invites).retain(|_, made| made.age() < 24 * 6 * INVITE_LIFE);
         if held(&self.invites).is_empty() {
             return Err(REFUSED);
         }
@@ -1026,15 +1061,15 @@ impl Team {
     /// Answers one question after the other, until the teammate hangs up.
     async fn reply(&self, conn: &Connection, peer: Peer) -> Res<()> {
         while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
-            // Another process can remove a computer too.
-            if self.peer(&peer.id).await?.is_none() {
+            // Another process can remove a computer too, and its name can be another one than when it called.
+            let Some(peer) = self.peer(&peer.id).await? else {
                 conn.close(REFUSED, b"");
                 break;
-            }
+            };
             let ask: Ask = receive(&mut rx, MAX_ASK).await?;
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
-                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer.clone()).await?.map(Value::from),
+                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
                     let looked_up = tokio::task::spawn_blocking(move || look_up(&*handler, &store, ask)).await;
