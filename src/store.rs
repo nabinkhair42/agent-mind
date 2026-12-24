@@ -13,10 +13,14 @@ CREATE TABLE IF NOT EXISTS node(
   body TEXT NOT NULL,
   at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS node_kind_at ON node(kind, at);
+-- Small indexes that hold everything a list or a search of one kind needs, so that neither reads the table.
+-- SQLite only picks them when a query names them: without statistics it sees no gain over node_kind_at.
+CREATE INDEX IF NOT EXISTS node_session_scan ON node(at DESC, id, label) WHERE kind = 'session';
+CREATE INDEX IF NOT EXISTS node_commit_scan ON node(at, label, id) WHERE kind = 'commit';
+CREATE INDEX IF NOT EXISTS node_file_scan ON node(at, label, id) WHERE kind = 'file';
 CREATE TABLE IF NOT EXISTS edge(
   src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(src, rel, dst)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS edge_dst ON edge(dst, rel, src);
 CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
@@ -351,6 +355,8 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              UPDATE edge SET at = min(coalesce((SELECT at FROM node WHERE id = src), ''), coalesce((SELECT at FROM node WHERE id = dst), ''));",
         )?;
     }
+    // With the time, a session's latest message is found without reading all of them. Takes about 8 seconds, once, for 900,000 messages.
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
     if lacks("source", "hash")? {
         tx.execute_batch(
             "ALTER TABLE source ADD COLUMN size INTEGER NOT NULL DEFAULT -1;
@@ -441,6 +447,34 @@ mod tests {
             });
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn a_graph_from_before_the_faster_indexes_gets_them() {
+        let path = std::env::temp_dir().join(format!("agentmind-indexes-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let indexes = |store: &Store| -> String {
+            let sql = "SELECT group_concat(name, ' ') FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name)";
+            store.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        let store = Store::open(&path).unwrap();
+        let new = indexes(&store);
+        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_scan");
+        store
+            .conn
+            .execute_batch(
+                "DROP INDEX edge_dst_at; DROP INDEX node_commit_scan; DROP INDEX node_file_scan; DROP INDEX node_session_scan;
+                 CREATE INDEX edge_dst ON edge(dst, rel, src);
+                 INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', 'Title', '', '2026');",
+            )
+            .unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(indexes(&store), new);
+        let title = "SELECT label FROM node INDEXED BY node_session_scan WHERE kind = 'session'";
+        assert_eq!(store.conn.query_row(title, [], |r| r.get::<_, String>(0)).unwrap(), "Title");
+        drop(store);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

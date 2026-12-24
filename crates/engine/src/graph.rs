@@ -154,16 +154,26 @@ impl Graph {
         let store = self.store();
         let sources = sources(&store.conn)?;
         let mut known = held(&self.latest);
+        // The projects of every session first, from the few project nodes: a join from each session would look up
+        // two rows at random for each of them. The plus keeps SQLite from walking every node in the order of ids.
+        let mut projects: HashMap<String, Vec<String>> = HashMap::new();
+        let mut stmt = store
+            .conn
+            .prepare_cached("SELECT e.src, p.label FROM node p JOIN edge e ON e.dst = p.id AND e.rel = 'in' WHERE p.kind = 'project' ORDER BY +p.id")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (session, project) = row?;
+            projects.entry(session).or_default().push(project);
+        }
         let mut stmt = store.conn.prepare_cached(
-            "SELECT s.id, s.label, p.label, coalesce(unixepoch(s.at), 0)
-             FROM node s JOIN edge e ON e.src = s.id AND e.rel = 'in' JOIN node p ON p.id = e.dst
-             WHERE s.kind = 'session' ORDER BY s.at DESC, s.id",
+            "SELECT id, label, coalesce(unixepoch(at), 0) FROM node INDEXED BY node_session_scan
+             WHERE kind = 'session' ORDER BY at DESC, id",
         )?;
         let mut rows = stmt.query([])?;
         let mut sessions = Vec::new();
         while let Some(row) = rows.next()? {
-            let (id, at): (String, i64) = (row.get(0)?, row.get(3)?);
+            let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
+            let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
                 Some((read, latest)) if *read == at => latest.clone(),
                 _ => {
@@ -172,31 +182,33 @@ impl Graph {
                     latest
                 }
             };
-            sessions.push(Session {
-                title: row.get(1)?,
-                project: row.get(2)?,
-                at,
-                computer: None,
-                agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)),
-                state: match open.map(|o| o.busy) {
-                    Some(Some(true)) => State::Working,
-                    Some(Some(false)) => State::Ready,
-                    Some(None) => State::Open,
-                    None if source.is_some() => State::Finished,
-                    None => State::Elsewhere,
-                },
-                needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
-                blocked: open.filter(|o| !o.can_send).map(|o| {
-                    let why = "This session cannot take follow-ups. Type your message in the session itself.";
-                    o.blocked.clone().unwrap_or_else(|| why.into())
-                }),
-                folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
-                latest,
-                queued: 0,
-                failed: false,
-                followup: None,
-                id,
-            });
+            for project in in_projects {
+                sessions.push(Session {
+                    id: id.clone(),
+                    title: title.clone(),
+                    project: project.clone(),
+                    at,
+                    computer: None,
+                    agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)),
+                    state: match open.map(|o| o.busy) {
+                        Some(Some(true)) => State::Working,
+                        Some(Some(false)) => State::Ready,
+                        Some(None) => State::Open,
+                        None if source.is_some() => State::Finished,
+                        None => State::Elsewhere,
+                    },
+                    needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
+                    blocked: open.filter(|o| !o.can_send).map(|o| {
+                        let why = "This session cannot take follow-ups. Type your message in the session itself.";
+                        o.blocked.clone().unwrap_or_else(|| why.into())
+                    }),
+                    folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
+                    latest: latest.clone(),
+                    queued: 0,
+                    failed: false,
+                    followup: None,
+                });
+            }
         }
         Ok(sessions)
     }
@@ -232,11 +244,13 @@ pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
 }
 
 fn latest(conn: &Connection, session: &str) -> Result<Latest> {
+    // A message and its edge carry the same time, and the edge index finds the latest time without reading every message.
     let message = conn
         .prepare_cached(
             "SELECT label, substr(body, 1, 600), substr(body, -600), at FROM node WHERE rowid = (
                SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src
-               WHERE e.dst = ?1 AND e.rel = 'said_in' ORDER BY n.at DESC, n.rowid DESC LIMIT 1)",
+               WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at = (SELECT max(at) FROM edge WHERE dst = ?1 AND rel = 'said_in')
+               ORDER BY n.rowid DESC LIMIT 1)",
         )?
         .query_row([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
@@ -425,18 +439,24 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
             text: r.get(6)?,
         })
     };
-    let mut hits = conn
-        .prepare_cached(
-            "SELECT s.id, s.label, p.label, n.kind, coalesce(unixepoch(n.at), 0), NULL, n.label
-             FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
+    // Each kind is read from its own small index, newest first, until ten match: a common word stops early, and a
+    // rare one never reads the table. The ten newest of both together are the ten newest of all.
+    let newest = |kind: &str| {
+        format!(
+            "SELECT s.id, s.label, p.label, '{kind}', coalesce(unixepoch(n.at), 0), NULL, n.label, n.at
+             FROM node n INDEXED BY node_{kind}_scan JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
              JOIN node s ON s.id = e.src JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
-             WHERE n.kind IN ('commit', 'file') AND instr(lower(n.label), lower(?1)) > 0
-             ORDER BY n.at DESC LIMIT 10",
-        )?
+             WHERE n.kind = '{kind}' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT 10"
+        )
+    };
+    let mut hits = conn
+        .prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 8 DESC LIMIT 10", newest("commit"), newest("file")))?
         .query_map([query.trim()], hit)?
         .collect::<Result<Vec<_>>>()?;
 
     // Quoting keeps user text from being read as FTS syntax; `*` finds the word still being typed.
+    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
+    // rank only the newest matches if that is too slow, which can miss a better old one.
     let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
     hits.extend(
         conn.prepare_cached(
@@ -527,6 +547,65 @@ mod tests {
         tx.commit().unwrap();
         drop(store);
         assert_eq!(graph.sessions(&live).unwrap()[1].latest.line, "Newer");
+    }
+
+    /// The queries as they were before they were made faster for a large graph.
+    #[test]
+    fn faster_queries_answer_the_same() {
+        let graph = graph("same");
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        for i in 0..60 {
+            let (session, at) = (format!("session:{}{i}", if i % 3 == 0 { "@1/" } else { "" }), format!("2026-04-01T00:{:02}", i / 4));
+            put_node(&tx, &session, "session", &format!("Title {i}"), "", &at).unwrap();
+            // Some are in two projects, and some in none.
+            for project in ["me/old", "me/new"].iter().take(i % 4) {
+                put_edge(&tx, &session, "in", &format!("project:{project}"), &at).unwrap();
+            }
+            for m in 0..i % 7 {
+                // Out of order, some at the same time and some without one.
+                let (id, at) = (format!("message:{i}:{m}"), if m == 5 { String::new() } else { format!("2026-04-01T00:{:02}", (m * 5) % 4) });
+                put_node(&tx, &id, "message", "assistant", &format!("answer {m}"), &at).unwrap();
+                put_edge(&tx, &id, "said_in", &session, &at).unwrap();
+            }
+            for (n, (kind, rel)) in [("commit", "committed"), ("file", "edited")].into_iter().enumerate() {
+                let (id, at) = (format!("{kind}:{i}"), format!("2026-04-02T{:02}:{n}{}", (i * 7) % 24, i % 10));
+                put_node(&tx, &id, kind, &format!("{kind} Cart{} {i}", i % 5), "", &at).unwrap();
+                for session in [&session, "session:a"] {
+                    put_edge(&tx, session, rel, &id, &at).unwrap();
+                }
+            }
+        }
+        tx.commit().unwrap();
+        type Listed = (String, String, String, i64, String);
+        let old: Vec<Listed> = store
+            .conn
+            .prepare(
+                "SELECT s.id, s.label, p.label, coalesce(unixepoch(s.at), 0), coalesce((SELECT n.body FROM edge e JOIN node n ON n.id = e.src
+                   WHERE e.dst = s.id AND e.rel = 'said_in' ORDER BY n.at DESC, n.rowid DESC LIMIT 1), '')
+                 FROM node s JOIN edge e ON e.src = s.id AND e.rel = 'in' JOIN node p ON p.id = e.dst
+                 WHERE s.kind = 'session' ORDER BY s.at DESC, s.id, p.id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .collect::<Result<_>>()
+            .unwrap();
+        let found = |label: &str| -> Vec<(String, String, String)> {
+            let sql = "SELECT s.id, p.label, n.label FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
+                 JOIN node s ON s.id = e.src JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
+                 WHERE n.kind IN ('commit', 'file') AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT 10";
+            store.conn.prepare(sql).unwrap().query_map([label], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_>>().unwrap()
+        };
+        let wanted = ["cart", "CART3", "commit cart1", "file", "Cart2 7", "nowhere"].map(|q| (q, found(q)));
+        drop(store);
+        let new: Vec<Listed> = graph.sessions(&LiveMap::new()).unwrap().into_iter().map(|s| (s.id, s.title, s.project, s.at, s.latest.line)).collect();
+        assert!(new.len() > 60);
+        assert_eq!(new, old);
+        for (query, want) in wanted {
+            let hits = graph.search(query).unwrap().into_iter().filter(|h| h.message.is_none());
+            assert_eq!(hits.map(|h| (h.session, h.project, h.text)).collect::<Vec<_>>(), want, "{query}");
+        }
     }
 
     #[test]
