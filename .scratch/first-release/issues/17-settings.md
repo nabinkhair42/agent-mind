@@ -10,6 +10,7 @@
 - [x] Each page shows the real state, also when something is off, missing or failed
 - [x] Nothing here changes another program's settings. For the Claude Code mod it shows the command, and says that it changes the settings of Claude Code
 - [x] Unarchive brings a session back
+- [ ] Import: what was imported from each agent, what could not be read, and a button that looks at everything again. The engine has it (`App::import`, `App::import_again`); its tests have not run yet, and the page does not show it
 - [x] Works by keyboard, in both looks, and in a narrow window
 
 ## Facts

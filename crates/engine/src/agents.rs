@@ -3,14 +3,15 @@
 
 use crate::app::{Followup, Way};
 use crate::graph::{Agent, LiveMap};
+use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
-use agentmind::ingest::{Ingester, transcripts};
+use agentmind::ingest::{ANTIGRAVITY, Ingester, transcripts};
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -25,8 +26,6 @@ pub type Res<T> = Result<T, Box<dyn Error>>;
 pub const PAUSE: Duration = Duration::from_secs(3);
 /// How long sub-agents are read before the sessions get another turn.
 const LONG: Duration = Duration::from_secs(10);
-/// Until a transcript that could not be read is tried again.
-const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
 const LONGEST_STOP: Duration = Duration::from_secs(35);
 
@@ -79,6 +78,17 @@ impl Folders {
         transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
     }
 
+    /// Whether an agent keeps anything here. It can be there without a command, in an editor or an app.
+    pub fn has(&self, agent: Agent) -> bool {
+        match agent {
+            Agent::Claude => self.claude.is_dir(),
+            Agent::Codex => self.codex.is_dir(),
+            Agent::OpenCode => self.opencode.join("opencode.db").exists(),
+            Agent::Copilot => self.copilot.is_dir(),
+            Agent::Antigravity => ANTIGRAVITY.iter().any(|app| self.gemini.join(app).is_dir()),
+        }
+    }
+
     fn homes(&self) -> messaging::Homes {
         messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
@@ -92,7 +102,8 @@ impl Folders {
 pub struct Agents {
     live: Arc<Mutex<LiveMap>>,
     /// Every transcript was read once since the start.
-    caught_up: Arc<AtomicBool>,
+    caught_up: AtomicBool,
+    reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
 }
@@ -102,8 +113,8 @@ impl Agents {
         let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
-        let done = self.caught_up.clone();
-        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, &done, woken));
+        let agents = self.clone();
+        let reading = keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken));
         let (f, tell) = (folders.clone(), changed.clone());
         let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
@@ -129,6 +140,30 @@ impl Agents {
 
     pub fn caught_up(&self) -> bool {
         self.caught_up.load(Ordering::Relaxed)
+    }
+
+    /// Looks at every file once more, also those that look as before.
+    pub fn import_again(&self) {
+        {
+            let mut reading = held(&self.reading);
+            if reading.before.is_some() || !self.caught_up() {
+                return;
+            }
+            (reading.asked, reading.progress, reading.found) = (true, None, None);
+        }
+        self.wake();
+    }
+
+    /// Everything about the import but the agents, which are in the graph. Only looks at what is in memory.
+    pub fn import(&self) -> import::Import {
+        let reading = held(&self.reading);
+        import::Import {
+            agents: Vec::new(),
+            reading: reading.asked || reading.before.is_some() || !self.caught_up(),
+            progress: reading.progress,
+            found: reading.found,
+            unread: import::unread(&reading.failed),
+        }
     }
 
     pub fn live(&self) -> LiveMap {
@@ -245,22 +280,33 @@ enum Source<'a> {
     Session(&'a Database, &'a Session),
 }
 
-fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: &AtomicBool, woken: &Receiver<()>) -> Res<()> {
+fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
-    let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
+    let (mut ingester, mut new) = (Ingester::new(), HashSet::new());
     let mut ask_opencode = Instant::now();
     loop {
         let (mut updated, mut last) = (false, Instant::now());
+        if held(&agents.reading).asked {
+            let before = import::sessions(folders, &store.conn)?;
+            import::forget_looks(&store.conn)?;
+            ask_opencode = last;
+            let mut reading = held(&agents.reading);
+            (reading.asked, reading.before) = (false, Some(before));
+            reading.failed.values_mut().for_each(|failed| failed.tried = None);
+        }
         let (mut opencode, db) = (None, folders.opencode.join("opencode.db"));
         if ask_opencode <= last {
             // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
             let rest = match safely(|| Database::open(&db)) {
                 Ok(open) => {
+                    let there: HashSet<PathBuf> = open.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
+                    held(&agents.reading).failed.retain(|path, _| there.contains(path) || !path.starts_with(&db));
                     opencode = open;
                     (last.elapsed() * 100).min(10 * PAUSE)
                 }
                 Err(e) => {
                     eprintln!("agentmind: skipped OpenCode's database: {e}");
+                    held(&agents.reading).failed.insert(db.clone(), Failed::new(&db, "Its database cannot be read."));
                     RETRY
                 }
             };
@@ -272,13 +318,35 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: 
         let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
         let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
         let (begun, mut more) = (Instant::now(), false);
+        let (mut checked, all) = (0, files.len() + helpers.len());
+        {
+            let mut reading = held(&agents.reading);
+            if !reading.failed.is_empty() {
+                // Those that were deleted. OpenCode's sessions are in no file, and not looked at each time.
+                let there: HashSet<&Path> = files.iter().chain(&helpers).map(|(path, _)| path.as_path()).collect();
+                reading.failed.retain(|path, _| there.contains(path.as_path()) || path.starts_with(&folders.opencode));
+            }
+            reading.progress = (reading.before.is_some() || !agents.caught_up()).then(|| (reading.progress.map_or(0, |(checked, _)| checked.min(all)), all));
+        }
         let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
         for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
-            if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
-                continue;
+            let (agent, file) = match source {
+                Source::File(agent) => (agent, true),
+                Source::Session(..) => (Agent::OpenCode, false),
+            };
+            checked += file as usize;
+            {
+                let mut reading = held(&agents.reading);
+                if let Some((shown, _)) = &mut reading.progress {
+                    // After a break for the open sessions it begins again, and soon gets to where it was.
+                    *shown = checked.max(*shown);
+                }
+                if reading.failed.get(&path).is_some_and(|failed| failed.waits(&path)) {
+                    continue;
+                }
             }
             let done = safely(|| {
                 Ok(match source {
@@ -290,18 +358,26 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: 
                 ingester = Ingester::new(); // It may be left half changed by the panic.
             }
             match done.and_then(|done| done) {
-                Ok(new) => {
-                    updated |= new;
+                Ok(some) => {
+                    held(&agents.reading).failed.remove(&path);
+                    updated |= some;
+                    if some {
+                        new.insert(agent.name());
+                    }
                     // What open sessions say must not wait for all of them.
-                    more = new && helper(&path) && begun.elapsed() > LONG;
+                    more = some && helper(&path) && begun.elapsed() > LONG;
                 }
                 Err(e) => {
                     eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
-                    failed.insert(path, Instant::now());
+                    if let Some(why) = import::why(&*e) {
+                        let failed = Failed::new(&path, why);
+                        held(&agents.reading).failed.insert(path, failed);
+                    }
                 }
             }
             // The first scan can take minutes. SQLite looks every 100 ms whether it can write, so this lets others in.
             if last.elapsed() > Duration::from_secs(1) {
+                import::note(&store.conn, &mut new)?;
                 sleep(Duration::from_millis(110));
                 last = Instant::now();
             }
@@ -309,7 +385,16 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: 
                 break;
             }
         }
-        let first = !more && !caught_up.swap(true, Ordering::Relaxed);
+        import::note(&store.conn, &mut new)?;
+        let found = if !more && held(&agents.reading).before.is_some() { Some(import::sessions(folders, &store.conn)?) } else { None };
+        let first = !more && !agents.caught_up.swap(true, Ordering::Relaxed);
+        if !more {
+            let mut reading = held(&agents.reading);
+            reading.progress = None;
+            if let Some((now, before)) = found.zip(reading.before.take()) {
+                reading.found = Some(now.saturating_sub(before));
+            }
+        }
         if updated || first {
             changed();
             let _ = worked.send(());
@@ -411,6 +496,80 @@ mod tests {
         for session in ["session:a", "session:b", "session:c", "session:none"] {
             assert_eq!(all.remove(session).unwrap_or_default(), agents.queue(&store, session).unwrap(), "{session}");
         }
+    }
+
+    #[test]
+    fn another_look_finds_what_is_new_and_stores_nothing_twice() {
+        let root = std::env::temp_dir().join(format!("agentmind-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), ..Default::default() };
+        let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
+        for folder in [&folders.data, &folders.opencode, &project, &day] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let said = |text: &str| format!("{{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{{\"content\":\"{text}\"}}}}\n");
+        std::fs::write(project.join("a.jsonl"), said("Fix the cart")).unwrap();
+        std::fs::write(project.join("b.jsonl"), said("Add coupons")).unwrap();
+        std::fs::write(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst"), "no zstd").unwrap();
+        let theirs = rusqlite::Connection::open(folders.opencode.join("opencode.db")).unwrap();
+        theirs
+            .execute_batch(
+                r#"CREATE TABLE session_v2(id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+                   CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+                   CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, time_updated INTEGER, data TEXT);
+                   INSERT INTO session_v2 VALUES ('ses_1', NULL, '', 'Tax rules', 1767323045000, 1767323045000), ('ses_2', 'ses_1', '', 'Look it up', 1767323045000, 1767323045000);
+                   INSERT INTO session_message VALUES
+                     ('m', 'ses_1', 'user', 1, 1767323045000, 1767323045000, '{"text":"Round the tax"}'),
+                     ('n', 'ses_2', 'user', 1, 1767323045000, 1767323045000, '{"text":"Which rounding?"}');"#,
+            )
+            .unwrap();
+
+        let agents = Arc::new(Agents::default());
+        assert!(agents.import().reading, "nothing was looked at yet");
+        let (f, a, (worked, _worked)) = (folders.clone(), agents.clone(), channel());
+        held(&agents.parts).push(keep("a test", move |woken| read(&f, &a, &worked, &|| {}, woken)));
+        let look = || {
+            let begun = Instant::now();
+            while agents.import().reading {
+                assert!(begun.elapsed() < Duration::from_secs(30));
+                sleep(Duration::from_millis(5));
+            }
+            agents.import()
+        };
+        let first = look();
+        assert_eq!((first.progress, first.found), (None, None));
+        let [damaged] = &first.unread[..] else { panic!("{:?}", first.unread) };
+        assert!(damaged.folder.ends_with("02") && damaged.why == "It is damaged." && damaged.files == 1, "{damaged:?}");
+
+        let store = Store::open(&folders.graph()).unwrap();
+        let all = || import::agents(&folders, &store.conn).unwrap();
+        let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+        let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.here, i.sessions, i.at.is_some())).collect::<Vec<_>>();
+        assert_eq!(counts(all()), [(true, 2, true), (true, 0, false), (true, 1, true), (false, 0, false), (false, 0, false)]);
+
+        // The sessions of a deleted transcript stay, and nothing counts as new because it was looked at.
+        std::fs::remove_file(project.join("b.jsonl")).unwrap();
+        store.conn.execute("UPDATE meta SET value = '5' WHERE key LIKE 'imported:%'", []).unwrap();
+        let before = kept();
+        agents.import_again();
+        assert!(agents.import().reading);
+        let second = look();
+        assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
+        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None)]);
+
+        std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
+        std::fs::write(project.join("d.jsonl"), said("Remove the cart")).unwrap();
+        agents.import_again();
+        let third = look();
+        assert_eq!((third.found, third.unread), (Some(1), Vec::new()));
+        assert!(all()[0].sessions == 3 && all()[0].at > Some(5));
+
+        for (wake, thread) in std::mem::take(&mut *held(&agents.parts)) {
+            drop(wake);
+            thread.join().unwrap();
+        }
+        drop((store, theirs)); // Windows does not delete an open file.
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

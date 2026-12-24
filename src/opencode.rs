@@ -142,7 +142,7 @@ impl Database {
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
         let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
-        let mut last_at = String::new();
+        let (mut last_at, first) = (String::new(), pass.src.modified == 0);
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
@@ -203,8 +203,8 @@ impl Database {
             last_at = last_at.max(at);
         }
         drop(rows);
-        if !pass.subagent && (!last_at.is_empty() || pass.src.modified == 0) {
-            let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at };
+        if !pass.subagent && (!last_at.is_empty() || first) {
+            let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at.clone() };
             let project = ingester.project(&tx, &pass.src.cwd)?;
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
@@ -213,13 +213,15 @@ impl Database {
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
         }
+        let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
         }
+        let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
         tx.commit()?;
-        Ok(true)
+        Ok(changed)
     }
 }
 
