@@ -167,7 +167,7 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
 
 /// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
 fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
-    Button::new(id).secondary().label(label).bg(cx.theme().foreground.opacity(0.12))
+    Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
 }
 
 /// Shows how something ended that began on a page, and still tells of a failure when the page has closed.

@@ -27,16 +27,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, StopEditing, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 15] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 16] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
         ("right", Box::new(Right), Some("Cards")),
         ("enter", Box::new(Open), Some("Cards")),
         ("escape", Box::new(Back), Some("Shell")),
+        ("escape", Box::new(StopEditing), Some("Editing")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
         ("secondary-[", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
