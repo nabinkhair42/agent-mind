@@ -3,7 +3,7 @@
 use super::icons::mark;
 use super::{Shared, secret};
 use crate::theme;
-use agentmind_desktop::app::{Followup, THIS_COMPUTER};
+use agentmind_desktop::app::Followup;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -200,17 +200,20 @@ impl Render for Composer {
                 .border_color(line)
                 .children(queue)
         });
-        // Who receives the text, and where.
+        // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().h(px(26.)).px(theme::CLOSE).gap(px(6.));
-        let computer = words::computer(&session).unwrap_or(THIS_COMPUTER).to_string();
+        let computer = words::computer(&session).map(|name| {
+            let name = div().min_w_0().truncate().child(name.to_string());
+            chip().child(Icon::new(assets::IconName::Laptop).with_size(theme::SMALL_ICON).flex_none()).child(name)
+        });
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
             .ml(-theme::TIGHT)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
-            .child(chip().child(mark(session.agent, cx)).children(words::agent(session.agent)))
-            .child(chip().child(Icon::new(assets::IconName::Laptop).with_size(theme::SMALL_ICON)).child(computer));
+            .child(chip().flex_none().child(mark(session.agent, cx)).children(words::agent(session.agent)))
+            .children(computer);
         let send = Button::new("send")
             .primary()
             .icon(IconName::ArrowUp)

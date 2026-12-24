@@ -186,11 +186,7 @@ impl Changes {
         let watch = vec![
             cx.subscribe_in(&choice, window, |this, _, event: &SelectEvent<Choices>, window, cx| {
                 let SelectEvent::Confirm(Some(compare)) = event else { return };
-                if this.compare != *compare {
-                    this.compare = compare.clone();
-                    this.outdated = true;
-                    this.read(window, cx);
-                }
+                this.choose(compare.clone(), window, cx);
             }),
             // Files can change without the session saying so, for example in the person's editor.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -247,6 +243,26 @@ impl Changes {
             });
         }
         if same { self.refresh(window, cx) } else { self.read(window, cx) }
+    }
+
+    /// Shows what one commit changed.
+    pub fn show_commit(&mut self, hash: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let compare = Compare::Commit(hash.into());
+        self.choice.update(cx, |choice, cx| choice.set_selected_value(&compare, window, cx));
+        self.choose(compare, window, cx);
+    }
+
+    fn choose(&mut self, compare: Compare, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare != compare {
+            self.compare = compare;
+            self.outdated = true;
+            self.read(window, cx);
+        }
+    }
+
+    /// How many files are in the list.
+    pub fn count(&self) -> usize {
+        self.rows().len()
     }
 
     /// Reads the changes again. The scroll position and the selected file stay.
@@ -431,17 +447,19 @@ impl Changes {
         self.outdated && self.slow
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let sum = |count: fn(&Row) -> u32| self.rows().iter().map(count).fold(0, u32::saturating_add);
         let (added, removed) = (sum(|r| r.file.added), sum(|r| r.file.removed));
+        let focused = self.choice.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
         let choice = match self.source.as_ref().map(|s| &s.place) {
             Some(Place::Elsewhere(_)) => div().px(theme::CLOSE).text_size(theme::BODY).child("Changes"),
-            _ => div().min_w_0().child(
+            // Without its box the menu does not show by itself that it has the focus.
+            _ => div().min_w_0().rounded(theme::ROW_RADIUS).border_1().border_color(if focused { cx.theme().ring } else { transparent_black() }).child(
                 Select::new(&self.choice).small().appearance(false).accessibility_label("Compare").menu_width(theme::SEARCH_WIDTH),
             ),
         };
-        // The panel leaves some space at its sides; this puts the texts above those of the rows.
-        h_flex().size_full().pr(theme::TIGHT).gap(theme::CLOSE).child(choice).child(div().flex_1()).when(
+        // The text of the menu starts above the names of the files.
+        h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::ROW_SIDE).pr(theme::APART).gap(theme::CLOSE).child(choice).child(div().flex_1()).when(
             !self.rows().is_empty() && !(self.reading && self.late()),
             |d| {
                 let size = panel::size(self.rows().len(), added as usize, removed as usize, cx);
@@ -462,9 +480,8 @@ impl Changes {
             .aria_label("Changed files")
             .relative()
             .flex_none()
-            // Outside of what scrolls, so no row runs into the round corners.
-            .py(theme::TIGHT)
-            .h(self.files_height.min(theme::FILE_ROW * rows.len() as f32 + theme::TIGHT * 2.))
+            .pb(theme::CLOSE)
+            .h(self.files_height.min(theme::FILE_ROW * rows.len() as f32 + theme::CLOSE))
             .max_h(relative(0.6))
             .child(
                 uniform_list(
@@ -484,7 +501,7 @@ impl Changes {
         let theme = cx.theme();
         let selected = ix == self.selected;
         let label = SharedString::from(row.label());
-        h_flex()
+        let row = h_flex()
             .id(("file", ix))
             .test_support()
             .role(Role::ListBoxOption)
@@ -496,14 +513,12 @@ impl Changes {
             .relative()
             .w_full()
             .h(theme::FILE_ROW)
-            .px(theme::NEAR)
+            .px(px(10.))
             .gap(theme::CLOSE)
+            .rounded(theme::ROW_RADIUS)
             // The kit thins `list_active` out until it is hard to see.
-            .when(selected, |d| {
-                let marker = div().absolute().left_0().top_0().bottom_0().w(theme::MARKER).bg(theme.ring);
-                d.bg(theme.sidebar_accent).child(marker)
-            })
-            .when(selected && focused, |d| d.child(div().absolute().inset_0().border_1().border_color(theme.ring)))
+            .when(selected, |d| d.bg(theme.sidebar_accent))
+            .when(selected && focused, |d| d.child(div().absolute().inset_0().rounded(theme::ROW_RADIUS).border_1().border_color(theme.ring)))
             .when(!selected, |d| d.hover(|d| d.bg(theme.list_hover)))
             .text_size(theme::BODY)
             .child(
@@ -525,8 +540,8 @@ impl Changes {
             .child(counts(row.file.added, row.file.removed, cx))
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             // Down rather than click: the file is there before the finger is up.
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.select(ix, window, cx)))
-            .into_any_element()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.select(ix, window, cx)));
+        div().w_full().px(theme::ROW_SIDE).child(row).into_any_element()
     }
 
     fn file_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -539,7 +554,7 @@ impl Changes {
         h_flex()
             .flex_none()
             .h(theme::PANEL_HEADER)
-            .px(theme::NEAR)
+            .px(theme::APART)
             .gap(theme::TIGHT)
             .text_size(theme::BODY)
             .children(row.map(|row| {
@@ -568,7 +583,7 @@ impl Changes {
     fn lines(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         use gpui_kit::component::diff::Diff;
         let focused = self.diff.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
-        let ring = cx.theme().ring;
+        let (ring, canvas) = (cx.theme().ring, cx.theme().title_bar);
         let color = theme::secret(cx.theme());
         let late = self.late();
         let lines = match self.shown.as_mut().filter(|_| !late).map(|s| &mut s.lines) {
@@ -598,6 +613,7 @@ impl Changes {
                             .header_visible(false)
                             .hunk_separator(DiffHunkSeparator::Simple)
                             .border_0()
+                            .bg(canvas)
                             .span_highlights(covers),
                     )
                     .when(focused, |d| d.child(div().absolute().inset_0().border_1().border_color(ring))),
@@ -633,7 +649,7 @@ fn lines(backend: &app::App, session: &str, compare: &Compare, row: &Row) -> Res
     Ok(Lines { text: diff.text, about: about.map(Into::into), file, cut: diff.cut, covers: (transparent_black(), Vec::new()) })
 }
 
-fn note(title: Option<&'static str>, text: impl Into<SharedString>, cx: &App) -> Div {
+pub fn note(title: Option<&'static str>, text: impl Into<SharedString>, cx: &App) -> Div {
     let text = div().id("note").role(Role::Status).text_color(cx.theme().muted_foreground).child(text.into());
     v_flex()
         .size_full()
@@ -720,7 +736,7 @@ fn counts(added: u32, removed: u32, cx: &App) -> Div {
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (view, roomy, line) = (cx.entity(), self.roomy, cx.theme().border);
-        let outside = div().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
+        let outside = v_flex().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
             let fits = bounds.size.width >= theme::SIDE_BY_SIDE;
             if fits != roomy {
                 window.on_next_frame(move |_, cx| {
@@ -735,17 +751,18 @@ impl Render for Changes {
         if self.source.is_none() {
             return outside;
         }
-        let header = self.header(cx);
+        let header = self.header(window, cx);
         if let Some(instead) = self.no_list(cx) {
             let body = div().id("files").key_context("ChangedFiles").track_focus(&self.focus).size_full().child(instead);
-            return outside.child(panel::panel(header, body, cx));
+            return outside.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let lines = self.lines(window, cx);
         let failed = self.failed.clone().map(|why| strip(IconName::TriangleAlert, format!("These changes may be out of date. {why}").into(), cx));
         let body = v_flex()
                 .id("changes")
                 .key_context("Changes")
-                .size_full()
+                .flex_1()
+                .min_h_0()
                 .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.select(this.selected.saturating_sub(1), window, cx)))
                 .on_action(cx.listener(|this, _: &NextFile, window, cx| this.select(this.selected + 1, window, cx)))
                 .on_action(cx.listener(|this, _: &FirstFile, window, cx| this.select(0, window, cx)))
@@ -777,6 +794,6 @@ impl Render for Changes {
                         .child(div().flex_1().min_h_0().border_t_1().border_color(line).child(lines))
                         .child(resize_handle("divider", Axis::Vertical).on_drag(Divider, |_, _, _, cx| cx.new(|_| Divider))),
                 );
-        outside.child(panel::panel(header, body, cx))
+        outside.child(header).child(body)
     }
 }

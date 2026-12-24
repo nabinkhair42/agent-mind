@@ -107,7 +107,8 @@ fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String
     let deadline = Instant::now() + SLOW;
     loop {
         let ended = child.try_wait()?.is_some();
-        let printed = std::fs::read_to_string(log)?;
+        // Lossy, because a message from Windows itself is not UTF-8.
+        let printed = String::from_utf8_lossy(&std::fs::read(log)?).into_owned();
         if let Some(id) = thread_id(&printed) {
             std::thread::spawn(move || child.wait()); // Collects the process when it ends.
             return Ok(id);
@@ -312,21 +313,40 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     command.env("PATH", SHELL_PATH.get().unwrap()).spawn()
 }
 
-/// npm installs these as `.cmd` files, which Windows does not find by their bare name.
-// shortcut: Windows refuses line breaks in arguments to a .cmd file, so a multi-line message to an npm-installed
-// agent fails with an error, use the app server's thread/queue/add when it is no longer experimental.
+/// npm installs an agent as a `.cmd` file. That goes through cmd.exe, which refuses line breaks, cuts long text and
+/// runs a `node.exe` that lies in the project, so start what the file would start.
 #[cfg(windows)]
 fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     use std::os::windows::process::CommandExt;
-    let spawn = |name: &str| {
-        let mut command = Command::new(name);
+    let spawn = |mut command: Command| {
         setup(&mut command)?;
         command.creation_flags(0x0800_0200).spawn() // CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP
     };
-    match spawn(program) {
-        Err(e) if e.kind() == ErrorKind::NotFound => spawn(&format!("{program}.cmd")),
-        other => other,
+    match spawn(Command::new(program)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        other => return other,
     }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let shim = std::env::split_paths(&path).map(|dir| dir.join(format!("{program}.cmd"))).find(|file| file.is_file());
+    let shim = shim.ok_or(ErrorKind::NotFound)?;
+    let target = shim_target(&String::from_utf8_lossy(&std::fs::read(&shim)?)).map(|target| shim.with_file_name("").join(target));
+    let target = target.filter(|target| target.is_file()).ok_or_else(|| {
+        std::io::Error::other(format!("{} does not start it the way npm does. Install it again.", shim.display()))
+    })?;
+    if target.extension().is_some_and(|end| end == "exe") {
+        return spawn(Command::new(target));
+    }
+    let own = shim.with_file_name("node.exe"); // Node unpacked by hand has npm's files beside it.
+    let mut node = Command::new(if own.is_file() { own } else { "node".into() });
+    node.arg(target);
+    spawn(node)
+}
+
+/// The last program that a script made by npm or pnpm names beside itself is the one it starts.
+#[cfg(any(windows, test))]
+fn shim_target(script: &str) -> Option<&str> {
+    let mut beside = script.split('"').filter_map(|part| part.strip_prefix(r"%dp0%\").or(part.strip_prefix(r"%~dp0\")));
+    beside.next_back().filter(|target| target.ends_with(".js") || target.ends_with(".exe"))
 }
 
 #[cfg(test)]
@@ -349,6 +369,16 @@ mod tests {
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
+    }
+
+    #[test]
+    fn a_script_made_by_npm_names_what_it_starts() {
+        let npm = r#"IF EXIST "%dp0%\node.exe" ( SET "_prog=%dp0%\node.exe" ) ELSE ( SET "_prog=node" )
+endLocal & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#;
+        assert_eq!(shim_target(npm), Some(r"node_modules\@openai\codex\bin\codex.js"));
+        let pnpm = r#"@IF EXIST "%~dp0\node.exe" ( "%~dp0\node.exe" "%~dp0\5\codex.js" %* ) ELSE ( node "%~dp0\5\codex.js" %* )"#;
+        assert_eq!(shim_target(pnpm), Some(r"5\codex.js"));
+        assert_eq!(shim_target(r#"@"%~dp0\..\codex.cmd" %*"#), None);
     }
 
     #[test]

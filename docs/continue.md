@@ -14,7 +14,8 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## What the owner wants
 
-- **The engine first, then the window.** New work on the interface waits until issues 01, 05 and 18 are finished.
+- **The Mac app first**, so that they can look at it and ask for changes. The engine it needs is finished.
+- **Codex is the reference for the interface**, in light, dark and system looks. The board stays the first screen.
 - **No lag.** Speed is a feature, and the targets on the product page are real requirements.
 - **A world-class, clean interface.** The owner is a design engineer and judges it by looking. Show screenshots or drawings before and after a change to the window.
 - **Only Rust.** Do not propose TypeScript or a web framework again; [decision 0001](adr/0001-rust-and-gpui.md) has the reasons.
@@ -32,7 +33,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Joining the parts
 
-Several parts were written at the same time, each in its own place. Issue 06 joins them.
+Tasks that several sessions do at the same time are in `.scratch/first-release/parallel-work.md`. Its last part, "lead", is for the session that joins them and talks with the owner. Several parts were written at the same time, each in its own place. Issue 06 joins them.
 
 1. **Show the team in the window**: invites, joining, the list of computers and removing one. The engine can do all of it; today only the command line offers it.
 2. **Try a team on two real computers**, also through a relay (issue 05).
