@@ -148,6 +148,12 @@ impl Shell {
         if self.stale.is_some() {
             return cx.notify();
         }
+        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview) {
+            let on_screen = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()).map(|open| open.read(cx).session().id.clone());
+            if self.shared.kept().notice(&before.sessions, &now.sessions, on_screen.as_deref()) {
+                self.shared.save_kept(cx);
+            }
+        }
         self.overview = Some(overview);
         self.sort(false, window, cx);
         if self.writing {
@@ -188,6 +194,12 @@ impl Shell {
         let Some(session) = overview.sessions.iter().find(|s| s.id == *id).cloned() else { return };
         match what {
             What::Rename => return self.rename(session, window, cx),
+            What::Fork => {
+                let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
+                self.task.update(cx, |task, _| task.go_on_from(Some(named)));
+                return self.new_task(window, cx);
+            }
+            What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
             What::Archive => self.shared.kept().archive(&session, now()),
         }
@@ -270,7 +282,10 @@ impl Shell {
         self.over = false;
         self.leave_sidebar(window, cx);
         match go {
-            Go::NewTask => self.new_task(window, cx),
+            Go::NewTask => {
+                self.task.update(cx, |task, _| task.go_on_from(None));
+                self.new_task(window, cx)
+            }
             Go::Search => self.search(window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
@@ -300,9 +315,17 @@ impl Shell {
             }
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
+        self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
         cx.notify();
+    }
+
+    /// A session that comes on screen is read.
+    fn seen(&self, id: &str, cx: &App) {
+        if self.shared.kept().unread.remove(id) {
+            self.shared.save_kept(cx);
+        }
     }
 
     fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -338,7 +361,9 @@ impl Shell {
         }
         if std::mem::take(&mut self.writing) || settings {
             let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
-            let page = Go::Session(view.read(cx).session().id.clone());
+            let id = view.read(cx).session().id.clone();
+            self.seen(&id, cx);
+            let page = Go::Session(id);
             self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             view.update(cx, |view, cx| view.focus(window, cx));
             return cx.notify();

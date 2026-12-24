@@ -26,7 +26,13 @@ pub fn show(folder: PathBuf, cx: &App) {
     cx.spawn(async move |cx| {
         let asked = folder.clone();
         if cx.background_spawn(async move { is_there(&asked) }).await {
-            cx.update(|cx| cx.reveal_path(&folder));
+            // Windows finds nothing by a path with `/` in it.
+            let folder: PathBuf = folder.components().collect();
+            cx.update(|cx| match folder.parent() {
+                Some(_) => cx.reveal_path(&folder),
+                // The top of a drive or a network share lies in no folder to mark it in, and is never a program.
+                None => cx.open_with_system(&folder),
+            });
         }
     })
     .detach();
@@ -46,7 +52,9 @@ pub fn find_code() {
         } else {
             std::env::var_os("PATH").iter().flat_map(std::env::split_paths).map(|at| at.join("code")).collect()
         };
-        places.into_iter().find(|place| place.is_absolute() && place.exists())
+        // On a Mac the program is a folder. Elsewhere a folder named `code` can lie in PATH.
+        let there = if cfg!(target_os = "macos") { Path::is_dir } else { Path::is_file };
+        places.into_iter().find(|place| place.is_absolute() && there(place))
     });
 }
 
@@ -69,7 +77,8 @@ pub fn open_in_code(folder: PathBuf) {
         } else {
             Command::new(code)
         };
-        if let Err(e) = command.arg(folder).status() {
+        // Set by a VS Code that started AgentMind, it makes the next one run the folder as a program.
+        if let Err(e) = command.arg(folder).env_remove("ELECTRON_RUN_AS_NODE").status() {
             eprintln!("agentmind: could not start VS Code: {e}");
         }
     });

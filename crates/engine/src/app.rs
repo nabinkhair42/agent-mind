@@ -447,6 +447,12 @@ impl App {
         // The reason can repeat what the agent printed.
         self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
     }
+
+    /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, task: &str) -> Reply<String> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        self.agents.fork(&self.folders, &store, agent, session, task).map_err(|e| hide(&text(e)))
+    }
 }
 
 impl Drop for App {

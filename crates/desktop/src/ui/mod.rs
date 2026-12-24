@@ -25,6 +25,7 @@ use crate::theme;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -33,10 +34,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Mark, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 21] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 24] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -55,9 +56,13 @@ pub fn bind_keys(cx: &mut App) {
         ("secondary-,", Box::new(OpenSettings), Some("Shell")),
         ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
         ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
-        // While the menu of a session is open.
+        // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
+        ("menu", Box::new(ShowContextMenu), Some("Cards")),
+        ("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
+        // While it is open.
         ("p", Box::new(Pin), Some("PopupMenu")),
         ("r", Box::new(Rename), Some("PopupMenu")),
+        ("u", Box::new(Mark), Some("PopupMenu")),
         ("a", Box::new(Archive), Some("PopupMenu")),
         ("secondary-q", Box::new(Quit), None),
     ];

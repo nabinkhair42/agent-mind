@@ -8,7 +8,7 @@ use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
@@ -27,6 +27,8 @@ pub struct Board {
     columns: [Vec<Arc<Session>>; 4],
     lists: [ListState; 4],
     selected: Option<String>,
+    /// In the selected card.
+    chosen: FocusHandle,
     /// The mouse is down. Cards wait to move until it is up, so a click always lands on the card it started on.
     pressed: bool,
     /// How much each session changed, with the time of its last activity when Git was asked.
@@ -55,6 +57,7 @@ impl Board {
             columns: Default::default(),
             lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
             selected: None,
+            chosen: cx.focus_handle(),
             pressed: false,
             sizes: HashMap::new(),
             unmeasured: Vec::new(),
@@ -226,6 +229,7 @@ impl Board {
     fn row(&mut self, column: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let session = self.columns[column][row].clone();
         let selected = self.selected.as_ref() == Some(&session.id) && self.focus.is_focused(window);
+        let unread = self.shared.kept().unread.contains(&session.id);
         let id = session.id.clone();
         let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.selected = Some(id.clone());
@@ -233,19 +237,20 @@ impl Board {
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
-            let row = finished(&session, self.place_name(&session), selected, first, last, cx).on_click(click);
-            return self.with_menu(row, &session, cx);
+            let row = finished(&session, self.place_name(&session), unread, selected, first, last, cx).on_click(click);
+            return self.with_menu(row, &session, selected, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
         }
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        let card = card(&session, self.place_name(&session), COLUMNS[column], size, selected, cx).on_click(click);
-        div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, cx)).into_any_element()
+        let card = card(&session, self.place_name(&session), COLUMNS[column], size, unread, selected, cx).on_click(click);
+        div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
 
-    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, cx: &mut Context<Self>) -> AnyElement {
+    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let (board, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
+        let card = card.when(selected, |d| d.child(session_menu::chosen(&self.chosen)));
         session_menu::letters(card, &board, &session).test_support().context_menu(move |menu, window, cx| session_menu::menu(menu, &board, &session, &shared, window, cx)).into_any_element()
     }
 }
@@ -267,7 +272,7 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-fn card(session: &Session, place: String, column: Column, size: Option<Changed>, selected: bool, cx: &App) -> Stateful<Div> {
+fn card(session: &Session, place: String, column: Column, size: Option<Changed>, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
     let latest = &session.latest;
@@ -336,7 +341,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     // Inside the card, because the column cuts off what is beside it.
     let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks]).child(
+    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, if unread { "Unread" } else { "" }]).child(
         panel::tray(cx)
             .relative()
             .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -353,6 +358,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .child(name_of(place, session))
                             .children(computer(session, cx)),
                     )
+                    .children(unread.then(|| new(cx)))
                     .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
             )
             .child(
@@ -389,7 +395,7 @@ fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
     Some(h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name)))
 }
 
-fn finished(session: &Session, place: String, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
+fn finished(session: &Session, place: String, unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
@@ -400,7 +406,7 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
         n => words::count(n, "commit"),
     };
     let waiting = if session.queued > 0 { "Follow-ups" } else { "" };
-    pressable(session, &[waiting, &commits])
+    pressable(session, &[waiting, &commits, if unread { "Unread" } else { "" }])
         .h(theme::FINISHED_ROW)
         .relative()
         .px(theme::NEAR)
@@ -424,6 +430,7 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
                         .text_size(theme::BODY)
                         .line_height(px(20.))
                         .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
+                        .children(unread.then(|| new(cx)))
                         .child(quiet(words::ago(session.at, now()), cx)),
                 )
                 .child(
@@ -437,6 +444,11 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
                         .child(quiet(commits, cx)),
                 ),
         )
+}
+
+/// The dot has its word beside it only under the pointer; a card has no room for more.
+fn new(cx: &App) -> Stateful<Div> {
+    session_menu::unread(cx).id("unread").tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
 }
 
 fn quiet(text: String, cx: &App) -> Div {
@@ -458,6 +470,7 @@ impl Render for Board {
                     cx.emit(OpenSession { id, message: None });
                 }
             }))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))

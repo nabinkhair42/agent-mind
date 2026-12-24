@@ -11,7 +11,7 @@ use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
@@ -53,6 +53,8 @@ pub struct Sidebar {
     cursor: Go,
     /// Which of the buttons in that row they are on.
     button: Option<What>,
+    /// In the row that the arrow keys are on.
+    chosen: FocusHandle,
     /// The session below the pointer.
     hovered: Option<String>,
     /// Rows keep their places while the pointer is over them.
@@ -79,6 +81,7 @@ impl Sidebar {
             page: Go::Board,
             cursor: Go::Board,
             button: None,
+            chosen: cx.focus_handle(),
             hovered: None,
             pointed: false,
         }
@@ -280,12 +283,13 @@ impl Sidebar {
             }
             Line::Session(session) => {
                 let go = Go::Session(session.id.clone());
-                let label = format!("{}, {}", session.title, words::state(session));
+                let unread = self.shared.kept().unread.contains(&session.id);
+                let label = format!("{}, {}{}", session.title, if unread { "unread, " } else { "" }, words::state(session));
                 let lit = self.lit(&go, window);
                 let state = if lit || self.hovered.as_ref() == Some(&session.id) {
                     Some((self.buttons(session, lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
-                    state(session, cx).map(|state| (state, theme::SMALL_ICON))
+                    state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
                 };
                 let room = ROW + PAD - theme::INDENT - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
                 let (title, cut) = secret::fading("title", &session.title, room, window, cx);
@@ -304,6 +308,7 @@ impl Sidebar {
                     .child(div().flex_1().min_w_0().child(title))
                     .when(cut, |d| in_full(d, session.title.clone().into()))
                     .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)))
+                    .when(lit, |d| d.child(session_menu::chosen(&self.chosen)))
                     .test_support();
                 let (view, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
                 let button = session_menu::letters(button, &view, &session);
@@ -373,8 +378,8 @@ fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }
 
-/// A dot when it needs the person, a ring while it works.
-fn state(session: &Session, cx: &App) -> Option<AnyElement> {
+/// A dot when it needs the person or is unread, a ring while it works.
+fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     match Column::of(session) {
         Column::NeedsYou => {
@@ -382,7 +387,7 @@ fn state(session: &Session, cx: &App) -> Option<AnyElement> {
             Some(div().size(theme::DOT).rounded_full().bg(color).into_any_element())
         }
         Column::Working => Some(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::MARK).color(theme::label(theme)).into_any_element()),
-        _ => None,
+        _ => unread.then(|| session_menu::unread(cx).into_any_element()),
     }
 }
 
@@ -423,6 +428,7 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))
             .on_hover(cx.listener(|this, pointed: &bool, _, cx| {
                 this.pointed = *pointed;
                 if !pointed {
