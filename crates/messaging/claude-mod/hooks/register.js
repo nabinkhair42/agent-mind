@@ -54,8 +54,13 @@ export function register(on, options) {
     isPaused = false
     return next(e)
   })
+  // Only a sign that AgentMind should look now. What the session does, it asks `claude agents --json`.
+  on('session.state', async ($, e, next) => {
+    if (isReady) await $.fs.write(await signal($, await $.session.id(), 'state'), '').catch(() => {})
+    return next(e)
+  })
   on('session.end', async ($, e, next) => {
-    await $.fs.remove(await signal($, e.sessionId, 'alive')).catch(() => {})
+    for (const name of ['alive', 'state']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
     return next(e)
   })
 }
