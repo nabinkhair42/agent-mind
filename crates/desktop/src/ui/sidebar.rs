@@ -1,13 +1,13 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::icons::mark;
-use super::{Down, Open, Shared, ToggleSidebar, Up, folded, on_mac, secret};
+use super::{Down, Open, Shared, Up, secret};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
-use agentmind_desktop::sidebar::{Line, lines};
+use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
@@ -15,8 +15,15 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
+
+/// The space inside a row at its sides, and what it leaves for the icon and the text.
+const PAD: Pixels = px(7.);
+/// SIDEBAR without the line at its side, twice CLOSE around the row, the row's own ring and twice PAD.
+const ROW: Pixels = px(224.);
 
 /// Where a row leads.
 #[derive(Clone, PartialEq)]
@@ -47,6 +54,12 @@ pub struct Sidebar {
 
 impl EventEmitter<Go> for Sidebar {}
 
+impl Focusable for Sidebar {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Sidebar {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
         Self {
@@ -64,18 +77,18 @@ impl Sidebar {
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
         self.sessions = sessions;
-        if self.pointed {
-            // The marks stay true; the order waits until the pointer has left.
-            for line in &mut self.lines {
-                if let Line::Session(session) = line
-                    && let Some(now) = self.sessions.iter().find(|s| s.id == session.id)
-                {
-                    *session = now.clone();
-                }
-            }
+        // The marks stay true; the order waits until the pointer has left.
+        if self.pointed && hold(&mut self.lines, &self.sessions) {
             return cx.notify();
         }
         self.arrange(cx);
+    }
+
+    /// Nothing tells it that the pointer has left when it is taken away from below it.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pointed) {
+            self.arrange(cx);
+        }
     }
 
     pub fn turn_to(&mut self, page: Go, cx: &mut Context<Self>) {
@@ -111,11 +124,9 @@ impl Sidebar {
         }
     }
 
-    fn move_by(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
+    fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
-        if !folded(&self.shared, window) {
-            rows.extend(self.lines.iter().map(target));
-        }
+        rows.extend(self.lines.iter().map(target));
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
             self.cursor = row.clone();
@@ -138,9 +149,8 @@ impl Sidebar {
     /// What every row shares: that it can be clicked, reached with the arrow keys, and be the page on screen.
     fn button(&self, id: impl Into<ElementId>, go: Go, label: String, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
-        let (here, light) = (self.page == go, !theme.is_dark());
+        let here = self.page == go;
         let focused = self.cursor == go && self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let shadow = BoxShadow { color: black().opacity(0.05), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false };
         h_flex()
             .id(id)
             .role(Role::Button)
@@ -149,49 +159,35 @@ impl Sidebar {
             .w_full()
             .min_w_0()
             .h(theme::NAV_ROW)
-            .px(px(7.))
+            .px(PAD)
             .gap(theme::CLOSE)
             .rounded(theme::RADIUS)
             .border_1()
             .border_color(transparent_black())
             .cursor_pointer()
             .map(|d| match here {
-                true => d.bg(theme.popover).border_color(theme.border).when(light, |d| d.shadow(vec![shadow])),
+                true => d.bg(theme.sidebar_accent).text_color(theme.foreground),
                 false => d.hover(|d| d.bg(theme.list_hover)),
             })
             .when(focused, |d| d.border_color(theme.ring))
             .on_click(cx.listener(move |this, _, _, cx| this.press(go.clone(), cx)))
     }
 
-    /// New task, Search and Board. Only their icons are left in the strip.
+    /// New task, Search and Board.
     fn action(&self, go: Go, name: &'static str, key: &'static str, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let strip = folded(&self.shared, window);
         let here = self.page == go;
-        let waiting = self.sessions.iter().filter(|s| Column::of(s) == Column::NeedsYou).count();
-        let alert = strip && go == Go::Board && waiting > 0;
-        let label = match waiting {
-            _ if !alert => name.to_string(),
-            1 => format!("{name}, 1 session needs you"),
-            n => format!("{name}, {n} sessions need you"),
-        };
-        let tip = SharedString::from(if key.is_empty() { label.clone() } else { format!("{label}  {}", shortcut(key)) });
-        let row = self.button(name, go, label, window, cx);
+        // The shortcut shows under the pointer, and on the row the arrow keys are on.
+        let shown = self.cursor == go && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let row = self.button(name, go, name.to_string(), window, cx);
         let theme = cx.theme();
-        let icon = icon.with_size(theme::ICON).flex_none().text_color(if here { theme.foreground } else { theme.muted_foreground });
-        if strip {
-            let dot = div().absolute().top(px(4.)).right(px(4.)).size(theme::DOT).rounded_full().bg(theme::blue_on_tray(theme));
-            return row
-                .relative()
-                .size(theme::NAV_ROW)
-                .child(icon)
-                .when(alert, |d| d.child(dot))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .test_support()
-                .into_any_element();
-        }
-        let key = (!key.is_empty()).then(|| div().flex_none().text_size(theme::TINY).text_color(theme.muted_foreground).child(shortcut(key)));
-        row.child(icon)
-            .child(div().flex_1().min_w_0().truncate().when(here, |d| d.font_weight(FontWeight::MEDIUM)).child(name))
+        let icon = icon.with_size(theme::ICON).flex_none().text_color(if here { theme.foreground } else { theme::label(theme) });
+        let key = (!key.is_empty()).then(|| {
+            let key = div().flex_none().text_size(theme::SMALL).text_color(theme::label(theme)).child(shortcut(key));
+            key.when(!shown, |d| d.invisible().group_hover(name, |d| d.visible()))
+        });
+        row.group(name)
+            .child(icon)
+            .child(div().flex_1().min_w_0().truncate().child(name))
             .children(key)
             .test_support()
             .into_any_element()
@@ -202,17 +198,17 @@ impl Sidebar {
         let row = div().w_full().px(theme::CLOSE).pb(px(2.));
         match line {
             Line::Project { name, open } => {
-                let (here, short) = (self.page == go, words::project(name).to_string());
+                let short = words::project(name).to_string();
+                let icon = if *open > 0 || self.unfolded.contains(name) { IconName::FolderOpen } else { IconName::Folder };
+                let room = ROW - theme::ICON - theme::CLOSE;
                 let button = self.button(ElementId::Name(format!("project:{name}").into()), go, format!("{short}, {open} open"), window, cx);
-                let color = if here { cx.theme().foreground } else { cx.theme().muted_foreground };
-                row.pt(px(10.))
+                let (title, cut) = secret::fading("project", &short, room, window, cx);
+                row.pt(theme::CLOSE)
                     .child(
                         button
-                            .h(theme::NAV_SMALL)
-                            .text_size(theme::SMALL)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color)
-                            .child(div().min_w_0().truncate().child(short))
+                            .child(Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())))
+                            .child(div().flex_1().min_w_0().child(title))
+                            .when(cut, |d| in_full(d, short.into()))
                             .test_support(),
                     )
                     .into_any_element()
@@ -223,10 +219,8 @@ impl Sidebar {
                 row.child(
                     self.button(ElementId::Name(format!("finished:{project}").into()), go, label, window, cx)
                         .aria_expanded(*shown)
-                        .h(theme::NAV_SMALL)
-                        .pl(px(31.))
-                        .text_size(theme::SMALL)
-                        .text_color(cx.theme().muted_foreground)
+                        .pl(theme::INDENT)
+                        .text_color(theme::label(cx.theme()))
                         .child(div().flex_1().font_features(theme::numbers()).child(format!("{count} finished")))
                         .child(Icon::new(icon).with_size(theme::MARK))
                         .test_support(),
@@ -234,22 +228,17 @@ impl Sidebar {
                 .into_any_element()
             }
             Line::Session(session) => {
-                let here = self.page == go;
                 let label = format!("{}, {}", session.title, words::state(session));
-                let title = SharedString::from(session.title.clone());
+                let state = state(session, cx);
+                let room = ROW + PAD - theme::INDENT - if state.is_some() { theme::CLOSE + theme::SMALL_ICON } else { px(0.) };
+                let (title, cut) = secret::fading("title", &session.title, room, window, cx);
                 let button = self.button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx);
                 row.child(
                     button
-                        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                        .child(div().flex_none().w(theme::ICON).flex().justify_center().child(mark(session.agent, cx)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .when(here, |d| d.font_weight(FontWeight::MEDIUM))
-                                .child(secret::line("title", &session.title, cx)),
-                        )
-                        .child(div().flex_none().w(theme::SMALL_ICON).flex().justify_center().children(state(session, cx)))
+                        .pl(theme::INDENT)
+                        .child(div().flex_1().min_w_0().child(title))
+                        .when(cut, |d| in_full(d, session.title.clone().into()))
+                        .children(state.map(|state| div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(state)))
                         .test_support(),
                 )
                 .into_any_element()
@@ -257,9 +246,9 @@ impl Sidebar {
         }
     }
 
-    fn settings(&self) -> impl IntoElement + use<> {
+    fn settings(&self, cx: &App) -> impl IntoElement + use<> {
         let shared = self.shared.clone();
-        Button::new("settings").ghost().icon(IconName::Settings).tooltip("Settings").accessibility_label("Settings").dropdown_menu(move |menu, _, _| {
+        Button::new("settings").ghost().icon(Icon::new(IconName::Settings).text_color(theme::label(cx.theme()))).tooltip("Settings").accessibility_label("Settings").dropdown_menu(move |menu, _, _| {
             let now = shared.layout.get().look;
             [("System", Look::System), ("Light", Look::Light), ("Dark", Look::Dark)].into_iter().fold(menu.label("Look"), |menu, (name, look)| {
                 let shared = shared.clone();
@@ -270,16 +259,18 @@ impl Sidebar {
             })
         })
     }
+}
 
-    fn toggle(&self, strip: bool) -> impl IntoElement + use<> {
-        let words = if strip { "Unfold the sidebar" } else { "Fold the sidebar" };
-        Button::new("fold")
-            .ghost()
-            .icon(IconName::PanelLeft)
-            .accessibility_label(words)
-            .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
-    }
+/// The whole text beside the row, where it covers no other row.
+fn in_full(row: Stateful<Div>, text: SharedString) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let now = place.clone();
+    row.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
+        // It would appear at the pointer.
+        let (row, pointer) = (place.get(), window.mouse_position());
+        let tip = Tooltip::new(text.clone()).max_w(theme::DIALOG_WIDTH);
+        tip.ml(theme::SIDEBAR + theme::TIGHT - pointer.x).mt(row.top() - pointer.y).build(window, cx)
+    })
 }
 
 fn target(line: &Line) -> Go {
@@ -295,10 +286,10 @@ fn state(session: &Session, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     match Column::of(session) {
         Column::NeedsYou => {
-            let color = if session.needs_you.is_some() { theme::blue_on_tray(theme) } else { theme::red_on_tray(theme) };
+            let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
             Some(div().size(theme::DOT).rounded_full().bg(color).into_any_element())
         }
-        Column::Working => Some(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::MARK).color(theme.foreground).into_any_element()),
+        Column::Working => Some(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::MARK).color(theme::label(theme)).into_any_element()),
         _ => None,
     }
 }
@@ -309,25 +300,20 @@ fn shortcut(key: &str) -> String {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let strip = folded(&self.shared, window);
         let actions = [
             self.action(Go::NewTask, "New task", "N", Icon::new(IconName::Plus), window, cx),
             self.action(Go::Search, "Search", "K", Icon::new(IconName::Search), window, cx),
             self.action(Go::Board, "Board", "", Icon::new(assets::IconName::SquareKanban), window, cx),
         ];
         let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);
-        // In a narrow window there is no room to unfold it.
-        let toggle = (window.viewport_size().width >= theme::ROOMY).then(|| self.toggle(strip));
         let theme = cx.theme();
-        let (side, line, canvas) = (theme.sidebar, theme.border, theme.title_bar);
-        let top = |d: TitleBar| div().id("sidebar-top").flex_none().w_full().child(d.window_controls(false).h(theme::HEADER).border_color(line));
-
+        let (side, line) = (theme.sidebar, theme.border);
         let view = v_flex()
             .id("sidebar")
             .key_context("Cards")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Up, window, cx| this.move_by(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &Down, window, cx| this.move_by(1, window, cx)))
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.move_by(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.press(this.cursor.clone(), cx)))
             .on_hover(cx.listener(|this, pointed: &bool, _, cx| {
                 this.pointed = *pointed;
@@ -336,36 +322,15 @@ impl Render for Sidebar {
                 }
             }))
             .size_full()
-            .text_size(theme::BODY);
-
-        if strip {
-            // The Mac's window buttons are wider than the strip, so it starts below them.
-            let below = on_mac(window);
-            let corner = TitleBar::new().pl(px(0.)).bg(if below { canvas } else { side }).when(!below, |d| d.border_b_0());
-            let corner = if below { corner } else { corner.child(h_flex().w_full().justify_center().children(toggle.as_ref().map(|_| self.toggle(true)))) };
-            return view.child(top(corner)).child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .items_center()
-                    .bg(side)
-                    .border_r_1()
-                    .border_color(line)
-                    .when(below, |d| d.children(toggle.map(|toggle| div().pt(theme::CLOSE).child(toggle))))
-                    .child(actions)
-                    .child(div().flex_1())
-                    .child(div().pb(theme::NEAR).child(self.settings())),
-            );
-        }
+            .text_size(theme::BODY)
+            .text_color(cx.theme().sidebar_foreground);
 
         let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
         view.bg(side)
             .border_r_1()
             .border_color(line)
-            .child(top(
-                TitleBar::new().bg(side).border_b_0().pr(theme::CLOSE).child(h_flex().flex_1().justify_end().children(toggle)),
-            ))
+            // The window can be moved by its top row, where its button lies.
+            .child(div().id("sidebar-top").flex_none().w_full().child(TitleBar::new().window_controls(false).h(theme::HEADER).bg(side).border_b_0()))
             .child(actions)
             .child(
                 div()
@@ -385,11 +350,9 @@ impl Render for Sidebar {
                     .pl(theme::APART)
                     .pr(theme::NEAR)
                     .gap(theme::CLOSE)
-                    .border_t_1()
-                    .border_color(line)
-                    .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).text_color(cx.theme().muted_foreground))
-                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(app::THIS_COMPUTER))
-                    .child(self.settings()),
+                    .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).text_color(theme::label(cx.theme())))
+                    .child(div().flex_1().min_w_0().truncate().child(app::THIS_COMPUTER))
+                    .child(self.settings(cx)),
             )
     }
 }

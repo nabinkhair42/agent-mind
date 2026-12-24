@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Text sizes.
-pub const TINY: Pixels = px(11.);
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
@@ -37,7 +36,7 @@ pub const SURFACE_RADIUS: Pixels = px(9.);
 /// An agent's mark, and the small icons beside text.
 pub const MARK: Pixels = px(12.);
 pub const SMALL_ICON: Pixels = px(14.);
-pub const COLUMN_HEADER: Pixels = px(48.);
+pub const COLUMN_HEADER: Pixels = px(40.);
 pub const DOT: Pixels = px(7.);
 
 pub const WINDOW: Size<Pixels> = Size { width: px(1360.), height: px(860.) };
@@ -46,15 +45,18 @@ pub const SMALLEST_WINDOW: Size<Pixels> = Size { width: px(560.), height: px(420
 pub const HEADER: Pixels = px(52.);
 /// The space at the sides of a page.
 pub const PAGE: Pixels = px(20.);
-/// What the Mac's window buttons take from the left edge of the window.
+/// What the Mac's window buttons take from the left edge of the window. The sidebar's button stands after them.
 pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
 pub const SIDEBAR: Pixels = px(257.);
-pub const STRIP: Pixels = px(49.);
-/// From this width up the sidebar can be open.
+pub const TOGGLE: Pixels = px(32.);
+/// From this width up the sidebar stands beside the page. Below it, it lies over the page.
 pub const ROOMY: Pixels = px(1000.);
-pub const NAV_ROW: Pixels = px(32.);
-pub const NAV_SMALL: Pixels = px(28.);
-pub const FOOTER: Pixels = px(60.);
+pub const NAV_ROW: Pixels = px(30.);
+/// Where the titles in the sidebar start: below the name of their project, after its icon.
+pub const INDENT: Pixels = px(31.);
+/// How long the end of a title that is too long takes to fade away.
+pub const FADE: Pixels = px(24.);
+pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
@@ -71,7 +73,7 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(58.);
+pub const FINISHED_ROW: Pixels = px(48.);
 
 /// The most the list of queued follow-ups takes before it scrolls.
 pub const QUEUE: Pixels = px(168.);
@@ -85,8 +87,15 @@ pub const ROW_SIDE: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(7.);
 
 /// The conversation's column, and the round corners in it.
-pub const MEASURE: Pixels = px(620.);
+pub const MEASURE: Pixels = px(700.);
+/// The least space beside it.
+pub const BESIDE: Pixels = px(28.);
+/// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
+pub const BEFORE_YOU: Pixels = px(64.);
+pub const AFTER_YOU: Pixels = px(20.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
+/// How far the follow-up box lies over the end of the conversation, so that text goes on behind its round corners.
+pub const OVERLAP: Pixels = BUBBLE_RADIUS;
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
@@ -96,32 +105,39 @@ pub const SMALLEST_CONVERSATION: Pixels = px(340.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 
-/// Black, white and pure greys, with blue as the only accent. Red and green are for errors and diffs alone.
+/// Soft greys, with blue as the only accent. Red and green are for errors and diffs alone.
 struct Colors {
+    /// Pages, the side panel and the changes.
     canvas: &'static str,
     side: &'static str,
-    /// Panels, code and other sunken places.
+    /// Cards, code and chips.
     tray: &'static str,
-    surface: &'static str,
+    /// What lies on a tray, and menus.
     raised: &'static str,
+    composer: &'static str,
+    /// These two let the grey below them through, so they work on all of the above.
     hover: &'static str,
     selected: &'static str,
     line: &'static str,
-    /// The line around a card under the pointer.
-    strong: &'static str,
+    /// Around fields and buttons in dialogs, which have no grey of their own.
+    field: &'static str,
     ink: &'static str,
     quiet: &'static str,
-    /// Links, the focus ring, the caret and the marker of what is selected.
+    /// Names and labels in the sidebar.
+    title: &'static str,
+    label: &'static str,
+    /// Links, the focus ring, the caret and whatever waits for the person.
     accent: &'static str,
-    /// The same blue and red, for text on a tray.
-    accent_on_tray: &'static str,
-    danger_on_tray: &'static str,
-    /// The main button. Darker than `accent` in the dark look, so its white label stays readable.
+    /// The main button.
     filled: &'static str,
     filled_hover: &'static str,
     on_filled: &'static str,
     danger: &'static str,
     added: &'static str,
+    /// The kit makes the fills of a diff from these two, and draws its signs with them. Half clear, so that the
+    /// fills are soft, and strong enough for the signs.
+    removed_tint: &'static str,
+    added_tint: &'static str,
     /// The bar that stands in for a secret.
     secret: &'static str,
     /// What the person said.
@@ -130,50 +146,54 @@ struct Colors {
 
 const LIGHT: Colors = Colors {
     canvas: "#ffffff",
-    side: "#fafafa",
-    tray: "#f5f5f5",
-    surface: "#ffffff",
+    side: "#f5f6f7",
+    tray: "#f4f4f4",
     raised: "#ffffff",
-    hover: "#f5f5f5",
-    selected: "#e5e5e5",
-    line: "#e5e5e5",
-    strong: "#c9c9c9",
-    ink: "#0a0a0a",
-    quiet: "#636363",
-    accent: "#1447e6",
-    accent_on_tray: "#1447e6",
-    danger_on_tray: "#c8102e",
-    filled: "#1447e6",
-    filled_hover: "#193cb8",
+    composer: "#f1f1f1",
+    hover: "#0000000a",
+    selected: "#00000012",
+    line: "#ececec",
+    field: "#d6d6d6",
+    ink: "#1c1c1c",
+    quiet: "#626262",
+    title: "#30363a",
+    label: "#61666a",
+    accent: "#1450d8",
+    filled: "#1f5fd0",
+    filled_hover: "#1a52b5",
     on_filled: "#ffffff",
-    danger: "#c8102e",
+    danger: "#c0142e",
     added: "#166b2f",
+    removed_tint: "#9c0018b8",
+    added_tint: "#00401ab8",
     secret: "#b5b5b5",
-    bubble: "#e6edfd",
+    bubble: "#e4edfb",
 };
 
 const DARK: Colors = Colors {
-    canvas: "#0a0a0a",
-    side: "#171717",
-    tray: "#262626",
-    surface: "#171717",
-    raised: "#262626",
-    hover: "#262626",
-    selected: "#333333",
-    line: "#ffffff1a",
-    strong: "#474747",
-    ink: "#fafafa",
-    quiet: "#a1a1a1",
-    accent: "#2b7fff",
-    accent_on_tray: "#5b9bff",
-    danger_on_tray: "#ff6467",
-    filled: "#193cb8",
-    filled_hover: "#1447e6",
-    on_filled: "#eff6ff",
-    danger: "#ff6467",
-    added: "#4ac26b",
+    canvas: "#181818",
+    side: "#1f2225",
+    tray: "#242424",
+    raised: "#2e2e2e",
+    composer: "#343434",
+    hover: "#ffffff0d",
+    selected: "#ffffff14",
+    line: "#282828",
+    field: "#404040",
+    ink: "#ededed",
+    quiet: "#a3a6a8",
+    title: "#d2d6d7",
+    label: "#909497",
+    accent: "#629fff",
+    filled: "#2a64c8",
+    filled_hover: "#3470d6",
+    on_filled: "#ffffff",
+    danger: "#ff7b7d",
+    added: "#5bc97b",
+    removed_tint: "#ffa3a4b0",
+    added_tint: "#7ce89aa0",
     secret: "#5c5c5c",
-    bubble: "#1c398e",
+    bubble: "#183e76",
 };
 
 /// Gives both looks and the fonts to the kit. Call `show` next.
@@ -191,6 +211,43 @@ pub fn apply(cx: &mut App) {
         theme.light_theme = Rc::new(config(&LIGHT, ThemeMode::Light));
         theme.dark_theme = Rc::new(config(&DARK, ThemeMode::Dark));
     });
+}
+
+/// Switches off what a Mac does to light text on dark: it thickens every letter by about a tenth. Dark text on
+/// light, Windows and Linux do not have this. Whoever has set it for the whole computer keeps their choice.
+#[cfg(target_os = "macos")]
+pub fn thin_letters() {
+    use std::ffi::{CStr, c_char, c_void};
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFPreferencesCurrentApplication: Ref;
+        fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
+        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFPreferencesCopyAppValue(key: Ref, app: Ref) -> Ref;
+        fn CFPreferencesSetAppValue(key: Ref, value: Ref, app: Ref);
+        fn CFRelease(object: Ref);
+    }
+    const NAME: &CStr = c"AppleFontSmoothing";
+    const UTF8: u32 = 0x0800_0100;
+    const INT32: isize = 3;
+    static OFF: i32 = 0;
+    // SAFETY: each object is checked for null and released once, and the number is read before the call returns.
+    unsafe {
+        let key = CFStringCreateWithCString(std::ptr::null(), NAME.as_ptr(), UTF8);
+        if key.is_null() {
+            return;
+        }
+        let mut value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+        if value.is_null() {
+            value = CFNumberCreate(std::ptr::null(), INT32, (&raw const OFF).cast());
+            CFPreferencesSetAppValue(key, value, kCFPreferencesCurrentApplication);
+        }
+        if !value.is_null() {
+            CFRelease(value);
+        }
+        CFRelease(key);
+    }
 }
 
 /// Without a window this uses what the computer said at launch. Linux says light then, and the truth a moment later.
@@ -213,22 +270,28 @@ pub fn numbers() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-pub fn blue_on_tray(theme: &Theme) -> Hsla {
+/// Errors and removed lines, as text. The kit's own `danger` and `success` are the tints of a diff.
+pub fn danger(theme: &Theme) -> Hsla {
     theme.chart_1
 }
 
-pub fn red_on_tray(theme: &Theme) -> Hsla {
+/// Added lines, as text.
+pub fn added(theme: &Theme) -> Hsla {
     theme.chart_2
 }
 
-/// The line around a card under the pointer.
-pub fn strong_line(theme: &Theme) -> Hsla {
+pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
 }
 
 /// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
+}
+
+/// Labels and icons in the sidebar.
+pub fn label(theme: &Theme) -> Hsla {
+    theme.chart_5
 }
 
 /// The kit has no name for this color, so it travels as the one for placeholders, which AgentMind does not use.
@@ -249,7 +312,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
     if mode == ThemeMode::Light {
         // The kit's own are too pale on a changed line, or red, which is kept for errors and removed lines.
         let syntax = &mut code.syntax;
-        let grey = serde_json::from_value(serde_json::json!({ "color": "#5c5c5c" })).ok();
+        let grey = serde_json::from_value(serde_json::json!({ "color": "#4d4d4d" })).ok();
         (syntax.comment, syntax.comment_doc, syntax.link_uri) = (grey, grey, grey);
         (syntax.attribute, syntax.boolean, syntax.constant, syntax.variable_special) = (syntax.type_, syntax.type_, syntax.type_, syntax.type_);
         (syntax.string_special, syntax.string_special_symbol) = (syntax.string, syntax.string);
@@ -257,25 +320,26 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
     config.highlight = Some(code);
     config.font_family = Some("Geist".into());
     config.mono_font_family = Some("Paper Mono".into());
-    config.font_size = Some(16.);
+    // The kit's controls take 0.875 of this for their text, so they get the 13 of everything around them.
+    config.font_size = Some(15.);
     config.mono_font_size = Some(12.5);
     config.radius = Some(6);
     config.radius_lg = Some(10);
     config.shadow = Some(false);
     let to = &mut config.colors;
     for (color, places) in [
-        (c.canvas, vec![&mut to.title_bar]),
+        (c.canvas, vec![&mut to.title_bar, &mut to.background, &mut to.list]),
         (c.side, vec![&mut to.sidebar]),
         (c.tray, vec![&mut to.muted, &mut to.tab_bar_segmented, &mut to.group_box]),
-        (c.surface, vec![&mut to.background, &mut to.list]),
         (c.raised, vec![&mut to.popover, &mut to.tab_active]),
         (c.hover, vec![&mut to.secondary, &mut to.list_hover]),
-        // The kit's `accent` is the highlighted row of a menu, which lies on `raised`; `hover` does not show there.
+        // The kit's `accent` is the highlighted row of a menu.
         (
             c.selected,
             vec![&mut to.accent, &mut to.secondary_hover, &mut to.secondary_active, &mut to.list_active, &mut to.sidebar_accent],
         ),
-        (c.line, vec![&mut to.border, &mut to.input, &mut to.title_bar_border, &mut to.sidebar_border]),
+        (c.line, vec![&mut to.border, &mut to.title_bar_border, &mut to.sidebar_border]),
+        (c.field, vec![&mut to.input]),
         (
             c.ink,
             vec![
@@ -283,11 +347,10 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
                 &mut to.accent_foreground,
                 &mut to.secondary_foreground,
                 &mut to.popover_foreground,
-                &mut to.sidebar_foreground,
-                &mut to.sidebar_accent_foreground,
                 &mut to.tab_active_foreground,
             ],
         ),
+        (c.title, vec![&mut to.sidebar_foreground, &mut to.sidebar_accent_foreground]),
         (c.quiet, vec![&mut to.muted_foreground, &mut to.tab_foreground]),
         (c.accent, vec![&mut to.ring, &mut to.link, &mut to.link_hover, &mut to.link_active, &mut to.caret, &mut to.list_active_border]),
         (c.filled, vec![&mut to.primary, &mut to.button_primary]),
@@ -296,14 +359,15 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
             vec![&mut to.primary_hover, &mut to.primary_active, &mut to.button_primary_hover, &mut to.button_primary_active],
         ),
         (c.on_filled, vec![&mut to.primary_foreground, &mut to.button_primary_foreground]),
-        (c.danger, vec![&mut to.danger]),
-        (c.added, vec![&mut to.success]),
+        (c.removed_tint, vec![&mut to.danger]),
+        (c.added_tint, vec![&mut to.success]),
         (c.secret, vec![&mut to.skeleton]),
         // AgentMind draws no charts, so their names carry the colors the kit has none for.
-        (c.accent_on_tray, vec![&mut to.chart_1]),
-        (c.danger_on_tray, vec![&mut to.chart_2]),
-        (c.strong, vec![&mut to.chart_3]),
+        (c.danger, vec![&mut to.chart_1]),
+        (c.added, vec![&mut to.chart_2]),
+        (c.composer, vec![&mut to.chart_3]),
         (c.bubble, vec![&mut to.chart_4]),
+        (c.label, vec![&mut to.chart_5]),
         // Without this the kit paints a track over the end of every row.
         ("#ffffff00", vec![&mut to.scrollbar]),
     ] {
@@ -312,4 +376,64 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         }
     }
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    /// Red, green, blue and how much covers what is below, each from 0 to 1.
+    fn parse(color: &str) -> [f32; 4] {
+        let part = |ix: usize| color.get(ix..ix + 2).map_or(1., |hex| u8::from_str_radix(hex, 16).unwrap() as f32 / 255.);
+        [part(1), part(3), part(5), part(7)]
+    }
+
+    fn over(top: [f32; 4], below: [f32; 4]) -> [f32; 4] {
+        std::array::from_fn(|ix| if ix == 3 { 1. } else { top[ix] * top[3] + below[ix] * (1. - top[3]) })
+    }
+
+    fn contrast(text: [f32; 4], below: [f32; 4]) -> f32 {
+        let light = |c: [f32; 4]| {
+            let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * part(c[0]) + 0.7152 * part(c[1]) + 0.0722 * part(c[2]) + 0.05
+        };
+        let (a, b) = (light(over(text, below)), light(below));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_can_be_read_wherever_it_stands() {
+        for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
+            let clear = "#00000000";
+            let mut pairs = vec![(c.on_filled, c.filled, clear), (c.on_filled, c.filled_hover, clear), (c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
+            for state in [clear, c.hover] {
+                pairs.push((c.label, c.side, state));
+                pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
+            }
+            for state in [clear, c.hover, c.selected] {
+                pairs.extend([(c.title, c.side, state), (c.title, c.canvas, state)]);
+                pairs.extend([c.canvas, c.tray].iter().flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))));
+            }
+            pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
+            pairs.extend([(c.danger, c.composer, clear), (c.ink, c.composer, clear), (c.ink, c.raised, c.selected)]);
+            for (text, below, state) in pairs {
+                let found = contrast(parse(text), over(parse(state), parse(below)));
+                assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
+            }
+            // The kit's own strengths: 0.12 for a changed line, 0.3 more for a changed word.
+            for tint in [c.removed_tint, c.added_tint] {
+                let fill = |strength: f32| {
+                    let [r, g, b, a] = parse(tint);
+                    [r, g, b, a * strength]
+                };
+                let line = over(fill(0.12), parse(c.canvas));
+                for (text, below) in [(tint, line), (c.quiet, line), (c.ink, over(fill(0.3), line))] {
+                    let found = contrast(parse(text), below);
+                    assert!(found >= 4.5, "{look}: {text} on a changed line of {tint} is {found:.2}");
+                }
+            }
+        }
+    }
 }
