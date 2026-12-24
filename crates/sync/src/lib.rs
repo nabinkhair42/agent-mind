@@ -199,7 +199,7 @@ pub struct Team {
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
-    /// Held while a computer is let in, and never while waiting for it.
+    /// Held while a computer is let in, and while this one joins another. Never while waiting for one that wants to join.
     admitting: tokio::sync::Mutex<()>,
     /// The names of computers that dropped out because another computer had removed them, since the last nearby attempt.
     dropped: Mutex<Vec<String>>,
@@ -289,7 +289,8 @@ impl Team {
     }
 
     /// Removes a computer from the whole team for good, for example a stolen one. Computers that are offline
-    /// follow when they next sync. It can only come back with a new invite, as a new computer.
+    /// follow when they next sync. It can only come back with a new invite, as a new computer. When it removed this one
+    /// too, this one also gets a new key, with the next invite made here.
     /// The copy of the graph it already has cannot be taken back or erased.
     pub async fn remove(&self, computer: &str) -> Res<()> {
         if self.peer(computer).await?.is_none() {

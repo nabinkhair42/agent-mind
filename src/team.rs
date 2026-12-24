@@ -326,6 +326,13 @@ impl Store {
         if met && !self.refused_by(inviter)? { Ok(0) } else { self.teammates(inviter) }
     }
 
+    /// Whether this computer can only connect again with a new key: one that it removed shuts out the present key too, as
+    /// far as this one knows. Never while somebody in its team counts on that key.
+    pub fn needs_new_key(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM computer c JOIN meta m ON m.key = 'refused:' || c.id WHERE c.removed AND m.value = '1')";
+        Ok(self.teammates("")? == 0 && self.conn.query_row(sql, [], |r| r.get(0))?)
+    }
+
     /// Whether a computer removed this one from the team, as far as this one knows.
     pub fn refused_by(&self, peer: &str) -> Result<bool> {
         Ok(matches!(self.meta(&format!("refused:{peer}"))?.as_deref(), Some("1" | "old key")))

@@ -48,7 +48,7 @@ What stays as it is:
 - A removed computer that has not heard of the removal still counts its old team, and tells it to whoever joins it then. The window shows that larger number before the two confirm.
 - If a teammate lost its graph and somebody new joins before it has heard of this computer again, the two need an invite between them.
 - A changed AgentMind in the former team could refuse the joining computer while the digits are compared, and take it back before it joins. The sizes on the screen would then be too small. Counting again after both confirmed would nearly close this, and needs a sentence for the person.
-- If a computer invites somebody and joins another team in the same second, two teams can still become one.
+- If a computer invites somebody and joins another team in the same second, two teams no longer become one: while it joins, it lets nobody in. One gap is left. When the answer of the other team is lost, and somebody with a team joins before the next try a second later, the two still become one.
 
 Where it differs from the design:
 
@@ -74,7 +74,7 @@ Once connected, the same computer stays in the list with "Connect" and "Your tea
 
 Not tried: the packaged app, and the question of macOS about the local network. Finding worked in a program started from a terminal, which macOS may treat otherwise, and the test could not see whether macOS asked. Closing only the window of the Mac app was not tried either.
 
-Two computers that **both** removed each other cannot connect again, neither nearby nor with an invite: each one refuses the key of the other. That was so before this feature.
+Two computers that **both** removed each other can connect again since 25 December 2026, nearby and with an invite. [Decision 0004](../../../docs/adr/0004-direct-team-sync.md#two-that-removed-each-other) has the rules. If the first try says to press Connect on the other computer, do that. It was tested between two engines, not by hand in two windows.
 
 ## To do on a real Windows PC
 

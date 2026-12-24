@@ -21,6 +21,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 mod nearby;
+mod reconnect;
 mod two_teams;
 
 /// Counts what reached the app. The first call is slow enough for the caller to hang up meanwhile.

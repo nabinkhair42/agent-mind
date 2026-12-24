@@ -5,7 +5,7 @@ use crate::invites::Knock;
 use iroh::endpoint::Connection;
 
 const TWO: &str = "Both computers already have a team, and two teams cannot be connected. To join the other team, first remove";
-const ONCE: &str = "The computer that made this invite once removed this one. It can come back only without its present team. To join";
+const ONCE: &str = "The computer that made this invite once removed this one, so this one needs a new key. To keep";
 
 async fn refused(team: &Team, invite: &str, why: &str) {
     let error = team.join(invite).await.unwrap_err().to_string();
@@ -13,18 +13,18 @@ async fn refused(team: &Team, invite: &str, why: &str) {
 }
 
 /// The size of its team, with itself.
-async fn size(team: &Team) -> usize {
+pub(super) async fn size(team: &Team) -> usize {
     team.db(|s| Ok(s.teammates("")? + 1)).await.unwrap()
 }
 
 /// Both have everything of the other one.
-async fn met(a: &Team, b: &Team) {
+pub(super) async fn met(a: &Team, b: &Team) {
     let has = async |team: &Team, id: String| team.peer(&id).await.unwrap().is_some_and(|peer| !peer.synced_at.is_empty());
     eventually("two computers to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
 }
 
 /// It was removed, and these told it so.
-async fn hears_of_it(gone: &Team, from: &[&Team]) {
+pub(super) async fn hears_of_it(gone: &Team, from: &[&Team]) {
     eventually("a removed computer to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
 }
 
@@ -222,7 +222,7 @@ async fn at_the_door(from: &Team, to: &Team) -> Connection {
 }
 
 /// The code that a computer is turned away with, or None when it is let in.
-async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
+pub(super) async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
     knocks(at_the_door(from, to).await, from, invite, team).await
 }
 

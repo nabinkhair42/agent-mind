@@ -7,7 +7,7 @@ Computers in a team exchange the knowledge graph directly through iroh, encrypte
 - **A computer sends only its own rows, directly to each teammate.** The receiver takes the owner from the encrypted connection, never from the data, and keeps the rows under that computer's number, as in `session:@2/<id>`. So nobody can change or delete what another computer wrote.
 - **Projects with a git remote, and their files, are the same on every computer.** They are never sent. Their label and time follow from the sessions that name them, so nobody can rename or delete them.
 - **Every member may invite a computer and remove one.** There are no roles.
-- **A removal is permanent for that key and always wins,** in whatever order the news arrives, with one exception that "After a theft" names. To come back, a computer needs a new invite, and it makes itself a new key.
+- **A removal is permanent for that key and always wins,** in whatever order the news arrives, with one exception that "After a theft" names. To come back, a computer needs a new invite, and it makes itself a new key. "Two that removed each other" has the rest.
 
 We considered signing every row, so that teammates could pass on each other's rows. It needs much more code, for the one gain that history also arrives while its owner is away.
 
@@ -43,7 +43,21 @@ A computer that has a team can invite only computers without one. Uniting two te
 - **The former team gets nothing.** Once somebody new has joined a removed computer, that computer no longer answers or calls those that refused it, whatever they say later. It keeps them on its own list, and tells nobody that they are removed. An invite between the two ends this. So does a teammate that names them, but only after this computer has a new key.
 - **A computer that was removed, and has another team now, keeps its key and that team.** It needs a new key to come back, and its present team would not know it with that one.
 
+- **While a computer joins another one, it lets nobody in.** Otherwise it could bring two teams together, because each one saw it without a team.
+
 To move a team into another one, its computers leave it one by one. The design of [connecting nearby](../../.scratch/first-release/nearby-design.md#decisions-for-the-owner) has the steps.
+
+## Two that removed each other
+
+Each of the two shuts out the key of the other for good, and that stays so. They connect again when both get a new key, and that takes something from both persons: one makes the invite, the other one uses it. With the six digits, both press.
+
+- **The one that makes the invite gets a new key first**, if it has no team and knows that a computer it removed shuts it out too. It knows that when it was refused before it removed the other one. Otherwise it asks when a person uses an invite of a computer that was removed here. Such an invite never works, and the answer is to make it on this side.
+- **The one that uses the invite** gets its new key as after every removal.
+- **A computer that has a team keeps its key**, because its team knows only that one. The window says what to do: another computer of the team removes it and takes it in again with an invite. Then it has a new key and its team.
+
+We did not take back the removal instead. A removal that can be undone would need news about it, and whoever has a stolen key could send that, or an invite under a name that everybody knows.
+
+So the two are new computers for each other. They see each other's earlier sessions twice, and follow-ups that waited for the old one stay failed.
 
 ## Computers on the same network
 
