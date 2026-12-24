@@ -20,7 +20,11 @@ The engine's test joins two engines over local connections: a session of the sec
 
 `agentmind invite` and `agentmind join` were also tried as two programs on one Mac with the real network settings: a session arrived about 3 seconds after joining, and a used invite was refused. Both programs were on the same computer, so this says nothing about relays.
 
+The first invite of a computer was often written before its relay was found, and then failed on every other network. iroh waits 3 seconds for an answer over UDP before it takes a relay, and AgentMind waited just as long. It now waits up to 10 seconds, goes on as soon as the relay is there, and says when an invite only works on the same network. `connect.rs` has a relay that is silent over UDP: with the old wait it failed 8 times of 8. The fix was not tried with iroh's public relays.
+
 Known limits of the connected engine:
+
+- Without internet, each invite takes 10 seconds, because iroh does not say sooner that no relay will come. `agentmind invite` only listens to Ctrl+C after that.
 
 - A follow-up for another computer that waited there for 6 days without an end shows as failed, and can still arrive.
 - What a teammate's sessions do arrives when that computer calls. When a call is lost, it is up to 30 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.

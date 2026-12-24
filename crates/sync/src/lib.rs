@@ -8,8 +8,8 @@ use agentmind::store::{Store, held};
 use agentmind::team::{Batch, Peer};
 use agentmind_changes::{Diff, FileChange, Scope};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
-use iroh::endpoint::{Builder, ConnectError, Connection, ConnectionError, Incoming, QuicTransportConfig, RecvStream, SendStream, VarInt, WeakConnectionHandle, presets};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr, Watcher};
+use iroh::endpoint::{Builder, ConnectError, Connection, ConnectionError, Incoming, QuicTransportConfig, RecvStream, SendStream, VarInt, WeakConnectionHandle, default_relay_mode, presets};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -51,8 +51,9 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(15);
 /// Between two signs of life on a connection that is not used. Fewer wake a laptop less often.
 const ALIVE: Duration = Duration::from_secs(7);
-/// For the first contact with a relay, without which an invite works on the same network only.
-const RELAY_WAIT: Duration = Duration::from_secs(3);
+/// For the first contact with a relay, without which an invite works on the same network only. iroh alone looks for one for
+/// 3 seconds, and connects after that.
+const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 const KNOCK_WAIT: Duration = Duration::from_secs(3);
 /// For someone we do not know yet.
@@ -367,15 +368,16 @@ pub enum Delivery {
     Unsure,
 }
 
-/// Makes the way to the other computers, if possible at the port that they know from last time. 0 is any port.
-pub type Network = Arc<dyn Fn(u16) -> Builder + Send + Sync>;
+/// Makes the way to the other computers, if possible at the port that they know from last time. 0 is any port. The relays
+/// are named apart, because iroh does not say later whether it has any.
+pub type Network = Arc<dyn Fn(u16) -> (Builder, RelayMode) + Send + Sync>;
 
 /// Straight to the other computer where that works, otherwise through iroh's public relays.
 pub fn internet() -> Network {
     Arc::new(|port| {
         let builder = Endpoint::builder(presets::N0);
         // The other family gets any port, as both could not always have the same one.
-        builder.bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).expect("a valid address")
+        (builder.bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).expect("a valid address"), default_relay_mode())
     })
 }
 
@@ -466,7 +468,10 @@ impl Team {
             .build();
         let alpns = [JOIN, SYNC, ASK].map(<[u8]>::to_vec).to_vec();
         let last = self.db(|s| Ok(s.meta("port")?.and_then(|port| port.parse().ok()).unwrap_or(0))).await?;
-        let bind = |port| (self.network)(port).secret_key(key.clone()).alpns(alpns.clone()).transport_config(limits.clone()).bind();
+        let bind = |port| {
+            let (builder, relays) = (self.network)(port);
+            builder.relay_mode(relays).secret_key(key.clone()).alpns(alpns.clone()).transport_config(limits.clone()).bind()
+        };
         let endpoint = match bind(last).await {
             Err(_) if last != 0 => bind(0).await?, // Another program has it now.
             bound => bound?,
@@ -565,8 +570,16 @@ impl Team {
     /// A secret that lets one computer join within ten minutes, while `run` is running here.
     pub async fn invite(&self) -> Res<String> {
         let endpoint = self.endpoint().await?;
-        // Without internet the invite still works on the same network.
-        let _ = timeout(RELAY_WAIT, endpoint.online()).await;
+        let ready = async {
+            if !matches!((self.network)(0).1, RelayMode::Disabled) {
+                return endpoint.online().await;
+            }
+            // No relay will ever come, only the first address.
+            let mut addr = endpoint.watch_addr();
+            while addr.get().is_empty() && addr.updated().await.is_ok() {}
+        };
+        // Without internet the invite still works on the same network, and `only_nearby` says so.
+        let _ = timeout(RELAY_WAIT, ready).await;
         let addr = address(&endpoint);
         if addr.is_empty() {
             return Err("This computer is not connected to a network. Connect it and try again.".into());
@@ -1417,6 +1430,13 @@ fn is_clean(store: &Store) -> bool {
 fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {
     let invite = serde_json::to_vec(&(addr, secret, checksum(addr, secret)?))?;
     Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
+}
+
+/// A sentence for the user when an invite does not work from everywhere.
+pub fn only_nearby(invite: &str) -> Option<&'static str> {
+    let (addr, _) = read_invite(invite).ok()?;
+    let limit = "The internet could not be reached, so this invite only works for a computer on the same network.";
+    addr.relay_urls().next().is_none().then_some(limit)
 }
 
 /// Finds an invite in pasted text. Mail and chat programs break it into lines, and put words and marks around it.

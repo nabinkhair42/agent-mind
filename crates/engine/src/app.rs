@@ -14,7 +14,7 @@ pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach, only_nearby};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -360,7 +360,8 @@ impl App {
         self.team.reach()
     }
 
-    /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
+    /// Makes an invite that lets one computer join within ten minutes, while this engine runs. Without internet this takes
+    /// 10 seconds, and `only_nearby` says what the invite cannot do.
     pub fn invite(&self) -> Reply<String> {
         self.team.change(async |team| team.invite().await)
     }
