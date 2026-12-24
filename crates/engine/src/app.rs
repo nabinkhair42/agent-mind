@@ -60,6 +60,17 @@ pub struct Detail {
     pub queue: Vec<Followup>,
 }
 
+/// The agents a session started.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct SubAgents {
+    /// Working ones first, then the latest.
+    pub agents: Vec<SubAgent>,
+    /// The local date, to leave it out of today's times.
+    pub today: String,
+    /// False while this computer still reads old transcripts, so there may be more.
+    pub complete: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
     pub files: usize,
@@ -179,9 +190,15 @@ impl App {
     }
 
     /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
-    pub fn sub_agents(&self, session: &str) -> Reply<Vec<SubAgent>> {
+    pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
         let (live, _) = self.live()?;
-        graph::sub_agents(&self.graph()?.store().conn, session, live.get(session)).map_err(text)
+        let store = self.graph()?.store();
+        Ok(SubAgents {
+            today: graph::today(&store.conn).map_err(text)?,
+            // Asked before the list, which would else miss what was read between the two.
+            complete: from_computer(session).is_some() || self.agents.caught_up(),
+            agents: graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?,
+        })
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {

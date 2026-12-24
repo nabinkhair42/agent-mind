@@ -177,7 +177,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
     let agents = |app: &App, session: &str| -> Vec<_> {
         let agents = app.sub_agents(session).unwrap();
-        agents.into_iter().map(|a| (a.id, a.task, a.role, a.state, a.parent, a.files)).collect()
+        agents.agents.into_iter().map(|a| (a.id, a.task, a.role, a.state, a.parent, a.files)).collect()
     };
     let listed = |owner: &str, state| {
         let id = |n: u8| format!("subagent:{owner}{ASKS}/agent-a{n}");
@@ -336,6 +336,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Finished && s.agents_working == 0));
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 0));
     assert_eq!(agents(&other, &format!("session:{shared}")), listed("@1/", AgentState::Unknown));
+    assert!(app.sub_agents(&asks).unwrap().complete, "everything was read once");
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
     until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));

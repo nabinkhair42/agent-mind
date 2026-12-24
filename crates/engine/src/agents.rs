@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
@@ -90,6 +91,8 @@ impl Folders {
 #[derive(Default)]
 pub struct Agents {
     live: Arc<Mutex<LiveMap>>,
+    /// Every transcript was read once since the start.
+    caught_up: Arc<AtomicBool>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
 }
@@ -99,7 +102,8 @@ impl Agents {
         let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
-        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
+        let done = self.caught_up.clone();
+        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, &done, woken));
         let (f, tell) = (folders.clone(), changed.clone());
         let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
@@ -121,6 +125,10 @@ impl Agents {
         for (part, _) in held(&self.parts).iter() {
             let _ = part.send(());
         }
+    }
+
+    pub fn caught_up(&self) -> bool {
+        self.caught_up.load(Ordering::Relaxed)
     }
 
     pub fn live(&self) -> LiveMap {
@@ -233,7 +241,7 @@ enum Source<'a> {
     Session(&'a Database, &'a Session),
 }
 
-fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: &AtomicBool, woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
     let mut ask_opencode = Instant::now();
@@ -297,7 +305,8 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 break;
             }
         }
-        if updated {
+        let first = !more && !caught_up.swap(true, Ordering::Relaxed);
+        if updated || first {
             changed();
             let _ = worked.send(());
         }

@@ -88,13 +88,16 @@ pub struct SubAgent {
     pub started: i64,
     /// Last activity, in the same way.
     pub at: i64,
+    /// Both again, in local time as `2026-01-31 14:05`, or empty.
+    pub started_on: String,
+    pub last_on: String,
     /// The sub-agent in the same list that started it. None when the session did.
     pub parent: Option<String>,
     pub files: usize,
     pub commits: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AgentState {
     Working,
     /// It ended, also when it failed or was stopped.
@@ -258,6 +261,8 @@ impl Graph {
     }
 }
 
+/// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
+const LONGEST_TOOL: i64 = 60 * 60;
 /// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
 const SILENT: i64 = 10 * 60;
 
@@ -269,7 +274,8 @@ fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> Age
     let Some(open) = open else { return AgentState::Unknown };
     match open.started_at.map(|opened| at >= opened) {
         Some(false) => AgentState::Unknown, // Left over from before the session was closed and opened again.
-        Some(true) if tools > 0 => AgentState::Working, // A tool can take hours.
+        // A tool can take hours, as long as the session waits for it.
+        Some(true) if tools > 0 && (open.busy != Some(false) || now - at < LONGEST_TOOL) => AgentState::Working,
         _ if now - at < SILENT => AgentState::Working,
         _ => AgentState::Unknown,
     }
@@ -281,7 +287,8 @@ pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) 
         .prepare_cached(
             "SELECT n.id, n.label, n.body, coalesce(unixepoch(e.at), 0), coalesce(unixepoch(n.at), 0), unixepoch('now'),
                (SELECT p.src FROM edge s JOIN edge p ON p.src = s.dst AND p.rel = 'part_of' AND p.dst = ?1 WHERE s.src = n.id AND s.rel = 'started_by'),
-               (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'edited'), (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'committed')
+               (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'edited'), (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'committed'),
+               coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), ''), coalesce(strftime('%Y-%m-%d %H:%M', n.at, 'localtime'), '')
              FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'part_of' ORDER BY e.at DESC, n.id",
         )?
         .query_map([session], |r| {
@@ -293,6 +300,8 @@ pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) 
                 state: agent_state(&body, at, r.get(5)?, open),
                 started: r.get(3)?,
                 at,
+                started_on: r.get(9)?,
+                last_on: r.get(10)?,
                 parent: r.get(6)?,
                 files: r.get::<_, i64>(7)? as usize,
                 commits: r.get::<_, i64>(8)? as usize,
@@ -726,6 +735,9 @@ mod tests {
             ("2", now - 3600, Some(live(Some(0))), AgentState::Working),
             ("0", now - 3600, Some(live(Some(0))), AgentState::Unknown),
             ("2", now - 3600, Some(live(None)), AgentState::Unknown),
+            // While the session waits itself, a tool that long was cut off.
+            ("2", now - 3599, Some(LiveSession { busy: Some(false), ..live(Some(0)) }), AgentState::Working),
+            ("2", now - 3600, Some(LiveSession { busy: Some(false), ..live(Some(0)) }), AgentState::Unknown),
             // From before the session was opened again.
             ("2", now - 5, Some(live(Some(now - 1))), AgentState::Unknown),
             ("nonsense", 0, Some(live(Some(0))), AgentState::Unknown),
