@@ -1,41 +1,25 @@
-//! What was imported from the agents, where AgentMind keeps its data, and the archived sessions.
+//! The archived sessions, the latest first.
 
 use super::super::session_menu::{Asked, What};
-use super::super::{Down, Open, Shared, Up, folder, icons::mark, now, panel, secret};
-use super::{Go, Note, Page, card, column, heading, line, named, quiet_button, say};
+use super::super::{Down, Open, Shared, Up, now, panel, secret};
+use super::{Go, Page, column, heading, line, named, quiet_button, say};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::import::Import;
-use agentmind_desktop::settings::{archived, folder_size, imported, look, room, since, unread};
+use agentmind_desktop::settings::{archived, since};
 use agentmind_desktop::words;
-use agentmind_engine::Folders;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// With more archived sessions than this, they can be filtered.
 const FEW: usize = 10;
 
-/// Between two looks at the import, while it reads and otherwise.
-const FAST: Duration = Duration::from_millis(300);
-const SLOW: Duration = Duration::from_secs(3);
-
-pub struct Data {
+pub struct Archived {
     shared: Shared,
-    /// Where the data is and how much room it takes. None until it was measured.
-    folder: Option<Result<(PathBuf, u64), String>>,
-    /// None until it was read.
-    import: Option<Result<Import, String>>,
-    /// The person asked for another look on this page.
-    asked: bool,
     sessions: Vec<Arc<Session>>,
     /// How many are archived, also those that the filter hides.
     count: usize,
@@ -48,28 +32,14 @@ pub struct Data {
     /// On the rows. The arrow keys move `cursor`.
     focus: FocusHandle,
     cursor: usize,
-    _measuring: Task<()>,
-    _importing: Task<()>,
     _watch: Subscription,
 }
 
-impl EventEmitter<Go> for Data {}
-impl EventEmitter<Asked> for Data {}
+impl EventEmitter<Go> for Archived {}
+impl EventEmitter<Asked> for Archived {}
 
-impl Data {
+impl Archived {
     pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let measuring = cx.spawn(async move |this, cx| {
-            let measure = || {
-                let folder = Folders::find().map_err(|e| e.to_string())?.data;
-                let size = folder_size(&folder).map_err(|e| e.to_string())?;
-                Ok((folder, size))
-            };
-            let found = cx.background_spawn(async move { measure() }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.folder = Some(found);
-                cx.notify();
-            });
-        });
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by title or project"));
         let watch = cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -79,12 +49,8 @@ impl Data {
         let top = cx.focus_handle();
         let list = ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD);
         list.splice_focusable(0..0, [Some(top.clone()), None, None]);
-        let importing = Self::follow(shared.backend.clone(), false, cx);
         let mut this = Self {
             shared,
-            folder: None,
-            import: None,
-            asked: false,
             sessions,
             count: 0,
             rows: Vec::new(),
@@ -94,46 +60,10 @@ impl Data {
             // After everything else on the page, because the rows are its end.
             focus: cx.focus_handle().tab_stop(true).tab_index(1),
             cursor: 0,
-            _measuring: measuring,
-            _importing: importing,
             _watch: watch,
         };
         this.arrange(cx);
         this
-    }
-
-    /// Keeps the import up to date while the page is open. `again` first asks for another look.
-    fn follow(backend: Arc<Backend>, mut again: bool, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                let (backend, ask) = (backend.clone(), std::mem::take(&mut again));
-                let import = cx.background_spawn(async move {
-                    if ask {
-                        backend.import_again();
-                    }
-                    backend.import()
-                });
-                let import = import.await;
-                let pause = if import.as_ref().is_ok_and(|import| import.reading) { FAST } else { SLOW };
-                let shown = this.update(cx, |this, cx| {
-                    this.import = Some(import);
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    return;
-                }
-                cx.background_executor().timer(pause).await;
-            }
-        })
-    }
-
-    fn import_again(&mut self, cx: &mut Context<Self>) {
-        if let Some(Ok(import)) = &mut self.import {
-            (import.reading, import.found) = (true, None);
-        }
-        self.asked = true;
-        self._importing = Self::follow(self.shared.backend.clone(), true, cx);
-        cx.notify();
     }
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
@@ -181,71 +111,13 @@ impl Data {
         }
     }
 
-    fn imports(&self, cx: &mut Context<Self>) -> Div {
-        let foot = Some("AgentMind finds and imports all sessions by itself. Secrets it recognizes are removed before anything is stored.");
-        let import = match &self.import {
-            Some(Ok(import)) => import,
-            Some(Err(why)) => {
-                let why = say("import-problem", Err(format!("What was imported cannot be read. {why}").into()), cx).py(theme::NEAR);
-                return card("Import", None, [why.into_any_element()], foot, cx);
-            }
-            None => &Import::default(),
-        };
-        let state = div().id("import-state").role(Role::Status).font_features(theme::numbers()).children(look(import, self.asked));
-        let again = quiet_button("import-again", "Import again", cx)
-            .xsmall()
-            .px(theme::CLOSE)
-            .disabled(self.import.is_none() || import.reading)
-            .on_click(cx.listener(|this, _, _, cx| this.import_again(cx)));
-        let state = h_flex().flex_none().gap(theme::NEAR).child(state).child(again).into_any_element();
-
-        let quiet = cx.theme().muted_foreground;
-        let (here, others): (Vec<_>, Vec<_>) = import.agents.iter().partition(|agent| agent.here || agent.sessions > 0);
-        let name = |agent| words::agent(Some(agent)).unwrap_or_default();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for agent in here {
-            let about = div().flex_none().text_color(quiet).font_features(theme::numbers()).child(imported(agent, now()));
-            let name = h_flex().flex_1().min_w_0().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent));
-            rows.push(h_flex().min_h(theme::NAV_ROW).py(theme::CLOSE).gap(theme::WIDE).child(name).child(about).into_any_element());
-        }
-        if !others.is_empty() {
-            let names: Vec<_> = others.iter().map(|agent| name(agent.agent)).collect();
-            rows.push(div().py(theme::NEAR).text_color(quiet).child(format!("Not found on this computer: {}", names.join(", "))).into_any_element());
-        }
-        if let Some((files, folders)) = unread(&import.unread) {
-            let folders = folders.into_iter().map(|line| div().text_color(quiet).child(line));
-            rows.push(v_flex().id("unread").role(Role::Status).py(theme::NEAR).gap(px(2.)).child(files).children(folders).into_any_element());
-        }
-        if rows.is_empty() {
-            rows.push(div().py(theme::NEAR).text_color(quiet).child("Looking for sessions on this computer.").into_any_element());
-        }
-        card("Import", Some(state), rows, foot, cx)
-    }
-
-    fn here(&self, cx: &App) -> Div {
-        let (note, path): (Note, _) = match &self.folder {
-            None => (Ok("Measuring…".into()), None),
-            Some(Err(why)) => (Err(format!("The folder cannot be read. {why}").into()), None),
-            Some(Ok((path, size))) => (Ok(format!("{} · {}", shown_path(&path.display().to_string()), room(*size)).into()), Some(path.clone())),
-        };
-        let open = path.clone().map(|path| quiet_button("show-data", format!("Show in {}", folder::FILES), cx).on_click(move |_, _, cx| folder::show(path.clone(), cx)));
-        let mut note = say("data-note", note, cx);
-        if let Some(path) = path {
-            // Cut in the middle, so the name of the folder and the size stay.
-            let whole = SharedString::from(shown_path(&path.display().to_string()));
-            note = note.whitespace_nowrap().text_ellipsis_middle().overflow_hidden().tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-        }
-        let row = line("Data folder", note, div().children(open));
-        card("On this computer", None, [row.into_any_element()], Some("AgentMind reads the files of your agents. It never changes or deletes them."), cx)
-    }
-
     fn above(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = div().font_features(theme::numbers()).child(words::number(self.count));
-        let name = h_flex().gap(theme::CLOSE).child("Archived sessions").children((self.count > 0).then_some(count));
+        let name = h_flex().gap(theme::CLOSE).child("Sessions").children((self.count > 0).then_some(count));
         let filter = (self.count > FEW || !self.filter.read(cx).value().is_empty())
             .then(|| Input::new(&self.filter).small().w(theme::FIELD).aria_label("Filter the archived sessions").into_any_element());
-        let tray = panel::tray(cx).w_full().mt(theme::NEAR).pb_0().rounded_b(px(0.)).child(named(name, filter, cx));
-        let page = v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Data, cx)).child(self.imports(cx)).child(self.here(cx).mt(theme::NEAR)).child(tray);
+        let tray = panel::tray(cx).w_full().pb_0().rounded_b(px(0.)).child(named(name, filter, cx));
+        let page = v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Archived, cx)).child(tray);
         column(page).into_any_element()
     }
 
@@ -300,7 +172,7 @@ impl Data {
     }
 }
 
-impl Render for Data {
+impl Render for Archived {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let last = self.rows.len().max(1) + 1;
         let items = cx.processor(move |this, ix: usize, window, cx| match ix {
@@ -309,7 +181,7 @@ impl Render for Data {
             _ => this.row(ix - 1, window, cx),
         });
         div()
-            .id("data")
+            .id("archive")
             .track_focus(&self.focus)
             // Only then, because Enter also presses the buttons on this page.
             .when(self.focus.is_focused(window), |d| d.key_context("Cards"))

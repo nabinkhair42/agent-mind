@@ -1,9 +1,10 @@
 //! Settings: one calm column for each page, with one thing that can be set in each row.
 
 mod agents;
+mod archived;
 mod computers;
-mod data;
 mod general;
+mod import;
 
 use super::session_menu::Asked;
 use super::sidebar::Go;
@@ -11,14 +12,15 @@ use super::{Shared, folded, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
+use archived::Archived;
 use computers::Computers;
-use data::Data;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use import::Imports;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -26,18 +28,29 @@ pub enum Page {
     Computers,
     Agents,
     General,
-    Data,
+    Import,
+    Archived,
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Computers, Self::Agents, Self::General, Self::Data];
+    pub const ALL: [Self; 5] = [Self::Computers, Self::Agents, Self::General, Self::Import, Self::Archived];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Computers => "Computers",
             Self::Agents => "Agents",
             Self::General => "General",
-            Self::Data => "Data controls",
+            Self::Import => "Import",
+            Self::Archived => "Archived sessions",
+        }
+    }
+
+    /// Pages of one group stand together in `ALL`.
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::Computers | Self::Agents => "Connections",
+            Self::General => "App",
+            Self::Import | Self::Archived => "Data & privacy",
         }
     }
 
@@ -46,7 +59,8 @@ impl Page {
             Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
             Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
             Self::General => "How AgentMind looks and behaves on this computer.",
-            Self::Data => "What AgentMind imports and keeps on this computer, and the sessions you archived.",
+            Self::Import => "The sessions AgentMind found on this computer, and where it keeps them.",
+            Self::Archived => "They are not in the sidebar or on the board. Search still finds them.",
         }
     }
 
@@ -55,7 +69,8 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
-            Self::Data => Icon::new(assets::IconName::Database),
+            Self::Import => Icon::new(assets::IconName::Download),
+            Self::Archived => Icon::new(assets::IconName::Archive),
         }
     }
 }
@@ -64,7 +79,8 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
-    Data(Entity<Data>),
+    Import(Entity<Imports>),
+    Archived(Entity<Archived>),
 }
 
 /// Only the page on screen exists, so an invite is forgotten when its page closes.
@@ -105,11 +121,12 @@ impl Settings {
             Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
-            Page::Data => {
-                let data = cx.new(|cx| Data::new(self.shared.clone(), self.sessions.clone(), window, cx));
-                cx.subscribe(&data, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
-                cx.subscribe(&data, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
-                View::Data(data)
+            Page::Import => View::Import(cx.new(|cx| Imports::new(self.shared.clone(), cx))),
+            Page::Archived => {
+                let archived = cx.new(|cx| Archived::new(self.shared.clone(), self.sessions.clone(), window, cx));
+                cx.subscribe(&archived, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
+                cx.subscribe(&archived, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
+                View::Archived(archived)
             }
         };
         (self.page, self.scroll) = (page, ScrollHandle::new());
@@ -119,8 +136,8 @@ impl Settings {
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
         match &self.view {
             View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
-            View::Data(data) => data.update(cx, |data, cx| data.show(sessions.clone(), cx)),
-            View::Computers(_) | View::General => {}
+            View::Archived(archived) => archived.update(cx, |archived, cx| archived.show(sessions.clone(), cx)),
+            View::Computers(_) | View::General | View::Import(_) => {}
         }
         self.sessions = sessions;
     }
@@ -147,8 +164,9 @@ impl Render for Settings {
             View::Computers(view) => scrolling(view.clone().into_any_element()),
             View::Agents(view) => scrolling(view.clone().into_any_element()),
             View::General => scrolling(general::page(&self.shared, cx).into_any_element()),
+            View::Import(view) => scrolling(view.clone().into_any_element()),
             // It can be long, so it is a list, which scrolls by itself.
-            View::Data(view) => view.clone().into_any_element(),
+            View::Archived(view) => view.clone().into_any_element(),
         };
         let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
         let page = v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY);

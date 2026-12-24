@@ -394,7 +394,15 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = if self.in_settings() {
             let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
-            rows.extend(Page::ALL.map(|page| self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx)));
+            let mut group = "";
+            for page in Page::ALL {
+                if group != page.group() {
+                    group = page.group();
+                    let name = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
+                    rows.push(name.when(group != Page::ALL[0].group(), |d| d.mt(theme::NEAR)).into_any_element());
+                }
+                rows.push(self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx));
+            }
             rows
         } else {
             vec![

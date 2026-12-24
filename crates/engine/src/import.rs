@@ -1,6 +1,6 @@
 //! What was imported from each agent here, how far the reading is, and what could not be read.
 
-use crate::agents::{Folders, Res};
+use crate::agents::Res;
 use crate::app::shown_path;
 use crate::graph::Agent;
 use rusqlite::Connection;
@@ -30,8 +30,6 @@ pub struct Import {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Imported {
     pub agent: Agent,
-    /// It keeps a folder on this computer.
-    pub here: bool,
     /// How many of its sessions were imported here, also those whose files are gone.
     pub sessions: usize,
     /// When something new was last imported, in seconds since 1970. None when nobody noted it.
@@ -112,7 +110,7 @@ pub fn unread(failed: &BTreeMap<PathBuf, Failed>) -> Vec<Unread> {
     all.into_iter().map(|((folder, why), files)| Unread { folder, why, files }).collect()
 }
 
-pub fn agents(folders: &Folders, conn: &Connection) -> rusqlite::Result<Vec<Imported>> {
+pub fn agents(conn: &Connection) -> rusqlite::Result<Vec<Imported>> {
     // A sub-agent has a file too, but no session.
     let sessions = conn
         .prepare("SELECT path, session FROM source WHERE EXISTS (SELECT 1 FROM node WHERE id = 'session:' || session)")?
@@ -123,13 +121,13 @@ pub fn agents(folders: &Folders, conn: &Connection) -> rusqlite::Result<Vec<Impo
         .into_iter()
         .map(|agent| {
             let sessions = sessions.iter().filter(|(name, _)| *name == agent.name()).count();
-            Ok(Imported { agent, here: folders.has(agent), sessions, at: at.query_row([agent.name()], |r| r.get(0))? })
+            Ok(Imported { agent, sessions, at: at.query_row([agent.name()], |r| r.get(0))? })
         })
         .collect()
 }
 
-pub fn sessions(folders: &Folders, conn: &Connection) -> rusqlite::Result<usize> {
-    Ok(agents(folders, conn)?.iter().map(|agent| agent.sessions).sum())
+pub fn sessions(conn: &Connection) -> rusqlite::Result<usize> {
+    Ok(agents(conn)?.iter().map(|agent| agent.sessions).sum())
 }
 
 /// Notes that these agents had something new just now.
