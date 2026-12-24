@@ -324,15 +324,15 @@ impl App {
     }
 
     /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
-    /// the queue until that computer says that the agent has it, or why not.
-    pub fn send(&self, session: &str, message: &str) -> Reply<()> {
+    /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
+    pub fn send(&self, session: &str, message: &str) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
-            agentmind_messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            let id = messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
             self.team.post();
-            return Ok(());
+            return Ok(id);
         }
         let command = self.is_command(session, message)?;
         self.agents.send(&self.graph()?.store(), session, message, command).map_err(text)
@@ -405,9 +405,15 @@ impl App {
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
-    /// Whether a text begins with one of the session's commands.
+    /// Whether a text goes as a command. OpenCode and VS Code can take ten seconds to list theirs, so for them a text that
+    /// begins like one is queued at once, and `messaging::deliver` asks before it goes.
     fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
         let Some((name, _)) = messaging::command(message) else { return Ok(false) };
+        let live = self.agents.live();
+        let agent = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent));
+        if matches!(agent, Some(Agent::OpenCode | Agent::Copilot)) {
+            return Ok(true);
+        }
         Ok(self.commands(session)?.iter().any(|command| command.name == name))
     }
 

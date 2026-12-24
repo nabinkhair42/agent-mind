@@ -186,11 +186,11 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<()> {
+    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<i64> {
         let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
-        enqueue(store, bare(session), message)?;
+        let id = enqueue(store, bare(session), message)?;
         self.wake();
-        Ok(())
+        Ok(id)
     }
 
     /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
