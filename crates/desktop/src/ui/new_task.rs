@@ -194,7 +194,7 @@ impl Render for NewTask {
         let quiet = |text: String| div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(text);
         let below = match &self.folders {
             None => None,
-            Some(Err(e)) => Some(div().text_size(theme::SMALL).text_color(theme.danger).child(format!("The projects cannot be read. {e}"))),
+            Some(Err(e)) => Some(div().text_size(theme::SMALL).text_color(theme::danger(theme)).child(format!("The projects cannot be read. {e}"))),
             Some(Ok(folders)) if folders.is_empty() => {
                 Some(quiet("There is no project on this computer yet. Run Claude Code or Codex in a folder once, then it appears here.".into()))
             }
@@ -235,7 +235,7 @@ impl Render for NewTask {
                     .child(Field::new().label("Task").child(Textarea::new(&self.task).aria_label("Task").disabled(self.starting))),
             )
             .when_some(self.error.clone(), |d, e| {
-                d.child(div().id("task-error").role(Role::Alert).text_color(theme.danger).child(format!("The task did not start. {e}")))
+                d.child(div().id("task-error").role(Role::Alert).text_color(theme::danger(theme)).child(format!("The task did not start. {e}")))
             })
     }
 }

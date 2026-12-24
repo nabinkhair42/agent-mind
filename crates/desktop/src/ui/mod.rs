@@ -79,9 +79,14 @@ pub struct OpenSession {
     pub message: Option<i64>,
 }
 
-/// The sidebar is a strip of icons, because the person chose so or because the window is narrow.
+/// The page has the whole window, because the person chose so or because the window is narrow.
 fn folded(shared: &Shared, window: &Window) -> bool {
     window.viewport_size().width < theme::ROOMY || !shared.layout.get().sidebar_open
+}
+
+/// Where the sidebar's button starts. It never moves, whether the sidebar is open or not.
+fn toggle_at(window: &Window) -> Pixels {
+    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE }
 }
 
 /// Whether the Mac's three window buttons lie in the top left corner of the page.
@@ -90,9 +95,9 @@ fn on_mac(window: &Window) -> bool {
 }
 
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons.
-fn header(content: impl IntoElement, line: Hsla, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
-    let left = if on_mac(window) && folded(shared, window) { theme::TRAFFIC_LIGHTS_WIDTH - theme::STRIP } else { theme::PAGE };
-    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_color(line);
+fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
+    let left = if folded(shared, window) { toggle_at(window) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
+    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
     div().id("page-header").flex_none().w_full().child(bar.child(h_flex().flex_1().min_w_0().pr(theme::NEAR).gap(px(10.)).child(content)))
 }
 

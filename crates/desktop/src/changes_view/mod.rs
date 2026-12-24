@@ -137,6 +137,8 @@ pub struct Changes {
     /// Why the last refresh did not work. What was read before it stays.
     failed: Option<SharedString>,
     selected: usize,
+    /// A file that was asked for by name and is not in the list, or not yet.
+    wanted: Option<String>,
     shown: Option<Shown>,
     diff: Entity<DiffState>,
     /// The next diff gets its colors here, out of sight. Then the two change places.
@@ -203,6 +205,7 @@ impl Changes {
             files: None,
             failed: None,
             selected: 0,
+            wanted: None,
             shown: None,
             diff: cx.new(|cx| DiffState::new([], cx)),
             next_diff: cx.new(|cx| DiffState::new([], cx)),
@@ -231,7 +234,7 @@ impl Changes {
         let same = before.as_ref().is_some_and(|b| b.session == source.session && b.place == source.place);
         if !same {
             self.compare = Compare::Session;
-            (self.files, self.failed, self.shown, self.selected) = (None, None, None, 0);
+            (self.files, self.failed, self.shown, self.selected, self.wanted) = (None, None, None, 0, None);
             self.scroll = UniformListScrollHandle::new();
             self.outdated = true;
         }
@@ -250,6 +253,25 @@ impl Changes {
         let compare = Compare::Commit(hash.into());
         self.choice.update(cx, |choice, cx| choice.set_selected_value(&compare, window, cx));
         self.choose(compare, window, cx);
+    }
+
+    /// Shows one file among what the session changed, now or once the list is there.
+    pub fn show_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.wanted = Some(path);
+        self.choice.update(cx, |choice, cx| choice.set_selected_value(&Compare::Session, window, cx));
+        self.choose(Compare::Session, window, cx);
+        if !self.outdated {
+            self.show_wanted(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = &self.wanted else { return };
+        if let Some(ix) = words::row_of(self.rows(), path) {
+            self.wanted = None;
+            self.select(ix, window, cx);
+        }
     }
 
     fn choose(&mut self, compare: Compare, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,6 +337,7 @@ impl Changes {
         }
         self.files = Some(files.map(Rc::new).map_err(Into::into));
         self.read_diff(window, cx);
+        self.show_wanted(window, cx);
         if self.again {
             self.read(window, cx);
         }
@@ -329,6 +352,7 @@ impl Changes {
     }
 
     fn select(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.wanted = None;
         if ix < self.rows().len() && ix != self.selected {
             self.selected = ix;
             self.outdated = true;
@@ -558,7 +582,7 @@ impl Changes {
             .gap(theme::TIGHT)
             .text_size(theme::BODY)
             .children(row.map(|row| {
-                let name = div().flex_none().max_w_full().font_weight(FontWeight::MEDIUM).child(secret::line("shown", &row.name, cx));
+                let name = div().flex_none().max_w_full().child(secret::line("shown", &row.name, cx));
                 h_flex().flex_1().min_w_0().gap(theme::CLOSE).child(name).child(match &row.from {
                     Some(from) => folder(&format!("renamed from {from}"), cx),
                     None => folder(&row.folder, cx),
@@ -678,8 +702,6 @@ fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement + use
         .gap(theme::CLOSE)
         .px(theme::NEAR)
         .py(theme::CLOSE)
-        .border_b_1()
-        .border_color(cx.theme().border)
         .text_size(theme::SMALL)
         .text_color(cx.theme().muted_foreground)
         .child(Icon::new(icon).small().mt(theme::MARKER))
@@ -729,13 +751,13 @@ fn counts(added: u32, removed: u32, cx: &App) -> Div {
         .gap(theme::TIGHT)
         .text_size(theme::SMALL)
         .font_features(theme::numbers())
-        .when(added > 0, |d| d.child(count("+", added, theme.success)))
-        .when(removed > 0, |d| d.child(count("−", removed, theme.danger)))
+        .when(added > 0, |d| d.child(count("+", added, theme::added(theme))))
+        .when(removed > 0, |d| d.child(count("−", removed, theme::danger(theme))))
 }
 
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (view, roomy, line) = (cx.entity(), self.roomy, cx.theme().border);
+        let (view, roomy) = (cx.entity(), self.roomy);
         let outside = v_flex().size_full().text_color(cx.theme().foreground).on_prepaint(move |bounds, window, _| {
             let fits = bounds.size.width >= theme::SIDE_BY_SIDE;
             if fits != roomy {
@@ -758,6 +780,8 @@ impl Render for Changes {
         }
         let lines = self.lines(window, cx);
         let failed = self.failed.clone().map(|why| strip(IconName::TriangleAlert, format!("These changes may be out of date. {why}").into(), cx));
+        let gone = self.wanted.as_ref().filter(|_| !self.outdated && !self.reading);
+        let gone = gone.map(|path| strip(IconName::Info, format!("{} has no changes to show.", shown_path(path)).into(), cx));
         let body = v_flex()
                 .id("changes")
                 .key_context("Changes")
@@ -782,6 +806,7 @@ impl Render for Changes {
                 }))
                 .on_drop(cx.listener(|this, _: &Divider, _, cx| this.arranged(cx)))
                 .children(failed)
+                .children(gone)
                 .child(self.file_list(window, cx))
                 .child(
                     v_flex()
@@ -791,7 +816,7 @@ impl Render for Changes {
                         .flex_1()
                         .min_h_0()
                         .child(self.file_bar(cx))
-                        .child(div().flex_1().min_h_0().border_t_1().border_color(line).child(lines))
+                        .child(div().flex_1().min_h_0().child(lines))
                         .child(resize_handle("divider", Axis::Vertical).on_drag(Divider, |_, _, _, cx| cx.new(|_| Divider))),
                 );
         outside.child(header).child(body)
