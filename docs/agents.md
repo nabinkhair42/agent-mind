@@ -137,9 +137,10 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 
 - **The list comes from the agent, not from folders.** [Claude Code](https://code.claude.com/docs/en/slash-commands.md) and [OpenCode](https://opencode.ai/docs/commands/) document where a project keeps its commands, but plugins, settings and versions change what a session really has. So AgentMind asks: `$.command.list()`, `GET /api/command`, and the request `completions` of VS Code's host. Project commands are among the answers. Names and descriptions are untrusted text: they pass the secret filter, and a name that could not be shown as it is gets left out.
 - The mod writes Claude Code's list to `claude/<id>.commands`, only when it changed. Of Claude Code's own commands only those that give the agent something to do are offered (`BUILT_IN` in `crates/messaging/src/agents.rs`): others open a dialog in the terminal, or change what the agent may do.
+- That Claude Code runs a command this way comes from its documentation. The mod was tried only with the stand-ins of `claude plugin test`, not yet in a session with a stand-in model.
 - An installed mod before 0.2.0 writes no list, so nothing is offered until the person updates it and types `/reload-plugins`.
 - OpenCode's command request takes no message id. When its answer is lost, the follow-up says that it may have arrived, and is not sent again by itself.
-- VS Code's host waits only 300 ms for its list, so the first answer after its start can be empty. Entries that switch a permission or a mode work only in the editor and are left out. All of this is read from the source and tried with a stand-in host, not in VS Code.
+- VS Code's host waits only 300 ms for its list, so the first answer after its start can be empty. Entries that switch a permission or a mode work only in the editor and are left out. All of this is read from the source, not tried in VS Code.
 - For a teammate's session no command is offered. A follow-up there begins with who sent it, and nobody should run commands on somebody else's computer.
 
 ### Pictures
