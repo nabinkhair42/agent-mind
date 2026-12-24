@@ -19,8 +19,8 @@ use std::collections::HashMap;
 
 /// Deeper ones stand no further to the right, so that their names keep some room.
 const DEEPEST: usize = 4;
-const NO_END: &str = "No end was recorded. It was cut off, or an older version of the agent did not write one.";
-const ELSEWHERE: &str = "Its computer cannot be reached, so this one cannot tell whether it still works.";
+const NO_END: &str = "No end was recorded. The work was cut off, or an older version of the agent did not write one.";
+const ELSEWHERE: &str = "The session's computer cannot be reached, so its agents may have ended or still work.";
 
 pub struct Agents {
     shared: Shared,
@@ -214,7 +214,7 @@ impl Agents {
                 let lead = agent.parent.as_ref().and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id)).map(|lead| format!("Started by: {}", lead.task));
                 let whole = [Some(agent.task.clone()), Some(format!("{} · {}", words::agent_state(agent.state), facts(false))), lead].into_iter().flatten();
                 let whole = SharedString::from(whole.collect::<Vec<_>>().join("\n"));
-                let row = button(row, whole.replace(['\n', '·'], ","), cx).ml(theme::AGENT_INDENT * depth.min(DEEPEST) as f32);
+                let row = button(row, whole.replace('\n', ", ").replace(" · ", ", "), cx).ml(theme::AGENT_INDENT * depth.min(DEEPEST) as f32);
                 let row = row.w_auto().tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::MENU_WIDTH).build(window, cx));
                 let beside = div().flex_none().max_w(relative(0.5)).truncate().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
                 side(
