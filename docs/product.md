@@ -81,7 +81,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. Nothing has been built on Windows yet. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
 
 ## Limits we accept
 

@@ -56,6 +56,13 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | Claude Code | `claude --bg -- <text>` | stops at a permission question until someone runs `claude attach` |
 | Codex | `codex exec --json -` | can only read files, unless the person's Codex settings allow more |
 
+## On Windows
+
+- npm installs Codex as `codex.cmd`, a script for cmd.exe. That refuses line breaks, stops at 8,191 characters and, when Node is not in npm's own folder, runs a `node.exe` that lies in the project. AgentMind reads which file the script starts and starts that itself. Any other kind of `.cmd` is refused.
+- The Claude Code mod asks for `USERPROFILE` before `HOME`, because Git Bash can set `HOME` to a folder that `agentmind` does not use.
+- Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
+- When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
+
 ## Rules for testing
 
 Use stand-in programs, as `crates/messaging/tests/` does. A test must never reach a real session: it would spend someone's agent credit and could change their code.
