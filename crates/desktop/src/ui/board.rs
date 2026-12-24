@@ -332,7 +332,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .flex_1()
                             .min_w_0()
                             .gap(px(6.))
-                            .child(name_of(place))
+                            .child(name_of(place, session))
                             .children(computer(session, cx)),
                     )
                     .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
@@ -358,8 +358,9 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
 }
 
 /// The project keeps its room; the computer beside it is cut first.
-fn name_of(place: String) -> Div {
-    div().flex_none().max_w(relative(0.7)).truncate().child(place)
+fn name_of(place: String, session: &Session) -> Div {
+    let shares = words::computer(session).is_some();
+    div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
 }
 
 /// Named only when it is not this one.
@@ -409,9 +410,8 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
                         .text_size(theme::SMALL)
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
-                        .child(name_of(place))
-                        .children(computer(session, cx))
-                        .child(div().flex_1())
+                        // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
+                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(computer(session, cx)))
                         .child(quiet(commits, cx)),
                 ),
         )
