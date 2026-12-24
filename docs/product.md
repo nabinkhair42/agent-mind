@@ -88,7 +88,9 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. Packages that install with a double click are in progress. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
+
+`packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without an icon or a real signature. The Linux and Windows packages are drafted and have not been built; `packaging/README.md` has the details.
 
 ## Limits we accept
 
