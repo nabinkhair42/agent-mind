@@ -1,22 +1,23 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::{Down, Open, Shared, Up, icons, secret, toggle_at};
+use super::session_menu::{self, Asked, What};
+use super::{Down, Left, Open, Right, Shared, Up, icons, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
+use agentmind_desktop::kept::stays;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -24,6 +25,8 @@ use std::sync::Arc;
 const PAD: Pixels = px(7.);
 /// SIDEBAR without the line at its side, twice CLOSE around the row, the row's own ring and twice PAD.
 const ROW: Pixels = px(224.);
+/// Pin and Archive in a row.
+const BUTTON: Pixels = px(22.);
 
 /// Where a row leads.
 #[derive(Clone, PartialEq)]
@@ -33,26 +36,28 @@ pub enum Go {
     Board,
     Project(String),
     Session(String),
-    /// Shows or folds the finished sessions of a project.
-    Finished(String),
 }
 
 pub struct Sidebar {
     shared: Shared,
     focus: FocusHandle,
     sessions: Vec<Arc<Session>>,
-    unfolded: HashSet<String>,
     lines: Vec<Line>,
     list: ListState,
     /// The page on screen: the board, the board of one project, or a session.
     page: Go,
     /// The row the arrow keys are on.
     cursor: Go,
+    /// Which of the buttons in that row they are on.
+    button: Option<What>,
+    /// The session below the pointer.
+    hovered: Option<String>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
 }
 
 impl EventEmitter<Go> for Sidebar {}
+impl EventEmitter<Asked> for Sidebar {}
 
 impl Focusable for Sidebar {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -66,19 +71,21 @@ impl Sidebar {
             shared,
             focus: cx.focus_handle().tab_stop(true),
             sessions: Vec::new(),
-            unfolded: HashSet::new(),
             lines: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD),
             page: Go::Board,
             cursor: Go::Board,
+            button: None,
+            hovered: None,
             pointed: false,
         }
     }
 
-    pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
+    /// `now` when the person asked for what is new.
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, now: bool, cx: &mut Context<Self>) {
         self.sessions = sessions;
         // The marks stay true; the order waits until the pointer has left.
-        if self.pointed && hold(&mut self.lines, &self.sessions) {
+        if !now && self.pointed && hold(&mut self.lines, &self.sessions) {
             return cx.notify();
         }
         self.arrange(cx);
@@ -86,13 +93,14 @@ impl Sidebar {
 
     /// Nothing tells it that the pointer has left when it is taken away from below it.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
+        self.hovered = None;
         if std::mem::take(&mut self.pointed) {
             self.arrange(cx);
         }
     }
 
     pub fn turn_to(&mut self, page: Go, cx: &mut Context<Self>) {
-        (self.page, self.cursor) = (page.clone(), page);
+        (self.page, self.cursor, self.button) = (page.clone(), page, None);
         if !self.pointed {
             self.arrange(cx);
             self.reveal();
@@ -102,7 +110,7 @@ impl Sidebar {
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let current = if let Go::Session(id) = &self.page { Some(id.as_str()) } else { None };
-        let new = lines(&self.sessions, &self.unfolded, current);
+        let new = lines(&self.sessions, &self.shared.kept().pinned, current);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -124,38 +132,71 @@ impl Sidebar {
     }
 
     fn reveal(&self) {
-        if let Some(ix) = self.lines.iter().position(|line| target(line) == self.cursor) {
+        if let Some(ix) = self.lines.iter().position(|line| target(line).as_ref() == Some(&self.cursor)) {
             self.list.scroll_to_reveal_item(ix);
         }
     }
 
     fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
-        rows.extend(self.lines.iter().map(target));
+        rows.extend(self.lines.iter().filter_map(target));
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
-            self.cursor = row.clone();
+            (self.cursor, self.button) = (row.clone(), None);
             self.reveal();
             cx.notify();
         }
     }
 
     fn press(&mut self, go: Go, cx: &mut Context<Self>) {
-        self.cursor = go.clone();
-        if let Go::Finished(project) = go {
-            if !self.unfolded.remove(&project) {
-                self.unfolded.insert(project);
-            }
-            return self.arrange(cx);
-        }
+        (self.cursor, self.button) = (go.clone(), None);
         cx.emit(go);
+    }
+
+    /// The session that the arrow keys are on.
+    fn chosen(&self) -> Option<&Arc<Session>> {
+        self.lines.iter().find_map(|line| if let Line::Session(s) = line { Some(s) } else { None }.filter(|s| self.cursor == Go::Session(s.id.clone())))
+    }
+
+    /// To the next button in the row of the arrow keys, and from the first one back to the row itself.
+    fn across(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(session) = self.chosen() else { return };
+        let mut stops = vec![None];
+        stops.extend(buttons(session).iter().map(|what| Some(*what)));
+        let at = stops.iter().position(|stop| *stop == self.button).unwrap_or(0);
+        if let Some(stop) = at.checked_add_signed(step).and_then(|ix| stops.get(ix)) {
+            self.button = *stop;
+            cx.notify();
+        }
+    }
+
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        match (self.button, self.chosen()) {
+            (Some(what), Some(session)) => self.ask(session.id.clone(), what, cx),
+            _ => self.press(self.cursor.clone(), cx),
+        }
+    }
+
+    /// Pins or archives. The row moves away, so the pointer and the arrow keys have to leave it.
+    fn ask(&mut self, id: String, what: What, cx: &mut Context<Self>) {
+        (self.hovered, self.button) = (None, None);
+        if what == What::Archive && self.cursor == Go::Session(id.clone()) {
+            let rows: Vec<Go> = self.lines.iter().filter_map(target).collect();
+            let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
+            self.cursor = rows.get(at + 1).or(rows.get(at.wrapping_sub(1))).cloned().unwrap_or(Go::Board);
+        }
+        cx.emit(Asked { id, what });
+    }
+
+    fn lit(&self, go: &Go, window: &Window) -> bool {
+        self.cursor == *go && self.focus.is_focused(window) && window.last_input_was_keyboard()
     }
 
     /// What every row shares: that it can be clicked, reached with the arrow keys, and be the page on screen.
     fn button(&self, id: impl Into<ElementId>, go: Go, label: String, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let here = self.page == go;
-        let focused = self.cursor == go && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let focused = self.lit(&go, window) && self.button.is_none();
         h_flex()
             .id(id)
             .role(Role::Button)
@@ -182,7 +223,7 @@ impl Sidebar {
     fn action(&self, go: Go, name: &'static str, key: &'static str, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let here = self.page == go;
         // The shortcut shows under the pointer, and on the row the arrow keys are on.
-        let shown = self.cursor == go && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let shown = self.lit(&go, window);
         let row = self.button(name, go, name.to_string(), window, cx);
         let theme = cx.theme();
         let icon = icon.with_size(theme::ICON).flex_none().text_color(if here { theme.foreground } else { theme::label(theme) });
@@ -199,12 +240,18 @@ impl Sidebar {
     }
 
     fn line(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let (line, go) = (&self.lines[ix], target(&self.lines[ix]));
         let row = div().w_full().px(theme::CLOSE).pb(px(2.));
-        match line {
+        match &self.lines[ix] {
+            Line::Pinned => {
+                let quiet = theme::label(cx.theme());
+                let heading = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).gap(theme::CLOSE).text_color(quiet);
+                row.pt(theme::CLOSE).child(heading.child(Icon::new(assets::IconName::Pin).with_size(theme::ICON).flex_none()).child("Pinned")).into_any_element()
+            }
             Line::Project { name, open } => {
+                let go = Go::Project(name.clone());
                 let short = words::project(name).to_string();
-                let icon = if *open > 0 || self.unfolded.contains(name) { IconName::FolderOpen } else { IconName::Folder };
+                let shows = matches!(self.lines.get(ix + 1), Some(Line::Session(_)));
+                let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
                 let room = ROW - theme::ICON - theme::CLOSE;
                 let button = self.button(ElementId::Name(format!("project:{name}").into()), go, format!("{short}, {open} open"), window, cx);
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
@@ -218,37 +265,60 @@ impl Sidebar {
                     )
                     .into_any_element()
             }
-            Line::Finished { project, count, shown } => {
-                let icon = if *shown { IconName::ChevronDown } else { IconName::ChevronRight };
-                let label = format!("{count} finished in {}", words::project(project));
-                row.child(
-                    self.button(ElementId::Name(format!("finished:{project}").into()), go, label, window, cx)
-                        .aria_expanded(*shown)
-                        .pl(theme::INDENT)
-                        .text_color(theme::label(cx.theme()))
-                        .child(div().flex_1().font_features(theme::numbers()).child(format!("{count} finished")))
-                        .child(Icon::new(icon).with_size(theme::MARK))
-                        .test_support(),
-                )
-                .into_any_element()
-            }
             Line::Session(session) => {
+                let go = Go::Session(session.id.clone());
                 let label = format!("{}, {}", session.title, words::state(session));
-                let state = state(session, cx);
-                let room = ROW + PAD - theme::INDENT - if state.is_some() { theme::CLOSE + theme::SMALL_ICON } else { px(0.) };
+                let lit = self.lit(&go, window);
+                let state = if lit || self.hovered.as_ref() == Some(&session.id) {
+                    Some((self.buttons(session, lit, cx), BUTTON * buttons(session).len() as f32))
+                } else {
+                    state(session, cx).map(|state| (state, theme::SMALL_ICON))
+                };
+                let room = ROW + PAD - theme::INDENT - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
                 let (title, cut) = secret::fading("title", &session.title, room, window, cx);
-                let button = self.button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx);
-                row.child(
-                    button
-                        .pl(theme::INDENT)
-                        .child(div().flex_1().min_w_0().child(title))
-                        .when(cut, |d| in_full(d, session.title.clone().into()))
-                        .children(state.map(|state| div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(state)))
-                        .test_support(),
-                )
-                .into_any_element()
+                let id = session.id.clone();
+                let button = self
+                    .button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx)
+                    .pl(theme::INDENT)
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered = Some(id.clone());
+                        } else if this.hovered.as_ref() == Some(&id) {
+                            this.hovered = None;
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().flex_1().min_w_0().child(title))
+                    .when(cut, |d| in_full(d, session.title.clone().into()))
+                    .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)))
+                    .test_support();
+                let (view, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
+                let button = session_menu::letters(button, &view, &session);
+                row.child(button.context_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx))).into_any_element()
             }
         }
+    }
+
+    /// Pin and Archive, in place of the state mark.
+    fn buttons(&self, session: &Session, lit: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (quiet, ring) = (theme::label(theme), theme.ring);
+        let button = |what: &What| {
+            let (what, id, (name, icon)) = (*what, session.id.clone(), session_menu::face(*what, &session.id, &self.shared));
+            Button::new(name)
+                .ghost()
+                .size(BUTTON)
+                .rounded(theme::ROW_RADIUS)
+                // The arrow keys lead to it.
+                .tab_stop(false)
+                .icon(icon.with_size(theme::SMALL_ICON).text_color(quiet))
+                .accessibility_label(name)
+                .tooltip(name)
+                .when(lit && self.button == Some(what), |b| b.border_1().border_color(ring))
+                .on_click(cx.listener(move |this, _, _, cx| this.ask(id.clone(), what, cx)))
+        };
+        // A click here is not one on the row.
+        h_flex().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(buttons(session).iter().map(button)).into_any_element()
     }
 
     fn settings(&self, cx: &App) -> impl IntoElement + use<> {
@@ -278,12 +348,18 @@ fn in_full(row: Stateful<Div>, text: SharedString) -> Stateful<Div> {
     })
 }
 
-fn target(line: &Line) -> Go {
+/// None for a heading, which leads nowhere.
+fn target(line: &Line) -> Option<Go> {
     match line {
-        Line::Project { name, .. } => Go::Project(name.clone()),
-        Line::Session(session) => Go::Session(session.id.clone()),
-        Line::Finished { project, .. } => Go::Finished(project.clone()),
+        Line::Pinned => None,
+        Line::Project { name, .. } => Some(Go::Project(name.clone())),
+        Line::Session(session) => Some(Go::Session(session.id.clone())),
     }
+}
+
+/// The buttons of a session's row. One that works or needs the person cannot be archived.
+fn buttons(session: &Session) -> &'static [What] {
+    if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }
 
 /// A dot when it needs the person, a ring while it works.
@@ -319,7 +395,9 @@ impl Render for Sidebar {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.move_by(1, cx)))
-            .on_action(cx.listener(|this, _: &Open, _, cx| this.press(this.cursor.clone(), cx)))
+            .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
+            .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
             .on_hover(cx.listener(|this, pointed: &bool, _, cx| {
                 this.pointed = *pointed;
                 if !pointed {

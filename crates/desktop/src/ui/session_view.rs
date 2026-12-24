@@ -2,6 +2,7 @@
 
 use super::commits::Commits;
 use super::composer::{Composer, Sent};
+use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
 use crate::changes_view::{Arranged, Changes, Place, Source};
@@ -10,8 +11,9 @@ use agentmind_desktop::app::Detail;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
-use gpui_kit::component::{ActiveTheme as _, IconName, TitleBar, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
@@ -42,6 +44,8 @@ pub struct SessionView {
     focus: FocusHandle,
     _watch: Vec<Subscription>,
 }
+
+impl EventEmitter<Asked> for SessionView {}
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -208,23 +212,39 @@ impl SessionView {
         self.whole && self.changes_seen(window) && !self.narrow(window)
     }
 
+    /// The title, which opens the menu of the session.
+    fn title(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (view, session, shared) = (cx.entity(), self.session.clone(), self.shared.clone());
+        let title = SharedString::from(session.title.clone());
+        let name = h_flex()
+            .min_w_0()
+            .gap(px(6.))
+            .text_size(theme::READING)
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().min_w_0().child(secret::line("title", &title, cx)))
+            .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground));
+        let button = Button::new("open-title")
+            .h(theme::SEND)
+            .min_w_0()
+            .px(theme::NEAR)
+            .border_0()
+            .bg(cx.theme().sidebar_accent)
+            .rounded_full()
+            .accessibility_label(format!("{title}, session menu"))
+            .tooltip(title)
+            .child(name);
+        session_menu::letters(div().id("title-menu").min_w_0(), &view, &session)
+            .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx)))
+    }
+
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let session = &self.session;
-        let title = SharedString::from(session.title.clone());
         let content = h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(10.))
             .text_size(theme::SMALL)
-            .child(
-                div()
-                    .id("open-title")
-                    .min_w_0()
-                    .text_size(theme::READING)
-                    .font_weight(FontWeight::MEDIUM)
-                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                    .child(secret::line("title", &session.title, cx)),
-            )
+            .child(self.title(cx))
             .child(
                 div()
                     .flex_none()

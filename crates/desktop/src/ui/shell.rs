@@ -3,9 +3,10 @@
 use super::board::Board;
 use super::new_task::{Ended, NewTask as TaskPage};
 use super::results::{self, Results};
+use super::session_menu::{Asked, What};
 use super::session_view::SessionView;
 use super::sidebar::{Go, Sidebar};
-use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still, toggle_at};
+use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, now, still, toggle_at};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
@@ -15,12 +16,13 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// "2 min" on a card must not stay "2 min".
@@ -32,6 +34,10 @@ pub struct Shell {
     overview: Option<Result<Overview, String>>,
     /// Why the last reading failed, while the one before it stays on screen.
     stale: Option<String>,
+    /// Every session, by the name that the person gave it.
+    sessions: Vec<Arc<Session>>,
+    /// Those that are not archived.
+    listed: Vec<Arc<Session>>,
     /// The project whose board is shown; none for all of them.
     project: Option<String>,
     sidebar: Entity<Sidebar>,
@@ -95,6 +101,8 @@ impl Shell {
                 window.close_dialog(cx);
                 this.open(open.clone(), window, cx);
             }),
+            cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
+            cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => this.find(cx),
@@ -115,7 +123,7 @@ impl Shell {
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
-        Self { shared, overview: None, stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -129,14 +137,7 @@ impl Shell {
             return cx.notify();
         }
         self.overview = Some(overview);
-        if let Some(Ok(overview)) = &self.overview {
-            let sessions = overview.sessions.clone();
-            self.sidebar.update(cx, |sidebar, cx| sidebar.show(sessions, cx));
-        }
-        self.arrange(cx);
-        if let (Some(session), Some(Ok(overview))) = (&self.session, &self.overview) {
-            session.update(cx, |session, cx| session.update(&overview.sessions, window, cx));
-        }
+        self.sort(false, window, cx);
         if self.writing {
             self.task.update(cx, |task, cx| task.refresh(window, cx));
         }
@@ -144,17 +145,78 @@ impl Shell {
         cx.notify();
     }
 
-    fn arrange(&mut self, cx: &mut Context<Self>) {
-        if let Some(Ok(overview)) = &self.overview {
-            let (sessions, project) = (overview.sessions.clone(), self.project.clone());
-            self.board.update(cx, |board, cx| board.show(sessions, project, cx));
+    /// Gives every session its own name, and the sidebar and the board all but the archived ones. `now` says that the person
+    /// just asked for a change, so the rows move although the pointer is over them.
+    fn sort(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &self.overview else { return };
+        let woken = self.shared.kept().wake(&overview.sessions);
+        if now || woken {
+            self.shared.save_kept(cx);
+        }
+        self.sessions = self.shared.kept().named(&overview.sessions);
+        self.listed = self.shared.kept().listed(&self.sessions);
+        let listed = self.listed.clone();
+        self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));
+        self.arrange(cx);
+        if let Some(session) = &self.session {
+            session.update(cx, |session, cx| session.update(&self.sessions, window, cx));
         }
     }
 
-    fn find(&mut self, cx: &mut Context<Self>) {
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let (sessions, project) = (self.listed.clone(), self.project.clone());
+        self.board.update(cx, |board, cx| board.show(sessions, project, cx));
+    }
+
+    fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
+        let Some(session) = overview.sessions.iter().find(|s| s.id == *id).cloned() else { return };
+        match what {
+            What::Rename => return self.rename(session, window, cx),
+            What::Pin => self.shared.kept().pin(id),
+            What::Archive => self.shared.kept().archive(&session, now()),
+        }
+        self.sort(true, window, cx);
+        let gone = self.shared.kept().archived.contains_key(id);
+        if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
+            if self.writing {
+                self.session = None;
+            } else {
+                self.show_board(self.project.clone(), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// `session` has the title that its agent gave it.
+    fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(session.title.clone()).default_value(now));
+        let (this, first) = (cx.weak_entity(), Cell::new(true));
+        window.open_alert_dialog(cx, move |alert, window, cx| {
+            if first.replace(false) {
+                name.update(cx, |name, cx| {
+                    name.focus(window, cx);
+                    name.select_all(window, cx);
+                });
+            }
+            let (this, session, written) = (this.clone(), session.clone(), name.clone());
+            let alert = alert.title("Rename session").description("Only on this computer. Without a name, it has the title from its agent.");
+            alert.child(Input::new(&name).aria_label("Name")).confirm().ok_text("Rename").on_ok(move |_, window, cx| {
+                let name = written.read(cx).value();
+                let _ = this.update(cx, |this, cx| {
+                    this.shared.kept().rename(&session, &name);
+                    this.sort(true, window, cx);
+                    cx.notify();
+                });
+                true
+            })
+        });
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_string();
-        self.results.update(cx, |results, cx| results.search(query, &overview.sessions, cx));
+        self.results.update(cx, |results, cx| results.search(query, &self.sessions, cx));
     }
 
     fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -198,7 +260,6 @@ impl Shell {
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
             Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
-            Go::Finished(_) => {}
         }
     }
 
@@ -212,11 +273,14 @@ impl Shell {
     }
 
     fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Ok(overview)) = &self.overview else { return };
-        let Some(session) = overview.sessions.iter().find(|s| s.id == open.id).cloned() else { return };
+        let Some(session) = self.sessions.iter().find(|s| s.id == open.id).cloned() else { return };
         let view = match &self.session {
             Some(view) => view.clone(),
-            None => cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx)),
+            None => {
+                let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
+                cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
+                view
+            }
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
@@ -255,8 +319,7 @@ impl Shell {
 
     /// Opens the session of a task that just started, once it has been read. Someone who went on to another page stays there.
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Ok(overview)) = &self.overview else { return };
-        let started = self.task.read(cx).session().and_then(|id| overview.sessions.iter().find(|s| s.id == id));
+        let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
         let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
         self.task.update(cx, |task, cx| task.finish(None, window, cx));
         if self.writing {
@@ -310,13 +373,12 @@ impl Shell {
 
     /// How many sessions need the person that the page on screen does not show.
     fn waiting_elsewhere(&self, cx: &App) -> usize {
-        let Some(Ok(overview)) = &self.overview else { return 0 };
         let here = |s: &Session| match (&self.session, &self.project) {
             (Some(open), _) => open.read(cx).session().id == s.id,
             (None, Some(project)) => *project == s.project,
             (None, None) => true,
         };
-        overview.sessions.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
+        self.listed.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
     }
 
     /// The keyboard would be lost with the sidebar, so its button takes over.
@@ -333,8 +395,8 @@ impl Shell {
     /// The board's name and how many sessions are open.
     fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
-        let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|overview| {
-            let mine = overview.sessions.iter().filter(|s| self.project.as_ref().is_none_or(|p| *p == s.project));
+        let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|_| {
+            let mine = self.listed.iter().filter(|s| self.project.as_ref().is_none_or(|p| *p == s.project));
             mine.filter(|s| Column::of(s) != Column::Finished).count()
         });
         let quiet = cx.theme().muted_foreground;

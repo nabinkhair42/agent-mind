@@ -9,6 +9,7 @@ mod new_task;
 pub mod panel;
 mod results;
 pub mod secret;
+mod session_menu;
 mod session_view;
 mod shell;
 mod sidebar;
@@ -29,10 +30,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, StopEditing, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, StopEditing, Pin, Rename, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 15] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 18] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -48,6 +49,10 @@ pub fn bind_keys(cx: &mut App) {
         ("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
         ("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
         ("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
+        // While the menu of a session is open.
+        ("p", Box::new(Pin), Some("PopupMenu")),
+        ("r", Box::new(Rename), Some("PopupMenu")),
+        ("a", Box::new(Archive), Some("PopupMenu")),
         ("secondary-q", Box::new(Quit), None),
     ];
     let keys = keys.map(|(key, action, context)| {
