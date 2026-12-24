@@ -11,7 +11,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, RUNNING};
+pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
 use std::fs::{File, TryLockError};

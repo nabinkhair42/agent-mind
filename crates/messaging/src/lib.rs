@@ -5,7 +5,7 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{RUNNING, agent};
+pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
 
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -53,6 +53,7 @@ pub struct LiveSession {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Blocked {
     InstallPlugin,
+    UpdateClaude,
     RestartSession,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
@@ -77,11 +78,14 @@ pub enum FollowUps {
     RestartNeeded,
     ModOff,
     ModMissing,
+    /// Claude Code is older than `CLAUDE_NEEDED`.
+    UpdateNeeded,
 }
 
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
+            Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
             Self::TerminalOnly => "Codex sessions can only receive follow-ups when they were started in a terminal.",
@@ -179,7 +183,7 @@ pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
 }
 
 /// Asks every agent at the same time. One that fails hides no other, and all of them together take as long as the
-/// slowest. That is at most ten seconds, or twenty for Claude Code, which can be asked two things.
+/// slowest. That is at most ten seconds, or thirty for Claude Code, which can be asked three things.
 fn ask(agents: &[&(dyn Fn() -> Vec<LiveSession> + Sync)]) -> Vec<LiveSession> {
     std::thread::scope(|scope| {
         let asked: Vec<_> = agents.iter().map(|agent| scope.spawn(agent)).collect();

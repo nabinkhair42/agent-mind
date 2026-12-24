@@ -1,12 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 // Stands in for Claude Code and for the agentmind program.
-function fakes(on, { drop = undefined, status = 'idle' } = {}) {
+function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
   const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, drop, status }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
   on('session.id', () => ({ value: 's1' }))
-  on('session.info', () => ({ value: { state: { status: world.status } } }))
+  on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
     if (e.path.endsWith('/.agentmind/claude/s1.alive')) world.beats++
@@ -55,6 +55,19 @@ test('a busy session is left alone', async ($, on) => {
   expect(world.runs).toHaveLength(1)
   world.status = 'idle'
   await world.clock.advance(2000)
+  expect(world.submitted).toHaveLength(1)
+})
+
+test('a session that does not say what it does is not offered for sending', async ($, on) => {
+  const world = fakes(on)
+  world.status = undefined
+  world.queue.push({ id: 1, text: 'later', asUser: true })
+  await $.session.start(start)
+  await world.clock.advance(20_000)
+  expect(world.beats).toBe(0)
+  world.status = 'idle'
+  await world.clock.advance(10_000)
+  expect(world.beats).toBe(1)
   expect(world.submitted).toHaveLength(1)
 })
 
