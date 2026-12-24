@@ -366,7 +366,8 @@ impl Handler for Here {
     }
 
     fn diff(&self, session: &str, scope: &Scope, file: &FileChange) -> Reply<Diff> {
-        changes::diff(&app::folder(&self.store, &own(session))?, scope, file).map_err(text)
+        let (folder, scope) = app::compared(&self.store, &own(session), scope)?;
+        changes::diff(&folder, &scope, file).map_err(text)
     }
 }
 

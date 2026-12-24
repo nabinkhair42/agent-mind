@@ -7,7 +7,7 @@ use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{Arranged, Changes, Place, Source};
+use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
 use agentmind_desktop::graph::{Session, State};
@@ -69,6 +69,7 @@ impl SessionView {
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
+            cx.subscribe_in(&changes, window, Self::show_commits),
             cx.subscribe_in(&transcript, window, Self::show_file),
             cx.subscribe_in(&of_agent, window, Self::show_file),
             // The tab says how many there are.
@@ -108,6 +109,12 @@ impl SessionView {
         }
         self.tab = Tab::Changes;
         self.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
+        cx.notify();
+    }
+
+    fn show_commits(&mut self, _: &Entity<Changes>, _: &ShowCommits, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Commits;
+        self.commits.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
@@ -182,8 +189,12 @@ impl SessionView {
             _ => Place::Here,
         };
         let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        let (edited, committed) = (!detail.files.is_empty(), !list.is_empty());
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
-        self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
+        self.changes.update(cx, |changes, cx| {
+            changes.remember(edited, committed, cx);
+            changes.show(Source { session, place, commit: None }, window, cx);
+        });
     }
 
     /// Only while the conversation is on the screen.

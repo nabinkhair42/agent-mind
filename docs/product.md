@@ -41,7 +41,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
-| A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
+| A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |

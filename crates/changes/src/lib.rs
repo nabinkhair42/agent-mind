@@ -17,7 +17,8 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scope {
-    /// The same as `Branch` in this crate. Whoever knows the session's edits passes the list on to `session_files`.
+    /// The same as `Branch` in this crate. Whoever knows the session's commits and edits asks `session_scope` first, and
+    /// passes the list on to `session_files`.
     Session,
     /// Everything not committed yet, including new files.
     Uncommitted,
@@ -25,6 +26,9 @@ pub enum Scope {
     Branch,
     /// A full or shortened commit id.
     Commit(String),
+    /// From one commit to another, or to the files on disk. Only `session_scope` makes it, and it is never sent.
+    #[serde(skip)]
+    Between { from: String, to: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -218,6 +222,46 @@ fn inside(file: &FileChange) -> Res<()> {
     Ok(())
 }
 
+/// What to compare for one session, in the list and in the diffs alike. `commits` are its own, the newest first; some may
+/// be gone, or in another repository. `edited` is as in `session_files`.
+///
+/// Work that is not on the default branch yet is what `Branch` shows. After a push or a merge it begins before the
+/// session's first commit instead, and has what others changed since then in the same files.
+pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Res<Scope> {
+    let ids: Vec<&str> = commits.iter().map(String::as_str).filter(|id| is_id(id)).collect();
+    if ids.is_empty() {
+        return Ok(Scope::Session);
+    }
+    let repo = Repo::open(folder)?;
+    if repo.commit("HEAD")?.is_none() {
+        return Ok(Scope::Session);
+    }
+    let args = [&["rev-list", "--no-walk=unsorted", "--parents", "--ignore-missing"][..], &ids[..]].concat();
+    let found = String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out).into_owned();
+    let own: Vec<Own> = found.lines().map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next()))).collect();
+    if own.is_empty() {
+        return Ok(Scope::Session);
+    }
+
+    let base = repo.branch_start().map_or("HEAD".to_string(), |(commit, _)| commit);
+    let mut part = repo.part_of(&base, &own)?;
+    let mut to = None;
+    if part.is_empty() {
+        let edits = || session_files(folder, changed_files(folder, &Scope::Uncommitted)?, edited);
+        if !repo.part_of("HEAD", &own)?.is_empty() || !edits()?.is_empty() {
+            return Ok(Scope::Session);
+        }
+        // Another branch is checked out, or a rebase or squash made new commits of these. The old ones still say it.
+        // shortcut: of commits on several branches only the newest one's branch is shown; join them if people miss it.
+        let args = [&["merge-base", "--independent"][..], &own.iter().map(|(id, _)| *id).collect::<Vec<_>>()[..]].concat();
+        let tips = String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out).into_owned();
+        let Some((newest, _)) = own.iter().find(|(id, _)| tips.lines().any(|tip| tip == *id)) else { return Ok(Scope::Session) };
+        part = repo.part_of(newest, &own)?;
+        to = Some(newest.to_string());
+    }
+    Ok(repo.before(&part)?.map_or(Scope::Session, |from| Scope::Between { from, to }))
+}
+
 /// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
 /// or to the session's folder, or absolute with or without the leading slash for a file outside that folder.
 // shortcut: in a session folder below the root, "src/a.rs" can mean two files and both are kept; read it only as
@@ -267,6 +311,14 @@ pub fn visible(text: &str) -> String {
     }
     out
 }
+
+/// Git reads much more than ids, such as searches through every commit message.
+fn is_id(name: &str) -> bool {
+    (4..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A commit and its first parent.
+type Own<'a> = (&'a str, Option<&'a str>);
 
 #[derive(Default)]
 struct Out {
@@ -428,22 +480,51 @@ impl Repo {
         Ok((out.code == Some(0)).then(|| line(&out.out)))
     }
 
+    /// Those of the commits that `tip` has in its history.
+    fn part_of<'a>(&self, tip: &str, own: &[Own<'a>]) -> Res<Vec<Own<'a>>> {
+        let mut args = vec!["rev-list"];
+        args.extend(own.iter().map(|(id, _)| *id));
+        args.extend(["--not", tip]);
+        let outside = String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out).into_owned();
+        let outside: HashSet<&str> = outside.lines().collect();
+        Ok(own.iter().filter(|(id, _)| !outside.contains(id)).copied().collect())
+    }
+
+    /// Where the parents of these commits meet, which is before all of them. None when their histories never meet.
+    fn before(&self, own: &[Own]) -> Res<Option<String>> {
+        let Some(parents) = own.iter().map(|(_, parent)| *parent).collect::<Option<Vec<&str>>>() else {
+            return self.before_first().map(Some);
+        };
+        let out = self.git(&[&["merge-base", "--octopus"][..], &parents[..]].concat(), LIST_BYTES)?;
+        Ok((out.code == Some(0)).then(|| line(&out.out)))
+    }
+
+    /// What a commit without a parent is compared with.
+    fn before_first(&self) -> Res<String> {
+        if line(&self.need(&["rev-parse", "--is-shallow-repository"], LIST_BYTES)?.out) == "true" {
+            return Err("This copy of the repository is not complete. It has nothing from before the commit where these changes begin.".into());
+        }
+        self.empty()
+    }
+
+    /// The id of a tree without files.
+    fn empty(&self) -> Res<String> {
+        // Reads nothing from stdin and stores nothing; the answer depends on the repository's hash type.
+        Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out))
+    }
+
     /// What to compare: from the first to the second, or to the files on disk.
     fn range(&self, scope: &Scope) -> Res<(String, Option<String>)> {
-        // Reads nothing from stdin and stores nothing; the answer depends on the repository's hash type.
-        let empty = || Res::Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out));
         match scope {
-            Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(empty, Ok)?, None)),
+            Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(|| self.empty(), Ok)?, None)),
             Scope::Session | Scope::Branch => Ok((self.branch_start()?.0, None)),
-            // Git reads much more than ids here, such as searches through every commit message.
-            Scope::Commit(name) if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                Err(format!("\"{}\" is not a commit id.", visible(name)).into())
-            }
+            Scope::Between { from, to } => Ok((from.clone(), to.clone())),
+            Scope::Commit(name) if !is_id(name) => Err(format!("\"{}\" is not a commit id.", visible(name)).into()),
             Scope::Commit(name) => {
                 let commit = self.commit(name)?;
                 let commit = commit.ok_or_else(|| format!("Commit {} is not in this repository.", visible(name)))?;
                 // A merge is compared with its first parent: what it brought into the branch.
-                Ok((self.commit(&format!("{commit}^1"))?.map_or_else(empty, Ok)?, Some(commit)))
+                Ok((self.commit(&format!("{commit}^1"))?.map_or_else(|| self.before_first(), Ok)?, Some(commit)))
             }
         }
     }

@@ -9,7 +9,7 @@ use crate::team::{Others, last_open_on};
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_changes as changes;
-/// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
+/// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
@@ -293,7 +293,10 @@ impl App {
                 }
                 Ok(diffs)
             })?,
-            None => changes::diffs(&folder(&self.graph()?.main, session)?, compare, files).map_err(text)?,
+            None => {
+                let (folder, compare) = compared(&self.graph()?.main, session, compare)?;
+                changes::diffs(&folder, &compare, files).map_err(text)?
+            }
         };
         let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut });
         Ok(files.iter().zip(diffs).map(shown).collect())
@@ -473,9 +476,25 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
-pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+/// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
+/// commit, so both ask this.
+pub(crate) fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
-    let files = changes::changed_files(&folder, compare).map_err(text)?;
+    if *compare != Compare::Session {
+        return Ok((folder, compare.clone()));
+    }
+    let (commits, edited) = {
+        let store = held(store);
+        (graph::commits(&store.conn, session).map_err(text)?, graph::files(&store.conn, session).map_err(text)?)
+    };
+    let commits: Vec<String> = commits.into_iter().map(|commit| commit.hash).collect();
+    let scope = changes::session_scope(&folder, &commits, &edited).map_err(text)?;
+    Ok((folder, scope))
+}
+
+pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+    let (folder, scope) = compared(store, session, compare)?;
+    let files = changes::changed_files(&folder, &scope).map_err(text)?;
     if *compare != Compare::Session {
         return Ok(files);
     }
