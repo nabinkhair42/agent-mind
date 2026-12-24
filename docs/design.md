@@ -83,6 +83,7 @@ Show only what is known. Never fill a gap with invented text.
 Codex is the reference for the window as a whole. The owner's Tallwatch design system is the model for the parts in it, such as cards, buttons and states. Where the two differ, follow Codex. Tallwatch is built for the web in TypeScript, so we rebuild its shapes in Rust with the kit's controls and copy no code. Look there before you design something new: a second look for a solved problem is a mistake.
 
 - **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
+- **Weight on a Mac:** the app switches off font smoothing for itself, because a Mac draws light text on dark about a tenth thicker. Whoever has set it for the whole computer keeps their choice.
 - **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. They stand on the board, in the composer and in Settings, not in the sidebar. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
 - **Panel:** a header has one height and names one thing. Never put a tray in a tray.
 - **Buttons:** one main button in blue. On a tray, buttons are flat and grey.

@@ -211,6 +211,43 @@ pub fn apply(cx: &mut App) {
     });
 }
 
+/// Switches off what a Mac does to light text on dark: it thickens every letter by about a tenth. Dark text on
+/// light, Windows and Linux do not have this. Whoever has set it for the whole computer keeps their choice.
+#[cfg(target_os = "macos")]
+pub fn thin_letters() {
+    use std::ffi::{CStr, c_char, c_void};
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFPreferencesCurrentApplication: Ref;
+        fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
+        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFPreferencesCopyAppValue(key: Ref, app: Ref) -> Ref;
+        fn CFPreferencesSetAppValue(key: Ref, value: Ref, app: Ref);
+        fn CFRelease(object: Ref);
+    }
+    const NAME: &CStr = c"AppleFontSmoothing";
+    const UTF8: u32 = 0x0800_0100;
+    const INT32: isize = 3;
+    static OFF: i32 = 0;
+    // SAFETY: each object is checked for null and released once, and the number is read before the call returns.
+    unsafe {
+        let key = CFStringCreateWithCString(std::ptr::null(), NAME.as_ptr(), UTF8);
+        if key.is_null() {
+            return;
+        }
+        let mut value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+        if value.is_null() {
+            value = CFNumberCreate(std::ptr::null(), INT32, (&raw const OFF).cast());
+            CFPreferencesSetAppValue(key, value, kCFPreferencesCurrentApplication);
+        }
+        if !value.is_null() {
+            CFRelease(value);
+        }
+        CFRelease(key);
+    }
+}
+
 /// Without a window this uses what the computer said at launch. Linux says light then, and the truth a moment later.
 pub fn show(look: Look, window: Option<&mut Window>, cx: &mut App) {
     let fixed = match look {
