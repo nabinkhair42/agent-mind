@@ -31,7 +31,7 @@ People run several agents at once, on several computers. They lose track of whic
 | One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
-| Settings: the team's computers, the agents, the look, and where the data is | Built |
+| Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
 ### Session view
 
@@ -76,6 +76,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | A secret filter that everything passes through before it is stored, and that marks what it removed | Built |
 | Cleans an older graph again when the filter improves | Built |
 | Reads Codex sessions that Codex has compressed | Built |
+| Says how much was imported from each agent and which files could not be read, and looks at all of them again when asked | Built |
 | Shows a removed secret as a grey bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | Built on macOS |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | Built |

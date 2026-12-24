@@ -182,7 +182,7 @@ impl Data {
     }
 
     fn imports(&self, cx: &mut Context<Self>) -> Div {
-        let foot = Some("AgentMind imports every session it finds, and keeps up with new ones by itself. Secrets are removed before anything is stored.");
+        let foot = Some("AgentMind finds and imports all sessions by itself. Secrets are removed before anything is stored.");
         let import = match &self.import {
             Some(Ok(import)) => import,
             Some(Err(why)) => {

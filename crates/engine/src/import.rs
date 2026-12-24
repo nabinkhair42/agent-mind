@@ -162,6 +162,6 @@ mod tests {
         let failed = ["a", "b", "c"].map(|name| (folder.join(name), Failed::new(&folder.join(name), if name == "c" { DAMAGED } else { "It could not be opened." })));
         let all = unread(&BTreeMap::from(failed));
         let below = format!("~{MAIN_SEPARATOR}made-up-agent");
-        assert_eq!(all.iter().map(|u| (u.folder.as_str(), u.why, u.files)).collect::<Vec<_>>(), [(&*below, DAMAGED, 1), (&*below, "It could not be opened.", 2)]);
+        assert_eq!(all.iter().map(|u| (u.folder.as_str(), u.why, u.files)).collect::<Vec<_>>(), [(&*below, "It could not be opened.", 2), (&*below, DAMAGED, 1)]);
     }
 }

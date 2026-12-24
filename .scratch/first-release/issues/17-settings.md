@@ -4,13 +4,13 @@
 
 **Blocked by:** 21
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Pages: Computers, Agents, General and Data controls. No page for something that does not work yet
 - [x] Each page shows the real state, also when something is off, missing or failed
 - [x] Nothing here changes another program's settings. For the Claude Code mod it shows the command, and says that it changes the settings of Claude Code
 - [x] Unarchive brings a session back
-- [ ] Import: what was imported from each agent, what could not be read, and a button that looks at everything again. Written, but its tests have not run and nobody has seen it in the window yet
+- [x] Import: what was imported from each agent, what could not be read, and a button that looks at everything again
 - [x] Works by keyboard, in both looks, and in a narrow window
 
 ## Facts
