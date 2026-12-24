@@ -53,7 +53,8 @@ Speed, measured on 24 December 2026 with `crates/engine/examples/team_cost.rs`: 
 - Within one network, 20 of 20 joined, with or without a relay in the invite.
 - `Team::invite` waits 3 seconds for the relay, and then writes the invite without it and says nothing. Ten new engines all had their relay within 7 to 18 ms after that wait ended. An invite from an engine that has run for a minute names the relay and is there in 0.05 s.
 - It also happens with iroh's public relay: the real program in a container with internet left the relay out in 5 of 5 invites.
-- Probable reason: iroh 1.7.0 gives its first look at the network 3 seconds too, and picks the relay after that. This was read in its source, not traced. It was not measured on a Mac or on Windows without a container.
+- Probable reason: iroh 1.7.0 gives its first look at the network 3 seconds too, and picks the relay after that. This was read in its source, not traced.
+- On the Mac itself, without a container, 5 of 5 first invites named iroh's public relay, after 2.1 to 2.8 seconds. That is close to the limit of 3. Windows was not measured.
 
 Known limits of what a stranger or a wrong clock can do:
 
