@@ -8,7 +8,7 @@ use agentmind::team::Peer;
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
 use agentmind_sync::{self as sync, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
@@ -97,15 +97,22 @@ impl Others {
     /// Hands over the follow-ups that wait for computers which can be reached now.
     async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn() + Clone + Send + 'static) {
         let mut sending: HashMap<String, JoinHandle<()>> = HashMap::new();
+        let mut gone = HashSet::new();
         loop {
             let awaited = block_in_place(|| messaging::awaited(&held(&store)).map_err(text));
             sending.retain(|_, task| !task.is_finished());
-            let removed = |near: &Near| near.link == Link::Removed;
-            for near in self.near().iter().filter(|near| removed(near)) {
-                block_in_place(|| never_answered(&held(&store), &near.peer.id));
+            // Also those for computers that stay away, which nothing else looks at.
+            if awaited.as_ref().is_ok_and(|all| !all.is_empty()) && block_in_place(|| messaging::fail_old(&held(&store)).is_ok_and(|n| n > 0)) {
+                changed();
+            }
+            for computer in newly_gone(&self.near(), &mut gone) {
+                if let Err(e) = block_in_place(|| never_answered(&held(&store), &computer).map_err(text)) {
+                    eprintln!("agentmind: what became of some follow-ups was not saved: {e}");
+                    gone.remove(&computer);
+                }
             }
             // One that no longer knows this computer says so to each of them.
-            for near in self.near().into_iter().filter(|near| (near.link.online() || removed(near)) && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
+            for near in self.near().into_iter().filter(|near| (near.link.online() || near.link == Link::Removed) && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
                 // One after the other to each computer, and none waits for another computer.
                 let send = || tokio::spawn(send_to(team.clone(), store.clone(), near.peer.id.clone(), changed.clone()));
                 sending.entry(near.peer.id.clone()).or_insert_with(send);
@@ -186,13 +193,27 @@ impl Others {
     }
 }
 
+/// The computers that have stopped knowing this one since the last time. Each comes once: what it takes after that shows
+/// that it has taken this one back, also while the last known link still says otherwise.
+fn newly_gone(near: &[Near], gone: &mut HashSet<String>) -> Vec<String> {
+    let now: HashSet<String> = near.iter().filter(|near| near.link == Link::Removed).map(|near| near.peer.id.clone()).collect();
+    let new = now.difference(gone).cloned().collect();
+    *gone = now;
+    new
+}
+
 /// A computer that no longer knows this one has follow-ups that it will never say more about.
-// shortcut: it goes by the last known link. When that computer has just taken this one back, a follow-up that it got since
-// then is marked as failed too. Ask the link itself if that happens to people.
-fn never_answered(store: &Store, computer: &str) {
-    let status = "failed: That computer no longer knows this one, so nobody can say whether its agent took it.";
-    let all = messaging::unanswered(store, computer).unwrap_or_default();
-    all.iter().for_each(|request| drop(messaging::ended(store, computer, request, status)));
+fn never_answered(store: &Store, computer: &str) -> agentmind_messaging::Res<()> {
+    let status = "failed: That computer no longer knows this one, so it cannot say what became of this. It may have arrived.";
+    loop {
+        let all = messaging::unanswered(store, computer)?;
+        if all.is_empty() {
+            return Ok(());
+        }
+        for request in all {
+            messaging::ended(store, computer, &request, status)?;
+        }
+    }
 }
 
 /// `again` says that an earlier try may have arrived.
@@ -337,6 +358,14 @@ fn own(session: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_that_forgot_this_one_is_new_only_once() {
+        let near = |link| [Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, link, live: Live::default() }];
+        let mut gone = HashSet::new();
+        let new = [Link::Online, Link::Removed, Link::Removed, Link::Online, Link::Removed].map(|link| newly_gone(&near(link), &mut gone).len());
+        assert_eq!(new, [0, 1, 0, 0, 1]);
+    }
 
     #[test]
     fn a_follow_up_that_may_have_arrived_says_so_when_this_computer_was_removed() {

@@ -283,10 +283,19 @@ fn follow_ups_wait(root: &Path) {
     // Without anybody in his team, ben would not be on the network at all.
     let other = iroh::SecretKey::generate().public().to_string();
     agentmind::store::Store::open(&folders.graph()).unwrap().update_team(&[other], &[id]).unwrap();
-    let _ben = open(root, "ben", &network);
+    let ben = open(root, "ben", &network);
     until("ana hears that she was removed", 10, || ana.link() == Some(Link::Removed));
     until("nothing waits for ben any more", 10, || ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.queue(2, true).last().unwrap().2.as_deref().unwrap().contains("needs a new invite"));
+    // Taken back, she sends it again at once. What she knows of ben can still be from before.
+    ana.app.join(&ben.app.invite().unwrap()).unwrap();
+    ana.app.send_again(&there, ana.app.detail(&there).unwrap().queue.last().unwrap().id).unwrap();
+    until("ben took it after he took ana back", 15, || ben.queue(2, false).last() == Some(&row("to nobody", None)));
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(5) {
+        assert_eq!(ana.queue(2, true).last().unwrap().2, None, "ben has it, after {:?}", begun.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
     ana.app.remove(&ana.app.computers()[1].id.clone()).unwrap();
     assert!(ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.app.send(&there, "six").unwrap_err().contains("no longer in the team"));

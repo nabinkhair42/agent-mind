@@ -12,7 +12,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
 | Test between a Mac and a Windows PC | `windows-team` | Both programs are being built again with the corrected invites. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
-| Prompt box: show follow-ups that wait for an offline computer | `prompt-box` | Being built. Drawing A or B comes after the owner's choice |
+| Prompt box: follow-ups for an offline computer | `prompt-box` | In `main`: what waits and until when, and why it cannot be changed any more. Next: the box takes a new one while that computer is offline. Drawing A or B comes after the owner's choice |
 
 ## Waits for the owner
 
