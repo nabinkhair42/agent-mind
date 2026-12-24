@@ -38,7 +38,7 @@ The part of AgentMind that works in the background on one computer, with or with
 _Avoid_: Backend, daemon, server
 
 **Sub-agent**:
-An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups.
+An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups. It is Working, Finished, or Unknown when nothing says which.
 _Avoid_: Child, worker
 
 ### Session states

@@ -26,7 +26,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
-| Show the agents a session started: their task, state, conversation and edited files | Planned |
+| Show the agents a session started: their task, state, conversation and edited files | Built in the engine for Claude Code and OpenCode, not in the window yet |
 | A calmer look, with Codex as the reference | Planned, next |
 | Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |
 
@@ -105,6 +105,8 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
+- **A sub-agent that never wrote how it ended shows as Unknown.** Older versions of Claude Code did not write it.
+- **Sub-agents that Codex starts show as sessions of their own.**
 - **New tasks start in Claude Code or Codex only.**
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
@@ -132,3 +134,4 @@ These are targets. The window has not been measured against them. Measuring with
 - [Follow-ups wait and use only the agents' supported routes](adr/0003-queued-follow-ups.md)
 - [Computers in a team connect directly](adr/0004-direct-team-sync.md)
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
+- [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
