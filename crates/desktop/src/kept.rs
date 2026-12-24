@@ -127,13 +127,13 @@ impl Kept {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::board::columns;
     use crate::graph::{Latest, State};
     use crate::sidebar::{Line, lines};
 
-    fn session(id: &str, at: i64, state: State) -> Session {
+    pub fn session(id: &str, at: i64, state: State) -> Session {
         Session {
             id: id.into(),
             title: id.into(),
@@ -148,7 +148,7 @@ mod tests {
             latest: Latest::default(),
             agents_working: 0,
             queued: 0,
-            failed: false,
+            failed: None,
             followup: None,
         }
     }
@@ -180,7 +180,7 @@ mod tests {
     fn a_session_that_works_or_needs_the_person_cannot_be_archived() {
         let mut kept = Kept::default();
         kept.archive(&session("a", 1, State::Working), 2);
-        kept.archive(&Session { failed: true, ..session("b", 1, State::Finished) }, 2);
+        kept.archive(&Session { failed: Some("made up".into()), ..session("b", 1, State::Finished) }, 2);
         kept.archive(&Session { agents_working: 1, ..session("d", 1, State::Ready) }, 2);
         assert_eq!(kept, Kept::default());
         kept.archive(&session("c", 9, State::Finished), 2);

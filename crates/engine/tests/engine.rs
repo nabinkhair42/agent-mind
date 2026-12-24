@@ -220,13 +220,13 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     fs::write(root.join("refuse"), "").unwrap();
     app.send(&open, "one more").unwrap();
-    until(8, &|find| find(OPEN).is_some_and(|s| s.failed));
+    until(8, &|find| find(OPEN).is_some_and(|s| s.failed.is_some()));
     let queue = app.detail(&open).unwrap().queue;
     assert_eq!(queue[0].failed.as_deref(), Some("codex refused: made-up reason"));
 
     fs::remove_file(root.join("refuse")).unwrap();
     app.send_again(&open, queue[0].id).unwrap();
-    until(8, &|find| find(OPEN).is_some_and(|s| !s.failed && s.queued == 0));
+    until(8, &|find| find(OPEN).is_some_and(|s| s.failed.is_none() && s.queued == 0));
 
     // The one that asks takes nothing yet, so what waits there can be changed and removed.
     app.send(&asks, "first").unwrap();
@@ -290,17 +290,17 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
     let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
     assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
-    until(10, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    until(10, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
 
     // The agent there refuses one, long after that computer took it.
     fs::write(root.join("refuse"), "").unwrap();
     app.send(&there, "Shorter still").unwrap();
-    until(15, &|find| find(&theirs).is_some_and(|s| s.failed));
+    until(15, &|find| find(&theirs).is_some_and(|s| s.failed.is_some()));
     let queue = app.detail(&there).unwrap().queue;
     assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("ben: codex refused: made-up reason")));
     fs::remove_file(root.join("refuse")).unwrap();
     app.send_again(&there, queue[0].id).unwrap();
-    until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with("Shorter still|"));
 
     let diff = |compare: &Compare, file: &_| app.diffs(&there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text;
@@ -340,7 +340,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let begun = Instant::now();
     drop(other);
     assert!(begun.elapsed() < Duration::from_secs(3), "the engine stops quickly with a team too");
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere && s.blocked.is_none()));
     let begun = Instant::now();
     app.send(&there, "Are you there?").unwrap();
     let queue = app.detail(&there).unwrap().queue;
@@ -351,14 +351,28 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
     fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();
-    until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && !s.failed));
+    until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
 
     // It comes back, and is then removed.
     let (other, their_changes) = start();
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
-    until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
+    // Its session is closed before it comes back the next time. The follow-up waits there, until the session is open again.
+    drop((other, their_changes));
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
+    app.send(&there, "Too late?").unwrap();
+    their_lock.unlock().unwrap();
+    let (other, their_changes) = start();
+    let way = || app.detail(&there).unwrap().queue.first().map(|f| (f.failed.clone(), f.to.clone().unwrap().1));
+    assert!(until_true(40, &|| way() == Some((None, Way::There))), "{:?}", way());
+    until(10, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.queued == 1));
+    std::thread::sleep(Duration::from_secs(4)); // Longer than the engine there waits between two tries.
+    assert!(way() == Some((None, Way::There)) && !got().contains("Too late?"));
+    their_lock.lock().unwrap();
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.queued == 0));
+    assert!(got().ends_with("Too late?|"), "{}", got());
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
     // The agents of a teammate's session, while it is open and after it is closed.

@@ -152,7 +152,7 @@ The ordinary "Join with an invite" shows the same two sentences and the same way
 
 ### Finding
 
-Each computer sends a small message to everyone on its own network: "I am here, my name is Ana's MacBook, call me at this address." The technique is mDNS, which printers use too. We use the crate `iroh-mdns-address-lookup` 0.6.1, made by the authors of iroh.
+Each computer sends a small message to everyone on its own network: "I am here, my name is Ana's MacBook, call me at this address." The technique is mDNS, which printers use too. We use the crate `swarm-discovery` 0.6.6, on which the authors of iroh built theirs, `iroh-mdns-address-lookup`.
 
 | Question | Answer | How sure |
 |---|---|---|
@@ -169,7 +169,7 @@ Its limits:
 
 - It sends only on the network that the system picks for such messages. With cable and Wi-Fi, or some VPNs, that can be the wrong one (source: the crate offers no choice of network).
 - It says no goodbye. A row stays after the other person left: about 2 seconds with one or two computers (proved), and about one second for each entry with more, so 20 seconds with 20 (calculated from its source).
-- It has no limit for what it keeps. A stranger with many made-up computers can fill memory: 500 of them already stay for almost nine minutes. So we count the entries. Above 500 we drop the lookup, build a new one, and say that the list is full.
+- It has no limit for what it keeps. A stranger with many made-up computers can fill memory: 500 of them already stay for almost nine minutes. So we count every name, also one that is no key. Above 500 we stop it, wait a second, start a new one, and say that the list is full.
 
 **Alternatives**
 
@@ -491,7 +491,7 @@ Verdict: describe it in the documentation, and make `join` read its input when s
 
 | File | Change |
 |---|---|
-| `crates/sync/Cargo.toml` | `iroh-mdns-address-lookup = "0.6.1"`, `sha2 = "0.11"` |
+| `crates/sync/Cargo.toml` | `swarm-discovery = "0.6.6"`, `sha2 = "0.11"` |
 | `crates/sync/src/nearby.rs`, new | everything under "How it works": look, the list, connect, compare, answer, stop. It uses `send`, `receive`, `clean_name`, `possible`, `name`, `peers`, `invite`, `invited`, `join` and `cancel` |
 | `crates/sync/src/lib.rs` | `mod nearby`; the transport limits as one function for both endpoints; the new code, and `agentmind/join/6` |
 | `crates/sync/src/invites.rs` | the number in `Knock`, the order in `admit`; in `join`, note a refusal and count again before a new key; `Invited::Member`, also in `cancel`; the sentences of `join` |

@@ -73,7 +73,7 @@ mod tests {
             latest: Latest::default(),
             agents_working: 0,
             queued: 0,
-            failed: false,
+            failed: None,
             followup: None,
         })
     }

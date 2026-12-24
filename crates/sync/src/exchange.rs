@@ -160,11 +160,11 @@ impl Team {
             .db(move |s| {
                 s.cursor(&id)?; // Fails once the computer is removed.
                 keep_address(s, &id, &addr);
-                let mut before = s.peers()?;
+                let (mut before, size) = (s.peers()?, s.teammates("")?);
                 let ids: Vec<String> = members.iter().map(|member| member.id.clone()).collect();
                 let dropped = s.update_team(&ids, &removed)?;
                 let found = take_hints(s, members, &relays)?;
-                let grew = s.peers()?.len() > before.len();
+                let grew = s.teammates("")? > size;
                 before.retain(|peer| dropped.contains(&peer.id));
                 Ok((dropped, before.into_iter().map(|peer| peer.name), grew, found))
             })
@@ -186,7 +186,7 @@ impl Team {
         let (addr, relays) = (address(&self.endpoint().await?), self.relays().await?);
         self.db(move |s| {
             let addr_of = |id: &str| address_at(s, ADDRESS, id, &relays).map(|addr| possible(addr, &relays, MAX_HINTS));
-            let members = s.peers()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
+            let members = s.team()?.into_iter().map(|p| Ok(Member { name: s.given_name(&p.id)?, addr: addr_of(&p.id), id: p.id }));
             Ok(Hello { cursor: 0, addr, members: members.collect::<Res<_>>()?, removed: s.removed()? })
         })
         .await

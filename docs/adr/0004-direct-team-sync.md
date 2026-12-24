@@ -39,14 +39,15 @@ A team of two without internet has no third member. When both moved, one of them
 A computer that has a team can invite only computers without one. Uniting two teams could not be undone: to separate them, each computer must be removed, and a removal is permanent for its key. The computer that joins says how many others would come along, and the one that invites refuses when both have a team. This protects against accidents, not against somebody who changed their AgentMind. Whoever has a valid invite gets in anyway.
 
 - **Two of one team are recognized** when the one that invites knows the other, or the one that joins has met it. Two that know each other only through a third computer must wait until that one has told both.
-- **Not counted** are computers that no longer know this one, and those that it only heard of and that answered that they do not know it. Whoever teams up with a removed computer has its old team on the list.
+- **Not counted** are computers that no longer know this one, and those that it only heard of and that answered that they do not know it. Such a computer is not passed on either, or the old team of a removed computer would get into the next one.
+- **The former team gets nothing.** Once somebody new has joined a removed computer, that computer no longer answers or calls those that refused it, whatever they say later. It keeps them on its own list, and tells nobody that they are removed. An invite between the two ends this. So does a teammate that names them, but only after this computer has a new key.
 - **A computer that was removed, and has another team now, keeps its key and that team.** It needs a new key to come back, and its present team would not know it with that one.
 
 To move a team into another one, its computers leave it one by one. The design of [connecting nearby](../../.scratch/first-release/nearby-design.md#decisions-for-the-owner) has the steps.
 
 ## Computers on the same network
 
-After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too (mDNS, with the crate `iroh-mdns-address-lookup`). Two people compare six digits and confirm on both computers. Then an ordinary invite travels over that connection.
+After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too (mDNS, with the crate `swarm-discovery`). Two people compare six digits and confirm on both computers. Then an ordinary invite travels over that connection.
 
 - **A key that is never saved does the finding,** on an endpoint of its own. Strangers never see the key that the team knows, and no server is asked before both confirmed.
 - **Both people confirm**, because each "They match" protects only the computer on which it is pressed.

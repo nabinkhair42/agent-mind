@@ -33,12 +33,28 @@ Seen on 24 December 2026: two programs on one Mac, and two Linux containers on a
 
 The tests with many computers (`crates/engine/tests/many`) let every computer invite others before it had joined itself. With the rule that two teams never become one, that failed in 4 of 4 runs with ten computers, so the script now joins one row of the tree of invites after the other. With that, these cases passed on 24 December 2026: `at-once`, `messages` and `rough` with ten computers, and `one-by-one`, `relay` and the three `remove` cases with five. The other cases were not run again. A person who sends invites before joining the team sees the same refusal.
 
+A security review on 24 December 2026 found five points, and all are fixed:
+
+- The former team of a removed computer could get into its next team. Two teams could even become one by themselves, when each removed a computer and the two changed places. Now a computer that refused this one is not passed on, and gets nothing once somebody new has joined.
+- Made-up names filled memory without a limit: 12 seconds of flood took 282 MB, or 731 MB with the largest messages, and nothing was freed. Now every name counts, and after 500 looking starts again. The same floods take nothing that can be measured, and 45 MB.
+- Who may join is decided after the computer said who it is, for one at a time.
+- Whoever joins with an invite counts as a teammate at once, also when it had refused this computer before.
+- Tests were missing for somebody in the middle who passes everything on unchanged, and for four smaller guards.
+
+A computer that was just connected leaves the list until this looking ends. It comes back only while it calls again, for the case that one side did not notice that they are connected.
+
+What stays as it is:
+
+- A removed computer that has not heard of the removal still counts its old team, and tells it to whoever joins it then. The window shows that larger number before the two confirm.
+- If a teammate lost its graph and somebody new joins before it has heard of this computer again, the two need an invite between them.
+
 Where it differs from the design:
 
 - `cancel()` was added to the handle, for the Cancel buttons and to put away how an attempt ended.
 - Why looking ended is apart from how the attempt ended, so the advice after "They don't match" stays on the screen.
 - Closing the card stops nothing as soon as both have confirmed, not only once the invite was sent. The moment between is up to 10 seconds without internet.
 - The mark for "has not heard of this computer" is a third value of the note about refusals, not a note of its own.
+- It uses the crate `swarm-discovery` itself, which `iroh-mdns-address-lookup` only wraps. The wrapper hides names that are no key, so they could not be counted.
 - Between Compare and the digits, the list stays as it is. That is a moment, or up to 10 seconds when the other computer says nothing.
 
 ## What the window was tried with

@@ -425,7 +425,7 @@ mod tests {
             latest: Default::default(),
             agents_working: 0,
             queued: 0,
-            failed: false,
+            failed: None,
             followup: None,
         })
     }

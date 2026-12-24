@@ -199,6 +199,8 @@ pub struct Team {
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
+    /// Held while a computer is let in, and never while waiting for it.
+    admitting: tokio::sync::Mutex<()>,
     /// The names of computers that dropped out because another computer had removed them, since the last nearby attempt.
     dropped: Mutex<Vec<String>>,
     meeting: Semaphore,
@@ -229,6 +231,7 @@ impl Team {
             requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
+            admitting: tokio::sync::Mutex::default(),
             dropped: Mutex::default(),
             meeting: Semaphore::new(MAX_MEETING),
             wake: watch::Sender::new(()),
@@ -302,16 +305,20 @@ impl Team {
             return;
         }
         // Open invites end by themselves, because `Made` counts the removals: the removed computer may have seen them.
-        held(&self.open).retain(|(id, conn)| {
-            let Some(conn) = conn.upgrade() else { return false };
-            if removed.contains(id) {
-                conn.close(REFUSED, b"");
-            }
-            !removed.contains(id)
-        });
+        self.hang_up(removed);
         // Tell the others now instead of at the next interval.
         self.wake.send_replace(());
         self.changed.send_replace(());
+    }
+
+    fn hang_up(&self, on: &[String]) {
+        held(&self.open).retain(|(id, conn)| {
+            let Some(conn) = conn.upgrade() else { return false };
+            if on.contains(id) {
+                conn.close(REFUSED, b"");
+            }
+            !on.contains(id)
+        });
     }
 
     /// Tells when `computers` has something new to say.
