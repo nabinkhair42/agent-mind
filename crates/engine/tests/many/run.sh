@@ -200,7 +200,8 @@ all-moved() {
     for n in $(all); do stop "$n" & done; wait
     for n in $(all); do move "$n"; start "$n" run; done; more $(all)
     since=$(now); step "all got new addresses while closed" "$limit" $(all)
-    at=$(invite 1); join 2 "$at"; since=$(now); step "c1 and c2 after c2 used a new invite" 20 1 2 $(seq 3 "$team" | sed 's/^/~/')
+    at=$(invite 1); join 2 "$at" || start 2 run # The real program ends when it hears that the two know each other.
+    since=$(now); step "all, after c2 used a new invite of c1" "$limit" $(all)
 }
 cut() {
     first_sync
