@@ -235,6 +235,9 @@ struct Touch {
     news: Arc<Notify>,
 }
 
+/// The connection ended without a reason.
+struct Unclear;
+
 /// Why another computer cannot be asked. Its text is the sentence for the user.
 #[derive(Debug)]
 struct Cut(Link, String);
@@ -274,6 +277,9 @@ pub fn internet() -> Network {
     Arc::new(|| Endpoint::builder(presets::N0))
 }
 
+/// Whoever holds it goes first.
+type Turn = Arc<tokio::sync::Mutex<()>>;
+
 /// This computer's place in the team.
 pub struct Team {
     data: PathBuf,
@@ -289,9 +295,10 @@ pub struct Team {
     /// Connections to peers, so that they can be counted, and closed when a peer is removed.
     open: Mutex<Vec<(String, WeakConnectionHandle)>>,
     /// Reading a peer twice at once would fetch the same data twice.
-    pulls: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Requests run one at a time, so a retry waits for the first try to finish.
-    requests: tokio::sync::Mutex<()>,
+    pulls: Mutex<HashMap<String, Turn>>,
+    /// The tasks of one computer run one at a time, and so do its follow-ups. So a retry waits for the first try to
+    /// finish, and a slow agent holds up nobody else.
+    requests: Mutex<HashMap<(String, bool), Turn>>,
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     /// Everyone should be called now.
@@ -314,7 +321,7 @@ impl Team {
             near: Mutex::default(),
             open: Mutex::default(),
             pulls: Mutex::default(),
-            requests: tokio::sync::Mutex::default(),
+            requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             wake: watch::Sender::new(()),
             changed: watch::Sender::new(()),
@@ -467,7 +474,8 @@ impl Team {
             return Err("The computer that made this invite was removed from the team. Make the invite on this computer instead.".into());
         }
         let knew = self.peer(&id).await?.is_some();
-        for last_try in [false, true] {
+        let mut renewed = false;
+        for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
             if addr.id == endpoint.id() {
                 return Err("This invite was made on this computer. Paste it on the other one.".into());
@@ -486,8 +494,9 @@ impl Team {
             let (name, known) = match reply.await {
                 Ok(Ok((name, known))) => (clean_name(&name), known),
                 // This computer was removed once, and its old key stays shut out for good.
-                _ if closed_with(&conn, REMOVED) && !last_try => {
+                _ if closed_with(&conn, REMOVED) && !renewed => {
                     self.renew_key().await?;
+                    renewed = true;
                     continue;
                 }
                 _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
@@ -495,6 +504,8 @@ impl Team {
                 _ if closed_with(&conn, REFUSED) => {
                     return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
                 }
+                // The invite lets in the same computer again, so nothing can go wrong twice.
+                _ if tries_left > 0 => continue,
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
             self.add_peer(id, name.clone(), addr).await?;
@@ -550,7 +561,7 @@ impl Team {
     pub async fn run(self: Arc<Self>) {
         let (mut tasks, mut known) = (JoinSet::new(), HashSet::new());
         let (mut wake, mut closed) = (self.wake.subscribe(), self.closed.subscribe());
-        let (mut seen, mut addr, mut last_error) = (SystemTime::now(), None, String::new());
+        let (mut addr, mut last_error) = (None, String::new());
         while !*closed.borrow_and_update() {
             let ready: Res<Option<Endpoint>> = async {
                 let peers = self.peers().await?;
@@ -568,18 +579,6 @@ impl Team {
                 log_once(&mut last_error, format!("team sync cannot start: {e}"));
                 None
             });
-            // Timers stop while a laptop sleeps but the clock does not, so a jump means we just woke up.
-            if seen.elapsed().is_ok_and(|gap| gap > SILENCE) {
-                if let Some(endpoint) = &endpoint {
-                    endpoint.network_change().await;
-                }
-                // The others gave up these connections, and here nothing noticed.
-                for (_, conn) in held(&self.open).drain(..) {
-                    conn.upgrade().inspect(|conn| conn.close(VarInt::from_u32(0), b""));
-                }
-                self.wake.send_replace(());
-            }
-            seen = SystemTime::now();
             let now = endpoint.as_ref().map(address);
             if now != addr {
                 addr = now;
@@ -591,6 +590,7 @@ impl Team {
                     None => std::future::pending().await,
                 }
             };
+            let seen = SystemTime::now();
             tokio::select! {
                 // None means that it was closed, to end or to change the key.
                 Some(incoming) = accept => match self.strangers.clone().try_acquire_owned() {
@@ -603,6 +603,17 @@ impl Team {
                 _ = wake.changed() => {}
                 _ = closed.changed() => {}
                 _ = sleep(LIVE) => {}
+            }
+            // Timers stop while a laptop sleeps but the clock does not, so a jump means we just woke up.
+            if seen.elapsed().is_ok_and(|gap| gap > SILENCE) {
+                if let Some(endpoint) = &endpoint {
+                    endpoint.network_change().await;
+                }
+                // The others gave up these connections, and here nothing noticed.
+                for (_, conn) in held(&self.open).drain(..) {
+                    conn.upgrade().inspect(|conn| conn.close(VarInt::from_u32(0), b""));
+                }
+                self.wake.send_replace(());
             }
         }
     }
@@ -625,8 +636,16 @@ impl Team {
     /// Knows at any time whether a computer can be reached and what its sessions do.
     async fn keep_in_touch(&self, id: &str) {
         let (mut wake, called) = (self.wake.subscribe(), self.touch(id, |t| t.called.clone()));
+        let mut resets = 0;
         while !matches!(self.peer(id).await, Ok(None)) {
             let link = self.follow(id, &called).await;
+            // It hung up, and the packet that says why was lost. Asked again, it says so again.
+            resets = if matches!(link, Err(Unclear)) { resets + 1 } else { 0 };
+            let link = match link {
+                Ok(link) => link,
+                Err(Unclear) if resets < 3 => continue,
+                Err(Unclear) => Link::Offline,
+            };
             let was_online = self.touch(id, |t| {
                 t.live = Live::default();
                 std::mem::replace(&mut t.link, link).online()
@@ -644,7 +663,7 @@ impl Team {
     }
 
     /// Asks a computer again and again what its sessions do, until the connection ends. Returns why it did.
-    async fn follow(&self, id: &str, called: &Notify) -> Link {
+    async fn follow(&self, id: &str, called: &Notify) -> Result<Link, Unclear> {
         let conn = tokio::select! {
             conn = self.connect(id, ASK) => conn,
             // It is back, maybe at another address than the one being tried.
@@ -652,17 +671,22 @@ impl Team {
         };
         let (conn, peer) = match conn {
             Ok(conn) => conn,
-            Err(e) => return e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0),
+            Err(e) => return Ok(e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0)),
         };
+        let mut failed = false;
         loop {
             let (live, last): (Live, i64) = match question(&conn, &peer.name, &Ask::Live).await {
                 Ok(answer) => answer,
-                Err(e) if conn.close_reason().is_none() => {
+                Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
+                Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer.name)),
+                // One slow answer says nothing about the computer.
+                Err(_) if !std::mem::replace(&mut failed, true) => continue,
+                Err(_) => {
                     conn.close(VarInt::from_u32(0), b"");
-                    return Link::Stopped(e.to_string());
+                    return Ok(Link::Stopped(format!("{} is online but does not answer. AgentMind keeps trying.", peer.name)));
                 }
-                Err(_) => return why_closed(&conn, &peer.name),
             };
+            failed = false;
             let there = id.to_string();
             let behind = self.db(move |s| Ok(s.cursor(&there)? < last)).await.unwrap_or(false);
             let new = self.touch(id, |t| {
@@ -678,7 +702,7 @@ impl Team {
                 self.changed.send_replace(());
             }
             tokio::select! {
-                _ = conn.closed() => return why_closed(&conn, &peer.name),
+                _ = conn.closed() => return Ok(why_closed(&conn, &peer.name)),
                 _ = sleep(LIVE) => {}
             }
         }
@@ -948,7 +972,8 @@ impl Team {
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer.clone()).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
-                    tokio::task::spawn_blocking(move || look_up(&*handler, &store, ask)).await?
+                    let looked_up = tokio::task::spawn_blocking(move || look_up(&*handler, &store, ask)).await;
+                    looked_up.unwrap_or_else(|_| Err("there was an unexpected problem in AgentMind there".into()))
                 }
             };
             send(&mut tx, &clean(&answer)?).await?;
@@ -960,7 +985,9 @@ impl Team {
     async fn carry_out(&self, ask: Ask, peer: Peer) -> Res<Result<String, String>> {
         let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. }) = &ask else { return Err("not a message".into()) };
         let (id, request) = (peer.id.clone(), request.clone());
-        let _one_at_a_time = self.requests.lock().await;
+        let kind = (id.clone(), matches!(ask, Ask::NewTask { .. }));
+        let lock = held(&self.requests).entry(kind).or_default().clone();
+        let _one_at_a_time = lock.lock().await;
         let (i, r) = (id.clone(), request.clone());
         let earlier = self.db(move |s| {
             s.cursor(&i)?; // Fails if the computer was removed while this waited.
@@ -1211,7 +1238,7 @@ fn other_version(e: &ConnectError) -> bool {
 
 async fn question<T: DeserializeOwned>(conn: &Connection, name: &str, ask: &Ask) -> Res<T> {
     let reply: Res<Result<T, String>> = async {
-        let (mut tx, mut rx) = conn.open_bi().await?;
+        let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
         send(&mut tx, &clean(ask)?).await?;
         receive(&mut rx, MAX_ANSWER).await
     }

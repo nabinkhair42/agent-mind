@@ -8,7 +8,7 @@ use iroh::RelayMode;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
 /// Counts what reached the app. The first call is slow enough for the caller to hang up meanwhile.
@@ -204,7 +204,11 @@ async fn sql(team: &Team, sql: String) {
 }
 
 async fn eventually(what: &str, check: impl AsyncFn() -> bool) {
-    for _ in 0..200 {
+    eventually_in(10, what, check).await;
+}
+
+async fn eventually_in(secs: u64, what: &str, check: impl AsyncFn() -> bool) {
+    for _ in 0..secs * 20 {
         if check().await {
             return;
         }
@@ -683,7 +687,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     send(&mut tx, &hello("lost", &[], &[a.id()])).await.unwrap();
     eventually("ben to drop ana", async || !knows(&b, &a.id()).await).await;
     a.remove(&x.id()).await.unwrap();
-    assert!(a.sync_with(&b.id()).await.unwrap_err().to_string().contains("Ask for a new invite"), "ana is told what to do");
+    eventually("ana to be told what to do", async || link(&a, &b.id()).await == Some(Link::Removed)).await;
 
     a.join(&invite(&b)).await.unwrap();
     net.lookup.set_endpoint_info(addr(&a));
@@ -852,6 +856,66 @@ async fn a_member_cannot_keep_a_computer_busy() {
     let ask = Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into() };
     assert!(a.carry_out(ask, peer).await.unwrap().unwrap_err().contains("too many requests"));
     assert!(e.id() != id);
+}
+
+/// Starts tasks as slowly as Claude Code can, and fails to say what its sessions do when told to.
+struct Busy(Arc<AtomicBool>);
+
+impl Handler for Busy {
+    fn new_task(&self, _: &str, _: &str, _: &str, _: &Peer) -> Result<String, String> {
+        std::thread::sleep(Duration::from_secs(3));
+        Ok("new".into())
+    }
+    fn follow_up(&self, _: &str, _: &str, _: &Peer) -> Result<String, String> {
+        Ok("queue-1".into())
+    }
+    fn live(&self) -> Live {
+        assert!(!self.0.load(Ordering::SeqCst), "made up");
+        App::default().live()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_task_holds_up_no_follow_up() {
+    let net = Net::new();
+    let a = net.open("ana", Busy(Arc::default())).await;
+    tokio::spawn(a.clone().run());
+    let (b, c) = (net.open("ben", ()).await, net.open("cy", ()).await);
+    b.join(&invite(&a)).await.unwrap();
+    c.join(&invite(&a)).await.unwrap();
+    let id = a.id();
+    let begun = std::time::Instant::now();
+    let task = async {
+        b.new_task(&id, "r1", "claude", "/work/shop", "add tests").await.unwrap();
+        begun.elapsed()
+    };
+    let others = async {
+        sleep(Duration::from_millis(300)).await;
+        c.follow_up(&id, "r2", "s", "hi").await.unwrap();
+        b.follow_up(&id, "r3", "s", "hi").await.unwrap();
+        begun.elapsed()
+    };
+    let (task, others) = tokio::join!(task, others);
+    assert!(others < Duration::from_secs(2) && task >= Duration::from_secs(3), "{others:?} {task:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_fails_to_answer_is_asked_again() {
+    let net = Net::new();
+    let fails = Arc::new(AtomicBool::new(false));
+    let a = net.open("ana", Busy(fails.clone())).await;
+    tokio::spawn(a.clone().run());
+    let (b, _rb) = net.start("ben").await;
+    b.join(&invite(&a)).await.unwrap();
+    let id = a.id();
+    eventually("ana to be online", async || link(&b, &id).await == Some(Link::Online)).await;
+    fails.store(true, Ordering::SeqCst);
+    eventually("the state to say so", async || {
+        link(&b, &id).await == Some(Link::Stopped("ana is online but does not answer. AgentMind keeps trying.".into()))
+    })
+    .await;
+    fails.store(false, Ordering::SeqCst);
+    eventually_in(15, "ana to be online again", async || link(&b, &id).await == Some(Link::Online)).await;
 }
 
 /// The command line can do this beside a running engine.
