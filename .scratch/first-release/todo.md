@@ -6,15 +6,16 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Engine that connects computers | `settings-engine` | Three security fixes, and a quiet team that must stay quiet. Then the last check, and merge together with Settings |
+| Engine that connects computers | `settings-engine` | The security fixes are done (7d085ee). In the last check, then merge together with Settings |
 | Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
 | Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
-| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Started today |
+| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Being built. Finished sessions leave the sidebar, the board keeps them |
+| Settings, page "Data controls": the archived sessions with Unarchive, and where the data is, as in ChatGPT | `settings` | Starts as soon as `pin-archive` can be joined with it |
 | Full names of projects on another computer | `settings-engine` | With the next change of the engine |
 | Agents that a session starts (issue 20) | `session-agents` | Engine part done, drawings shown. The tab "Agents" is being built |
 | Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | Built. Checked and merged with the engine; then the prompt box shows them |
-| Test with many separate computers | `many-computers` | Passes with five. Ten computers are next, then merge the script |
-| Speed of a team of ten | `team-speed` | Built. Finding out why a quiet team sends too much, then final numbers |
+| Test with many separate computers | `many-computers` | Passed with five. Running again on the fixed engine, then ten computers, then merge the script |
+| Speed of a team of ten | `team-speed` | Built. A quiet team stays quiet: the bad number came from a sleeping Mac. Final numbers after the engine is merged |
 | Test between a Mac and a Windows PC | `windows-team` | Build both programs from the approved engine |
 
 ## Waits for the owner
@@ -24,7 +25,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - A private GitHub repository (issue 08)
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
-- Finding computers on the same network without internet: it would show everybody there that AgentMind runs
+- Connecting two computers nearby without copying an invite: both show the same six digits, and a computer is visible only while Settings > Computers is open. Far apart, the invite stays
 - The interface as a whole. Packages wait for that.
 
 ## Later
