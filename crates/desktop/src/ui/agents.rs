@@ -58,7 +58,7 @@ impl Agents {
             session: String::new(),
             speaker: "Agent",
             no_end: NO_END,
-            found: SubAgents::default(),
+            found: unread(),
             lines: Vec::new(),
             folds: HashMap::new(),
             selected: 0,
@@ -76,7 +76,7 @@ impl Agents {
     pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
         if self.session != session.id {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
-            (self.found, self.lines, self.folds) = (SubAgents::default(), Vec::new(), HashMap::new());
+            (self.found, self.lines, self.folds) = (unread(), Vec::new(), HashMap::new());
             (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
             cx.notify();
         }
@@ -120,8 +120,9 @@ impl Agents {
         cx.notify();
     }
 
-    pub fn count(&self) -> usize {
-        self.found.agents.len()
+    /// None when there are none for certain, or before anything is known.
+    pub fn count(&self) -> Option<usize> {
+        Some(self.found.agents.len()).filter(|count| *count > 0 || !self.found.complete)
     }
 
     fn agent(&self, line: &Line) -> Option<&SubAgent> {
@@ -255,11 +256,16 @@ impl Agents {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close(window, cx)))
             .child(row)
-            .child(column(div().child(title).child(small(facts.into()))).pb(theme::TIGHT))
+            .child(column(div().child(title).child(small(facts.into()))).pb(theme::NEAR).border_b_1().border_color(cx.theme().border))
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
             .child(column(small("The session leads this agent, so it takes no follow-ups.".into()).py(theme::NEAR)).border_t_1().border_color(cx.theme().border))
             .into_any_element()
     }
+}
+
+/// Before the first answer. An incomplete one would show the tab for a moment in every session.
+fn unread() -> SubAgents {
+    SubAgents { complete: true, ..SubAgents::default() }
 }
 
 /// A ring while it works, and a quiet mark after that.
@@ -280,7 +286,7 @@ impl Render for Agents {
         }
         let page = v_flex().id("agents").key_context("Cards").track_focus(&self.focus).size_full();
         if self.lines.is_empty() {
-            // Never "none", because that may not be true yet.
+            // Never "none": the tab goes away when that is certain.
             return page.child(note(None, "The session's agents are being read.", cx)).into_any_element();
         }
         let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();

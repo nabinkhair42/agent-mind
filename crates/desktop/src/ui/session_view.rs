@@ -66,7 +66,12 @@ impl SessionView {
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
             cx.observe(&commits, |_, _, cx| cx.notify()),
-            cx.observe(&agents, |_, _, cx| cx.notify()),
+            cx.observe(&agents, |this, agents, cx| {
+                if this.tab == Tab::Agents && agents.read(cx).count().is_none() {
+                    this.tab = Tab::Changes;
+                }
+                cx.notify();
+            }),
         ];
         Self {
             shared,
@@ -300,8 +305,8 @@ impl SessionView {
             .gap(theme::TIGHT)
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
             .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx))
-            // Only for a session that has any. While older ones are still read, there may be some later.
-            .children(Some(self.agents.read(cx).count()).filter(|count| *count > 0).map(|count| tab(Tab::Agents, "Agents", count, cx)));
+            // Only for a session that has any, or may have some while older ones are still read.
+            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", count, cx)));
         h_flex()
             .gap(theme::TIGHT)
             // The space around the tabs is for the focus ring.
