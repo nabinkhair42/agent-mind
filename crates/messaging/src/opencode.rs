@@ -75,6 +75,7 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
                 cwd: s["location"]["directory"].as_str().unwrap_or_default().to_string(),
                 // Without an answer it is unknown, and nothing is sent.
                 busy: (busy || running["data"].is_object() && !unsure.contains(id)).then_some(busy),
+                started_at: None,
                 needs_you,
                 can_send: true,
                 blocked: None,

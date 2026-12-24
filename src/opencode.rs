@@ -3,7 +3,8 @@
 
 use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::secrets::clean;
-use crate::store::{Store, clip, load_source, put_node, save_source};
+use crate::store::{Source, Store, clip, load_source, put_node, save_source};
+use crate::subagents::Subagent;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -116,21 +117,28 @@ impl Database {
         // The session at the top leads them all. The limit is for a circle, which nothing rules out.
         let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
         let top = above.last();
+        let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
         let known: Option<i64> = store
             .conn
             .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
             .query_row([key(&session.id)], |r| r.get(0))
             .optional()?;
-        if known == Some(session.updated) {
+        // A graph from before sub-agents reads them again.
+        let unknown = match &mut agent {
+            Some(agent) => !agent.load(&store.conn)?,
+            None => false,
+        };
+        if known == Some(session.updated) && !unknown {
             return Ok(false);
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut src = load_source(&tx, &key(&session.id))?;
+        let mut src = if unknown { Source::default() } else { load_source(&tx, &key(&session.id))? };
         (src.session, src.cwd) = (session.id.clone(), session.directory.clone());
         if !session.title.is_empty() {
             src.title = clip(&clean(&session.title), 80);
         }
         let mut pass = Pass::new(src, top.map(String::as_str));
+        pass.agent = agent;
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
         let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
@@ -140,8 +148,22 @@ impl Database {
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
             let at = iso(&tx, &Value::from(created))?;
+            if let Some(agent) = &mut pass.agent {
+                agent.seen(&at);
+                // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
+                let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown");
+                match kind.as_str() {
+                    "assistant" if data["role"] == "assistant" && (finish || data["error"].is_object()) => agent.running = None,
+                    "user" | "assistant" => agent.running = Some(0),
+                    "idle" => agent.running = None, // Written when a turn ends, however it ends.
+                    _ => {}
+                }
+                if let Some(role) = data["agent"].as_str() {
+                    agent.role = role.into();
+                }
+            }
             match kind.as_str() {
-                "user" if !pass.subagent => {
+                "user" => {
                     let mut text = data["text"].as_str().unwrap_or_default().to_string();
                     if text.is_empty() {
                         // Version 1. OpenCode adds parts of its own, which it marks.
@@ -161,11 +183,17 @@ impl Database {
                     for part in &parts {
                         match part["type"].as_str() {
                             Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
-                            Some("tool") => tool(ingester, &tx, &mut pass, part, &at)?,
+                            Some("tool") => {
+                                let runs = part["state"]["status"] == "running";
+                                if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
+                                    *tools += 1;
+                                }
+                                tool(ingester, &tx, &mut pass, part, &at)?
+                            }
                             _ => {}
                         }
                     }
-                    if !text.is_empty() && !pass.subagent {
+                    if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
                 }
@@ -184,6 +212,9 @@ impl Database {
             put_node(&tx, &pass.session, "session", title, "", &at)?;
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
+        }
+        if let Some(agent) = &pass.agent {
+            agent.save(&tx, &pass.src.title)?;
         }
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
@@ -394,7 +425,9 @@ mod tests {
                    CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    INSERT INTO message VALUES ('m1', 'ses_1', 1798091000000, 1798091000000, '{"role":"user"}'),
-                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant"}');
+                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant"}'),
+                                              ('m3', 'ses_2', 1798091001000, 1798091001000, '{"role":"assistant","agent":"explore","finish":"stop"}'),
+                                              ('m4', 'ses_3', 1798091001000, 1798091001000, '{"role":"assistant","finish":"tool-calls"}');
                    INSERT INTO part VALUES
                      ('p1', 'm1', 'ses_1', 1, 1798091000000, '{"type":"text","text":"Add coupon support"}'),
                      ('p2', 'm1', 'ses_1', 1, 1798091000000, '{"type":"text","text":"text of a file","synthetic":true}'),
@@ -402,13 +435,15 @@ mod tests {
                      ('p4', 'm2', 'ses_1', 1, 1798091002000, '{"type":"tool","callID":"c","tool":"bash","state":{"status":"completed","input":{"command":"git commit -m x"},"output":"[main 1a2b3c4] Add coupons","time":{"start":1798091001000,"end":1798091002000}}}');"#,
             )
             .unwrap();
-        theirs.execute("INSERT INTO session VALUES ('ses_1', NULL, ?1, 'Coupons', 1798091000000, 1798091000000)", [&folder]).unwrap();
+        theirs.execute("INSERT INTO session VALUES ('ses_1', NULL, ?1, 'Coupons', 1798091000000, 1798091000000),
+                                 ('ses_2', 'ses_1', ?1, 'Look', 1798091001000, 1798091001000), ('ses_3', 'ses_1', ?1, 'Test', 1798091001000, 1798091001000)", [&folder]).unwrap();
         let mut store = Store::open(&dir.join("graph.db")).unwrap();
         let mut ingester = Ingester::new();
         assert!(read(&mut ingester, &mut store, &db).unwrap());
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Add coupon support", "Coupons work now"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -443,7 +478,10 @@ mod tests {
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 0, 'tool', 'c2', 0, 1798091150000, ?1)", [patch.to_string()]).unwrap();
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 1, 'text', NULL, 0, 1798091150000, ?1)", [json!({"text":"Login fixed"}).to_string()]).unwrap();
         session("ses_two", Some("ses_one"), "", 1798091300000);
-        message("msg_s1", "ses_two", "assistant", 1, 1798091300000, json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))]}));
+        message("msg_s1", "ses_two", "assistant", 1, 1798091300000, json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))], "agent": "explore"}));
+        // One that the sub-agent started, and that still waits for a tool.
+        session("ses_four", Some("ses_two"), "Read the helper", 1798091310000);
+        message("msg_s4", "ses_four", "assistant", 1, 1798091310000, json!({"content":[{"type":"tool","name":"shell","state":{"status":"running","input":{"command":"ls"}}}]}));
         session("ses_three", None, "token=quokka77 in the title", 1798091400000);
         message("msg_u3", "ses_three", "user", 1, 1798091400000, json!({"text":"hello"}));
 
@@ -452,21 +490,32 @@ mod tests {
         let mut said = column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id");
         said.sort();
         assert_eq!(said, ["Add coupon support", "Coupons now work", "Login fixed", "hello"]);
-        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' ORDER BY 1";
+        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
+        let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
+        let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";
+        let below = "subagent:ses_one/ses_four|Read the helper|1||part_of session:ses_one|started_by subagent:ses_one/ses_two";
+        assert_eq!(column(&store, agents), [&format!("{lead}0|explore|part_of session:ses_one"), below]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage'"), ["sub says"]);
+        message("msg_s2", "ses_two", "idle", 2, 1798091450000, json!({"outcome":"succeeded"}));
+        session("ses_two", Some("ses_one"), "", 1798091450000);
+        // A graph from before sub-agents.
+        store.conn.execute_batch("DELETE FROM edge WHERE src = 'subagent:ses_one/ses_four'; DELETE FROM node WHERE id = 'subagent:ses_one/ses_four'").unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap() && !read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, agents), [&format!("{lead}ended|explore|part_of session:ses_one"), below]);
 
         message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
         session("ses_one", None, "Add coupons", 1798091500000);
         assert!(read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'").len(), 5);
-        assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_one", "ses_three", "ses_two"]);
+        assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_four", "ses_one", "ses_three", "ses_two"]);
 
-        session("ses_four", None, "", 1798091600000);
-        message("msg_u4", "ses_four", "user", 1, 1798091600000, json!({"text":format!("Task from Ana{}Add a picture", crate::team::SIGNED)}));
+        session("ses_five", None, "", 1798091600000);
+        message("msg_u5", "ses_five", "user", 1, 1798091600000, json!({"text":format!("Task from Ana{}Add a picture", crate::team::SIGNED)}));
         assert!(read(&mut ingester, &mut store, &db).unwrap());
-        assert_eq!(column(&store, "SELECT label FROM node WHERE id = 'session:ses_four'"), ["Add a picture"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE id = 'session:ses_five'"), ["Add a picture"]);
         drop(theirs);
         std::fs::remove_dir_all(&dir).unwrap();
     }

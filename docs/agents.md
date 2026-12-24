@@ -23,6 +23,16 @@ Things that surprised us in real history:
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).
 - Agents often commit in git's quiet mode, which prints nothing, so the output alone misses commits.
 
+Sub-agents of Claude Code. None of this is documented: it was read in the program of version 2.1.311, and the names are still in 2.1.352. It was not compared with real transcripts.
+
+- `agent-<id>.meta.json` beside the transcript holds `description`, `agentType`, `parentAgentId` (the agent that started it, missing when that was the session), `stoppedByUser` and `finished`. Any of them can be missing.
+- `finished` is only written for an agent in the background, after the last row of its transcript, and is taken away when the agent goes on. So a change of that file alone has to be read too.
+- Other agents end with an answer whose `stop_reason` is `end_turn`. Older versions wrote `null` there, so nothing says that those agents ended. An interrupted agent ends with a user row that starts with `[Request interrupted`. An agent of a workflow can end with the tool result `Structured output provided successfully`.
+- Claude Code starts helpers for itself, for example to shorten a session. They have no `.meta.json` and an id such as `a<name>-<16 hex digits>` or `hook-agent-…`. AgentMind does not list them, nor those marked `isObserver`, which Claude Code hides as well. Their edits still count for the session.
+- `subagents/workflows/<id>/journal.jsonl` is not an agent.
+
+Sub-agents of Codex, from the source of 0.178.0: each is a transcript of its own. Its first row, `session_meta`, has `source.subagent.thread_spawn` with `parent_thread_id`, `depth`, `agent_nickname` and `agent_role`. AgentMind does not use this yet and shows each as a session.
+
 OpenCode:
 
 - The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
@@ -33,6 +43,8 @@ OpenCode:
 - Reading can leave `opencode.db-shm` and `opencode.db-wal` beside the database. SQLite needs them for a database of this kind, OpenCode uses the same two, and the database itself is not changed.
 - A message's parts can be in `session_part`, in the message itself, or in both.
 - A session's `time_updated` moves with every message, so a quiet session costs one comparison.
+- A sub-agent is a session with a `parent_id`, and can have some of its own. A copy of a session has `fork_session_id` instead, and is no sub-agent.
+- In version 2 a message of type `idle` ends every turn, also one that failed. Version 1 has none: there the last answer has an `error`, or a `finish` other than `tool-calls` and `unknown`.
 
 GitHub Copilot:
 
@@ -51,7 +63,7 @@ Antigravity:
 
 | Agent | Source | Tells us |
 |---|---|---|
-| Claude Code | `claude agents --json` | open sessions, whether each is busy, and what it waits for (`waitingFor`) |
+| Claude Code | `claude agents --json` | open sessions, whether each is busy, what it waits for (`waitingFor`), and when this run of it began (`startedAt`, in milliseconds) |
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |

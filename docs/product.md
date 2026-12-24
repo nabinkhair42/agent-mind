@@ -29,15 +29,16 @@ People run several agents at once, on several computers. They lose track of whic
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Give a session a name of its own, on this computer only | Built on macOS |
 | One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
-| Show the agents a session started: their task, state, conversation and edited files | Planned |
+| Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
-| Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |
+| Settings: the team's computers, the agents, the look, and where the data is | Built |
 
 ### Session view
 
 | Feature | Status |
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
+| A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
@@ -89,12 +90,13 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them | Built, tried only between two engines on one computer |
-| A computer joins with an invite that works once | Built for the command line, planned for Settings |
-| List the computers of the team, and remove one | Built for the command line, planned for Settings |
+| Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
+| A computer joins with an invite that works once | Built, in Settings and for the command line |
+| List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
-| Learn that a follow-up failed later on another computer | Planned: today it shows only there |
+| Learn that a follow-up failed later on another computer | Built in the engine, tried only between two engines on one computer |
+| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back |
 
 ## Platforms
 
@@ -106,11 +108,15 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 
 - **The graph can miss files that an agent changed through shell commands**, and commits whose message is not in the command.
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
-- **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
-- **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
+- **Everyone in a team sees everything the team shares.** There are no roles or private sessions. Members also learn the last network addresses of each other's computers, also while a computer is closed.
+- **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
+- **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
+- **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
+- **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
+- **Sub-agents that Codex starts show as sessions of their own.**
 - **New tasks start in Claude Code or Codex only.**
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
@@ -148,3 +154,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Follow-ups wait and use only the agents' supported routes](adr/0003-queued-follow-ups.md)
 - [Computers in a team connect directly](adr/0004-direct-team-sync.md)
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
+- [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)

@@ -272,7 +272,7 @@ impl History {
 
 /// A network that reaches nobody, so the engine behaves as with teammates that are all offline.
 fn offline() -> Network {
-    Arc::new(|| {
+    Arc::new(|_| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
@@ -343,6 +343,7 @@ fn main() {
     println!("  {} sessions, {} projects", overview.sessions.len(), overview.projects.len());
     timed("detail", 5, || app.detail(&longest).unwrap());
     let page = timed("messages, latest page", 5, || app.messages(&longest, Place::Latest).unwrap());
+    timed("questions, all", 5, || app.questions(&longest, None).unwrap());
     timed("messages, page before", 5, || app.messages(&longest, Place::Before(page.messages[0].key)).unwrap());
     for query in ["coupon", "zymurgy", "ka", "kalo ren"] {
         let hits = timed(&format!("search {query:?}"), 3, || app.search(query).unwrap());

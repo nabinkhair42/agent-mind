@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The question on the New task page, the only large text.
+/// The question on the New task page, and the name of a page in Settings. The largest text.
 pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
@@ -107,6 +107,20 @@ pub const ROW_RADIUS: Pixels = px(7.);
 pub const MEASURE: Pixels = px(700.);
 /// The least space beside it.
 pub const BESIDE: Pixels = px(28.);
+/// The marks beside it, one for each question: how thick and how far apart, and how long under the pointer, next to it
+/// and so on, down to the length at rest. As many as fit in `MARKS`.
+pub const MARK_LINE: Pixels = px(2.);
+pub const MARK_STEP: Pixels = px(10.);
+pub const MARK_LENGTHS: [Pixels; 5] = [px(26.), px(20.), px(14.), px(10.), px(6.)];
+pub const MARKS: Pixels = px(640.);
+/// From the edge of the page to the card. The marks need this much free space beside the text.
+pub const MARKS_WIDTH: Pixels = px(52.);
+/// How long the marks take to fade out where there are more of them.
+pub const MARKS_FADE: Pixels = px(40.);
+/// The card beside a mark, and the lines in it.
+pub const CARD_WIDTH: Pixels = px(320.);
+pub const CARD_LINE: Pixels = px(20.);
+pub const CARD_RADIUS: Pixels = px(14.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
@@ -115,6 +129,18 @@ pub const BUBBLE_RADIUS: Pixels = px(18.);
 pub const COMPOSER_RADIUS: Pixels = px(22.);
 /// How far the composer lies over what is above it, so that this goes on behind its round corners.
 pub const OVERLAP: Pixels = COMPOSER_RADIUS;
+/// In Settings: the least a row's text takes before its control goes below it, and a field.
+pub const SETTING: Pixels = px(220.);
+pub const SETTING_ROW: Pixels = px(60.);
+pub const SETTING_TITLE: Pixels = px(30.);
+pub const FIELD: Pixels = px(240.);
+/// The button that makes an invite and then copies it, wide enough for each of its labels.
+pub const INVITE: Pixels = px(124.);
+pub const JOIN: Pixels = px(92.);
+/// A dot and the longest word for a computer's state, so that all dots stand below each other.
+pub const STATE: Pixels = px(88.);
+/// The two computers that are drawn while there is no team.
+pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
@@ -150,6 +176,11 @@ pub const WITH_BRANCHES: Pixels = px(460.);
 pub const BRANCHES: Pixels = px(240.);
 /// A commit in the list: what it says, and below it which one it is and when it was made.
 pub const COMMIT_ROW: Pixels = px(48.);
+/// An agent in the list, and how far the agents it started stand to the right of it.
+pub const AGENT_ROW: Pixels = px(32.);
+pub const AGENT_INDENT: Pixels = px(24.);
+/// From this width up a row also says what kind of agent it is, and its commits.
+pub const WITH_KIND: Pixels = px(560.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 
@@ -345,6 +376,11 @@ pub fn idle(theme: &Theme) -> Hsla {
 /// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
+}
+
+/// A mark beside the conversation: under the pointer, for the question in view, or any other.
+pub fn mark(theme: &Theme, pointed: bool, here: bool) -> Hsla {
+    theme.foreground.opacity(if pointed { 1. } else if here { 0.6 } else { 0.2 })
 }
 
 /// Labels and icons in the sidebar.

@@ -279,8 +279,17 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
         Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
         _ => (latest.line.as_str(), 2, quiet),
     };
-    let doing = latest.file.as_deref().filter(|_| column == Column::Working).map(words::short_path);
-    let body = if column == Column::Working {
+    // The session itself waits, and only its agents work.
+    let waits = column == Column::Working && session.state != State::Working;
+    let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
+    let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
+    let agents = words::agents_working(session);
+    let line = agents.clone().map(|agents| {
+        let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
+        let icon = if waits { ring() } else { div().flex_none().child(icon) };
+        h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
+    });
+    let body = if column == Column::Working && !waits {
         let what = match &doing {
             Some(file) => h_flex()
                 .min_w_0()
@@ -297,8 +306,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                 .into_any_element(),
             None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
         };
-        let ring = Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground);
-        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(div().flex_none().child(ring)).child(what).into_any_element()
+        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
     } else {
         div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
     };
@@ -328,7 +336,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     // Inside the card, because the column cuts off what is beside it.
     let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
+    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks]).child(
         panel::tray(cx)
             .relative()
             .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -360,7 +368,8 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                             .child(secret::lines("title", &session.title, 2, cx)),
                     )
-                    .child(body),
+                    .child(body)
+                    .children(line),
             )
             .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
             .when(selected, |d| d.child(ring())),

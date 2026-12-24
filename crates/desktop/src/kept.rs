@@ -146,6 +146,7 @@ mod tests {
             blocked: None,
             folder: None,
             latest: Latest::default(),
+            agents_working: 0,
             queued: 0,
             failed: false,
             followup: None,
@@ -180,6 +181,7 @@ mod tests {
         let mut kept = Kept::default();
         kept.archive(&session("a", 1, State::Working), 2);
         kept.archive(&Session { failed: true, ..session("b", 1, State::Finished) }, 2);
+        kept.archive(&Session { agents_working: 1, ..session("d", 1, State::Ready) }, 2);
         assert_eq!(kept, Kept::default());
         kept.archive(&session("c", 9, State::Finished), 2);
         assert_eq!(kept.archived["c"], 9, "a teammate's clock can be ahead");

@@ -1,16 +1,19 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
+mod agents;
 mod board;
 mod commits;
 mod composer;
 pub mod folder;
 mod icons;
+mod marks;
 mod new_task;
 pub mod panel;
 mod results;
 pub mod secret;
 mod session_menu;
 mod session_view;
+mod settings;
 mod shell;
 mod sidebar;
 mod transcript;
@@ -21,7 +24,7 @@ pub use shell::Shell;
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{LastTask, Layout};
+use agentmind_desktop::layout::{LastTask, Layout, Look};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -30,10 +33,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, StopEditing, Pin, Rename, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 18] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 21] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -49,6 +52,9 @@ pub fn bind_keys(cx: &mut App) {
         ("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
         ("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
         ("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
+        ("secondary-,", Box::new(OpenSettings), Some("Shell")),
+        ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
+        ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
         // While the menu of a session is open.
         ("p", Box::new(Pin), Some("PopupMenu")),
         ("r", Box::new(Rename), Some("PopupMenu")),
@@ -69,6 +75,8 @@ pub struct Shared {
     /// What was typed but not sent: follow-ups by session, and a new task by `new_task::DRAFT`.
     pub drafts: Rc<RefCell<HashMap<String, String>>>,
     pub layout: Rc<Cell<Layout>>,
+    /// The name of this computer. None until it was read.
+    pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
     /// Pins, own names and the archive.
@@ -91,6 +99,11 @@ impl Shared {
         if self.layout.replace(layout) != layout {
             cx.background_spawn(async move { layout.save() }).detach();
         }
+    }
+
+    pub fn look(&self, look: Look, window: &mut Window, cx: &mut App) {
+        self.keep_layout(|layout| layout.look = look, cx);
+        theme::show(look, Some(window), cx);
     }
 }
 
