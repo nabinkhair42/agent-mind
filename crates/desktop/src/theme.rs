@@ -62,6 +62,8 @@ pub const INDENT: Pixels = px(31.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
+/// The mark of AgentMind on the New task page.
+pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
@@ -97,8 +99,8 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the search results and the list of changed files.
-pub const FILE_ROW: Pixels = px(30.);
+/// Rows in the list of changed files.
+pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(7.);
@@ -107,6 +109,20 @@ pub const ROW_RADIUS: Pixels = px(7.);
 pub const MEASURE: Pixels = px(700.);
 /// The least space beside it.
 pub const BESIDE: Pixels = px(28.);
+/// The marks beside it, one for each question: how thick and how far apart, and how long under the pointer, next to it
+/// and so on, down to the length at rest. As many as fit in `MARKS`.
+pub const MARK_LINE: Pixels = px(2.);
+pub const MARK_STEP: Pixels = px(10.);
+pub const MARK_LENGTHS: [Pixels; 5] = [px(26.), px(20.), px(14.), px(10.), px(6.)];
+pub const MARKS: Pixels = px(640.);
+/// From the edge of the page to the card. The marks need this much free space beside the text.
+pub const MARKS_WIDTH: Pixels = px(52.);
+/// How long the marks take to fade out where there are more of them.
+pub const MARKS_FADE: Pixels = px(40.);
+/// The card beside a mark, and the lines in it.
+pub const CARD_WIDTH: Pixels = px(320.);
+pub const CARD_LINE: Pixels = px(20.);
+pub const CARD_RADIUS: Pixels = px(14.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
@@ -143,6 +159,16 @@ pub const MENU_LEAST: Pixels = px(200.);
 /// What the check mark and the edges of a menu take beside its words.
 pub const MENU_AROUND: Pixels = px(48.);
 pub const FINDER_HEIGHT: Pixels = px(340.);
+/// The list of files beside their lines, and the width that a panel needs to have both.
+pub const FILE_LIST: Pixels = px(250.);
+pub const WITH_FILE_LIST: Pixels = px(680.);
+/// The header of a file is this high, and what the kit leaves free around its content.
+pub const FILE_HEADER: Pixels = px(32.);
+/// The colored edge of a changed line.
+pub const CHANGED_EDGE: Pixels = px(3.);
+/// From this width up the names of the compared branches stand beside the menu.
+pub const WITH_BRANCHES: Pixels = px(460.);
+pub const BRANCHES: Pixels = px(240.);
 /// A commit in the list: what it says, and below it which one it is and when it was made.
 pub const COMMIT_ROW: Pixels = px(48.);
 /// From this width up there is room for a diff side by side.
@@ -340,6 +366,11 @@ pub fn idle(theme: &Theme) -> Hsla {
 /// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
+}
+
+/// A mark beside the conversation: under the pointer, for the question in view, or any other.
+pub fn mark(theme: &Theme, pointed: bool, here: bool) -> Hsla {
+    theme.foreground.opacity(if pointed { 1. } else if here { 0.6 } else { 0.2 })
 }
 
 /// Labels and icons in the sidebar.

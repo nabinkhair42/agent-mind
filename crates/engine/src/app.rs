@@ -2,7 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session, State};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Question, Session, State};
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
@@ -209,6 +209,15 @@ impl App {
         }
     }
 
+    /// The session's branch and the one it is compared with. None for a teammate, whose computer does not say it.
+    pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
+        if self.elsewhere(session)?.is_some() {
+            return Ok(None);
+        }
+        let (current, base) = changes::branches(&folder(&self.graph()?.main, session)?).map_err(text)?;
+        Ok(Some((shown_path(&current), shown_path(&base))))
+    }
+
     /// The diffs of some changed files, in their order. Each can fail on its own.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
@@ -228,6 +237,11 @@ impl App {
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
+    }
+
+    /// What the person asked in a session, or only from one question on.
+    pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
+        graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
 
     pub fn search(&self, query: &str) -> Reply<Vec<Hit>> {
