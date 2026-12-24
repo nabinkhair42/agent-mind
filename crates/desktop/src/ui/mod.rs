@@ -1,6 +1,7 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
 mod board;
+mod commits;
 mod composer;
 mod icons;
 mod marks;
