@@ -14,7 +14,7 @@ pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach, only_nearby};
+pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -380,6 +380,16 @@ impl App {
     /// a team together again that could not find each other.
     pub fn join(&self, invite: &str) -> Reply<String> {
         self.team.change(async |team| team.join(invite).await)
+    }
+
+    /// Looks for computers on the same network, and shows them this one, until the answer is dropped or ten minutes are over.
+    pub fn look_nearby(&self) -> Reply<Looking> {
+        self.team.with(async |team| team.look_nearby().await)
+    }
+
+    /// The name that everyone on the network sees meanwhile.
+    pub fn nearby_name(&self) -> Reply<String> {
+        self.name().map(|name| sync::shown_name(&name))
     }
 
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.

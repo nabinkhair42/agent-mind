@@ -126,7 +126,7 @@ impl Computers {
         let Invite::Waiting { made, .. } = &self.invite else { return };
         let ran_out = time_left(made.elapsed().unwrap_or_default()).is_none();
         self.invite_note = Some(match state {
-            Invited::Waiting if !ran_out => return,
+            Invited::Waiting | Invited::Member if !ran_out => return,
             Invited::Used => Ok("The invite was used. The new computer is in the list.".into()),
             _ if ran_out => Err("The invite ran out after ten minutes. Make a new one.".into()),
             _ => Err("The invite no longer works, because a computer was removed. Make a new one.".into()),
@@ -227,7 +227,7 @@ impl Computers {
             let asked = code.clone();
             let became = cx.background_spawn(async move { backend.cancel_invite(&asked) });
             let note: Note = match became.await {
-                Ok(Invited::Ended) => Ok("The invite was cancelled. Nobody can join with it.".into()),
+                Ok(Invited::Ended | Invited::Member) => Ok("The invite was cancelled. Nobody can join with it.".into()),
                 Ok(Invited::Used) => Ok("A computer already joined with it.".into()),
                 Ok(Invited::Waiting) => Err("The invite was not cancelled. Try again.".into()),
                 Err(why) => Err(format!("The invite was not cancelled. {why}").into()),

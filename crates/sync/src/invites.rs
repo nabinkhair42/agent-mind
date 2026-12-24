@@ -32,6 +32,8 @@ struct Knock {
 pub enum Invited {
     Waiting,
     Used,
+    /// Still valid, but a computer that is in the team already came with it. After `cancel`, it is ended too.
+    Member,
     /// Its time ran out, or a computer was removed.
     Ended,
 }
