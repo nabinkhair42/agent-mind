@@ -126,14 +126,16 @@ impl Agents {
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
-        let mut all = messaging::queued(store, bare(session))?;
-        let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
-        let mut ix = 0;
-        all.retain(|q| {
-            ix += 1;
-            !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
-        });
-        Ok(all.into_iter().filter_map(followup).collect())
+        Ok(shown(messaging::queued(store, bare(session))?))
+    }
+
+    /// The same for every session at once, by the graph's id of the session.
+    pub fn queues(&self, store: &Store) -> Res<HashMap<String, Vec<Followup>>> {
+        let mut by_session: HashMap<String, Vec<messaging::Queued>> = HashMap::new();
+        for queued in messaging::all_queued(store)? {
+            by_session.entry(format!("session:{}", queued.session)).or_default().push(queued);
+        }
+        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all))).collect())
     }
 
     pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
@@ -155,6 +157,17 @@ impl Agents {
         self.wake();
         Ok(format!("session:{id}"))
     }
+}
+
+/// Leaves out what was delivered, and a failure that was sent again since.
+fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
+    let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
+    let mut ix = 0;
+    all.retain(|q| {
+        ix += 1;
+        !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
+    });
+    all.into_iter().filter_map(followup).collect()
 }
 
 fn followup(q: messaging::Queued) -> Option<Followup> {
@@ -300,6 +313,23 @@ mod tests {
         let text = "use ghp_abcdefghijklmnopqrstuvwxyz".into();
         let shown = followup(messaging::Queued { id: 1, session: "a".into(), text, status: "waiting".into() }).unwrap().text;
         assert_eq!(shown, "use [secret removed: GitHub token]");
+    }
+
+    #[test]
+    fn all_queues_at_once_are_the_same_as_one_by_one() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let agents = Agents::default();
+        assert!(agents.queues(&store).unwrap().is_empty());
+        for (session, text) in [("a", "one"), ("b", "two"), ("a", "three"), ("a", "one"), ("c", "four")] {
+            messaging::enqueue(&store, session, text).unwrap();
+        }
+        // The first was sent again since, and the last was delivered.
+        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
+        let mut all = agents.queues(&store).unwrap();
+        assert_eq!(all["session:a"].iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);
+        for session in ["session:a", "session:b", "session:c", "session:none"] {
+            assert_eq!(all.remove(session).unwrap_or_default(), agents.queue(&store, session).unwrap(), "{session}");
+        }
     }
 
     #[test]

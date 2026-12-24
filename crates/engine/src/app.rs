@@ -6,6 +6,7 @@ use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
+use agentmind::team::from_computer;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
@@ -148,16 +149,17 @@ impl App {
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
-        // shortcut: one small query per session, ask messaging for all of them at once past a few thousand sessions.
+        let computers = store.computers().map_err(text)?;
+        let mut queues = self.agents.queues(&store).map_err(text)?;
         for session in &mut sessions {
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
-            if let Some((computer, name, _)) = store.owner(&session.id).map_err(text)? {
-                if session.state == State::Elsewhere && near.iter().any(|(id, _)| *id == computer) {
+            if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
+                if session.state == State::Elsewhere && near.iter().any(|(id, _)| id == computer) {
                     session.state = State::Finished;
                 }
-                session.computer = Some(name);
+                session.computer = Some(name.clone());
             }
-            let queue = self.agents.queue(&store, &session.id).map_err(text)?;
+            let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
             session.failed = queue.last().is_some_and(|q| q.failed.is_some());
             let shown = if session.failed { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
