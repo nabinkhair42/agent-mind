@@ -1,6 +1,6 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Prepared, Res};
+use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -69,28 +69,24 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
     let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().into();
     let follow_ups = match agent {
-        Agent::Claude => match prepared(agent)? {
-            Prepared::Ready => FollowUps::Ready,
-            Prepared::ModOff => FollowUps::ModOff,
-            Prepared::ModMissing => FollowUps::ModMissing,
-        },
+        Agent::Claude => claude_mod()?,
         // They need no preparation. Which of their sessions take follow-ups is known for each session.
         _ => FollowUps::Ready,
     };
     Ok(AgentState::Found { version, follow_ups })
 }
 
-/// Whether an agent can be started here, and what is missing for follow-ups. The error says why it cannot.
-pub fn prepared(agent: Agent) -> Res<Prepared> {
-    if agent != Agent::Claude {
-        return run(agent.name(), &["--version"], None, QUICK)?.checked().map(|_| Prepared::Ready);
-    }
-    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?;
-    let plugins: Vec<Value> = serde_json::from_str(&listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
+/// Whether Claude Code has the AgentMind mod, which its follow-ups need.
+fn claude_mod() -> Res<FollowUps> {
+    mod_in(&run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?)
+}
+
+fn mod_in(listed: &str) -> Res<FollowUps> {
+    let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
     Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
-        Some(plugin) if plugin["enabled"] == true => Prepared::Ready,
-        Some(_) => Prepared::ModOff,
-        None => Prepared::ModMissing,
+        Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
+        Some(_) => FollowUps::ModOff,
+        None => FollowUps::ModMissing,
     })
 }
 
@@ -103,7 +99,7 @@ fn plugin_installed() -> bool {
     {
         return installed;
     }
-    let installed = prepared(Agent::Claude).is_ok_and(|state| state == Prepared::Ready);
+    let installed = claude_mod().is_ok_and(|state| state == FollowUps::Ready);
     *last = Some((Instant::now(), installed));
     installed
 }
@@ -419,6 +415,14 @@ fn shim_target(script: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mod_is_on_off_or_missing() {
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap(), FollowUps::Ready);
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap(), FollowUps::ModOff);
+        assert_eq!(mod_in(r#"[{"id":"another@one","enabled":true}]"#).unwrap(), FollowUps::ModMissing);
+        assert!(mod_in("not a list").is_err());
+    }
 
     #[test]
     fn claude_listing_keeps_running_sessions_and_reads_busy() {

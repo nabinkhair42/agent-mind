@@ -11,9 +11,9 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, Prepared, RUNNING};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -92,8 +92,6 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
-    /// Why it did not answer. Ends with `OFFLINE` when it could not be reached; none until it was asked.
-    pub problem: Option<String>,
 }
 
 /// The id of this computer among `computers`.
@@ -277,10 +275,9 @@ impl App {
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, problem: None };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
         let team = self.team.near().into_iter();
         let team = team.map(|Near { peer, link, .. }| Computer {
-            problem: link.problem(&peer.name),
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
@@ -326,11 +323,6 @@ impl App {
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.remove(computer).await)
-    }
-
-    /// Whether an agent can be started on this computer, and what is missing for follow-ups. Asks the agent's program.
-    pub fn prepared(&self, agent: Agent) -> Reply<Prepared> {
-        agentmind_messaging::prepared(agent).map_err(|e| hide(&e.to_string()))
     }
 
     /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.

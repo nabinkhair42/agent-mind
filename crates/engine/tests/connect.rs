@@ -189,7 +189,9 @@ fn on_the_same_network(root: &Path) {
     let id = ben.app.computers()[1].id.clone();
     timed("close", || drop(ben));
     until("the other side shows it offline", 5, || ana.link() == Some(Link::Offline));
-    assert_eq!(ana.app.computers()[1].problem.as_deref(), Some("Ben's PC is offline. Try again when AgentMind is open there."));
+    let there = ana.app.computers().remove(1);
+    assert!(!there.online);
+    assert_eq!(ana.app.link(&there.id).problem(&there.name).unwrap(), "Ben's PC is offline. Try again when AgentMind is open there.");
     ana.app.set_name("Ana's Mac").unwrap();
     work(&ana.folders, 4, 1);
     until("the new session is read", 10, || ana.app.overview().unwrap().sessions.iter().any(|s| s.id.ends_with(&session(4))));

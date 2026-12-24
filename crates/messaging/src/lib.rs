@@ -5,7 +5,7 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{RUNNING, agent, prepared};
+pub use agents::{RUNNING, agent};
 
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -53,15 +53,6 @@ pub enum Blocked {
     RestartSession,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
-}
-
-/// How far an agent on this computer is prepared for follow-ups.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Prepared {
-    Ready,
-    /// Claude Code has the AgentMind mod, switched off.
-    ModOff,
-    ModMissing,
 }
 
 /// What this computer has of an agent.

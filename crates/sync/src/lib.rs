@@ -68,8 +68,6 @@ const MAX_TEXT: usize = 30_000;
 pub const MAX_NAME: usize = 60;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
-/// Ends the error of a computer that did not answer.
-pub const OFFLINE: &str = "is offline. Try again when AgentMind is open there.";
 const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind on both computers.";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Connections that have not shown yet that they belong to the team, those of them that want to join, and connections
@@ -243,7 +241,7 @@ impl Link {
     /// Why the computer with this name cannot be used, as a sentence.
     pub fn problem(&self, name: &str) -> Option<String> {
         match self {
-            Self::Offline => Some(format!("{name} {OFFLINE}")),
+            Self::Offline => Some(format!("{name} is offline. Try again when AgentMind is open there.")),
             Self::Removed => Some(format!("{name} no longer knows this computer. Ask for a new invite.")),
             Self::Stopped(why) => Some(why.clone()),
             Self::Connecting | Self::FirstSync(_) | Self::Online => None,
