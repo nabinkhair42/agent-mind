@@ -28,6 +28,21 @@ Known limits of the connected engine:
 
 `crates/engine/tests/connect.rs` runs whole engines on made-up data: joining, a first sync of 20,000 messages, a restart at another port, a new name, a removal, two computers that reach each other only through a relay inside the test, one of them moving to another relay, and a program that is stopped for half a minute like a computer that sleeps. Real networks, iroh's public relays, Windows and Linux were not tried.
 
+Speed, measured on 24 December 2026 with `crates/engine/examples/team_cost.rs`: whole engines of a release build, all on one Mac, each in a program and folder of its own, over the Mac's own network, with stand-in agents. Each computer has 1,000 made-up sessions with 100,000 messages. So real networks, relays and other computers are not in these numbers.
+
+| What | Team of 2 | 5 | 10 | Before, for 2 / 5 / 10 |
+|---|---|---|---|---|
+| A new computer has everything | 3.6 s | 14.3 s | 34.9 s | 6.6 / 26.3 / 103 s |
+| A new message shows on another computer, middle | 1.0 s | 0.9 s | 1.1 s | 7.1 s / not measured |
+| The same, longest of 20 messages; the target is 2 s | 1.9 s | 1.6 s | 1.7 s | 9.3 s / not measured |
+| A computer is back, with 5,000 new messages on each side | 1.1 s | 1.7 s | 3.7 s | 3.0 / 7.0 / 15.1 s |
+| A follow-up is in the other computer's queue, middle | 3 ms | not measured | 4 ms | not comparable |
+
+- The new version ran on a quiet Mac, 95 to 98 % idle except once at 86 %. A person used the Mac during some of the runs of the version before, so those numbers can be too high. That version is commit 825aac8.
+- While a new computer gets everything from nine others, it needs at most 113 MB, and its board answers within 14 ms.
+- **A quiet team of ten**, measured for five minutes, costs each computer about 0.6 % of one processor core, 13 wake-ups and 2 kB sent a second, and 41 MB. An engine without a team needs 0.4 to 0.5 %. Nearly all of that is looking every 1.5 seconds whether a transcript changed, so it grows with the number of transcripts. In another run, while the Mac's screen was off, the same work took 1.1 %. The likely reason is that the processor ran slower: at low priority the same work takes 1.15 %.
+- Not measured: a real laptop on battery, and a quiet computer with many thousand transcripts.
+
 Known limits of what a stranger or a wrong clock can do:
 
 - Someone who knows a computer's address can take the 32 places for unknown connections with handshakes that never end, each for up to 10 seconds, which delays teammates. Those who finish the handshake and then say nothing only take the 8 places for joining, which delays new computers.

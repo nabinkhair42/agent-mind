@@ -69,6 +69,11 @@ impl Others {
         };
         *held(&self.running) = None;
         let _ = runtime.block_on(async { timeout(WAIT, team.close()).await });
+        // One that is busy with the graph would go on after the runtime is gone, and panic at its next pause.
+        for task in [syncing, watching, sending] {
+            task.abort();
+            let _ = runtime.block_on(task);
+        }
         end
     }
 
