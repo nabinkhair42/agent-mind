@@ -170,7 +170,7 @@ fn claude(args: &[&str]) -> Res<()> {
     match args.first() {
         Some(&"agents") => println!("{}", json!([{"pid":1,"sessionId":claude_id(n, 0),"cwd":home.join("work/shop"),"kind":"interactive","status":"idle"}])),
         Some(&"plugin") => println!("[]"),
-        _ => println!("1.0.0"),
+        _ => println!("2.1.333 (Claude Code)"), // The oldest that takes follow-ups.
     }
     Ok(())
 }

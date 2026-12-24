@@ -371,6 +371,7 @@ mac() {
     printf '#!/bin/sh\necho "[]"\n' >"$mac/bin/claude"; cp "$mac/bin/claude" "$mac/bin/codex"; chmod 755 "$mac/bin/"*
     on_mac() {
         env -i HOME="$mac/c99" USER= AGENTMIND_HOME="$mac/c99/data" CLAUDE_CONFIG_DIR="$mac/c99/claude" CODEX_HOME="$mac/c99/codex" \
+            COPILOT_HOME="$mac/c99/copilot" XDG_DATA_HOME="$mac/c99/share" XDG_STATE_HOME="$mac/c99/state" XDG_CONFIG_HOME="$mac/c99/config" \
             SHELL=/bin/sh PATH="$mac/bin:/usr/bin:/bin" sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote tcp "*:*"))
             (deny network-outbound (remote udp "*:53") (remote udp "*:1900") (remote udp "*:5351"))(deny network-outbound (literal "/private/var/run/mDNSResponder"))' \
             "$here/../../../../target/release/agentmind" "$@" >"$mac/out" 2>>"$mac/log" &
