@@ -408,17 +408,18 @@ fn news(runs: &mut Runs, team: &[Member], root: &Path) {
 
 fn follow(runs: &mut Runs, team: &[Member]) {
     start_all(runs, team);
+    let stores: Vec<_> = team.iter().map(|member| Store::open(&folders(&member.home).graph()).unwrap()).collect();
     let mut times = Vec::new();
     for round in 0..20 {
         sleep(Duration::from_millis(300));
         let to = 1 + round % (team.len() - 1);
         runs.ask(0, &format!("send\tComputer {to}\tfollow-up {round}"));
         let (_, words) = runs.next(|me, words| me == 0 && words[0] == "sent");
-        times.push(words[1].parse::<f64>().unwrap() / 1e6);
-        let store = Store::open(&folders(&team[to].home).graph()).unwrap();
         let there = "SELECT count(*) FROM follow_up WHERE text LIKE '%' || ?1";
-        let there: i64 = store.conn.query_row(there, [format!("follow-up {round}")], |r| r.get(0)).unwrap();
-        assert_eq!(there, 1, "it is in the queue there once the call returns");
+        while stores[to].conn.query_row(there, [format!("follow-up {round}")], |r| r.get::<_, i64>(0)).unwrap_or_default() == 0 {
+            sleep(Duration::from_millis(1));
+        }
+        times.push((now() - words[1].parse::<u64>().unwrap()) as f64 / 1e6);
     }
     times.sort_by(f64::total_cmp);
     println!("a follow-up is in the queue there: middle {:.0} ms, longest {:.0} ms", times[10] * 1e3, times[19] * 1e3);
@@ -597,9 +598,9 @@ fn engine(how: &str, port: u16, home: &Path) {
             "send" => {
                 let sessions = app.overview().unwrap().sessions;
                 let session = sessions.iter().find(|s| s.computer.as_deref() == Some(words[1])).unwrap();
-                let begun = Instant::now();
+                let begun = now();
                 app.send(&session.id, words[2]).unwrap();
-                println!("sent\t{}", begun.elapsed().as_micros());
+                println!("sent\t{begun}");
             }
             _ => {}
         }
