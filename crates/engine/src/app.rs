@@ -11,7 +11,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, Prepared, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
 use std::fs::{File, TryLockError};
@@ -47,12 +47,29 @@ pub struct Followup {
     pub failed: Option<String>,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
-    /// This person wrote it, it waits, and nothing in it is hidden.
+    /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
+    /// The computer it is for, when that is not this one, and how far it got.
+    pub to: Option<(String, Way)>,
+    /// When it was written, in seconds since 1970. None when nobody noted it.
+    pub at: Option<i64>,
+}
+
+/// How far a follow-up for another computer got.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// It waits here until that computer can be reached, for 7 days at most. It can be reworded and removed.
+    Here,
+    /// It is being sent, or was sent and the answer was lost. It may have arrived, so it is too late to change it.
+    Leaving,
+    /// That computer has it, and it waits there until the session is free.
+    There,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Detail {
+    /// The local date, to leave it out of today's times.
+    pub today: String,
     pub commits: Vec<Commit>,
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
@@ -173,6 +190,7 @@ impl App {
     pub fn detail(&self, session: &str) -> Reply<Detail> {
         let store = self.graph()?.store();
         Ok(Detail {
+            today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
@@ -193,12 +211,21 @@ impl App {
         }
     }
 
-    pub fn diff(&self, session: &str, compare: &Compare, file: &FileChange) -> Reply<Diff> {
-        let diff = match self.elsewhere(session)? {
-            Some((computer, there)) => self.team.ask(&computer, async |team| team.diff(&computer, &there, compare.clone(), &file.path).await)?,
-            None => changes::diff(&folder(&self.graph()?.main, session)?, compare, file).map_err(text)?,
+    /// The diffs of some changed files, in their order. Each can fail on its own.
+    pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
+        let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
+            // shortcut: asks for one file after the other, ask for all in one message once teams wait for this.
+            Some((computer, there)) => self.team.ask(&computer, async |team| {
+                let mut diffs = Vec::new();
+                for file in files {
+                    diffs.push(team.diff(&computer, &there, compare.clone(), &file.path).await.map_err(text));
+                }
+                Ok(diffs)
+            })?,
+            None => changes::diffs(&folder(&self.graph()?.main, session)?, compare, files).map_err(text)?,
         };
-        Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+        let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut });
+        Ok(files.iter().zip(diffs).map(shown).collect())
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -220,17 +247,24 @@ impl App {
         Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
     }
 
-    /// For a teammate's session this returns once that computer has it. A follow-up that fails there later shows up there.
+    /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
+    /// the queue until that computer says that the agent has it, or why not.
     pub fn send(&self, session: &str, message: &str) -> Reply<()> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
-            let send = async |team: &sync::Team, id: &str| team.follow_up(&computer, id, &there, message).await;
-            return self.team.send([&computer, &there, message], send).map(drop);
+        if let Some((computer, _)) = self.elsewhere(session)? {
+            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
+                return Err(near.link.problem(&near.peer.name).unwrap_or_default());
+            }
+            agentmind_messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            self.team.post();
+            return Ok(());
         }
         self.agents.send(&self.graph()?.store(), session, message).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
+        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)?;
+        self.team.post();
+        Ok(())
     }
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
@@ -285,7 +319,8 @@ impl App {
         self.team.change(async |team| team.cancel(invite).await)
     }
 
-    /// Joins the team of the computer that made the invite, and returns that computer's name.
+    /// Joins the team of the computer that made the invite, and returns that computer's name. Also brings two computers of
+    /// a team together again that could not find each other.
     pub fn join(&self, invite: &str) -> Reply<String> {
         self.team.change(async |team| team.join(invite).await)
     }
@@ -330,7 +365,8 @@ impl App {
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.start_task(&store, agent, folder, task).map_err(text)
+        // The reason can repeat what the agent printed.
+        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
     }
 }
 

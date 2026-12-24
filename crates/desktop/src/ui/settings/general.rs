@@ -2,10 +2,11 @@
 
 use super::super::Shared;
 use super::{Page, card, heading, row};
+use crate::theme;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::settings::CLOSING;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 
 pub fn page(shared: &Shared, cx: &App) -> Div {
@@ -21,7 +22,9 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
                 shared.look(Look::ALL[ix].1, window, cx);
             }
         });
-    let look = row("look-note", "Look", Ok("System follows this computer, also while AgentMind is open.".into()), looks, cx);
+    // Its own ground, so that the looks which are not chosen are buttons too.
+    let looks = div().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(looks);
+    let look = row("look-note", "Look", Ok("System follows this computer.".into()), looks, cx);
     let closing = row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx);
     v_flex().child(heading(Page::General, None)).child(card("Window", None, [look.into_any_element(), closing.into_any_element()], None, cx))
 }

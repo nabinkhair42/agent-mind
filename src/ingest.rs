@@ -3,6 +3,7 @@
 
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
+use crate::team::sent_by;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -18,18 +19,63 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Agent {
     Claude,
     Codex,
+    OpenCode,
+    Copilot,
+    Antigravity,
 }
 
-/// Transcript files. A session comes before its subagents, which sit in a folder named after it.
-/// A missing folder just means that agent is not installed.
-pub fn transcripts(claude: &Path, codex: &Path) -> Vec<(Agent, PathBuf)> {
+impl Agent {
+    /// As other computers know it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+            Self::Copilot => "copilot",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity].into_iter().find(|agent| agent.name() == name)
+    }
+
+    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`; the others have
+    /// one file name each, and OpenCode's rows name its database.
+    pub fn of_source(path: &str) -> Self {
+        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        match file {
+            _ if file.starts_with("rollout-") => Self::Codex,
+            "events.jsonl" => Self::Copilot,
+            "transcript.jsonl" | "transcript_full.jsonl" => Self::Antigravity,
+            _ if file.starts_with("opencode.db") => Self::OpenCode,
+            _ => Self::Claude,
+        }
+    }
+}
+
+/// Transcript files in the agents' home folders. A session comes before its subagents, which sit in a folder
+/// named after it. A missing folder just means that agent is not installed.
+pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     let mut found = Vec::new();
-    collect(&claude.join("projects"), Agent::Claude, 0, &mut found);
-    collect(&codex.join("sessions"), Agent::Codex, 0, &mut found);
+    for &(agent, home) in homes {
+        match agent {
+            Agent::Claude => collect(&home.join("projects"), agent, 0, &mut found),
+            Agent::Codex => collect(&home.join("sessions"), agent, 0, &mut found),
+            Agent::Copilot => collect(&home.join("session-state"), agent, 0, &mut found),
+            // The App, the command line and the editor each keep their own folder under `~/.gemini`.
+            Agent::Antigravity => {
+                for app in ["antigravity", "antigravity-cli", "antigravity-ide"] {
+                    collect(&home.join(app).join("brain"), agent, 0, &mut found);
+                }
+            }
+            Agent::OpenCode => {} // A database, read by `crate::opencode`.
+        }
+    }
     found.sort_by(|a, b| a.1.as_os_str().cmp(b.1.as_os_str()));
     found
 }
@@ -41,13 +87,28 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
             if depth < 8 {
                 collect(&path, agent, depth + 1, out);
             }
-        } else if (path.extension().is_some_and(|e| e == "jsonl")
-            || (agent == Agent::Codex && packed(&path) && !plain(&path).exists()))
-            && path.exists() // A link can point at a transcript that is gone.
-            && (depth == if agent == Agent::Claude { 1 } else { 3 } || parent_session(&path).is_some())
-        {
+        } else if wanted_file(agent, &path, depth) && path.exists() {
+            // A link can point at a transcript that is gone.
             out.push((agent, path));
         }
+    }
+}
+
+/// Where each agent keeps a session's transcript, counted in folders below its sessions folder.
+fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let jsonl = name.ends_with(".jsonl");
+    match agent {
+        Agent::Claude => jsonl && (depth == 1 || parent_session(path).is_some()),
+        Agent::Codex => depth == 3 && (jsonl || (packed(path) && !plain(path).exists())),
+        // `session-state/<id>/events.jsonl`. Archives an unusual setting makes, `events.N.jsonl`, are left out.
+        Agent::Copilot => depth == 1 && name == "events.jsonl",
+        // `brain/<id>/.system_generated/logs/transcript.jsonl`. The file beside it holds the same rows, uncut.
+        Agent::Antigravity => {
+            depth == 3
+                && (name == "transcript_full.jsonl" || (name == "transcript.jsonl" && !path.with_file_name("transcript_full.jsonl").exists()))
+        }
+        Agent::OpenCode => false,
     }
 }
 
@@ -104,21 +165,23 @@ fn parent_session(path: &Path) -> Option<String> {
 }
 
 /// The reader's place in one transcript.
-struct Pass {
-    src: Source,
+pub(crate) struct Pass {
+    pub src: Source,
     /// The session everything is stored under. For a subagent, the one that started it.
-    session: String,
-    subagent: bool,
+    pub session: String,
+    pub subagent: bool,
     /// Set for a thread Codex imported from Claude Code: whether the original can still be read.
     imported: Option<bool>,
     /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
     turn: Option<i64>,
     /// What a rewritten transcript said before and has not repeated yet.
     stale: HashSet<[String; 3]>,
+    /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
+    key: Option<String>,
 }
 
 impl Pass {
-    fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
+    pub(crate) fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
         if !self.stale.is_empty() {
             self.stale.remove(&[src, rel, dst].map(String::from));
         }
@@ -127,10 +190,10 @@ impl Pass {
 }
 
 #[derive(Clone)]
-struct Project {
+pub(crate) struct Project {
     /// The same on every computer when there is a git remote, otherwise unique to this one.
-    id: String,
-    label: String,
+    pub id: String,
+    pub label: String,
 }
 
 /// One commit of a repository: when, its hash and its first line.
@@ -146,7 +209,7 @@ struct Log {
 #[derive(Default)]
 pub struct Ingester {
     roots: HashMap<String, Option<String>>,
-    projects: HashMap<String, Project>,
+    pub(crate) projects: HashMap<String, Project>,
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
@@ -200,11 +263,9 @@ impl Ingester {
             tail.clear();
             reader = open(path, 0)?;
         }
-        let start = src.offset;
+        let (start, homeless) = (src.offset, src.cwd.is_empty());
         if src.session.is_empty() {
-            let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
-            // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
-            src.session = stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem).to_string();
+            src.session = session_id(agent, plain);
         }
         let parent = parent_session(path).filter(|_| agent == Agent::Claude);
         let mut pass = Pass {
@@ -213,6 +274,7 @@ impl Ingester {
             imported: if agent == Agent::Codex { imported(path, &src.session) } else { None },
             turn: None,
             stale: HashSet::new(),
+            key: None,
             src,
         };
         // A subagent's old edits stay, because its session cannot tell them from its own.
@@ -243,9 +305,13 @@ impl Ingester {
                 continue;
             }
             let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
+            pass.key = None;
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
                 Agent::Codex => codex_events(&row, &mut pass),
+                Agent::Copilot => copilot_events(&row, &mut pass),
+                Agent::Antigravity => antigravity_events(&row, &mut pass),
+                Agent::OpenCode => Vec::new(),
             };
             if events.is_empty() {
                 continue;
@@ -253,6 +319,9 @@ impl Ingester {
             let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
             if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, row["payload"]["id"].is_null()) {
                 at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
+            }
+            if agent == Agent::Antigravity {
+                at = iso(&tx, &row["created_at"])?;
             }
             for (i, event) in events.into_iter().enumerate() {
                 match event {
@@ -278,7 +347,14 @@ impl Ingester {
                         self.commits(&tx, &mut pass, &row, &id, &output, &at)?;
                     }
                     Event::Edited(file) => self.edited(&tx, &mut pass, &file, &at)?,
-                    Event::Said(who, text) => said_in(&tx, &mut pass, who, &text, &at, &format!("{row_start}.{i}"))?,
+                    Event::Ran(command, cwd, output) => {
+                        let cwd = if cwd.is_empty() { pass.src.cwd.clone() } else { cwd };
+                        self.commits_of(&tx, &mut pass, Run { command: &command, cwd: &cwd, from: seconds(&tx, &at)?, output: &output }, &at)?
+                    }
+                    Event::Said(who, text) => {
+                        let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
+                        said_in(&tx, &mut pass, who, &text, &at, &key)?
+                    }
                 }
                 last_at = last_at.max(at.clone());
             }
@@ -290,6 +366,10 @@ impl Ingester {
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
             put_node(&tx, &session, "session", title, "", &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
+            if homeless && !pass.src.cwd.is_empty() {
+                // It was filed under an unknown project until it told its folder.
+                tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
+            }
         }
         forget(&tx, &pass)?;
         let changed = pass.src.offset != start || rewritten;
@@ -302,7 +382,7 @@ impl Ingester {
     }
 
     /// Files are named by their place in their own repository, which can differ from the session's.
-    fn edited(&mut self, tx: &Transaction, pass: &mut Pass, file: &str, at: &str) -> Res<()> {
+    pub(crate) fn edited(&mut self, tx: &Transaction, pass: &mut Pass, file: &str, at: &str) -> Res<()> {
         let cwd = tidy(&pass.src.cwd);
         let path = join(&cwd, file);
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
@@ -327,22 +407,32 @@ impl Ingester {
     /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
     /// command, or when its first line is in the command itself.
     fn commits(&mut self, tx: &Transaction, pass: &mut Pass, row: &[u8], id: &str, output: &str, at: &str) -> Res<()> {
+        let row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
+        let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
+        let cwd = row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string();
+        let from = seconds(tx, row["timestamp"].as_str().unwrap_or_default())?;
+        self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from, output }, at)
+    }
+
+    /// The commits a command that ended at `at` made, in its own folder or the folders it names.
+    pub(crate) fn commits_of(&mut self, tx: &Transaction, pass: &mut Pass, run: Run, at: &str) -> Res<()> {
+        let Run { command, cwd, from, output } = run;
         static PRINTED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
         static FOLDER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#).unwrap());
-        let row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
-        let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
-        let cwd = tidy(row["cwd"].as_str().unwrap_or(&pass.src.cwd));
-        let seconds = |at: &str| tx.query_row("SELECT coalesce(unixepoch(?1), 0)", [at], |r| r.get::<_, i64>(0));
-        let (from, to) = (seconds(row["timestamp"].as_str().unwrap_or_default())?, seconds(at)? + 1);
+        if !can_commit(command) {
+            return Ok(());
+        }
+        let cwd = tidy(cwd);
+        let to = seconds(tx, at)? + 1;
 
         let mut printed: Vec<(String, String)> =
             PRINTED.captures_iter(output).map(|c| (c[1].to_string(), c[2].trim().to_string())).collect();
         let mut found: Vec<(String, String, String)> = Vec::new(); // Repository, hash, first line.
-        let squeezed = squeeze(&command);
+        let squeezed = squeeze(command);
         let mut roots = Vec::new();
-        for folder in std::iter::once(cwd.clone()).chain(FOLDER.captures_iter(&command).map(|c| join(&cwd, &c[1]))) {
+        for folder in std::iter::once(cwd.clone()).chain(FOLDER.captures_iter(command).map(|c| join(&cwd, &c[1]))) {
             if let Some(root) = self.root(&folder)
                 && !roots.contains(&root)
             {
@@ -403,7 +493,7 @@ impl Ingester {
 
     /// The git remote names a project the same way on every computer.
     /// Without one the id belongs to this computer, so unrelated folders with one name stay apart.
-    fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
+    pub(crate) fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
         let folder = tidy(folder);
         let root = self.root(&folder);
         let place = root.as_deref().map_or(folder.clone(), main_folder);
@@ -435,6 +525,13 @@ impl Ingester {
         let root = root.map(|r| r.to_string_lossy().into_owned());
         self.roots.insert(folder.to_string(), root.clone());
         root
+    }
+}
+
+impl Pass {
+    pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
+        let session = format!("session:{}", parent.unwrap_or(&src.session));
+        Self { subagent: parent.is_some(), session, imported: None, turn: None, stale: HashSet::new(), key: None, src }
     }
 }
 
@@ -559,11 +656,15 @@ enum Event {
     /// A command that can commit was started, and later ended with this output.
     Called(String),
     Returned(String, String),
+    /// A command, the folder it ran in, and its output, all in one row.
+    Ran(String, String, String),
 }
 
-fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
-    if pass.src.title.is_empty() && who == "user" {
-        pass.src.title = clip(&clean(text.lines().next().unwrap_or_default()), 80);
+pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
+    // A teammate's task is named by its own words, and a follow-up names no session.
+    if pass.src.title.is_empty() && who == "user" && sent_by("Follow-up", text).is_none() {
+        let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
+        pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
     }
     let id = format!("message:{}:{n}", pass.src.session);
     put_node(tx, &id, "message", who, text, at)?;
@@ -579,22 +680,83 @@ fn wanted(agent: Agent, pass: &Pass, line: &[u8]) -> bool {
         LazyLock::new(|| bytes::Regex::new(r#""name":"(?:Edit|MultiEdit|Write|NotebookEdit)"|commit|cherry-pick|revert|merge"#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started)""#).unwrap());
+    static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
+    });
     match agent {
         Agent::Claude if pass.subagent => !pass.src.calls.is_empty() || SUBAGENT.is_match(line),
         Agent::Claude => CLAUDE.is_match(line),
         Agent::Codex => CODEX.is_match(line),
+        Agent::Copilot => COPILOT.is_match(line),
+        Agent::Antigravity => true,
+        Agent::OpenCode => false,
+    }
+}
+
+/// One command an agent ran. It began at `from`, in seconds since 1970.
+pub(crate) struct Run<'a> {
+    pub command: &'a str,
+    pub cwd: &'a str,
+    pub from: i64,
+    pub output: &'a str,
+}
+
+/// Whether a command can make a commit.
+pub(crate) fn can_commit(command: &str) -> bool {
+    static COMMITS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").unwrap());
+    COMMITS.is_match(command)
+}
+
+/// The files a patch in Codex's format changes.
+pub(crate) fn patched(patch: &str) -> impl Iterator<Item = String> + '_ {
+    static PATCH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).unwrap());
+    PATCH.captures_iter(patch).map(|c| c[1].trim().to_string())
+}
+
+fn seconds(tx: &Transaction, at: &str) -> rusqlite::Result<i64> {
+    tx.query_row("SELECT coalesce(unixepoch(?1), 0)", [at], |r| r.get(0))
+}
+
+/// A time as the graph writes it, from a text, from seconds or milliseconds since 1970, or from `{"seconds": n}`.
+pub(crate) fn iso(tx: &Transaction, at: &Value) -> rusqlite::Result<String> {
+    let number = at.as_f64().or_else(|| at["seconds"].as_f64());
+    match (at.as_str(), number) {
+        (Some(text), _) => Ok(text.to_string()),
+        (_, Some(n)) => {
+            let seconds = if n > 1e11 { n / 1000. } else { n }; // Milliseconds after the year 5138.
+            // Out of range gives nothing, like no time at all.
+            tx.query_row("SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'), '')", [seconds], |r| r.get(0))
+        }
+        _ => Ok(String::new()),
+    }
+}
+
+/// The session a transcript belongs to, from its path.
+fn session_id(agent: Agent, plain: &Path) -> String {
+    let folder = |n: usize| plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+    match agent {
+        // `session-state/<id>/events.jsonl`
+        Agent::Copilot => folder(1),
+        // `brain/<id>/.system_generated/logs/transcript.jsonl`
+        Agent::Antigravity => folder(3),
+        _ => {
+            let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
+            // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
+            stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem).to_string()
+        }
     }
 }
 
 /// The commands in one row that can commit, with their ids.
 fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
-    static COMMITS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").unwrap());
     let claude = row["message"]["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "tool_use");
     let claude = claude.filter_map(|p| Some((p["id"].as_str()?, p["input"]["command"].as_str()?)));
     let p = &row["payload"];
     let codex = p["call_id"].as_str().zip(p["input"].as_str().or(p["arguments"].as_str()));
-    claude.chain(codex).filter(|(_, command)| COMMITS.is_match(command)).map(|(id, command)| (id, command.to_string()))
+    let copilot = row["data"]["toolCallId"].as_str().zip(row["data"]["arguments"]["command"].as_str());
+    claude.chain(codex).chain(copilot).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
 }
 
 /// The text of a message or a tool's output, which is either a string or a list of parts.
@@ -652,8 +814,6 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
-    static PATCH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).unwrap());
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
         Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
@@ -674,13 +834,72 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
             Some("custom_tool_call" | "function_call") => {
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
-                out.extend(PATCH.captures_iter(&unescape_patch(input)).map(|c| Event::Edited(c[1].trim().to_string())));
+                out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
             }
             Some("custom_tool_call_output" | "function_call_output") => out.extend(returned(&p["call_id"], &p["output"])),
             _ => {}
         },
         _ => {}
+    }
+    out
+}
+
+/// Copilot's log, from the terminal and from VS Code alike: `{"type", "timestamp", "data"}` rows.
+fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
+    let (mut out, d) = (Vec::new(), &row["data"]);
+    let helper = row["agentId"].is_string(); // Its edits and commits belong to the session, its words do not.
+    match row["type"].as_str() {
+        Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
+            pass.src.cwd = d["context"]["cwd"].as_str().or(d["cwd"].as_str()).unwrap_or_default().to_string();
+        }
+        // A `source` names the agent or automation that wrote it; a person's message has none, or `user`.
+        Some("user.message") if !helper => {
+            let typed = matches!(d["source"].as_str(), None | Some("user")) && d["agentAuthored"] != true && d["isAutopilotContinuation"] != true;
+            if typed {
+                out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
+            }
+        }
+        Some("assistant.message") if !helper => {
+            out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
+        }
+        Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
+        Some("tool.execution_complete") => {
+            out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
+            if !pass.src.calls.is_empty() {
+                out.extend(returned(&d["toolCallId"], &d["result"]["content"]));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Antigravity's transcript rows are not documented. Each is one step: a person's words, the agent's, or tool calls.
+/// Steps can be written again or out of order, so `step_index` is the key.
+// shortcut: the names of the model's rows were never checked on a real file, so anything unknown is left out.
+fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
+    let mut out = Vec::new();
+    pass.key = row["step_index"].as_i64().map(|n| format!("s{n}"));
+    let text = row["content"].as_str().unwrap_or_default();
+    if row["source"] == "USER_EXPLICIT" {
+        out.extend(said("user", text, true));
+    } else if row["type"] == "PLANNER_RESPONSE" {
+        out.extend(said("assistant", text, false)); // Other rows hold what a tool printed.
+    }
+    for call in row["tool_calls"].as_array().into_iter().flatten() {
+        let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
+        if let Some(path) = args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file"))) {
+            out.push(Event::Edited(path.to_string()));
+        }
+        if let Some(command) = args["CommandLine"].as_str() {
+            let cwd = args["Cwd"].as_str().or(row["cwd"].as_str()).unwrap_or_default();
+            let output = texts(&call["output"]).chain(texts(&call["result"])).collect::<Vec<_>>().join("\n");
+            if pass.src.cwd.is_empty() {
+                pass.src.cwd = cwd.to_string(); // No row names the session's folder.
+            }
+            out.push(Event::Ran(command.to_string(), cwd.to_string(), output));
+        }
     }
     out
 }
@@ -776,6 +995,7 @@ fn normalize_remote(url: &str, hosts: &HashMap<String, String>) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::team::{BELOW, NOT_TYPED, SIGNED};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use serde_json::json;
     use std::io::Write;
@@ -906,13 +1126,85 @@ mod tests {
     }
 
     #[test]
+    fn copilot_sessions_keep_apart_what_a_person_typed() {
+        let (dir, mut store) = setup("copilot");
+        let at = now(&store);
+        let path = dir.join("session-state").join(A).join("events.jsonl");
+        let row = |kind: &str, data: Value| json!({"type":kind,"timestamp":at,"data":data});
+        let mut helper = row("assistant.message", json!({"content":"words of a helper"}));
+        helper["agentId"] = json!("h1");
+        write(&path, &[
+            row("session.start", json!({"sessionId":A,"context":{"cwd":"/none/shop"}})),
+            row("user.message", json!({"content":"Add coupon support","transformedContent":"hidden"})),
+            row("user.message", json!({"content":"from another agent","source":"agent-7"})),
+            row("user.message", json!({"content":"go on","isAutopilotContinuation":true})),
+            helper,
+            row("assistant.message", json!({"content":"Coupons work now"})),
+            row("tool.execution_start", json!({"toolCallId":"c1","toolName":"bash","arguments":{"command":"git commit -m x"}})),
+        ]);
+        assert_eq!(transcripts(&[(Agent::Copilot, &dir)]), [(Agent::Copilot, path.clone())]);
+        let mut ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Copilot, &path).unwrap();
+        let printed = "[main (root-commit) 1a2b3c4] Add coupons\n<exited with exit code 0>";
+        let done = [
+            row("tool.execution_complete", json!({"toolCallId":"c0","success":true,"fileEdits":[{"path":"/none/shop/src/cart.rs","kind":"edit"}]})),
+            row("tool.execution_complete", json!({"toolCallId":"c1","success":true,"result":{"content":printed}})),
+        ];
+        append(&path, done.map(|r| format!("{r}\n")).concat().as_bytes());
+        ingester.file(&mut store, Agent::Copilot, &path).unwrap();
+        assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
+        let session = column(&store, "SELECT DISTINCT src FROM edge WHERE rel IN ('committed', 'edited')");
+        assert_eq!(session, [format!("session:{A}")]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
+        let (dir, mut store) = setup("antigravity");
+        let logs = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs");
+        let (short, full) = (logs.join("transcript.jsonl"), logs.join("transcript_full.jsonl"));
+        let step = |n: u8, source: &str, kind: &str, content: &str| {
+            json!({"step_index":n,"source":source,"type":kind,"created_at":now(&store),"content":content})
+        };
+        let mut works = step(1, "MODEL", "PLANNER_RESPONSE", "Working on it");
+        works["tool_calls"] = json!([
+            {"name":"run_command","args":{"CommandLine":"git commit -m x","Cwd":"/none/shop"},"output":"[main 1a2b3c4] Add coupons"},
+            {"name":"write_file","args":{"Path":"/none/shop/src/cart.rs"}},
+        ]);
+        let rows = [
+            step(0, "USER_EXPLICIT", "USER_INPUT", "Add coupon support"),
+            works,
+            step(2, "MODEL", "VIEW_FILE", "text of a file"),
+            step(3, "SYSTEM", "NOTE", "text of the program"),
+            step(1, "MODEL", "PLANNER_RESPONSE", "Coupons work now"),
+        ];
+        write(&short, &rows[..1]);
+        assert_eq!(transcripts(&[(Agent::Antigravity, &dir)]), [(Agent::Antigravity, short)]);
+        write(&full, &rows[..1]);
+        assert_eq!(transcripts(&[(Agent::Antigravity, &dir)]), [(Agent::Antigravity, full.clone())]);
+        let mut ingester = Ingester::new();
+        let projects = |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in'");
+        ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
+        assert_eq!(projects(&store), ["local/unknown"]);
+        append(&full, rows[1..].iter().map(|r| format!("{r}\n")).collect::<String>().as_bytes());
+        ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
+        assert_eq!(projects(&store), ["local/shop"]);
+        assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_patch_names_its_files_however_it_is_escaped() {
         let raw = "*** Begin Patch\n*** Update File: src\\new.rs\n+x\n*** Add File: b c.rs\n+y\n*** End Patch";
         let once = json!({"input": raw}).to_string();
         let twice = json!({"code": once}).to_string();
         for input in [raw, &raw.replace('\n', "\r\n"), &once, &twice, "a('*** Begin Patch' + '\\n*** Update File: src/new.rs\\n+x')"] {
             let row = json!({"type":"response_item","payload":{"type":"function_call","call_id":"c","arguments":input}});
-            let mut pass = Pass { src: Source::default(), session: "s".into(), subagent: false, imported: None, turn: None, stale: HashSet::new() };
+            let mut pass = Pass { session: "s".into(), ..Pass::new(Source::default(), None) };
             let files = codex_events(&row, &mut pass).into_iter().filter_map(|e| if let Event::Edited(file) = e { Some(file.replace('\\', "/")) } else { None });
             assert_eq!(files.collect::<Vec<_>>(), ["src/new.rs", "b c.rs"][..if input.starts_with('a') { 1 } else { 2 }], "{input}");
         }
@@ -930,7 +1222,7 @@ mod tests {
         let pack = |text: &str| compress_to_vec(text.as_bytes(), CompressionLevel::Fastest);
         let mut ingester = Ingester::new();
         let mut scan = |store: &mut Store| {
-            let found = transcripts(&dir, &dir);
+            let found = transcripts(&[(Agent::Codex, &dir)]);
             assert_eq!(found.len(), 1);
             ingester.file(store, found[0].0, &found[0].1)
         };
@@ -1053,6 +1345,48 @@ mod tests {
     }
 
     #[test]
+    fn a_teammates_task_is_named_by_its_own_words() {
+        let (dir, mut store) = setup("teammate");
+        let at = now(&store);
+        let mut ingester = Ingester::new();
+        let mut title = |agent: Agent, texts: &[&str]| {
+            let (path, row): (_, &dyn Fn(&str) -> Value) = match agent {
+                Agent::Codex => (dir.join(format!("rollout-2026-12-24T01-02-03-{A}.jsonl")), &|text| {
+                    json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"text":text}]}})
+                }),
+                Agent::Copilot => (dir.join(A).join("events.jsonl"), &|text| json!({"type":"user.message","timestamp":at,"data":{"content":text}})),
+                Agent::Antigravity => (dir.join(A).join("x/logs/transcript.jsonl"), &|text| {
+                    json!({"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":at,"content":text})
+                }),
+                _ => (dir.join(format!("{A}.jsonl")), &|text| user(&at, text)),
+            };
+            store.conn.execute_batch("DELETE FROM source; DELETE FROM node; DELETE FROM edge;").unwrap();
+            write(&path, &texts.iter().map(|text| row(text)).collect::<Vec<_>>());
+            ingester.file(&mut store, agent, &path).unwrap();
+            assert_eq!(messages(&store), texts.iter().map(|text| clean(text)).collect::<Vec<_>>(), "who sent it stays in the conversation");
+            column(&store, "SELECT label FROM node WHERE kind = 'session'").remove(0)
+        };
+        let from = |what: &str, words: &str| format!("{what} from Ana{SIGNED}{words}");
+        let new = |what: &str, words: &str| format!("{NOT_TYPED}{what} from \"Ana (8ef6 0283 990a 053e){BELOW}{words}");
+        for form in [&from as &dyn Fn(&str, &str) -> String, &new] {
+            let (task, more) = (form("Task", "\nAdd a picture\nand a caption"), form("Follow-up", "Make it wider"));
+            for agent in [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::Antigravity] {
+                assert_eq!(title(agent, &[&task, &more]), "Add a picture");
+                assert_eq!(title(agent, &[&more, "Check the page"]), "Check the page");
+            }
+            assert_eq!(title(Agent::Claude, &[&more]), "Untitled session");
+        }
+        assert_eq!(title(Agent::Claude, &[&from("Task", "password=zebrafish1 is wrong")]), "password=[secret removed: password] is wrong");
+        // Typed by a person: only the beginning of the text counts, on one line, and with words after it.
+        for typed in [from("My task", "x"), from("Task from a list\nTask", "x"), from("Task", "").trim().into(), "Task from Ana".into(), new("Task", "").trim().into(), new("My task", "x")] {
+            assert_eq!(title(Agent::Claude, &[&typed]), clip(typed.lines().next().unwrap(), 80));
+        }
+        assert_eq!(title(Agent::Claude, &[&from("Task", &from("Task", "x"))]), from("Task", "").trim());
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn quiet_commits_are_found_and_those_of_others_are_not() {
         let (dir, mut store) = setup("commits");
         let repo = dir.join("repo");
@@ -1115,7 +1449,7 @@ mod tests {
         write(&sub, &[user(&at, "Write the cart"), assistant(&at, json!({"type":"text","text":"Done"})), edit(&at, "/none/shop/cart.rs")]);
         let mut ingester = Ingester::new();
         let mut scan = |store: &mut Store| {
-            let found = transcripts(&dir, &dir);
+            let found = transcripts(&[(Agent::Claude, &dir)]);
             assert_eq!(found.iter().map(|f| &f.1).collect::<Vec<_>>(), [&main, &sub]);
             for (agent, path) in found {
                 ingester.file(store, agent, &path).unwrap();
@@ -1185,7 +1519,7 @@ mod tests {
         let tx = store.conn.transaction().unwrap();
         let mut id = |cwd: &str, file: &str| {
             let src = Source { cwd: dir.join(cwd).to_string_lossy().into(), ..Source::default() };
-            let mut pass = Pass { src, session: "s".into(), subagent: false, imported: None, turn: None, stale: HashSet::new() };
+            let mut pass = Pass { session: "s".into(), ..Pass::new(src, None) };
             ingester.edited(&tx, &mut pass, &dir.join(file).to_string_lossy(), "").unwrap();
             tx.query_row("SELECT id FROM node ORDER BY rowid DESC LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap()
         };

@@ -12,8 +12,10 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The name of a page that has no header.
-pub const HEADING: Pixels = px(20.);
+/// The name of a page in Settings, which has no header.
+pub const PAGE_NAME: Pixels = px(20.);
+/// The question on the New task page, the largest text.
+pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
 
@@ -65,8 +67,18 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
-pub const SEARCH_WIDTH: Pixels = px(620.);
-pub const SEARCH_HEIGHT: Pixels = px(460.);
+/// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
+pub const PALETTE: Pixels = px(576.);
+pub const PALETTE_TOP: Pixels = px(80.);
+pub const PALETTE_FIELD: Pixels = px(40.);
+pub const PALETTE_LIST: Pixels = px(320.);
+/// The most of the window's height that the list takes.
+pub const PALETTE_SHARE: f32 = 0.6;
+pub const PALETTE_ROW: Pixels = px(32.);
+pub const PALETTE_HEADING: Pixels = px(28.);
+pub const PALETTE_KEYS: Pixels = px(32.);
+pub const PALETTE_ICON_GAP: Pixels = px(10.);
+pub const KEY: Pixels = px(20.);
 
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
@@ -86,7 +98,6 @@ pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
 /// Rows in the search results and the list of changed files.
-pub const HIT_ROW: Pixels = px(60.);
 pub const FILE_ROW: Pixels = px(30.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
@@ -114,6 +125,10 @@ pub const JOIN: Pixels = px(92.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
+/// A menu in the composer or on its tray, and how wide it opens.
+pub const CHIP: Pixels = px(28.);
+pub const MENU: Pixels = px(280.);
+pub const SMALL_MENU: Pixels = px(200.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
 pub const TEXT_SIDE: Pixels = px(2.);
 /// The least height of the text in the composer: two lines and the space around them.
@@ -121,6 +136,15 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
+/// Where the content of the side panel starts, and the menus that open in it.
+pub const PANEL_SIDE: Pixels = px(10.);
+pub const MENU_WIDTH: Pixels = px(320.);
+pub const MENU_LEAST: Pixels = px(200.);
+/// What the check mark and the edges of a menu take beside its words.
+pub const MENU_AROUND: Pixels = px(48.);
+pub const FINDER_HEIGHT: Pixels = px(340.);
+/// A commit in the list: what it says, and below it which one it is and when it was made.
+pub const COMMIT_ROW: Pixels = px(48.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 

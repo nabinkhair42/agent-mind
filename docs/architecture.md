@@ -71,10 +71,12 @@ A follow-up is a row in the queue with the status waiting, sending, sent or fail
 - If AgentMind stops in the middle of sending, the row becomes failed, not waiting. The message may have arrived, and sending it twice could make an agent do the work twice. The person decides.
 - A person can change or remove a row while it waits. That is one statement which also checks that the row still waits and still has the text the person saw, so it wins against a send at the same moment completely or not at all.
 - "Sent" means the agent accepted the message, not that it answered.
+- A follow-up for another computer waits here until that computer can be reached, for 7 days at most. Then it goes to the queue there, once: each try carries the same request id, which that computer remembers for 7 days. When an answer was lost, it goes again with that id, and it can no longer be changed.
+- The row stays in the sender's queue until the other computer says that the agent has the message, or why not.
 - A follow-up from another computer names its sender, and never counts as the words of the person at this one.
 - A task can only start in a folder where an agent has already worked.
 
-How each agent receives a message is in [Working with Claude Code and Codex](agents.md).
+How each agent receives a message is in [Working with the agents](agents.md).
 
 ## Window
 

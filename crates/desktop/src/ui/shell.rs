@@ -1,8 +1,8 @@
 //! The window's frame: the sidebar, and the page beside it.
 
 use super::board::Board;
-use super::new_task::{self, NewTask as TaskForm};
-use super::results::Results;
+use super::new_task::{Ended, NewTask as TaskPage};
+use super::results::{self, Results};
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
@@ -14,8 +14,10 @@ use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -45,7 +47,9 @@ pub struct Shell {
     /// In front of the board or the session, which stay as they are.
     settings: Option<Entity<Settings>>,
     search: Entity<InputState>,
-    task: Entity<TaskForm>,
+    task: Entity<TaskPage>,
+    /// The New task page is shown, over the board or the session it was opened from.
+    writing: bool,
     changed: async_channel::Sender<()>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
@@ -83,9 +87,11 @@ impl Shell {
 
         let board = cx.new(|cx| Board::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
+        let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
         let watch = vec![
+            cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
             cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
             cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
                 // First, because closing gives the focus back to where it was.
@@ -121,8 +127,7 @@ impl Shell {
             }
         })
         .detach();
-        let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
-        Self { shared, overview: None, stale: None, task, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -147,6 +152,10 @@ impl Shell {
         if let (Some(settings), Some(Ok(overview))) = (&self.settings, &self.overview) {
             settings.update(cx, |settings, cx| settings.show(overview.sessions.clone(), cx));
         }
+        if self.writing {
+            self.task.update(cx, |task, cx| task.refresh(window, cx));
+        }
+        self.arrive(window, cx);
         cx.notify();
     }
 
@@ -175,10 +184,12 @@ impl Shell {
                 search.focus_handle(cx).focus(window, cx);
             }
             let moved = results.clone();
-            dialog.title("Search").w(theme::SEARCH_WIDTH).child(
-                v_flex()
-                    .h(theme::SEARCH_HEIGHT)
-                    .gap(theme::CLOSE)
+            let dialog = dialog.w(theme::PALETTE).margin_top(theme::PALETTE_TOP).close_button(false).entrance(DialogEntrance::None);
+            dialog.p_0().rounded(theme::TRAY_RADIUS).bg(cx.theme().muted).child(
+                results::palette(&search, &results, window, cx)
+                    .id("search")
+                    .role(Role::Group)
+                    .aria_label("Search")
                     // The arrow keys move through what was found while the cursor stays in the field.
                     .capture_key_down(move |event: &KeyDownEvent, _, cx| {
                         let step = match event.keystroke.key.as_str() {
@@ -188,9 +199,7 @@ impl Shell {
                         };
                         moved.update(cx, |results, cx| results.move_by(step, cx));
                         cx.stop_propagation();
-                    })
-                    .child(Input::new(&search).aria_label("Search").prefix(Icon::new(IconName::Search).text_color(cx.theme().muted_foreground)).cleanable(true))
-                    .child(div().flex_1().min_h_0().child(results.clone())),
+                    }),
             )
         });
     }
@@ -212,7 +221,7 @@ impl Shell {
 
     fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
-        (self.session, self.settings, self.project) = (None, None, project);
+        (self.session, self.settings, self.project, self.writing) = (None, None, project, false);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
@@ -228,7 +237,7 @@ impl Shell {
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
-        (self.session, self.settings) = (Some(view), None);
+        (self.session, self.settings, self.writing) = (Some(view), None, false);
         cx.notify();
     }
 
@@ -253,18 +262,21 @@ impl Shell {
         cx.notify();
     }
 
-    /// From Settings to where the person was, from a session to the board it was opened from, and from one project's
+    /// From Settings and from a new task to where they were opened, from a session to its board, and from one project's
     /// board to all of them.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.over {
             return self.fold(window, cx);
         }
-        if self.settings.take().is_some()
-            && let Some(session) = self.session.clone()
-        {
-            let id = session.read(cx).session().id.clone();
-            self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(id), cx));
-            session.update(cx, |session, cx| session.focus(window, cx));
+        let settings = self.settings.take().is_some();
+        if settings && self.writing {
+            return self.new_task(window, cx);
+        }
+        if std::mem::take(&mut self.writing) || settings {
+            let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
+            let page = Go::Session(view.read(cx).session().id.clone());
+            self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
+            view.update(cx, |view, cx| view.focus(window, cx));
             return cx.notify();
         }
         let project = self.project.clone().filter(|_| self.session.is_some());
@@ -272,9 +284,51 @@ impl Shell {
     }
 
     fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Most often the task is for the project on screen.
-        let project = self.session.as_ref().map_or(self.project.clone(), |s| Some(s.read(cx).session().project.clone()));
-        new_task::open(&self.task, project, window, cx);
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        (self.writing, self.settings) = (true, None);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
+        self.task.update(cx, |task, cx| {
+            task.refresh(window, cx);
+            task.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens the session of a task that just started, once it has been read. Someone who went on to another page stays there.
+    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &self.overview else { return };
+        let started = self.task.read(cx).session().and_then(|id| overview.sessions.iter().find(|s| s.id == id));
+        let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
+        self.task.update(cx, |task, cx| task.finish(None, window, cx));
+        if self.writing && self.settings.is_none() {
+            return self.open(OpenSession { id, message: None }, window, cx);
+        }
+        self.tell(Notification::success(title).title("Task started"), "Open", Go::Session(id), window, cx);
+    }
+
+    fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrive(window, cx);
+        let note = match self.task.read(cx).told().cloned() {
+            None => return,
+            Some(_) if self.writing && self.settings.is_none() => return self.task.update(cx, |task, cx| task.focus(window, cx)),
+            Some(Ok(good)) => Notification::info(good),
+            Some(Err(why)) => Notification::error(why).title("New task"),
+        };
+        self.tell(note, "Show", Go::NewTask, window, cx);
+    }
+
+    fn tell(&self, note: Notification, verb: &'static str, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let note = note.action(move |_, _, cx| {
+            let (this, go) = (this.clone(), go.clone());
+            Button::new("go").small().label(verb).on_click(cx.listener(move |note, _, window, cx| {
+                note.dismiss(window, cx);
+                let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));
+            }))
+        });
+        window.push_notification(note, cx);
     }
 
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -371,8 +425,15 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match (&self.settings, &self.session) {
             (Some(settings), _) => settings.clone().into_any_element(),
+            _ if self.writing => self.task.clone().into_any_element(),
             (None, Some(session)) => session.clone().into_any_element(),
-            (None, None) => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
+            (None, None) => {
+                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
+                // The shortcuts need a focus also while no board is drawn.
+                let focus = self.board.focus_handle(cx);
+                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(cx));
+                v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
+            }
         };
         let stale = self.stale.as_ref().map(|why| {
             h_flex()
@@ -416,13 +477,13 @@ impl Render for Shell {
             .key_context("Shell")
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
-            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::Computers, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                if let (Some(session), None) = (&this.session, &this.settings) {
+                if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
                     session.update(cx, |session, cx| session.toggle_changes(window, cx));
                 }
             }))

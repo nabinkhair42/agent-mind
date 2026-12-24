@@ -1,7 +1,7 @@
 //! The computers of the team, this one first, and connecting one more.
 
 use super::super::{Back, Shared, now};
-use super::{Note, Page, card, finish, heading, row};
+use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Reach, THIS_COMPUTER};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
@@ -224,10 +224,7 @@ impl Computers {
         let (backend, code) = (self.shared.backend.clone(), code.clone());
         cx.spawn_in(window, async move |this, cx| {
             let asked = code.clone();
-            let became = cx.background_spawn(async move {
-                backend.cancel_invite(&asked);
-                backend.invited(&asked)
-            });
+            let became = cx.background_spawn(async move { backend.cancel_invite(&asked) });
             let note: Note = match became.await {
                 Ok(Invited::Ended) => Ok("The invite was cancelled. Nobody can join with it.".into()),
                 Ok(Invited::Used) => Ok("A computer already joined with it.".into()),
@@ -331,21 +328,20 @@ impl Computers {
             let field = Input::new(&self.name_field).id("name").aria_label("Name of this computer").small();
             let note = self.name_problem.clone().map_or(Ok("Your team sees this name.".into()), |why| Err(why.into()));
             let done = h_flex()
-                .gap(theme::TIGHT)
-                .child(Button::new("cancel").ghost().small().label("Cancel").on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
-                .child(Button::new("save").outline().small().label("Save").on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
+                .gap(theme::CLOSE)
+                .child(quiet_button("cancel", "Cancel", cx).small().on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
+                .child(Button::new("save").primary().small().label("Save").on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
             // Escape gives up the new name first, and leaves Settings the next time.
             return computer(row("here", field, note, done, cx), true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
         }
-        let button = |id: &'static str| Button::new(id).ghost().small();
         let (name, note, control) = match &self.name {
             None => (THIS_COMPUTER, Ok("Reading its name.".into()), None),
             Some(Ok(name)) => {
-                let rename = button("rename").label("Rename").track_focus(&self.rename).on_click(cx.listener(|this, _, window, cx| this.start_renaming(window, cx)));
+                let rename = quiet_button("rename", "Rename", cx).small().track_focus(&self.rename).on_click(cx.listener(|this, _, window, cx| this.start_renaming(window, cx)));
                 (name.as_str(), Ok(THIS_COMPUTER.into()), Some(rename))
             }
             Some(Err(why)) => {
-                let again = button("again").label("Try again").on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
+                let again = quiet_button("again", "Try again", cx).small().on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
                 (THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again))
             }
         };
@@ -361,15 +357,13 @@ impl Computers {
                 _ => (false, None),
             };
             let asked = other.clone();
-            let remove = Button::new(("remove", ix))
-                .ghost()
+            let remove = quiet_button(("remove", ix), if busy { "Removing" } else { "Remove" }, cx)
                 .small()
-                .label(if busy { "Removing" } else { "Remove" })
                 .loading(busy)
                 .accessibility_label(format!("Remove {}", other.name))
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(&asked, window, cx)));
             let link = self.shared.backend.link(&other.id);
-            let note = failed.map_or_else(|| Ok(status(other, &link, &self.team, now).into()), |why| Err(why.into()));
+            let note = failed.map_or_else(|| Ok(status(other, &link, now).into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
             rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, remove, cx), link.online(), cx).into_any_element());
         }
@@ -394,8 +388,8 @@ impl Computers {
             .loading(matches!(self.invite, Invite::Making))
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
         let cancel = matches!(self.invite, Invite::Waiting { .. })
-            .then(|| Button::new("cancel-invite").ghost().label("Cancel").accessibility_label("Cancel the invite").on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx))));
-        let button = h_flex().gap(theme::TIGHT).children(cancel).child(button);
+            .then(|| quiet_button("cancel-invite", "Cancel", cx).accessibility_label("Cancel the invite").on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx))));
+        let button = h_flex().gap(theme::CLOSE).children(cancel).child(button);
         let (note, shown) = match &self.invite {
             Invite::Waiting { code, made, .. } => {
                 let age = made.elapsed().unwrap_or_default();
@@ -418,17 +412,15 @@ impl Computers {
             .gap(theme::CLOSE)
             .child(div().w(theme::FIELD).flex_shrink_1().child(Input::new(&self.code).id("code").aria_label("Invite").disabled(self.joining)))
             .child(
-                Button::new("join")
-                    .outline()
+                quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx)
                     .w(theme::JOIN)
-                    .label(if self.joining { "Joining" } else { "Join" })
                     .loading(self.joining)
                     .disabled(empty)
                     .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
             );
         let note = match self.joining {
             true => Ok("Connecting to the other computer.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("Paste an invite that was made on another computer.".into())),
+            false => self.join_note.clone().unwrap_or(Ok("When the other computer made the invite.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         let shares = "Computers in a team share all their sessions, directly and encrypted. What was shared cannot be taken back.";
@@ -447,10 +439,9 @@ fn computer(row: Div, online: bool, cx: &App) -> Div {
 impl Render for Computers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let alone = self.team.is_empty();
-        let button = Button::new("connect");
         let button = match self.connecting {
-            true => button.ghost().label("Done"),
-            false => button.primary().label("Connect a computer"),
+            true => quiet_button("connect", "Done", cx),
+            false => Button::new("connect").primary().label("Connect a computer"),
         };
         let button = button.on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;

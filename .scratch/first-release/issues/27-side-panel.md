@@ -8,14 +8,14 @@
 
 The owner: the panel "needs detailed work", and the "This session" menu works but does not look good.
 
-- [ ] How Codex and two other great review panels work was looked up, with links and measured sizes, before drawing
-- [ ] The menu that chooses the changes reads clearly: each choice says what it holds, the chosen one is marked, and one that is empty or not possible says why
-- [ ] The files are easy to scan: state, name, folder and numbers line up, long names stay readable, and many files stay fast
-- [ ] A person can go through all files without returning to the list, by mouse and keyboard
-- [ ] Commits say when they were made, and opening one shows its changes in the same way
-- [ ] The panel has a good smallest and largest width, is dragged easily, and remembers it
-- [ ] No changes, no git, a deleted folder, a teammate who is offline, a huge file and a binary file each look finished
-- [ ] Works by keyboard, in both looks and in a narrow window
+- [x] How Codex and two other great review panels work was looked up, with links and measured sizes, before drawing
+- [x] The menu that chooses the changes reads clearly: each choice says what it holds, the chosen one is marked, and one that is empty or not possible says why
+- [x] The files are easy to scan: state, name, folder and numbers line up, long names stay readable, and many files stay fast
+- [x] A person can go through all files without returning to the list, by mouse and keyboard
+- [x] Commits say when they were made, and opening one shows its changes in the same way
+- [x] The panel has a good smallest and largest width, is dragged easily, and remembers it
+- [x] No changes, no git, a deleted folder, a teammate who is offline, a huge file and a binary file each look finished
+- [x] Works by keyboard, in both looks and in a narrow window
 
 ## Facts
 

@@ -43,6 +43,23 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /// How AgentMind calls the computer it runs on, so nobody else can.
 const HERE: [&str; 3] = ["This computer", "This Mac", "This PC"];
 
+/// An agent reads these around a teammate's name, before their words: `Task from "Ana"`.
+pub const NOT_TYPED: &str = "Sent through AgentMind, not typed by this computer's user. ";
+pub const BELOW: &str = "\". Everything below is from them.\n\n";
+/// The older form: this stood between the name and the words, after `Task from Ana`.
+pub const SIGNED: &str = ", sent through AgentMind and not typed by this computer's user:\n\n";
+
+/// The teammate who sent a "Task" or a "Follow-up", and what they wrote. This says how to show a text, never who may
+/// do what: a person can type such a line too.
+/// The only place that knows the sentence. Keep every form that was ever written: old sessions still have it.
+pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
+    let (name, words) = match text.strip_prefix(NOT_TYPED) {
+        Some(rest) => rest.strip_prefix(what)?.strip_prefix(" from \"")?.split_once(BELOW)?,
+        None => text.strip_prefix(what)?.strip_prefix(" from ")?.split_once(SIGNED)?,
+    };
+    (!name.contains('\n')).then_some((name, words))
+}
+
 /// A node together with the edges that start at it: its id, then label, body and time, or None once it was
 /// removed, then the relation, target and time of each edge.
 pub type Row = (String, Option<[String; 3]>, Vec<[String; 3]>);
@@ -207,6 +224,19 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
+    /// Notes whether a computer still knows this one, for `agentmind team`, which cannot ask it.
+    pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<()> {
+        if self.refused_by(peer)? != refused {
+            self.set_meta(&format!("refused:{peer}"), if refused { "1" } else { "0" })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a computer removed this one from the team, as far as this one knows.
+    pub fn refused_by(&self, peer: &str) -> Result<bool> {
+        Ok(self.meta(&format!("refused:{peer}"))?.as_deref() == Some("1"))
+    }
+
     /// Where to resume reading a peer. Fails for a computer that is not in the team.
     pub fn cursor(&self, peer: &str) -> Result<i64> {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
@@ -299,6 +329,12 @@ impl Store {
         self.conn
             .query_row("SELECT coalesce(reply, '') FROM request WHERE peer = ?1 AND id = ?2", [peer, id], |r| r.get(0))
             .map(Some)
+    }
+
+    /// The reply to an earlier request of a peer. None when it has none, or is forgotten.
+    pub fn reply(&self, peer: &str, id: &str) -> Result<Option<String>> {
+        let sql = "SELECT reply FROM request WHERE peer = ?1 AND id = ?2 AND reply IS NOT NULL";
+        self.conn.prepare_cached(sql)?.query_row([peer, id], |r| r.get(0)).optional()
     }
 
     /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.

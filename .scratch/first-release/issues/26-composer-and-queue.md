@@ -14,13 +14,13 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - [x] A failed one says why, and can be sent again or removed
 - [x] The box grows with the text up to a limit, then scrolls. The send button is clearly a button in every state
 - [x] Working, needs you, cannot receive, offline and waiting each have one quiet, precise place, also for screen readers
-- [ ] The New task page uses the same composer
+- [x] The New task page uses the same composer
 - [x] Works by keyboard, in both looks and in a narrow window
 
 ## Facts
 
 - A row turns to `sending` when an agent takes it, so changing and removing happen only while it is `waiting`, in one step.
-- The parts that the New task page shares are `field`, `problem`, `known` and `send_button` in `crates/desktop/src/ui/composer.rs`, and `tray` and `OVERLAP` in `theme.rs`.
+- The parts that the New task page shares are `shelf`, `field`, `writing`, `problem`, `known` and `send_button` in `crates/desktop/src/ui/composer.rs`, and `tray` and `OVERLAP` in `theme.rs`.
 - Codex also lets a person drag queued messages into another order. That was left out.
 - AgentMind never interrupts a session, so there is no "send now" for a busy one.
 

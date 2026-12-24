@@ -12,6 +12,9 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         // No agent can be found, and the person's own folders are out of reach.
         command.args(args).env("PATH", &home).env("SHELL", home.join("none")).env("HOME", &home).env("USERPROFILE", &home);
         command.env("AGENTMIND_HOME", home.join("data")).env("CLAUDE_CONFIG_DIR", &home).env("CODEX_HOME", &home);
+        for folder in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "COPILOT_HOME", "APPDATA"] {
+            command.env(folder, &home);
+        }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     };
@@ -56,6 +59,8 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     assert!(!says(&["remove", "Studio", "Mac"]).0, "two have this name");
     assert!(says(&["remove", "aaaaaaaa"]).0);
     assert_eq!(says(&["team"]).1, "bbbbbbbb  Studio Mac  last synced: never\n");
+    store.note_refusal(&ids[1], true).unwrap();
+    assert!(says(&["team"]).1.contains("Studio Mac  last synced: never  no longer knows this computer: ask for a new invite"));
     assert!(says(&["remove", "Studio", "Mac"]).0);
     assert!(!says(&["remove", "Studio", "Mac"]).0 && !says(&["remove"]).0);
     drop(store); // Windows does not delete an open file.
