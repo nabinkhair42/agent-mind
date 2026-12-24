@@ -161,6 +161,19 @@ pub fn internet() -> Network {
     })
 }
 
+/// One stream is all we ever need from the other side. The window grows once we know who it is.
+fn limits() -> Res<QuicTransportConfig> {
+    Ok(QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .datagram_receive_buffer_size(None)
+        .max_idle_timeout(Some(SILENCE.try_into()?))
+        .keep_alive_interval(ALIVE)
+        .default_path_keep_alive_interval(ALIVE)
+        .receive_window(VarInt::from_u32(64 * 1024))
+        .build())
+}
+
 /// Whoever holds it goes first.
 type Turn = Arc<tokio::sync::Mutex<()>>;
 
@@ -186,6 +199,8 @@ pub struct Team {
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
+    /// The names of computers that dropped out because another computer had removed them, since the last nearby attempt.
+    dropped: Mutex<Vec<String>>,
     meeting: Semaphore,
     /// Everyone should be called now.
     wake: watch::Sender<()>,
@@ -214,6 +229,7 @@ impl Team {
             requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
+            dropped: Mutex::default(),
             meeting: Semaphore::new(MAX_MEETING),
             wake: watch::Sender::new(()),
             moved: watch::Sender::new(()),
@@ -236,16 +252,7 @@ impl Team {
         // Kept from now on, because the graph compares it with the names of teammates.
         let me = self.name().await?;
         self.db(move |s| if s.my_name()?.is_none() { Ok(s.set_my_name(&me)?) } else { Ok(()) }).await?;
-        // One stream is all we ever need from the other side. The window grows once we know who it is.
-        let limits = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(VarInt::from_u32(1))
-            .max_concurrent_uni_streams(VarInt::from_u32(0))
-            .datagram_receive_buffer_size(None)
-            .max_idle_timeout(Some(SILENCE.try_into()?))
-            .keep_alive_interval(ALIVE)
-            .default_path_keep_alive_interval(ALIVE)
-            .receive_window(VarInt::from_u32(64 * 1024))
-            .build();
+        let limits = limits()?;
         let alpns = [JOIN, SYNC, ASK].map(<[u8]>::to_vec).to_vec();
         let last = self.db(|s| Ok(s.meta("port")?.and_then(|port| port.parse().ok()).unwrap_or(0))).await?;
         let bind = |port| {

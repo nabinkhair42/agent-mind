@@ -156,17 +156,20 @@ impl Team {
         members.retain(|member| other(&member.id));
         removed.retain(other);
         let id = id.to_string();
-        let (dropped, grew, found) = self
+        let (dropped, names, grew, found) = self
             .db(move |s| {
                 s.cursor(&id)?; // Fails once the computer is removed.
                 keep_address(s, &id, &addr);
-                let before = s.peers()?.len();
+                let mut before = s.peers()?;
                 let ids: Vec<String> = members.iter().map(|member| member.id.clone()).collect();
                 let dropped = s.update_team(&ids, &removed)?;
                 let found = take_hints(s, members, &relays)?;
-                Ok((dropped, s.peers()?.len() > before, found))
+                let grew = s.peers()?.len() > before.len();
+                before.retain(|peer| dropped.contains(&peer.id));
+                Ok((dropped, before.into_iter().map(|peer| peer.name), grew, found))
             })
             .await?;
+        held(&self.dropped).extend(names);
         self.shut_out(&dropped);
         for id in found {
             self.touch(&id, |t| if !t.link.online() { t.called.notify_one() });
