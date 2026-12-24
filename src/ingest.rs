@@ -348,7 +348,7 @@ impl Ingester {
                     Event::Edited(file) => self.edited(&tx, &mut pass, &file, &at)?,
                     Event::Ran(command, cwd, output) => {
                         let cwd = if cwd.is_empty() { pass.src.cwd.clone() } else { cwd };
-                        self.commits_of(&tx, &mut pass, &command, &cwd, seconds(&tx, &at)?, &output, &at)?
+                        self.commits_of(&tx, &mut pass, Run { command: &command, cwd: &cwd, from: seconds(&tx, &at)?, output: &output }, &at)?
                     }
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
@@ -410,11 +410,12 @@ impl Ingester {
         let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
         let cwd = row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string();
         let from = seconds(tx, row["timestamp"].as_str().unwrap_or_default())?;
-        self.commits_of(tx, pass, &command, &cwd, from, output, at)
+        self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from, output }, at)
     }
 
-    /// The commits a command that began at `from` seconds and ended at `at` made, in `cwd` or the folders it names.
-    pub(crate) fn commits_of(&mut self, tx: &Transaction, pass: &mut Pass, command: &str, cwd: &str, from: i64, output: &str, at: &str) -> Res<()> {
+    /// The commits a command that ended at `at` made, in its own folder or the folders it names.
+    pub(crate) fn commits_of(&mut self, tx: &Transaction, pass: &mut Pass, run: Run, at: &str) -> Res<()> {
+        let Run { command, cwd, from, output } = run;
         static PRINTED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
         static FOLDER: LazyLock<Regex> =
@@ -687,6 +688,14 @@ fn wanted(agent: Agent, pass: &Pass, line: &[u8]) -> bool {
         Agent::Antigravity => true,
         Agent::OpenCode => false,
     }
+}
+
+/// One command an agent ran. It began at `from`, in seconds since 1970.
+pub(crate) struct Run<'a> {
+    pub command: &'a str,
+    pub cwd: &'a str,
+    pub from: i64,
+    pub output: &'a str,
 }
 
 /// Whether a command can make a commit.

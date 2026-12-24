@@ -1,7 +1,7 @@
 //! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
-use crate::ingest::{Ingester, Pass, can_commit, iso, patched, said_in};
+use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::secrets::clean;
 use crate::store::{Store, clip, load_source, put_node, save_source};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
@@ -177,7 +177,7 @@ fn tool(ingester: &mut Ingester, tx: &Transaction, pass: &mut Pass, part: &Value
             let output: Vec<&str> = state["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
             let output = state["output"].as_str().map_or_else(|| output.join("\n"), str::to_string);
             let from = part["time"]["created"].as_f64().or(state["time"]["start"].as_f64()).map_or(0, |ms| (ms / 1000.) as i64);
-            ingester.commits_of(tx, pass, command, &cwd, from, &output, at)?;
+            ingester.commits_of(tx, pass, Run { command, cwd: &cwd, from, output: &output }, at)?;
         }
         _ => {}
     }

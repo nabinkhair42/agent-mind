@@ -63,7 +63,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
     // Everything after `--` is the prompt, even if it looks like an option.
     let printed = run("claude", &["--bg", "--", text], Some(folder), SLOW)?.checked()?;
     let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
-    let deadline = Instant::now() + QUICK;
+    let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
         let rows = claude_rows(&["--all"]);
         if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
@@ -71,7 +71,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("Claude Code started the task but did not say which session it is. Run claude agents on that computer to find it.".into())
+    Err("The task is running, so do not start it again. Claude Code did not say which session it is; run claude agents on that computer to find it.".into())
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
