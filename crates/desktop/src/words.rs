@@ -134,7 +134,7 @@ pub fn agent_state(state: AgentState) -> &'static str {
     match state {
         AgentState::Working => "Working",
         AgentState::Finished => "Finished",
-        AgentState::Unknown => "Without an end",
+        AgentState::Unknown => "Unfinished",
     }
 }
 

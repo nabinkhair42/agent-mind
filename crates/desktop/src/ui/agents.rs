@@ -6,7 +6,7 @@ use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
 use agentmind_desktop::app::SubAgents;
-use agentmind_desktop::graph::{AgentState, Session, SubAgent};
+use agentmind_desktop::graph::{AgentState, Session, State, SubAgent};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -19,12 +19,15 @@ use std::collections::HashMap;
 
 /// Deeper ones stand no further to the right, so that their names keep some room.
 const DEEPEST: usize = 4;
-const NO_END: &str = "Its history does not say how it ended. It was cut off, or an older version of the agent wrote it.";
+const NO_END: &str = "No end was recorded. It was cut off, or an older version of the agent did not write one.";
+const ELSEWHERE: &str = "Its computer cannot be reached, so this one cannot tell whether it still works.";
 
 pub struct Agents {
     shared: Shared,
     session: String,
     speaker: &'static str,
+    /// Why nobody knows how an agent ended.
+    no_end: &'static str,
     /// Nothing until it was read.
     found: SubAgents,
     lines: Vec<Line>,
@@ -54,6 +57,7 @@ impl Agents {
             shared,
             session: String::new(),
             speaker: "Agent",
+            no_end: NO_END,
             found: SubAgents::default(),
             lines: Vec::new(),
             folds: HashMap::new(),
@@ -76,6 +80,7 @@ impl Agents {
             (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
             cx.notify();
         }
+        self.no_end = if session.state == State::Elsewhere { ELSEWHERE } else { NO_END };
         let (backend, id) = (self.shared.backend.clone(), session.id.clone());
         self.task = cx.spawn(async move |this, cx| {
             let found = cx.background_spawn(async move { backend.sub_agents(&id) }).await;
@@ -164,7 +169,7 @@ impl Agents {
     }
 
     fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (line, theme) = (self.lines.get(ix)?, cx.theme());
+        let (line, theme, no_end) = (self.lines.get(ix)?, cx.theme(), self.no_end);
         let quiet = theme.muted_foreground;
         let row = h_flex().id(("agent", ix)).w_full().h(theme::AGENT_ROW).px(px(10.)).gap(theme::PALETTE_ICON_GAP).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let side = |row: AnyElement| Some(div().w_full().px(theme::ROW_SIDE).child(row).into_any_element());
@@ -193,12 +198,12 @@ impl Agents {
                 side(row.gap(theme::CLOSE).child("Working").child(count).into_any_element())
             }
             Line::Fold { state, count, open } => {
-                let name = if state == AgentState::Finished { "finished" } else { "without an end" };
+                let name = if state == AgentState::Finished { "finished" } else { "unfinished" };
                 let text = format!("{} {name}", words::number(count));
                 let icon = Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::SMALL_ICON);
-                let label = if state == AgentState::Unknown { format!("{text}. {NO_END}") } else { text.clone() };
+                let label = if state == AgentState::Unknown { format!("{text}. {}", self.no_end) } else { text.clone() };
                 let row = button(row, label, cx).aria_expanded(open).text_color(quiet).font_features(theme::numbers());
-                let row = row.when(state == AgentState::Unknown, |d| d.tooltip(|window, cx| Tooltip::new(NO_END).max_w(theme::MENU_WIDTH).build(window, cx)));
+                let row = row.when(state == AgentState::Unknown, |d| d.tooltip(move |window, cx| Tooltip::new(no_end).max_w(theme::MENU_WIDTH).build(window, cx)));
                 side(row.child(text).child(div().flex_1()).child(icon).into_any_element())
             }
             Line::Agent { ix: place, depth } => {
@@ -222,7 +227,7 @@ impl Agents {
     }
 
     fn one(&self, agent: &SubAgent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let quiet = cx.theme().muted_foreground;
+        let (quiet, no_end) = (cx.theme().muted_foreground, self.no_end);
         let back = Button::new("back-to-agents")
             .ghost()
             .h(theme::SEND)
@@ -235,7 +240,7 @@ impl Agents {
         let time = words::agent_time(agent, &self.found.today, now());
         let doing = [words::agent_state(agent.state).to_string(), time].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
         let doing = h_flex().id("agent-state").flex_none().gap(px(6.)).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(state(agent.state, cx)).child(doing);
-        let doing = doing.when(agent.state == AgentState::Unknown, |d| d.tooltip(|window, cx| Tooltip::new(NO_END).max_w(theme::MENU_WIDTH).build(window, cx)));
+        let doing = doing.when(agent.state == AgentState::Unknown, |d| d.tooltip(move |window, cx| Tooltip::new(no_end).max_w(theme::MENU_WIDTH).build(window, cx)));
         let row = h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::ROW_SIDE).pr(theme::NEAR).gap(theme::CLOSE).child(back).child(div().flex_1()).child(doing);
         let started = Some(words::clock(&agent.started_on, &self.found.today)).filter(|at| !at.is_empty()).map(|at| format!("started {at}"));
         let facts = [Some(words::agent_facts(agent, false)).filter(|facts| !facts.is_empty()), started].into_iter().flatten().collect::<Vec<_>>().join(" · ");

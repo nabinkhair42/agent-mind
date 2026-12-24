@@ -48,11 +48,11 @@ pub struct SessionView {
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let transcript = cx.new(|cx| Transcript::new(shared.clone(), cx));
+        let transcript = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Bottom, cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
         let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
         let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
-        let of_agent = cx.new(|cx| Transcript::new(shared.clone(), cx));
+        let of_agent = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Top, cx));
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
             this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
@@ -284,6 +284,12 @@ impl SessionView {
                         }
                     }
                     this.tab = tab;
+                    // The arrow keys work in a list at once.
+                    match tab {
+                        Tab::Commits => this.commits.focus_handle(cx).focus(window, cx),
+                        Tab::Agents => this.agents.focus_handle(cx).focus(window, cx),
+                        Tab::Changes => {}
+                    }
                     cx.notify();
                 }))
         };

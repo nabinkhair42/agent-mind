@@ -75,8 +75,9 @@ pub struct Transcript {
 impl EventEmitter<OpenFile> for Transcript {}
 
 impl Transcript {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
+    /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
+    pub fn new(shared: Shared, side: ListAlignment, cx: &mut Context<Self>) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(side));
         let watch = cx.observe(&scroller, |this, _, cx| {
             this.fill(cx);
             cx.notify();
@@ -391,6 +392,8 @@ impl Render for Transcript {
         }
         let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
         let lead = self.lead;
+        // The composer lies over the end of a session's conversation.
+        let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         self.drawn.borrow_mut().rows.clear();
         let (drawn, place) = (self.drawn.clone(), self.drawn.clone());
         div()
@@ -409,9 +412,9 @@ impl Render for Transcript {
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + theme::OVERLAP))
+                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + over))
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
-                .with_jump_button_style(StyleRefinement::default().mb(theme::OVERLAP).border_0().bg(theme::composer(cx.theme())))
+                .with_jump_button_style(StyleRefinement::default().mb(over).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
             // Opened from a search: the end of the conversation is not loaded, so the kit's own button cannot reach it.

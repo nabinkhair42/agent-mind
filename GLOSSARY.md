@@ -38,7 +38,7 @@ The part of AgentMind that works in the background on one computer, with or with
 _Avoid_: Backend, daemon, server
 
 **Sub-agent**:
-An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups. It is Working, Finished, or Unknown when nothing says which.
+An agent that a session started for a part of its work. It belongs to that session and takes no follow-ups. It is Working, Finished, or Unfinished when no end was recorded.
 _Avoid_: Child, worker
 
 ### Session states
@@ -48,7 +48,7 @@ The agent has stopped and waits for a person, for example to allow a command.
 _Avoid_: Blocked, pending
 
 **Working**:
-The agent is busy with a turn. Follow-ups wait.
+The agent is busy with a turn, or agents that it started still work. Follow-ups wait during a turn.
 _Avoid_: Running, active
 
 **Ready**:
@@ -70,7 +70,7 @@ The screen for one session: its conversation, with the side panel next to it whe
 _Avoid_: Workspace, detail page
 
 **Side panel**:
-The part of the session view that shows the session's changes and commits.
+The part of the session view that shows the session's changes, commits and sub-agents.
 _Avoid_: Drawer, inspector
 
 **Composer**:
