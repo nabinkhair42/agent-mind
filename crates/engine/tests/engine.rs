@@ -100,10 +100,10 @@ fn until_true(limit: u64, right: &dyn Fn() -> bool) -> bool {
 fn sessions_here_and_on_another_computer_take_follow_ups() {
     let root = std::env::temp_dir().join(format!("agentmind-engine-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex") };
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), ..Default::default() };
     let (bin, shop, day) = (root.join("bin"), root.join("shop"), folders.codex.join("sessions/2026/01/02"));
     let (locks, project) = (folders.codex.join("thread-writer-locks"), folders.claude.join("projects/shop"));
-    for dir in [&bin, &shop, &day, &locks, &project, &folders.data] {
+    for dir in [&bin, &shop, &day, &locks, &project, &folders.data, &folders.opencode] {
         fs::create_dir_all(dir).unwrap();
     }
     // The stand-in shell keeps a missing program from leading to a real agent.
@@ -148,6 +148,19 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(&broken, "x").unwrap();
     fs::set_permissions(&broken, fs::Permissions::from_mode(0o000)).unwrap();
 
+    // OpenCode's sessions are read one by one, and the first of these cannot be.
+    let theirs = rusqlite::Connection::open(folders.opencode.join("opencode.db")).unwrap();
+    theirs
+        .execute_batch(&format!(
+            r#"CREATE TABLE session_v2(id, parent_id, directory, title, time_created, time_updated);
+               CREATE TABLE session_message(id, session_id, type, seq, time_created, time_updated, data);
+               CREATE TABLE session_part(message_id, session_id, ordinal, type, time_updated, data);
+               INSERT INTO session_v2 VALUES (1, 2, 3, 4, 5, 6), ('ses_made_up', NULL, '{cwd}', 'Expiry', 1, 1767323045000);
+               INSERT INTO session_message VALUES ('m', 'ses_made_up', 'user', 1, 1767323045000, 1767323045000, '{{"text":"Add expiry dates"}}');"#
+        ))
+        .unwrap();
+    drop(theirs);
+
     let network = local();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
     assert!(App::open(folders.clone()).is_err_and(|e| e.contains("already running")));
@@ -158,6 +171,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(10, &|find| {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question."))
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
+            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
     });
     let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
     assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
@@ -166,7 +180,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
     let files = app.changed_files(&asks, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
-    assert!(app.diff(&asks, &Compare::Session, &files[0]).unwrap().text.contains("+let cents = 0;"));
+    assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(&asks).unwrap().added, 1);
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
@@ -207,7 +221,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // A second computer with a Codex session of its own.
     let blog = root.join("blog");
-    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex") };
+    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex"), ..Default::default() };
     let (day, locks) = (ben.codex.join("sessions/2026/01/02"), ben.codex.join("thread-writer-locks"));
     for dir in [&blog, &day, &locks, &ben.data, &ben.claude] {
         fs::create_dir_all(dir).unwrap();
@@ -263,20 +277,21 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
     assert!(got().ends_with("Shorter still|"));
 
+    let diff = |compare: &Compare, file: &_| app.diffs(&there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text;
     let files = app.changed_files(&there, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["post.md"]);
-    let text = app.diff(&there, &Compare::Session, &files[0]).unwrap().text;
+    let text = diff(&Compare::Session, &files[0]);
     assert!(text.contains("+Hello") && text.contains("+password=[secret removed: password]"), "{text}");
     let files = app.changed_files(&there, &Compare::Uncommitted).unwrap();
     let file = files.iter().find(|f| f.path == "key.pem").unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() > 60 && !text.contains("Made"), "{text}");
     // One line in the middle changes, far from the lines that say what it is.
     for args in ["add key.pem", "-c user.name=b -c user.email=b -c commit.gpgsign=false commit -q -m key"] {
         assert!(Command::new("git").args(args.split(' ')).current_dir(&blog).status().unwrap().success());
     }
     fs::write(blog.join("key.pem"), pem.replace(&key[30], &key[59])).unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
     // Ids that are not a session of that computer.

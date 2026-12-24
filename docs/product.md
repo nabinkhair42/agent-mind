@@ -36,8 +36,9 @@ People run several agents at once, on several computers. They lose track of whic
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
-| The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | Built on macOS |
-| A choice of changes: this session's files, everything uncommitted, the branch, or one commit | Built on macOS |
+| All changed files with their lines in one scroll, in a side panel; a jump to a file, side by side, and wrapped lines | Built on macOS |
+| A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
+| The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 
@@ -54,10 +55,13 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Change the order of waiting follow-ups | Not planned yet |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
+| Send to an OpenCode session while its background server runs | Built |
+| Send to a GitHub Copilot session that is open in VS Code | Built |
+| Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
-| Start a new task on a chosen computer | Built in the engine; the window has a simple form, and its own page is planned |
+| Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
-Sending was tested with stand-in agents, and with the real Claude Code program connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
+Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
 
 ### Knowledge graph
 
@@ -73,8 +77,9 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed | Built on macOS; on Windows and Linux, closing the window quits |
-| Reads and sends to OpenCode and GitHub Copilot sessions | In progress |
-| Reads Antigravity sessions | In progress |
+| Reads OpenCode sessions, versions 1 and 2 | Built |
+| Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
+| Reads Antigravity sessions | Built, not tried on a real conversation |
 | Reads Kiro sessions | Planned |
 
 ### Team
@@ -104,6 +109,9 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
+- **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
+- **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
+- **New tasks start in Claude Code or Codex only.**
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
 ## Quality targets

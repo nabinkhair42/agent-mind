@@ -5,4 +5,5 @@ pub mod board;
 pub mod layout;
 pub mod settings;
 pub mod sidebar;
+pub mod task;
 pub mod words;

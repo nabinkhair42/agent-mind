@@ -1,12 +1,13 @@
 //! The page of one session: the conversation and its changes.
 
+use super::commits::Commits;
 use super::composer::{Composer, Sent};
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{self, Arranged, Changes, Place, Source};
+use crate::changes_view::{Arranged, Changes, Place, Source};
 use crate::theme;
-use agentmind_desktop::app::{Detail, shown_path};
-use agentmind_desktop::graph::{Commit, Session, State};
+use agentmind_desktop::app::Detail;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
@@ -31,6 +32,7 @@ pub struct SessionView {
     transcript: Entity<Transcript>,
     composer: Entity<Composer>,
     changes: Entity<Changes>,
+    commits: Entity<Commits>,
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
@@ -43,15 +45,15 @@ impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
-        let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
+        let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
+        let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
+        let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
+            this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap) = (arranged.side_by_side, arranged.wrap), cx)
+        };
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
-            cx.subscribe(&changes, |this, _, arranged: &Arranged, cx| {
-                this.shared.keep_layout(
-                    |layout| (layout.files_height, layout.side_by_side) = (arranged.files_height, arranged.side_by_side),
-                    cx,
-                )
-            }),
+            cx.subscribe(&changes, keep),
+            cx.subscribe(&of_commit, keep),
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path): &OpenFile, window, cx| {
                 if !this.changes_seen(window) {
                     this.toggle_changes(window, cx);
@@ -62,6 +64,7 @@ impl SessionView {
             }),
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
+            cx.observe(&commits, |_, _, cx| cx.notify()),
         ];
         Self {
             shared,
@@ -72,6 +75,7 @@ impl SessionView {
             transcript,
             composer,
             changes,
+            commits,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
             tab: Tab::Changes,
@@ -87,6 +91,7 @@ impl SessionView {
     pub fn open(&mut self, session: Arc<Session>, message: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
         (self.detail, self.tab) = (None, Tab::Changes);
+        self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
@@ -140,8 +145,9 @@ impl SessionView {
             State::Elsewhere => Place::Elsewhere(words::computer(&self.session).unwrap_or("the computer it ran on").into()),
             _ => Place::Here,
         };
-        let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone() };
-        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+        let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
+        self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
     }
 
     pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,6 +156,10 @@ impl SessionView {
             self.focus(window, cx);
         } else {
             self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            if !self.changes_seen(window) {
+                // The focus may have been in the panel.
+                self.focus(window, cx);
+            }
         }
         self.show_changes(window, cx);
         cx.notify();
@@ -212,10 +222,6 @@ impl SessionView {
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    fn commits(&self) -> &[Commit] {
-        self.detail.as_ref().map_or(&[], |detail| &detail.commits)
-    }
-
     /// The changes and the commits, each behind a tab.
     fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
@@ -228,16 +234,20 @@ impl SessionView {
                 .rounded(theme::RADIUS)
                 .role(Role::Tab)
                 .aria_selected(here)
-                .accessibility_label(if count > 0 { format!("{name}, {count}") } else { name.into() })
+                .accessibility_label(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() })
                 .when(here, |b| b.bg(theme.sidebar_accent))
                 .child(
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
                         .child(div().when(!here, |d| d.text_color(quiet)).child(name))
-                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(count.to_string()))),
+                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.tab == tab {
+                        // A second click leaves the commit that is open.
+                        this.commits.update(cx, |commits, cx| commits.close(window, cx));
+                    }
                     this.tab = tab;
                     cx.notify();
                 }))
@@ -248,61 +258,22 @@ impl SessionView {
             .aria_label("Changes and commits")
             .gap(theme::TIGHT)
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
-            .child(tab(Tab::Commits, "Commits", self.commits().len(), cx));
-        let row = h_flex().flex_1().min_w_0().pr(theme::NEAR).child(tabs).child(div().flex_1()).child(self.toggle(window, cx));
+            .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx));
+        // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the button always stays.
+        // The space around the tabs is for the focus ring.
+        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden()).child(self.toggle(window, cx).flex_none());
+        let row = div().relative().flex_1().h_full().child(row);
         let canvas = cx.theme().title_bar;
         let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
         let body = match self.tab {
             Tab::Changes => still(&self.changes, window),
-            Tab::Commits => self.commit_list(cx),
+            Tab::Commits => still(&self.commits, window),
         };
         v_flex()
             .size_full()
             .bg(canvas)
             .child(div().id("side-header").flex_none().w_full().child(bar.child(row)))
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
-    }
-
-    fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.commits().is_empty() {
-            let known = self.detail.is_some();
-            return div().size_full().when(known, |d| d.child(changes_view::note(Some("No commits"), "This session has not committed anything.", cx))).into_any_element();
-        }
-        let row = |this: &Self, ix: usize, cx: &mut Context<Self>| {
-            let commit = this.commits().get(ix)?;
-            let (hash, message) = (commit.hash.clone(), shown_path(commit.message.lines().next().unwrap_or_default()));
-            let short = div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family(cx.theme().mono_font_family.clone());
-            let row = Button::new(("commit", ix))
-                .ghost()
-                .w_full()
-                .h(theme::FILE_ROW)
-                .px(px(10.))
-                .rounded(theme::ROW_RADIUS)
-                .accessibility_label(format!("{message}, {hash}"))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(theme::CLOSE)
-                        .text_size(theme::BODY)
-                        .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
-                        .child(short.child(hash.clone())),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.tab = Tab::Changes;
-                    this.changes.update(cx, |changes, cx| changes.show_commit(&hash, window, cx));
-                    cx.notify();
-                }));
-            Some(div().w_full().px(theme::ROW_SIDE).child(row))
-        };
-        uniform_list(
-            "commits",
-            self.commits().len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| row(this, ix, cx)).collect::<Vec<_>>()),
-        )
-        .size_full()
-        .py(theme::ROW_SIDE)
-        .into_any_element()
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
@@ -328,6 +299,10 @@ impl Render for SessionView {
         if seen && self.unread {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
+        }
+        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
+            // The window became too narrow for the panel. Without a focus on the page no key would work.
+            cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();

@@ -136,7 +136,7 @@ type Note = Result<SharedString, SharedString>;
 
 /// The name of a page, and the one thing to do there when there is one.
 fn heading(page: Page, action: Option<Button>) -> Div {
-    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(page.name());
+    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::PAGE_NAME).font_weight(FontWeight::MEDIUM).child(page.name());
     h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
 }
 
@@ -163,6 +163,11 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
     div().id(about).role(role).text_size(theme::SMALL).text_color(color).child(note.unwrap_or_else(|why| why))
+}
+
+/// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
+fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
+    Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
 }
 
 /// Shows how something ended that began on a page, and still tells of a failure when the page has closed.

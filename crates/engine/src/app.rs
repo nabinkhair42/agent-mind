@@ -11,7 +11,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, Prepared, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
 use std::fs::{File, TryLockError};
@@ -68,6 +68,8 @@ pub enum Way {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Detail {
+    /// The local date, to leave it out of today's times.
+    pub today: String,
     pub commits: Vec<Commit>,
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
@@ -188,6 +190,7 @@ impl App {
     pub fn detail(&self, session: &str) -> Reply<Detail> {
         let store = self.graph()?.store();
         Ok(Detail {
+            today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
@@ -208,12 +211,21 @@ impl App {
         }
     }
 
-    pub fn diff(&self, session: &str, compare: &Compare, file: &FileChange) -> Reply<Diff> {
-        let diff = match self.elsewhere(session)? {
-            Some((computer, there)) => self.team.ask(&computer, async |team| team.diff(&computer, &there, compare.clone(), &file.path).await)?,
-            None => changes::diff(&folder(&self.graph()?.main, session)?, compare, file).map_err(text)?,
+    /// The diffs of some changed files, in their order. Each can fail on its own.
+    pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
+        let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
+            // shortcut: asks for one file after the other, ask for all in one message once teams wait for this.
+            Some((computer, there)) => self.team.ask(&computer, async |team| {
+                let mut diffs = Vec::new();
+                for file in files {
+                    diffs.push(team.diff(&computer, &there, compare.clone(), &file.path).await.map_err(text));
+                }
+                Ok(diffs)
+            })?,
+            None => changes::diffs(&folder(&self.graph()?.main, session)?, compare, files).map_err(text)?,
         };
-        Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+        let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut });
+        Ok(files.iter().zip(diffs).map(shown).collect())
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -353,7 +365,8 @@ impl App {
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.start_task(&store, agent, folder, task).map_err(text)
+        // The reason can repeat what the agent printed.
+        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
     }
 }
 

@@ -365,6 +365,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
     }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "key")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
+    }
     if !lacks("follow_up", "id")? && lacks("follow_up", "request")? {
         tx.execute_batch(
             "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;

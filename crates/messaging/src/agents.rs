@@ -12,11 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
+/// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
+pub const RUNNING: &str = "The task is running, so do not start it again.";
+
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 
-pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
+pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
@@ -26,7 +29,6 @@ pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
             false => Some(Blocked::InstallPlugin),
         };
     }
-    found.extend(codex_sessions(codex));
     found
 }
 
@@ -60,23 +62,28 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
+    if agent == Agent::Antigravity {
+        // Nothing says how to ask it for its version, and its sessions are only read.
+        return Ok(AgentState::NotFound);
+    }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
     let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().into();
     let follow_ups = match agent {
-        Agent::Codex => FollowUps::Ready,
         Agent::Claude => match prepared(agent)? {
             Prepared::Ready => FollowUps::Ready,
             Prepared::ModOff => FollowUps::ModOff,
             Prepared::ModMissing => FollowUps::ModMissing,
         },
+        // They need no preparation. Which of their sessions take follow-ups is known for each session.
+        _ => FollowUps::Ready,
     };
     Ok(AgentState::Found { version, follow_ups })
 }
 
 /// Whether an agent can be started here, and what is missing for follow-ups. The error says why it cannot.
 pub fn prepared(agent: Agent) -> Res<Prepared> {
-    if agent == Agent::Codex {
-        return run("codex", &["--version"], None, QUICK)?.checked().map(|_| Prepared::Ready);
+    if agent != Agent::Claude {
+        return run(agent.name(), &["--version"], None, QUICK)?.checked().map(|_| Prepared::Ready);
     }
     let listed = run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?;
     let plugins: Vec<Value> = serde_json::from_str(&listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
@@ -118,7 +125,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("The task is running, so do not start it again. Claude Code did not say which session it is; run claude agents on that computer to find it.".into())
+    Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
@@ -233,7 +240,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     if open.is_empty() {
         return Vec::new(); // Skips listing every transcript.
     }
-    let rollouts = ingest::transcripts(home, home);
+    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
     open.into_iter()
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));

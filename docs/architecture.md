@@ -76,7 +76,7 @@ A follow-up is a row in the queue with the status waiting, sending, sent or fail
 - A follow-up from another computer names its sender, and never counts as the words of the person at this one.
 - A task can only start in a folder where an agent has already worked.
 
-How each agent receives a message is in [Working with Claude Code and Codex](agents.md).
+How each agent receives a message is in [Working with the agents](agents.md).
 
 ## Window
 

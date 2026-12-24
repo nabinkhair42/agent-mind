@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Prepared, agent as state_of, deliver, enqueue, live_sessions, prepared, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, Prepared, agent as state_of, deliver, enqueue, live_sessions, prepared, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -143,11 +143,13 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    let blocked = || live_sessions(&root, &codex_home).iter().map(|s| s.blocked).collect::<Vec<_>>();
+    // OpenCode and VS Code are not running: their folders are empty.
+    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
     assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
-    assert_eq!(deliver(&store, &codex_home).unwrap(), 2);
+    assert_eq!(deliver(&store, &homes).unwrap(), 2);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
