@@ -16,7 +16,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Prompt box: `@` files, `/` commands, `+`, order of the queue, as in drawing A | `prompt-engine`, `prompt-window` | Started on 25 December. Drawing A, because it is closest to Codex and the owner asked to go ahead with everything |
 | Prompt box: model and effort, and sessions named with `@` (issue 31) | `models`, `prompt-engine`, `prompt-window` | Started. The owner calls the prompt box the most important component, so it goes first |
 | What the agent did in a conversation (issue 32), and Copy below each answer | `window-polish` | Started. Two proposals come to the owner first |
-| A package for the owner's Mac | none | Being built from `main`. The owner asked for it on 25 December |
+| A package for the owner's Mac | none | Built from `d0a7db1` and checked with made-up data. It is the version before the new prompt box. The next one follows when that is merged |
 | Search: each session once, a limit of lines for each, close to Tallwatch's command component | `search` | Started. The owner sees it in the next window |
 | Session menu: mark as unread, fork, and Open in with real programs | `session-menu` | Started |
 | A teammate's large changes load faster | `large-changes` | Started |
