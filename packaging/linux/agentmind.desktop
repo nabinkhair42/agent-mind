@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AgentMind
+Comment=Every coding agent session on one screen
+Exec=agentmind-desktop
+Terminal=false
+Categories=Development;
