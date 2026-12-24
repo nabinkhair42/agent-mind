@@ -26,6 +26,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | In progress |
 | Light, dark and system looks on macOS, Windows and Linux | In progress |
 | A sidebar on every page, with each project and its open sessions | In progress |
+| Show the agents a session started: their task, state, conversation and edited files | Planned |
 | Settings for this computer, the agents, the team, the knowledge graph and secrets | Planned |
 
 ### Session view
