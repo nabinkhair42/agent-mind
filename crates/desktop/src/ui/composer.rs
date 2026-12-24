@@ -446,10 +446,13 @@ pub fn problem(why: String, cx: &App) -> Stateful<Div> {
 }
 
 /// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
-/// complete sentence, for the pointer.
+/// complete sentence, for the pointer, when it says more.
 pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> impl IntoElement {
-    let whole = whole.into();
-    div().id("known").role(Role::Status).min_w_0().truncate().child(words.into()).tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+    let (words, whole) = (words.into(), whole.into());
+    // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
+    let more = whole != words || whole.chars().count() > 70;
+    let line = div().id("known").role(Role::Status).min_w_0().truncate().child(words);
+    line.when(more, |d| d.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx)))
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.

@@ -1,5 +1,6 @@
 use agentmind::{ingest, mcp, store};
-use agentmind_engine::{Folders, app::App};
+use agentmind_engine::Folders;
+use agentmind_engine::app::{App, only_nearby};
 use agentmind_messaging as messaging;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -43,7 +44,11 @@ fn run() -> Res<()> {
         engine.start(|| {});
         match command {
             "invite" => {
-                println!("{}", engine.invite()?);
+                let invite = engine.invite()?;
+                println!("{invite}");
+                if let Some(limit) = only_nearby(&invite) {
+                    eprintln!("agentmind: {limit}");
+                }
                 eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
             }
             "join" => match engine.join(&words)? {

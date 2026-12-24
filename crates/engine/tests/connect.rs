@@ -1,7 +1,7 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
 
-use agentmind_engine::app::{App, HERE, Invited, Link, Reach, Way};
+use agentmind_engine::app::{App, HERE, Invited, Link, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 /// Between this computer's own programs, without any server that knows where the others are.
 fn direct() -> Network {
     Arc::new(|port| {
-        let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
-        builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap()
+        let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
+        (builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap(), RelayMode::Disabled)
     })
 }
 
@@ -36,8 +36,9 @@ impl AddressLookupBuilder for Handle {
 fn relayed(relay: &RelayMap, handle: &Handle) -> Network {
     let (relay, handle) = (relay.clone(), handle.clone());
     Arc::new(move |_| {
-        let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(relay.clone())).portmapper_config(PortmapperConfig::Disabled);
-        builder.clear_ip_transports().ca_tls_config(CaTlsConfig::insecure_skip_verify()).address_lookup(handle.clone())
+        let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
+        let builder = builder.clear_ip_transports().ca_tls_config(CaTlsConfig::insecure_skip_verify());
+        (builder.address_lookup(handle.clone()), RelayMode::Custom(relay.clone()))
     })
 }
 
@@ -140,6 +141,7 @@ fn computers_connect_and_come_back_by_themselves() {
     }
     on_the_same_network(&root.join("direct"));
     through_a_relay(&root.join("relay"));
+    a_slow_relay(&root.join("slow"));
     #[cfg(unix)] // Windows has no signal that stops a program for a while.
     asleep(&root.join("sleep"));
     follow_ups_wait(&root.join("waiting"));
@@ -157,8 +159,9 @@ fn on_the_same_network(root: &Path) {
     until("the history of 20,000 messages is read", 120, || ben.app.search("19999").is_ok_and(|hits| !hits.is_empty()));
     assert_eq!((ana.app.reach(), ana.link()), (Reach::Off, None));
 
-    let invite = timed("invite, waiting in vain for a relay", || ana.app.invite().unwrap());
+    let invite = timed("invite, where there is no relay", || ana.app.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Nearby);
+    assert!(only_nearby(&invite).unwrap().contains("same network"));
     let pasted = format!("Hi! Paste this:\n> {}\n> {}\nAna", &invite[..90], &invite[90..]);
     let begun = Instant::now();
     assert_eq!(timed("join", || ben.app.join(&pasted).unwrap()), "Ana");
@@ -287,6 +290,26 @@ fn follow_ups_wait(root: &Path) {
     ana.app.remove(&ana.app.computers()[1].id.clone()).unwrap();
     assert!(ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.app.send(&there, "six").unwrap_err().contains("no longer in the team"));
+}
+
+/// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only
+/// then. An invite written until then works on the same network only.
+fn a_slow_relay(root: &Path) {
+    println!("The relay is only found after 3 seconds:");
+    let servers = tokio::runtime::Runtime::new().unwrap();
+    let (map, url, _relay) = servers.block_on(iroh::test_utils::run_relay_server()).unwrap();
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut relay = (*map.get(&url).unwrap()).clone();
+    relay.quic.as_mut().unwrap().port = silent.local_addr().unwrap().port();
+    let relays = RelayMode::Custom(relay.into());
+    let network: Network = Arc::new(move |port| {
+        let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
+        let builder = builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap();
+        (builder.ca_tls_config(CaTlsConfig::insecure_skip_verify()), relays.clone())
+    });
+    let ana = open(root, "ana", &network);
+    let invite = timed("the first invite", || ana.app.invite().unwrap());
+    assert_eq!((only_nearby(&invite), ana.app.reach()), (None, Reach::Everywhere));
 }
 
 /// Stopping a whole program is like a computer that sleeps: it says nothing before, and its clock jumps after.

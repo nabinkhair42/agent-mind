@@ -273,12 +273,12 @@ impl History {
 /// A network that reaches nobody, so the engine behaves as with teammates that are all offline.
 fn offline() -> Network {
     Arc::new(|_| {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
+        let builder = Endpoint::builder(presets::Minimal)
             .portmapper_config(PortmapperConfig::Disabled)
             .clear_ip_transports()
             .bind_addr("127.0.0.1:0")
-            .unwrap()
+            .unwrap();
+        (builder, RelayMode::Disabled)
     })
 }
 

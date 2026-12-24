@@ -15,6 +15,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -139,7 +140,12 @@ impl SessionView {
         if let Some(now) = sessions.iter().find(|s| s.id == self.session.id).filter(|s| **s != self.session).cloned() {
             let spoke = now.at != self.session.at || now.latest != self.session.latest;
             self.session = now.clone();
+            let closed = !self.composer.read(cx).open();
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
+            // A session that just started takes text only a moment after its page opened.
+            if closed && self.focus.is_focused(window) {
+                self.focus(window, cx);
+            }
             if spoke {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
                 self.marks.update(cx, |m, cx| m.refresh(cx));
@@ -243,7 +249,7 @@ impl SessionView {
     }
 
     /// The title, which opens the menu of the session.
-    fn title(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (view, session, shared) = (cx.entity(), self.session.clone(), self.shared.clone());
         let title = SharedString::from(session.title.clone());
         let name = h_flex()
@@ -251,7 +257,7 @@ impl SessionView {
             .gap(px(6.))
             .text_size(theme::READING)
             .font_weight(FontWeight::MEDIUM)
-            .child(div().min_w_0().child(secret::line("title", &title, cx)))
+            .child(div().min_w_0().max_w(theme::TITLE).child(secret::line("title", &title, cx)))
             .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground));
         let button = Button::new("open-title")
             .h(theme::SEND)
@@ -261,9 +267,22 @@ impl SessionView {
             .bg(cx.theme().sidebar_accent)
             .rounded(theme::ROW_RADIUS)
             .accessibility_label(format!("{title}, session menu"))
-            .tooltip(title)
             .child(name);
-        session_menu::letters(div().id("title-menu").min_w_0(), &view, &session)
+        // shortcut: a short title that only a very narrow window cuts has no tooltip, measure the real room if people miss it.
+        let run = TextRun {
+            len: title.len(),
+            font: Font { weight: FontWeight::MEDIUM, ..font(cx.theme().font_family.clone()) },
+            color: cx.theme().foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let one_line = SharedString::from(title.replace('\n', " "));
+        let cut = window.text_system().shape_line(one_line, theme::READING, &[run], None).width() > theme::TITLE;
+        let menu = div().id("title-menu").min_w_0().when(cut, |d| {
+            d.tooltip(move |window, cx| Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
+        });
+        session_menu::letters(menu, &view, &session)
             .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx)))
     }
 
@@ -274,7 +293,7 @@ impl SessionView {
             .min_w_0()
             .gap(px(10.))
             .text_size(theme::SMALL)
-            .child(self.title(cx))
+            .child(self.title(window, cx))
             .child(
                 div()
                     .flex_none()

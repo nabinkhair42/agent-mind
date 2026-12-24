@@ -60,14 +60,14 @@ impl AddressLookup for Entry {
 fn local() -> Network {
     let lookup = Lookup::default();
     Arc::new(move |port| {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
+        let builder = Endpoint::builder(presets::Minimal)
             .portmapper_config(PortmapperConfig::Disabled)
             .address_lookup(lookup.0.clone())
             .address_lookup(lookup.clone())
             .clear_ip_transports()
             .bind_addr(("127.0.0.1", port))
-            .unwrap()
+            .unwrap();
+        (builder, RelayMode::Disabled)
     })
 }
 

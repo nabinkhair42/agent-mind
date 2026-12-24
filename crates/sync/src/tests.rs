@@ -4,7 +4,6 @@ use super::*;
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::Row;
 use agentmind_changes::{Hunk, Kind, Line, LineKind};
-use iroh::RelayMode;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
 use std::collections::hash_map::Entry;
@@ -89,12 +88,13 @@ impl Net {
         let (lookup, dir, at) = (self.lookup.clone(), self.dir(name), at.parse::<std::net::IpAddr>().unwrap());
         let store = Store::open(&dir.join("graph.db")).unwrap();
         let network = move |port| {
-            let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
+            let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
             let builder = builder.clear_ip_transports().bind_addr((at, port)).unwrap();
-            match &lookup {
+            let builder = match &lookup {
                 Some(lookup) => builder.address_lookup(lookup.clone()),
                 None => builder,
-            }
+            };
+            (builder, RelayMode::Disabled)
         };
         Team::open(&dir, Arc::new(Mutex::new(store)), handler, Arc::new(network))
     }
