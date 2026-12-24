@@ -121,6 +121,16 @@ pub enum Place {
     Around(i64),
 }
 
+/// Something the person asked, and how the answer begins. Both are plain text.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Question {
+    /// The key of its message.
+    pub key: i64,
+    pub ask: String,
+    /// Empty until something is said.
+    pub answer: String,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hit {
     pub session: String,
@@ -394,6 +404,39 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         }
     }
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
+}
+
+/// What the person asked in a session, oldest first: everything, or from one question on.
+pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
+    // Who spoke first, without the texts: most messages are neither a question nor the start of an answer.
+    // The time alone comes first, because only that is in the index: the messages before it are never looked at.
+    let said: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT n.rowid, n.label = 'user' FROM edge e JOIN node n ON n.id = e.src
+             WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at >= coalesce((SELECT at FROM node WHERE rowid = ?2), '')
+               AND (?2 IS NULL OR (e.at, n.rowid) >= (SELECT at, rowid FROM node WHERE rowid = ?2))
+             ORDER BY e.at, n.rowid",
+        )?
+        .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    if said.is_empty() && from.is_some() {
+        // That question is gone.
+        return questions(conn, session, None);
+    }
+    let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
+    let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
+    let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
+    asked
+        .map(|(ix, &(key, _))| {
+            let ask = body(key)?;
+            let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
+            Ok(Question {
+                key,
+                ask: clip(&lines(&ask).next().unwrap_or_else(|| ask.trim().into()), 200),
+                answer: clip(&lines(&answer).collect::<Vec<_>>().join(" "), 300),
+            })
+        })
+        .collect()
 }
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.
@@ -683,6 +726,39 @@ mod tests {
         assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
         // The same when the page starts there.
         assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
+    }
+
+    #[test]
+    fn questions_come_with_the_start_of_their_answer() {
+        let graph = graph("questions");
+        let say = |key: &str, who: &str, body: &str, at: &str| {
+            let mut store = graph.store();
+            let tx = store.conn.transaction().unwrap();
+            let (id, at) = (format!("message:b:{key}"), format!("2026-03-01T{at}Z"));
+            put_node(&tx, &id, "message", who, body, &at).unwrap();
+            put_edge(&tx, &id, "said_in", "session:b", &at).unwrap();
+            tx.commit().unwrap();
+        };
+        say("0", "assistant", "Hello", "10:00:00");
+        // Stored before the message that came first.
+        say("3", "user", "Also\nmore", "10:03:00");
+        say("1", "user", "\n## Fix the **cart**\nplease", "10:01:00");
+        say("2", "assistant", "It is `fixed`.\n\n- Once\n- [secret removed: password]", "10:02:00");
+        say("2b", "assistant", "Anything else?", "10:02:30");
+        let read = |from| questions(&graph.store().conn, "session:b", from).unwrap();
+        let text = |q: &[Question]| q.iter().map(|q| (q.ask.clone(), q.answer.clone())).collect::<Vec<_>>();
+        let pair = |ask: &str, answer: &str| (ask.to_string(), answer.to_string());
+        let first = read(None);
+        assert_eq!(text(&first), [pair("Fix the cart", "It is fixed. Once [secret removed: password]"), pair("Also", "")]);
+
+        say("4", "assistant", "Next", "10:04:00");
+        say("5", "user", "Next", "10:05:00");
+        // From the last one known, because its answer may have come since.
+        let next = read(Some(first[1].key));
+        assert_eq!((next[0].key, text(&next)), (first[1].key, vec![pair("Also", "Next"), pair("Next", "")]));
+        assert_eq!(read(None)[1..], next[..]);
+        assert_eq!(read(Some(-1)), read(None));
+        assert_eq!(questions(&graph.store().conn, "session:a", None).unwrap().len(), 150);
     }
 
     #[test]
