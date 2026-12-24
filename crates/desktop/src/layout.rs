@@ -14,6 +14,10 @@ pub enum Look {
     System,
 }
 
+impl Look {
+    pub const ALL: [(&str, Self); 3] = [("System", Self::System), ("Light", Self::Light), ("Dark", Self::Dark)];
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {

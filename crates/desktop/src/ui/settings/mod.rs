@@ -1,0 +1,153 @@
+//! Settings: one calm column for each page, with one thing that can be set in each row.
+
+mod agents;
+mod computers;
+mod general;
+
+use super::{Shared, header};
+use crate::theme;
+use agentmind_desktop::graph::Session;
+use agents::Agents;
+use computers::Computers;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Computers,
+    Agents,
+    General,
+}
+
+impl Page {
+    pub const ALL: [Self; 3] = [Self::Computers, Self::Agents, Self::General];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Computers => "Computers",
+            Self::Agents => "Agents",
+            Self::General => "General",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Computers => Icon::new(assets::IconName::Laptop),
+            Self::Agents => Icon::new(IconName::SquareTerminal),
+            Self::General => Icon::new(IconName::Settings2),
+        }
+    }
+}
+
+enum View {
+    Computers(Entity<Computers>),
+    Agents(Entity<Agents>),
+    General,
+}
+
+/// Only the page on screen exists, so an invite is forgotten when its page closes.
+pub struct Settings {
+    shared: Shared,
+    sessions: Vec<Arc<Session>>,
+    page: Page,
+    view: View,
+    scroll: ScrollHandle,
+}
+
+impl Settings {
+    pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let view = View::General;
+        let mut this = Self { shared, sessions, page, view, scroll: ScrollHandle::new() };
+        this.open(page, window, cx);
+        this
+    }
+
+    pub fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.open(page, window, cx);
+        }
+    }
+
+    fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = match page {
+            Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
+            Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
+            Page::General => View::General,
+        };
+        (self.page, self.scroll) = (page, ScrollHandle::new());
+        cx.notify();
+    }
+
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
+        if let View::Agents(agents) = &self.view {
+            agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx));
+        }
+        self.sessions = sessions;
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = match &self.view {
+            View::Computers(view) => view.clone().into_any_element(),
+            View::Agents(view) => view.clone().into_any_element(),
+            View::General => general::page(&self.shared, cx).into_any_element(),
+        };
+        let title = div().id("title").role(Role::Heading).text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(self.page.name());
+        let column = v_flex().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).gap(theme::WIDE).child(title).child(view);
+        v_flex().size_full().text_size(theme::BODY).child(header(div(), &self.shared, window, cx)).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(h_flex().w_full().justify_center().px(theme::PAGE).child(column)))
+                .child(Scrollbar::vertical(&self.scroll)),
+        )
+    }
+}
+
+/// What a row says below its name, and whether that is a problem.
+type Note = Result<SharedString, SharedString>;
+
+/// Rows that belong together, in one card.
+fn section(name: Option<&'static str>, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    v_flex()
+        .w_full()
+        .gap(theme::CLOSE)
+        .children(name.map(|name| div().text_color(theme.muted_foreground).child(name)))
+        .child(v_flex().w_full().rounded(theme::RADIUS).bg(theme.muted).children(rows.map(|row| row.mx(theme::APART))))
+}
+
+/// What it is and its present state, and one control. In a narrow window the control goes below.
+fn row(name: impl Into<SharedString>, note: Note, control: impl IntoElement, cx: &App) -> Div {
+    let name: SharedString = name.into();
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().truncate().child(name.clone())).child(say(name, note, cx));
+    h_flex().flex_wrap().gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
+}
+
+/// Read aloud when it changes. `about` tells one such line from the others.
+fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
+    div().id(about).role(role).text_size(theme::SMALL).text_color(color).child(note.unwrap_or_else(|why| why))
+}
+
+/// Shows how something ended that began on a page, and still tells of a failure when the page has closed.
+fn finish<V: 'static>(
+    page: &WeakEntity<V>,
+    failed: Option<String>,
+    cx: &mut AsyncWindowContext,
+    show: impl FnOnce(&mut V, &mut Window, &mut Context<V>),
+) {
+    if page.update_in(cx, show).is_err()
+        && let Some(why) = failed
+    {
+        let _ = cx.update(|window, cx| window.push_notification(Notification::error(why), cx));
+    }
+}

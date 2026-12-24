@@ -1,6 +1,7 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::{Down, Open, Shared, ToggleSidebar, Up, folded, on_mac, secret};
+use super::settings::Page;
+use super::{Down, Open, OpenSettings, Shared, ToggleSidebar, Up, folded, on_mac, secret};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -27,6 +28,9 @@ pub enum Go {
     Session(String),
     /// Shows or folds the finished sessions of a project.
     Finished(String),
+    Settings(Page),
+    /// Out of Settings.
+    Back,
 }
 
 pub struct Sidebar {
@@ -36,7 +40,7 @@ pub struct Sidebar {
     unfolded: HashSet<String>,
     lines: Vec<Line>,
     list: ListState,
-    /// The page on screen: the board, the board of one project, or a session.
+    /// The page on screen: the board, the board of one project, a session, or a page of Settings.
     page: Go,
     /// The row the arrow keys are on.
     cursor: Go,
@@ -45,6 +49,12 @@ pub struct Sidebar {
 }
 
 impl EventEmitter<Go> for Sidebar {}
+
+impl Focusable for Sidebar {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
 
 impl Sidebar {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
@@ -104,6 +114,10 @@ impl Sidebar {
         ids.get(at.checked_add_signed(step)?).map(|id| id.to_string())
     }
 
+    fn in_settings(&self) -> bool {
+        matches!(self.page, Go::Settings(_))
+    }
+
     fn reveal(&self) {
         if let Some(ix) = self.lines.iter().position(|line| target(line) == self.cursor) {
             self.list.scroll_to_reveal_item(ix);
@@ -112,7 +126,10 @@ impl Sidebar {
 
     fn move_by(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
-        if !folded(&self.shared, window) {
+        if self.in_settings() {
+            rows = vec![Go::Back];
+            rows.extend(Page::ALL.map(Go::Settings));
+        } else if !folded(&self.shared, window) {
             rows.extend(self.lines.iter().map(target));
         }
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
@@ -161,7 +178,7 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, _, cx| this.press(go.clone(), cx)))
     }
 
-    /// New task, Search and Board. Only their icons are left in the strip.
+    /// New task, Search and Board, or the pages of Settings. Only their icons are left in the strip.
     fn action(&self, go: Go, name: &'static str, key: &'static str, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strip = folded(&self.shared, window);
         let here = self.page == go;
@@ -249,16 +266,34 @@ impl Sidebar {
         }
     }
 
-    fn settings(&self, cx: &App) -> impl IntoElement + use<> {
-        let shared = self.shared.clone();
-        Button::new("settings").ghost().icon(Icon::new(IconName::Settings).text_color(theme::label(cx.theme()))).tooltip("Settings").accessibility_label("Settings").dropdown_menu(move |menu, _, _| {
-            let now = shared.layout.get().look;
-            [("System", Look::System), ("Light", Look::Light), ("Dark", Look::Dark)].into_iter().fold(menu.label("Look"), |menu, (name, look)| {
+    /// This computer, by its name: AgentMind has no accounts. In the strip only an icon is left.
+    fn user(&self, strip: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (shared, this, quiet) = (self.shared.clone(), cx.entity().downgrade(), theme::label(cx.theme()));
+        let name = SharedString::from(self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into()));
+        let button = Button::new("user").ghost().accessibility_label(format!("{name}, settings"));
+        let button = match strip {
+            true => button.icon(Icon::new(IconName::Settings).text_color(quiet)).tooltip(name),
+            false => button.w_full().h(theme::NAV_ROW).px(theme::CLOSE).rounded(theme::RADIUS).child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme::CLOSE)
+                    .text_size(theme::BODY)
+                    .text_color(cx.theme().sidebar_foreground)
+                    .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(Icon::new(IconName::Settings).with_size(theme::SMALL_ICON).flex_none().text_color(quiet)),
+            ),
+        };
+        button.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            let (now, this) = (shared.layout.get().look, this.clone());
+            let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |_, cx| cx.emit(Go::Settings(Page::Computers)));
+            };
+            let settings = PopupMenuItem::new("Settings").action(Box::new(OpenSettings)).on_click(open);
+            Look::ALL.into_iter().fold(menu.min_w(theme::MENU).item(settings).separator().label("Look"), |menu, (name, look)| {
                 let shared = shared.clone();
-                menu.item(PopupMenuItem::new(name).checked(look == now).on_click(move |_, window, cx| {
-                    shared.keep_layout(|layout| layout.look = look, cx);
-                    theme::show(look, Some(window), cx);
-                }))
+                menu.item(PopupMenuItem::new(name).checked(look == now).on_click(move |_, window, cx| shared.look(look, window, cx)))
             })
         })
     }
@@ -302,11 +337,17 @@ fn shortcut(key: &str) -> String {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let strip = folded(&self.shared, window);
-        let actions = [
+        let actions = if self.in_settings() {
+            let mut rows = vec![div().pb(theme::CLOSE).child(self.action(Go::Back, "Back", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
+            rows.extend(Page::ALL.map(|page| self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx)));
+            rows
+        } else {
+            vec![
             self.action(Go::NewTask, "New task", "N", Icon::new(IconName::Plus), window, cx),
             self.action(Go::Search, "Search", "K", Icon::new(IconName::Search), window, cx),
             self.action(Go::Board, "Board", "", Icon::new(assets::IconName::SquareKanban), window, cx),
-        ];
+            ]
+        };
         let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);
         // In a narrow window there is no room to unfold it.
         let toggle = (window.viewport_size().width >= theme::ROOMY).then(|| self.toggle(strip, cx));
@@ -348,18 +389,18 @@ impl Render for Sidebar {
                     .when(below, |d| d.children(toggle.map(|toggle| div().pt(theme::CLOSE).child(toggle))))
                     .child(actions)
                     .child(div().flex_1())
-                    .child(div().pb(theme::NEAR).child(self.settings(cx))),
+                    .when(!self.in_settings(), |d| d.child(div().pb(theme::NEAR).child(self.user(true, cx)))),
             );
         }
 
+        let view = view.bg(side).border_r_1().border_color(line).child(top(
+            TitleBar::new().bg(side).border_b_0().pr(theme::CLOSE).child(h_flex().flex_1().justify_end().children(toggle)),
+        ));
+        if self.in_settings() {
+            return view.child(actions);
+        }
         let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
-        view.bg(side)
-            .border_r_1()
-            .border_color(line)
-            .child(top(
-                TitleBar::new().bg(side).border_b_0().pr(theme::CLOSE).child(h_flex().flex_1().justify_end().children(toggle)),
-            ))
-            .child(actions)
+        view.child(actions)
             .child(
                 div()
                     .id("projects")
@@ -371,16 +412,6 @@ impl Render for Sidebar {
                     .child(rows)
                     .child(Scrollbar::vertical(&self.list)),
             )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .h(theme::FOOTER)
-                    .pl(theme::APART)
-                    .pr(theme::NEAR)
-                    .gap(theme::CLOSE)
-                    .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).text_color(theme::label(cx.theme())))
-                    .child(div().flex_1().min_w_0().truncate().child(app::THIS_COMPUTER))
-                    .child(self.settings(cx)),
-            )
+            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(false, cx)))
     }
 }
