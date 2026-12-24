@@ -231,12 +231,13 @@ impl Handler for Here {
         let mut sessions: Vec<_> = self.agents.live().into_values().collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let store = held(&self.store);
-        let folders = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| f.path).collect();
+        let folders = graph::folders(&store.conn).unwrap_or_default();
+        let (projects, folders) = folders.into_iter().map(|f| (f.project, f.path)).unzip();
         // An agent that has worked here is installed here.
         let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
         agents.sort();
         agents.dedup();
-        Live { sessions, folders, agents }
+        Live { sessions, folders, projects, agents }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {

@@ -306,7 +306,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
-    assert_eq!((place.project.as_str(), place.path.as_str()), ("blog", cwd));
+    assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));

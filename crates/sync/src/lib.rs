@@ -99,6 +99,9 @@ pub struct Live {
     pub sessions: Vec<LiveSession>,
     /// Project folders a new task may start in.
     pub folders: Vec<String>,
+    /// The name of the project in each of the folders. A computer with an older AgentMind names none.
+    #[serde(default)]
+    pub projects: Vec<String>,
     /// Agents installed on the computer.
     pub agents: Vec<String>,
 }

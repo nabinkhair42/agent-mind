@@ -242,9 +242,7 @@ impl App {
             return graph::folders(&self.graph()?.store().conn).map_err(text);
         }
         let live = self.team.ask(computer, async |team| team.live(computer).await)?;
-        // shortcut: a teammate sends no project names, so the folder's own name stands for it.
-        let name = |path: &str| path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path).to_string();
-        Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
+        Ok(their_folders(live))
     }
 
     /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
@@ -376,6 +374,18 @@ impl Drop for App {
     }
 }
 
+/// The names of the projects come from the other computer, so they are only shown, and never long.
+fn their_folders(live: sync::Live) -> Vec<Folder> {
+    let known = live.projects.len() == live.folders.len();
+    let names = live.projects.into_iter().filter(|_| known).map(Some).chain(std::iter::repeat(None));
+    let folder = |(path, name): (String, Option<String>)| {
+        let name: String = name.map(|name| shown_path(name.trim())).unwrap_or_default().chars().take(100).collect();
+        let last = path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&path);
+        Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
+    };
+    live.folders.into_iter().zip(names).map(folder).collect()
+}
+
 /// The folder of a session on this computer.
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     let folder = graph::folder(&held(store).conn, session).map_err(text)?;
@@ -465,6 +475,18 @@ mod tests {
         let diff = changes::Diff { hunks: vec![Hunk { heading: "@@ -4,2 +4,3 @@ impl Cart".into(), lines }], cut: false };
         let want = "--- a/a.rs\n+++ b/a.rs\n@@ -4,2 +4,3 @@ impl Cart\n fn total() {\n-    0.0\n+    let cents = 0;\n+    token = \"[secret removed: token]\"\n\\ No newline at end of file\n";
         assert_eq!(as_text("a.rs", &diff), want);
+    }
+
+    #[test]
+    fn a_project_there_has_its_name_and_one_that_cannot_pass_for_more() {
+        let names = |projects: &[&str]| {
+            let folders = vec!["/work/api".to_string(), r"C:\work\shop\".into()];
+            let live = sync::Live { folders, projects: projects.iter().map(|name| name.to_string()).collect(), ..Default::default() };
+            their_folders(live).into_iter().map(|folder| folder.project).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["acme/api", "acme/shop"]), ["acme/api", "acme/shop"]);
+        assert_eq!(names(&["only one"]), ["api", "shop"], "an older AgentMind, or lists that do not match");
+        assert_eq!(names(&["\n", &format!("a\n{}", "b".repeat(200))]), ["api".to_string(), format!("a␊{}", "b".repeat(98))]);
     }
 
     #[test]

@@ -33,7 +33,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], agents: vec!["claude".into()] }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()] }
     }
     fn changed_files(&self, session: &str, _scope: &Scope) -> Result<Vec<FileChange>, String> {
         if session != "s" {
