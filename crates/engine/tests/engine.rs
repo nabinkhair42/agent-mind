@@ -237,8 +237,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(begun.elapsed() < Duration::from_secs(10), "{}", got());
         std::thread::sleep(Duration::from_millis(50));
     }
-    let words = "sent through AgentMind and not typed by this computer's user:\n\n";
-    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message=Follow-up from ana, {words}Shorter please, password=[secret removed: password]|")), "{}", got());
+    let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
+    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
 
     let files = app.changed_files(&there, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["post.md"]);
@@ -267,7 +267,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!((place.project.as_str(), place.path.as_str()), ("blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("Task from ana, {words}Add a picture"));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
     assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
     assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
 

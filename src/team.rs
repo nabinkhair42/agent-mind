@@ -39,6 +39,9 @@ const MAX_HELD: i64 = 4 << 30;
 /// Most computers a team can ever have had, so that a member cannot fill the disk with made-up ones.
 const MAX_COMPUTERS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/// How AgentMind calls the computer it runs on, so nobody else can.
+const HERE: [&str; 3] = ["This computer", "This Mac", "This PC"];
 
 /// A node together with the edges that start at it: its id, then label, body and time, or None once it was
 /// removed, then the relation, target and time of each edge.
@@ -115,14 +118,16 @@ impl Store {
             .query_map([UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_>>()?;
         let mut taken: HashMap<String, usize> = HashMap::new();
-        for name in all.iter().filter(|(.., removed)| !removed).map(|(_, _, name, _)| alike(name)).chain(self.my_name()?.map(|name| alike(&name))) {
+        for name in all.iter().filter(|(.., removed)| !removed).map(|(_, _, name, _)| alike(name)).chain(self.my_name()?.map(|name| alike(&name))).chain(HERE.map(alike)) {
             *taken.entry(name).or_default() += 1;
         }
         for (_, id, name, removed) in &mut all {
             let others = taken.get(&alike(name)).copied().unwrap_or(0) - usize::from(!*removed);
             // Something in brackets could pass for the id of another computer.
-            if others > 0 || name.ends_with(')') {
-                *name = format!("{name} ({})", id.chars().take(8).collect::<String>());
+            if others > 0 || name.contains(['(', ')', '[', ']', '{', '}', '（', '）', '［', '］']) {
+                // 64 bits, so nobody finds a key that begins like another one. In fours, to compare them by eye.
+                let start: Vec<char> = id.chars().take(16).collect();
+                *name = format!("{name} ({})", start.chunks(4).map(String::from_iter).collect::<Vec<_>>().join(" "));
             }
         }
         Ok(all.into_iter().map(|(n, id, name, _)| (n, (id, name))).collect())
@@ -207,12 +212,12 @@ impl Store {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
     }
 
-    /// Like `cursor`, but goes back to rows whose time was too far ahead when they came. Once the clocks of both
-    /// computers agree with it, they are read again and get the time that their owner sees.
+    /// Like `cursor`, but goes back to rows whose time was too far ahead when they came. Once that time is here, they are
+    /// read again and get it. Not sooner, or they would stand above the real work until then.
     pub fn resume(&mut self, peer: &str) -> Result<i64> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = format!("ahead:{}", number(&tx, peer)?);
-        let passed = format!("SELECT substr(value, 1, instr(value, ' ') - 1) FROM meta WHERE key = ?1 AND substr(value, instr(value, ' ') + 1) < {LATEST_TIME}");
+        let passed = format!("SELECT substr(value, 1, instr(value, ' ') - 1) FROM meta WHERE key = ?1 AND substr(value, instr(value, ' ') + 1) <= {NOW}");
         if let Some(from) = tx.query_row(&passed, [&key], |r| r.get::<_, String>(0)).optional()? {
             tx.execute("UPDATE computer SET cursor = min(cursor, CAST(?2 AS INTEGER)) WHERE id = ?1", [peer, &from])?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [&key])?;
@@ -251,7 +256,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = number(&tx, peer)?;
         let (now, limit): (String, String) =
-            tx.query_row(&format!("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), {LATEST_TIME}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            tx.query_row(&format!("SELECT {NOW}, {LATEST_TIME}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let (mut grown, mut ahead) = (0, String::new());
         for row in batch.rows.iter().filter(|row| valid(row)) {
             let mut row = Cow::Borrowed(row);
@@ -348,8 +353,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     tx.prepare_cached("DELETE FROM edge WHERE src = ?1")?.execute([&id])?;
     if let Some([label, body, at]) = &row.1 {
         put_node(tx, &id, kind, label, body, at)?;
-        // `put_node` keeps the later time, but the owner knows best.
-        tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2")?.execute([&id, at])?;
+        // `put_node` keeps the later time, but the owner knows best. Without a time from the owner, the one we have stays.
+        tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2 AND ?2 <> ''")?.execute([&id, at])?;
         if kind == "session" {
             put_edge(tx, &id, "from", &format!("teammate:@{n}"), "")?;
         }
@@ -358,6 +363,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     }
     for [rel, target, at] in &row.2 {
         let stored = stored_id(n, target);
+        let had = || old.2.iter().find(|[r, t, _]| r == rel && *t == stored).map_or(at, |[_, _, at]| at);
+        let at = if at.is_empty() { had() } else { at };
         if let Some(label) = label_of(target) {
             put_node(tx, &stored, kind_of(target), label, "", at)?;
         }
@@ -595,6 +602,16 @@ mod tests {
         b.apply("a", &batch(AT)).unwrap();
         assert_eq!(all(&b, "SELECT at FROM node WHERE kind = 'session'"), [AT], "the owner's time counts");
         assert_eq!(b.resume("a").unwrap(), 50);
+
+        // Nothing is read again before its time, not even when it is less than a day ahead by then.
+        b.apply("a", &batch(&ahead)).unwrap();
+        let soon = day(&b, "1 hour");
+        b.conn.execute("UPDATE meta SET value = replace(value, ?1, ?2) WHERE key = 'ahead:1'", [&ahead, &soon]).unwrap();
+        assert_eq!(b.resume("a").unwrap(), 50);
+        // The owner took the wrong time out and has none. The time it came here stays.
+        let came = kept(&b);
+        b.apply("a", &batch("")).unwrap();
+        assert_eq!(kept(&b), came);
     }
 
     #[test]
@@ -609,11 +626,15 @@ mod tests {
         assert_eq!(names(&b), ["Ana", "Ben", "Ana (a) (eve)", "Studio"]);
         b.name_peer("0123456789", "\u{200d}ANA ").unwrap();
         b.name_peer("b", "desk").unwrap();
-        assert_eq!(names(&b), ["Ana (a)", "desk (b)", "Ana (a) (eve)", "\u{200d}ANA  (01234567)"]);
-        assert_eq!(b.owner("session:@4/x").unwrap().unwrap().1, "\u{200d}ANA  (01234567)");
+        assert_eq!(names(&b), ["Ana (a)", "desk (b)", "Ana (a) (eve)", "\u{200d}ANA  (0123 4567 89)"]);
+        assert_eq!(b.owner("session:@4/x").unwrap().unwrap().1, "\u{200d}ANA  (0123 4567 89)");
+        for name in ["this computer", "This Mac", "Carla [8ef60283]", "Carla （8ef6"] {
+            b.name_peer("b", name).unwrap();
+            assert_eq!(names(&b)[1], format!("{name} (b)"));
+        }
         b.update_team(&[], &["0123456789".into()]).unwrap();
         assert_eq!(names(&b)[0], "Ana", "a removed computer takes no name");
-        assert_eq!(b.computers().unwrap()[&4].1, "\u{200d}ANA  (01234567)", "but is not mistaken for the one that has it");
+        assert_eq!(b.computers().unwrap()[&4].1, "\u{200d}ANA  (0123 4567 89)", "but is not mistaken for the one that has it");
     }
 
     #[test]

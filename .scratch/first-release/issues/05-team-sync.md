@@ -28,4 +28,8 @@ Known limits of the connected engine:
 
 `crates/engine/tests/connect.rs` runs whole engines on made-up data: joining, a first sync of 20,000 messages, a restart at another port, a new name, a removal, two computers that reach each other only through a relay inside the test, one of them moving to another relay, and a program that is stopped for half a minute like a computer that sleeps. Real networks, iroh's public relays, Windows and Linux were not tried.
 
-Known limit: someone who knows a computer's address can take the 32 places for unknown connections for up to 10 seconds at a time, which delays teammates.
+Known limits of what a stranger or a wrong clock can do:
+
+- Someone who knows a computer's address can take the 32 places for unknown connections with handshakes that never end, each for up to 10 seconds, which delays teammates. Those who finish the handshake and then say nothing only take the 8 places for joining, which delays new computers.
+- When a clock is more than a day ahead, its later messages get the time they arrive, and the earlier ones keep the wrong time. Until the clocks agree, such a conversation is out of order.
+- Names that only look alike, such as with a Cyrillic letter, count as different names.
