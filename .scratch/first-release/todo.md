@@ -8,7 +8,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 |---|---|---|
 | Split the large file of the connection, `crates/sync/src/lib.rs` | `settings-engine` | Everything else on this branch is in `main`. Starts when the relay fault is settled, because both touch this file |
 | Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
-| Test with many separate computers | `many-computers` | One fault: with a relay but without an address server, some invites do not work. The cause is suspected, not proven. Left: some cases on the new engine, a computer that sleeps, and the Mac beside the others |
+| **First invites that work only on the same network** | `settings-engine` | Proven in 10 of 10 runs: the app stops waiting for the relay just before it is there. Being corrected, and such an invite will say so |
+| Test with many separate computers | `many-computers` | The other cases run on the newest `main`: bad network, lost answers, removals, a computer that sleeps, and the Mac beside the others. Then the invites again, with the correction. Then into `main` |
 | Speed of a team of ten | `team-speed` | In `main`. The numbers are in issue 05. Left: one measurement of the first reading of 5,000 sessions, on a quiet Mac |
 | Test between a Mac and a Windows PC | `windows-team` | In `main`. Both programs are built from `7b3a7a7`, and every step but sleep passed in Wine on the Mac. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC |
 | The window on Linux | `linux-window` | Both corrections (header above the side panel, cut-off time in Search) are in `main`, checked on a Mac. Left: build, tests and pictures on Linux with the newest `main`, and a jump of 20 pixels in Sway |
@@ -22,6 +23,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - A private GitHub repository (issue 08)
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
+- Search: each session once with its provider's icon, and what was found below it. A trial with pictures is ready
 - The interface as a whole. Packages wait for that.
 
 ## Later
