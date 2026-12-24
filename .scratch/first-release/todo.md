@@ -14,6 +14,9 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
 | Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. The next step has its own row |
 | Prompt box: `@` files, `/` commands, `+`, order of the queue, as in drawing A | `prompt-engine`, `prompt-window` | Started on 25 December. Drawing A, because it is closest to Codex and the owner asked to go ahead with everything |
+| Prompt box: model and effort, and sessions named with `@` (issue 31) | `models`, `prompt-engine`, `prompt-window` | Started. The owner calls the prompt box the most important component, so it goes first |
+| What the agent did in a conversation (issue 32), and Copy below each answer | `window-polish` | Started. Two proposals come to the owner first |
+| A package for the owner's Mac | none | Being built from `main`. The owner asked for it on 25 December |
 | Search: each session once, a limit of lines for each, close to Tallwatch's command component | `search` | Started. The owner sees it in the next window |
 | Session menu: mark as unread, fork, and Open in with real programs | `session-menu` | Started |
 | A teammate's large changes load faster | `large-changes` | Started |
@@ -29,7 +32,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
-- The interface as a whole. Packages wait for that.
+- The interface as a whole. Packages for others wait for that; the owner gets one for their own Mac now
 
 ## Later
 

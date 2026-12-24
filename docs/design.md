@@ -2,7 +2,7 @@
 
 Calm and almost without color, with Codex as the reference: soft greys, small text, few lines and much space. Blue is the only accent.
 
-This page says how the window should be. Settings does not follow it yet: issue 17 in `.scratch/first-release/issues/` lists what is missing.
+This page says how the window should be. What is not built yet stands under "Decided, not built yet", with its issue in `.scratch/first-release/issues/`.
 
 All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere else.
 
@@ -80,6 +80,18 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 - **New task:** a page, not a dialog, with the heading "What needs doing?". It has the same box as the composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice; a project that nobody chose is never guessed. What stands in the way, such as an offline computer, is the quiet line beside the agent. While the agent starts, that line says so and nothing can be sent twice. Then the session opens, or a notice offers it when the person has gone to another page. When it fails, the text stays and the reason stands in red above it. Leaving the page keeps the text.
 - **Narrow window:** the sidebar closes first. Its button then opens it over the page, until something is chosen, Escape is pressed or the page is clicked. In a still narrower window the changes take turns with the conversation.
 
+## Decided, not built yet
+
+The owner calls the prompt box the most important component of the app. When a point is built, move it to its place above and take it away here.
+
+- **Prompt box (issues 26 and 31):** the form of drawing A, which is closest to Codex. A quiet `+` at the bottom left opens a small menu. What an agent cannot take is dimmed there and says why.
+- **`@` names files and sessions.** A list floats above the box, in two groups. A session's row has its agent's icon, its title, and quietly its project and time. What was chosen stands in the sentence, set apart from the words around it.
+- **Model and effort:** one quiet button in the box names the agent, the model and the effort, and opens one list for all three. "Default" comes first and leaves the choice to the agent. For a session that already exists, the box only names them. Never show a model that the agent did not name.
+- **Order of the queue:** waiting follow-ups change place by dragging and by keyboard. Those that may have left stay where they are.
+- **No Copy in the prompt box** or its queue. In the conversation, each answer of the agent has a quiet Copy below it, on hover and focus, and always on the last one.
+- **Menus are one family:** the same row height, padding, tick and corners, where the outer radius is the inner one plus the padding. A menu opens a small, even distance from its button and does not cover what the person has just chosen.
+- **What the agent did (issue 32):** the line "Worked for 4 min" and what opens below it are being thought over. Two proposals come first.
+
 ## The panel
 
 The panel holds one session on the board, and one group of settings in Settings. It follows the Panel component of Tallwatch, another product of the owner: a grey tray around one raised surface.
@@ -109,7 +121,7 @@ Codex is the reference for the window as a whole. The owner's Tallwatch design s
 - **Fonts:** Geist for the interface and for numbers, Paper Mono only for code. Both ship in `crates/desktop/fonts` with their licenses. Numbers that change or line up use equal widths.
 - **Weight on a Mac:** the app switches off font smoothing for itself, because a Mac draws light text on dark about a tenth thicker. Whoever has set it for the whole computer keeps their choice.
 - **The mark of AgentMind:** `crates/desktop/icons/agentmind.svg`, in the color of the text. It stands beside the name at the top of the sidebar (16 px), and above the question on the New task page (36 px). The app icon for the Dock, taskbar and installers is in `packaging/icon`.
-- **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. They stand on the board, in the composer and in Settings, not in the sidebar. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
+- **Agent icons:** one color, in quiet grey, always with the agent's name as tooltip. They stand wherever an agent is named or chosen: on the board, in the composer, in Search, in Settings and in every row of a menu that lists agents. Not in the sidebar. The files are in `crates/desktop/icons/agents`, from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent; `docs/agents.md` says which it can.
 - **Panel:** a header has one height and names one thing. Never put a tray in a tray.
 - **Buttons:** one main button in blue. On a tray, buttons are flat and grey.
 - **Status:** a small badge beside the title, with a word in it. Nothing pulses.
