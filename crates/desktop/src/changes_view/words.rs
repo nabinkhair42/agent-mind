@@ -160,6 +160,24 @@ pub fn lines(diff: &str) -> impl Iterator<Item = (&str, &str, usize, usize)> {
     })
 }
 
+/// A line that was added or removed, the numbers it has or would have on both sides, and where its text is in the diff.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Changed {
+    pub added: bool,
+    pub old: usize,
+    pub new: usize,
+    pub text: std::ops::Range<usize>,
+}
+
+pub fn changed(diff: &str) -> Vec<Changed> {
+    let place = |line: &str| {
+        let start = line.as_ptr() as usize - diff.as_ptr() as usize;
+        start..start + line.len()
+    };
+    let changed = lines(diff).filter(|(mark, ..)| *mark != " ");
+    changed.map(|(mark, line, old, new)| Changed { added: mark == "+", old, new, text: place(line) }).collect()
+}
+
 pub fn groups(diff: &str) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     let mut inside = false;
@@ -245,6 +263,8 @@ mod tests {
         let diff = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n\\ No newline at end of file\n+c\n+d\n e\n@@ -9 +10,2 @@ f\n g\n+h\n";
         let group = |old, new, removed, added| Group { old, new, removed, added };
         assert_eq!(groups(diff), [group(2, 2, 1, 2), group(10, 11, 0, 1)]);
+        let changed: Vec<_> = changed(diff).into_iter().map(|c| (c.added, c.old, c.new, &diff[c.text])).collect();
+        assert_eq!(changed, [(false, 2, 2, "b"), (true, 3, 2, "c"), (true, 3, 3, "d"), (true, 10, 11, "h")]);
     }
 
     #[test]

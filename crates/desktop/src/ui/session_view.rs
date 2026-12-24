@@ -36,6 +36,8 @@ pub struct SessionView {
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
+    /// The person gave the panel the whole width.
+    whole: bool,
     tab: Tab,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
@@ -48,7 +50,7 @@ impl SessionView {
         let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
         let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
-            this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap) = (arranged.side_by_side, arranged.wrap), cx)
+            this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
         };
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
@@ -78,6 +80,7 @@ impl SessionView {
             commits,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
+            whole: false,
             tab: Tab::Changes,
             focus: cx.focus_handle(),
             _watch: watch,
@@ -90,7 +93,7 @@ impl SessionView {
 
     pub fn open(&mut self, session: Arc<Session>, message: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
-        (self.detail, self.tab) = (None, Tab::Changes);
+        (self.detail, self.tab, self.whole) = (None, Tab::Changes, false);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
@@ -103,7 +106,7 @@ impl SessionView {
     /// The cursor goes to the follow-up box when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
-        if composer.open() && !self.on_changes { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+        if composer.open() && !self.on_changes && !self.whole { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
     }
 
     /// Something changed on this computer. Only what belongs to this session is read again.
@@ -156,6 +159,7 @@ impl SessionView {
             self.focus(window, cx);
         } else {
             self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            self.whole = false;
             if !self.changes_seen(window) {
                 // The focus may have been in the panel.
                 self.focus(window, cx);
@@ -188,6 +192,15 @@ impl SessionView {
             .accessibility_label(words)
             .tooltip_with_action(words, &ToggleChanges, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)))
+    }
+
+    /// Gives the panel the whole width, and back.
+    fn widen(&self, cx: &mut Context<Self>) -> Button {
+        let (icon, words) = if self.whole { (IconName::Minimize, "Show the conversation too") } else { (IconName::Maximize, "Use the whole width") };
+        Button::new("widen").ghost().flex_none().icon(icon).accessibility_label(words).tooltip(words).on_click(cx.listener(|this, _, _, cx| {
+            this.whole ^= true;
+            cx.notify();
+        }))
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -261,7 +274,7 @@ impl SessionView {
             .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx));
         // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the button always stays.
         // The space around the tabs is for the focus ring.
-        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden()).child(self.toggle(window, cx).flex_none());
+        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden()).children((!self.narrow(window)).then(|| self.widen(cx))).child(self.toggle(window, cx).flex_none());
         let row = div().relative().flex_1().h_full().child(row);
         let canvas = cx.theme().title_bar;
         let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
@@ -306,7 +319,7 @@ impl Render for SessionView {
         }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();
-        if !seen || narrow {
+        if !seen || narrow || self.whole {
             let body = if seen { self.side(window, cx) } else { self.conversation(window, cx) };
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
