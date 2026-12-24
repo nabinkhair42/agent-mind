@@ -154,10 +154,6 @@ impl Team {
                 Err(Unclear) if resets < 3 => continue,
                 Err(Unclear) => Link::Offline,
             };
-            if link == Link::Removed {
-                let there = id.to_string();
-                let _ = self.db(move |s| Ok(s.note_refusal(&there, true)?)).await;
-            }
             let was_online = self.touch(id, |t| {
                 t.live = Live::default();
                 std::mem::replace(&mut t.link, link).online()
@@ -201,7 +197,7 @@ impl Team {
             let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
-                Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer)),
+                Err(_) if conn.close_reason().is_some() => return Ok(self.hung_up(&conn, &peer).await),
                 // One slow answer says nothing about the computer.
                 Err(_) if !std::mem::replace(&mut failed, true) => continue,
                 Err(_) => {
@@ -239,11 +235,20 @@ impl Team {
                 self.changed.send_replace(());
             }
             tokio::select! {
-                _ = conn.closed() => return Ok(why_closed(&conn, &peer)),
+                _ = conn.closed() => return Ok(self.hung_up(&conn, &peer).await),
                 _ = called.notified() => {}
                 _ = sleep(LIVE) => {}
             }
         }
+    }
+
+    /// Why a teammate ended the connection. Notes it when that computer does not know this one.
+    async fn hung_up(&self, conn: &Connection, peer: &Peer) -> Link {
+        if closed_with(conn, REFUSED) {
+            let (id, met) = (peer.id.clone(), !peer.synced_at.is_empty());
+            let _ = self.db(move |s| Ok(if met { s.note_refusal(&id, true) } else { s.note_unheard(&id) }?)).await;
+        }
+        why_closed(conn, peer)
     }
 
     pub(crate) async fn connect(&self, id: &str, protocol: &[u8]) -> Res<(Connection, Peer)> {
@@ -453,8 +458,8 @@ pub(crate) async fn send(tx: &mut SendStream, message: &impl Serialize) -> Res<(
     Ok(())
 }
 
-pub(crate) async fn receive<T: DeserializeOwned>(rx: &mut RecvStream, max: usize) -> Res<T> {
-    let bytes = timeout(MESSAGE_WAIT, async {
+pub(crate) async fn receive<T: DeserializeOwned>(rx: &mut RecvStream, max: usize, wait: Duration) -> Res<T> {
+    let bytes = timeout(wait, async {
         let mut len = [0; 4];
         rx.read_exact(&mut len).await?;
         let len = u32::from_be_bytes(len) as usize;

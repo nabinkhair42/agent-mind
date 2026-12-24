@@ -2,20 +2,60 @@
 
 **What to build:** Two people on the same network connect their computers without copying text. Both open "Connect a computer" in Settings, see each other's computer by name, press Connect, compare six digits, and press "They match" on both. The invite stays for computers far apart.
 
-**Blocked by:** None
+**Blocked by:** A real Windows PC for the last check
 
 **Status:** claimed
 
 The screens, the messages, the attacks and the tests are in [the design](../nearby-design.md).
 
-- [x] The owner decided when a computer becomes visible: after the button "Look for computers" on Settings > Computers
-- [x] The owner decided that two existing teams do not become one
+- [x] The owner decided when a computer becomes visible: after the button "Look for computers", for ten minutes
+- [x] The owner decided whether two existing teams may become one: no, neither nearby nor with an ordinary invite
 - [x] A second reader checked the design for safety before anything is built. Six points must change
 - [x] The six points are in the design, and the second reader has seen it again. The three further points from that reading are in too
-- [ ] `join` no longer gives this computer a new key while it is in another team, and refuses to unite two teams. If this feature moves behind the first release, this part is built on its own
+- [x] `join` no longer gives this computer a new key while it is in another team, and refuses to unite two teams
 - [ ] Finding was tried on a real Windows computer before the rest is built, because its firewall is the largest risk
-- [ ] Both computers show the same digits, and nothing is shared before both confirmed
-- [ ] The limits of the design hold: ten minutes, 20 rows, one comparison, three attempts
+- [x] Both computers show the same digits, and nothing is shared before both confirmed (engine)
+- [x] The limits of the design hold: ten minutes, 20 rows, one comparison, three attempts (engine)
 - [x] The card in Settings has every state of the design. Tried with a stand-in for finding: light, dark, in a narrow window, and with the keyboard
 - [x] Where finding fails, the page says what to check and points to the invite
 - [ ] Tested by hand as the design lists it
+
+## What is built in the engine
+
+`crates/sync/src/nearby.rs` does everything under "How it works" in the design. The window calls `App::look_nearby()`. The tests of the design are in `crates/sync/src/tests/nearby.rs` and `two_teams.rs`, except number 24, whose sentences belong to the window. Two tests send messages on the real network and run only on demand:
+
+- `cargo test -p agentmind-sync --lib two_find_each_other_by_themselves -- --ignored --nocapture`
+- `cargo test -p agentmind-engine --test nearby -- --ignored --nocapture`
+
+`crates/sync/examples/near.rs` tries it between two real computers without a window: `near ana` on one, `near ben call` on the other. It confirms by itself and uses made-up data in a temporary folder.
+
+Seen on 24 December 2026: two programs on one Mac, and two Linux containers on a Docker network, found each other after 0.6 to 0.8 seconds and were in one team within one second. The first start of a new program on the Mac needed 4 to 6 seconds for its first call, later ones 0.05.
+
+Where it differs from the design:
+
+- `cancel()` was added to the handle, for the Cancel buttons and to put away how an attempt ended.
+- Why looking ended is apart from how the attempt ended, so the advice after "They don't match" stays on the screen.
+- Closing the card stops nothing as soon as both have confirmed, not only once the invite was sent. The moment between is up to 10 seconds without internet.
+- The mark for "has not heard of this computer" is a third value of the note about refusals, not a note of its own.
+- Between Compare and the digits, the list stays as it is. That is a moment, or up to 10 seconds when the other computer says nothing.
+
+Two computers that **both** removed each other cannot connect again, neither nearby nor with an invite: each one refuses the key of the other. That was so before this feature.
+
+## To do on a real Windows PC
+
+Nobody has tried this on Windows. It needs the packaged app of the same version on a PC and on a Mac, both on one Wi-Fi, and best without a team on either. Use made-up sessions as in [the first test](../../../docs/first-team-test.md), because connected computers share everything.
+
+| | Where | Do this | You should see |
+|---|---|---|---|
+| 1 | PC | Windows Settings > Network & internet > the properties of the Wi-Fi: write down whether it is Private or Public, and set it to **Private** | |
+| 2 | PC | AgentMind > Settings > Computers > **Look for computers** | perhaps a question of Windows Firewall. Write down whether it came, and choose **Allow** |
+| 3 | Mac | the same button | perhaps the question about the local network. Choose **Allow** |
+| 4 | both | wait 15 seconds | each one shows the name of the other. Write down which side sees nothing |
+| 5 | Mac | **Connect** beside the PC | the PC says "Wants to connect". If the Mac says that the computer does not answer, write that down: the firewall let nothing in |
+| 6 | both | **Compare** on the PC, look at the digits on both, then **They match** on both | "Connected" on both within a minute |
+| 7 | Mac, then PC | remove the PC in the list on the Mac, and nothing on the PC. Then rows 2 to 6 again, but press **Connect on the PC** and Compare on the Mac | the same |
+| 8 | PC | Windows Security > Firewall & network protection > Allow an app through firewall: take away both ticks of AgentMind. Rows 2 to 5 again, once with Connect on the Mac and once on the PC | write down what the page says after 15 seconds, and which direction works |
+| 9 | PC | give the ticks back and set the network to **Public**. Rows 2 to 5 again | as in row 8 |
+| 10 | PC | on a PC where AgentMind never ran, as a user who is not an administrator: rows 1 to 6 | write down whether the firewall question comes, and whether it connects |
+
+Also still by hand: the packaged Mac app with the permission refused, Linux with ufw, and a guest network.

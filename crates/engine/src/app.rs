@@ -223,7 +223,7 @@ impl App {
         let graph = self.graph()?;
         // Asked before the counts, which would else miss what was read between the two.
         let import = self.agents.import();
-        let agents = import::agents(&self.folders, &graph.store().conn).map_err(text)?;
+        let agents = import::agents(&graph.store().conn).map_err(text)?;
         Ok(Import { agents, ..import })
     }
 

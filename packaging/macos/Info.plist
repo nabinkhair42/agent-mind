@@ -33,9 +33,9 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright (c) 2026 AgentMind contributors. MIT License.</string>
-	<!-- Team sync sends to teammates' local addresses too, and macOS asks before an app may do that. -->
+	<!-- Team sync and "Look for computers" use the local network, and macOS asks before an app may do that. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>AgentMind connects directly to the other computers of your team.</string>
+	<string>AgentMind finds and connects to the other computers of your team on this network.</string>
 	<!-- macOS shows these when AgentMind runs git in a project inside one of these folders. -->
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>AgentMind reads the changed files of projects your agents worked on.</string>

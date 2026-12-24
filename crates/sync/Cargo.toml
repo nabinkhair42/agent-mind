@@ -9,9 +9,12 @@ agentmind = { path = "../.." }
 agentmind-changes = { path = "../changes" }
 data-encoding = "2"
 iroh = "1.7.0"
+iroh-mdns-address-lookup = "0.6.1"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-stream = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["net", "rt-multi-thread"] }

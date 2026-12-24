@@ -1,6 +1,6 @@
 # Connecting computers that are near each other
 
-Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. Nothing is built yet: see [issue 30](issues/30-connect-nearby.md).
+Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. What is built, and how it differs from this design, stands in [issue 30](issues/30-connect-nearby.md).
 
 How sure each statement is:
 

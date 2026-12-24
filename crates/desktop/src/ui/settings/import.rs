@@ -102,7 +102,7 @@ impl Imports {
         let state = h_flex().flex_none().gap(theme::NEAR).child(state).child(again).into_any_element();
 
         let quiet = cx.theme().muted_foreground;
-        let (here, others): (Vec<_>, Vec<_>) = import.agents.iter().partition(|agent| agent.here || agent.sessions > 0);
+        let (here, others): (Vec<_>, Vec<_>) = import.agents.iter().partition(|agent| agent.sessions > 0);
         let name = |agent| words::agent(Some(agent)).unwrap_or_default();
         let mut rows: Vec<AnyElement> = Vec::new();
         for agent in here {
@@ -112,7 +112,7 @@ impl Imports {
         }
         if !others.is_empty() {
             let names: Vec<_> = others.iter().map(|agent| name(agent.agent)).collect();
-            rows.push(div().py(theme::NEAR).text_color(quiet).child(format!("Not found on this computer: {}", names.join(", "))).into_any_element());
+            rows.push(div().py(theme::NEAR).text_color(quiet).child(format!("No sessions on this computer: {}", names.join(", "))).into_any_element());
         }
         if let Some((files, folders)) = unread(&import.unread) {
             let folders = folders.into_iter().map(|line| div().text_color(quiet).child(line));

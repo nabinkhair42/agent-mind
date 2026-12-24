@@ -1,7 +1,7 @@
 //! Invites, and how a computer joins the team with one.
 
 use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
-use crate::{CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, RAN_OUT, REFUSED, REMOVED, Res, Team, USED, clean_name, random_id, write_key};
+use crate::{CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id, write_key};
 use agentmind::store::held;
 use data_encoding::BASE64URL_NOPAD;
 use iroh::endpoint::{Connection, VarInt};
@@ -21,10 +21,33 @@ const KNOCK_WAIT: Duration = Duration::from_secs(3);
 
 /// What a computer that wants to join says.
 #[derive(Serialize, Deserialize)]
-struct Knock {
-    secret: String,
-    name: String,
-    addr: EndpointAddr,
+pub(crate) struct Knock {
+    pub(crate) secret: String,
+    pub(crate) name: String,
+    pub(crate) addr: EndpointAddr,
+    /// How many computers would come along from another team. The computer that made the invite lets in none of them.
+    pub(crate) team: usize,
+}
+
+/// Why `join` failed, when the text says all that a person needs.
+#[derive(Debug)]
+pub(crate) struct Whole(String);
+
+impl std::error::Error for Whole {}
+
+impl std::fmt::Display for Whole {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// One team cannot become part of another one, because nobody could take that back.
+fn way_out(why: &str) -> Error {
+    Box::new(Whole(format!(
+        "{why} To join the other team, first remove the computers in this list that are not in it. Compare with the team list on \
+         the other computer. If one is in both, turn it on, open AgentMind there and wait up to ten minutes. If it still shows as \
+         offline here, or no longer exists, remove it here too. At worst it then needs a new invite."
+    )))
 }
 
 /// What became of an invite.
@@ -45,6 +68,8 @@ pub(crate) struct Made {
     /// How many computers had been removed by then. A removed one may have seen the invite.
     pub(crate) removed: usize,
     pub(crate) used: bool,
+    /// A computer that was in the team already came with it.
+    pub(crate) member: bool,
 }
 
 impl Made {
@@ -84,7 +109,7 @@ impl Team {
         let secret = random_id();
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
         let invite = write_invite(&addr, &secret)?;
-        held(&self.invites).insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false });
+        held(&self.invites).insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false });
         Ok(invite)
     }
 
@@ -92,9 +117,10 @@ impl Team {
     pub async fn invited(&self, invite: &str) -> Res<Invited> {
         let (_, secret) = read_invite(invite)?;
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
-        Ok(match held(&self.invites).get(&secret).map(|made| made.check(removed)) {
-            Some(Ok(())) => Invited::Waiting,
-            Some(Err(USED)) => Invited::Used,
+        Ok(match held(&self.invites).get(&secret).map(|made| (made.check(removed), made.member)) {
+            Some((Ok(()), false)) => Invited::Waiting,
+            Some((Ok(()), true)) => Invited::Member,
+            Some((Err(USED), _)) => Invited::Used,
             _ => Invited::Ended,
         })
     }
@@ -102,18 +128,32 @@ impl Team {
     /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
     pub async fn cancel(&self, invite: &str) -> Res<Invited> {
         let (_, secret) = read_invite(invite)?;
-        held(&self.invites).retain(|made, invite| *made != secret || invite.used);
-        self.invited(invite).await
+        let mut invites = held(&self.invites);
+        Ok(match invites.get(&secret) {
+            Some(made) if made.used => Invited::Used,
+            made => {
+                let member = made.is_some_and(|made| made.member);
+                invites.remove(&secret);
+                if member { Invited::Member } else { Invited::Ended }
+            }
+        })
     }
 
     /// Joins the computer that made the invite, and with it its team. Returns its name.
     /// `invite` is what a person pasted, so other words can stand around it. The same computer can try again with it, and
     /// two that already are in one team but lost each other find each other again.
     pub async fn join(&self, invite: &str) -> Res<String> {
+        self.join_as(invite, false).await
+    }
+
+    /// `nearby` is for a person who never saw an invite.
+    pub(crate) async fn join_as(&self, invite: &str, nearby: bool) -> Res<String> {
+        let they = if nearby { "The other computer" } else { "The computer that made this invite" };
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
         if self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
-            return Err("The computer that made this invite was removed from the team. Make the invite on this computer instead.".into());
+            let or = if nearby { ", or press Connect on the other one" } else { "" };
+            return Err(format!("{they} was removed from the team. Make the invite on this computer instead{or}.").into());
         }
         let together = self.touch(&id, |t| t.link.online());
         let mut renewed = false;
@@ -124,23 +164,37 @@ impl Team {
             }
             let conn = match timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await {
                 Ok(Ok(conn)) => conn,
-                Ok(Err(e)) if other_version(&e) => return Err(format!("The computer that made this invite {OTHER_VERSION}").into()),
-                _ => return Err("The computer that made this invite did not answer. Check that AgentMind is open there and that both computers are online, then try again.".into()),
+                Ok(Err(e)) if other_version(&e) => return Err(format!("{they} {OTHER_VERSION}").into()),
+                _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both computers are online, then try again.").into()),
             };
-            let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint) };
+            let inviter = id.clone();
+            let team = self.db(move |s| Ok(s.other_team(&inviter)?)).await?;
+            let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint), team };
             let reply = timeout(HELLO_WAIT, async {
                 let (mut tx, mut rx) = conn.open_bi().await?;
                 send(&mut tx, &knock).await?;
-                receive::<(String, bool)>(&mut rx, MAX_SHORT).await
+                receive::<(String, bool)>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await
             });
             let (name, known) = match reply.await {
                 Ok(Ok((name, known))) => (clean_name(&name), known),
                 // This computer was removed once, and its old key stays shut out for good.
                 _ if closed_with(&conn, REMOVED) && !renewed => {
+                    // With a new key, the present team would not know this computer any more.
+                    let inviter = id.clone();
+                    let refused = self.db(move |s| {
+                        if s.cursor(&inviter).is_ok() {
+                            s.note_refusal(&inviter, true)?;
+                        }
+                        Ok(s.other_team(&inviter)?)
+                    });
+                    if refused.await? > 0 {
+                        return Err(way_out(&format!("{they} once removed this one. It can come back only without its present team.")));
+                    }
                     self.renew_key().await?;
                     renewed = true;
                     continue;
                 }
+                _ if closed_with(&conn, TWO_TEAMS) => return Err(way_out("Both computers already have a team, and two teams cannot be connected.")),
                 _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, REFUSED) => {
@@ -151,11 +205,15 @@ impl Team {
                     sleep(Duration::from_secs(1)).await; // Perhaps many ask at the same moment.
                     continue;
                 }
+                _ if nearby => return Err("The connection dropped while joining. Press Connect again.".into()),
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
             self.add_peer(id, name.clone(), addr).await?;
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
+            if together && known && nearby {
+                return Err(Box::new(Whole("Both computers are already in one team.".into())));
+            }
             if together && known {
                 return Err(format!("{name} is already in your team. The invite can still be used for another computer.").into());
             }
@@ -176,7 +234,7 @@ impl Team {
     /// Lets a computer join that has an invite. The error is the reason to close with.
     pub(crate) async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
         // Another process can remove a computer too, and that one may have seen the invite.
-        let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
+        let (removed, teammates) = self.db(|s| Ok((s.removed()?, s.teammates("")?))).await.map_err(|_| REFUSED)?;
         // Old ones are kept for a day, only to say why they do not work.
         held(&self.invites).retain(|_, made| made.age() < 24 * 6 * INVITE_LIFE);
         if held(&self.invites).is_empty() {
@@ -186,12 +244,16 @@ impl Team {
         let join = async {
             let knock = async {
                 let (tx, mut rx) = conn.accept_bi().await?;
-                Ok::<(_, Knock), Error>((tx, receive(&mut rx, MAX_SHORT).await?))
+                Ok::<(_, Knock), Error>((tx, receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await?))
             };
             let (mut tx, knock) = timeout(KNOCK_WAIT, knock).await??;
             // A member that comes again may not have heard that it was let in. That takes no invite.
             let known = self.peer(&id).await?.is_some();
-            if !known {
+            if known {
+                if let Some(made) = held(&self.invites).get_mut(&knock.secret).filter(|made| made.check(removed.len()).is_ok()) {
+                    made.member = true;
+                }
+            } else {
                 let mut invites = held(&self.invites);
                 let Some(made) = invites.get_mut(&knock.secret) else { return Ok(Err(REFUSED)) };
                 if let Err(why) = made.check(removed.len()) {
@@ -200,6 +262,10 @@ impl Team {
                 // The computer tries again with a new key and the same invite.
                 if removed.contains(&id) {
                     return Ok(Err(REMOVED));
+                }
+                // Only now, or somebody without an invite could find out that this computer has a team.
+                if knock.team > 0 && teammates > 0 {
+                    return Ok(Err(TWO_TEAMS));
                 }
                 made.used = true;
             }

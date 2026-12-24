@@ -7,11 +7,11 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | What | Branch | Next step |
 |---|---|---|
 | Connecting computers nearby (issue 30) | `nearby`, `nearby-window` | Being built, the engine and the window side by side. Decided: a button "Look for computers" on Settings > Computers, and two teams do not become one. Then the test of the Windows firewall on the real PC |
-| First invites that worked only on the same network | none, merged | Corrected, in `main`. Left: ten more runs with separate computers, and new programs for the Mac and Windows test |
-| Test with many separate computers | `many-computers` | All cases passed on the newest `main`, also a computer that slept for 20 minutes, and the Mac beside the others. The last invite runs are going. Then into `main` |
+| First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
+| Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
-| Test between a Mac and a Windows PC | `windows-team` | In `main`. Every step but sleep passed in Wine on the Mac. The programs from `7b3a7a7` do not have the corrected invites, so both are built again first. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
-| The window on Linux | `linux-window` | Both corrections (header above the side panel, cut-off time in Search) are in `main`, checked on a Mac. Left: build, tests and pictures on Linux with the newest `main`, and a jump of 20 pixels in Sway |
+| Test between a Mac and a Windows PC | `windows-team` | Both programs are being built again with the corrected invites. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
+| The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
 | Prompt box: show follow-ups that wait for an offline computer | `prompt-box` | Being built. Drawing A or B comes after the owner's choice |
 
 ## Waits for the owner

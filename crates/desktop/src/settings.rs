@@ -83,7 +83,7 @@ pub fn look(import: &Import, asked: bool) -> Option<String> {
 
 /// "214 sessions · Imported 5 min ago".
 pub fn imported(agent: &Imported, now: i64) -> String {
-    let sessions = if agent.sessions == 0 { "No sessions yet".into() } else { count(agent.sessions, "session") };
+    let sessions = count(agent.sessions, "session");
     agent.at.map(|at| format!("{sessions} · {}", since("Imported", at, now))).unwrap_or(sessions)
 }
 
@@ -451,8 +451,8 @@ mod tests {
         );
         assert_eq!(super::look(&at(false, None, Some(18)), false), None, "an older answer is no news");
 
-        let agent = |sessions, at| imported(&Imported { agent: Agent::Codex, here: true, sessions, at }, 7300);
-        assert_eq!([agent(0, None), agent(1, None), agent(1204, Some(100))], ["No sessions yet", "1 session", "1,204 sessions · Imported 2 h ago"]);
+        let agent = |sessions, at| imported(&Imported { agent: Agent::Codex, sessions, at }, 7300);
+        assert_eq!([agent(1, None), agent(1204, Some(100))], ["1 session", "1,204 sessions · Imported 2 h ago"]);
 
         let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
         assert_eq!(unread(&[]), None);

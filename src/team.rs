@@ -48,7 +48,7 @@ const MAX_LINK_BYTES: usize = 256 * 1024;
 const MAX_HELD: i64 = 4 << 30;
 /// Most computers that are known only because a member named them: so many in the team, and so many removed from it. A
 /// member can make them up. One that joins with an invite always gets in, and a known one can always be removed.
-const MAX_COMPUTERS: i64 = 1000;
+pub const MAX_COMPUTERS: i64 = 1000;
 /// So many requests of one computer are remembered for longer than a week.
 const KEPT_REQUESTS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
@@ -261,10 +261,36 @@ impl Store {
 
     /// Notes whether a computer still knows this one, for `agentmind team`, which cannot ask it.
     pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<()> {
-        if self.refused_by(peer)? != refused {
-            self.set_meta(&format!("refused:{peer}"), if refused { "1" } else { "0" })?;
+        let key = format!("refused:{peer}");
+        if refused || self.meta(&key)?.is_some() {
+            self.set_meta(&key, if refused { "1" } else { "0" })?;
         }
         Ok(())
+    }
+
+    /// Notes that a computer which this one never met has not heard of it. The next `note_refusal` ends that.
+    pub fn note_unheard(&self, peer: &str) -> Result<()> {
+        self.set_meta(&format!("refused:{peer}"), "unheard").map(drop)
+    }
+
+    /// How many computers are in this one's team, without itself and `except`. Not those that this one only heard of and
+    /// that answered that they do not know it: whoever teams up with a removed computer has its old team on the list.
+    pub fn teammates(&self, except: &str) -> Result<usize> {
+        let mut count = 0;
+        for peer in self.peers()?.iter().filter(|peer| peer.id != except) {
+            count += match self.meta(&format!("refused:{}", peer.id))?.as_deref() {
+                Some("1") => 0,
+                Some("unheard") => usize::from(!peer.synced_at.is_empty()),
+                _ => 1,
+            };
+        }
+        Ok(count)
+    }
+
+    /// The number of `teammates` when the team of the computer `inviter` is another one, and 0 when this one is in it.
+    pub fn other_team(&self, inviter: &str) -> Result<usize> {
+        let met = self.peers()?.iter().any(|peer| peer.id == inviter && !peer.synced_at.is_empty());
+        if met && !self.refused_by(inviter)? { Ok(0) } else { self.teammates(inviter) }
     }
 
     /// Whether a computer removed this one from the team, as far as this one knows.
@@ -643,6 +669,26 @@ mod tests {
             assert_eq!(from_computer(session).and_then(|n| all.get(&n)).cloned(), one, "{session}");
         }
         assert_eq!(all[&1], ("a".into(), "Desk".into()));
+    }
+
+    #[test]
+    fn a_computer_that_does_not_know_this_one_is_no_teammate() {
+        let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        for id in ["met", "refused", "unheard", "unknown"] {
+            s.admit(id).unwrap();
+        }
+        s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id IN ('met', 'refused')", []).unwrap();
+        assert_eq!((s.teammates("").unwrap(), s.teammates("met").unwrap()), (4, 3));
+        s.note_refusal("refused", true).unwrap();
+        s.note_unheard("unheard").unwrap();
+        assert_eq!((s.teammates("").unwrap(), s.refused_by("unheard").unwrap()), (2, false));
+        assert_eq!((s.other_team("met").unwrap(), s.other_team("refused").unwrap(), s.other_team("new").unwrap()), (0, 2, 2));
+        // They met after all.
+        s.conn.execute("UPDATE computer SET synced_at = 'now' WHERE id = 'unheard'", []).unwrap();
+        assert_eq!(s.teammates("").unwrap(), 3);
+        s.conn.execute("UPDATE computer SET synced_at = '' WHERE id = 'unheard'", []).unwrap();
+        s.note_refusal("unheard", false).unwrap();
+        assert_eq!(s.teammates("").unwrap(), 3);
     }
 
     #[test]
