@@ -2,7 +2,7 @@
 
 use super::board::Board;
 use super::new_task::{Ended, NewTask as TaskPage};
-use super::results::Results;
+use super::results::{self, Results};
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
@@ -14,8 +14,9 @@ use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -86,7 +87,7 @@ impl Shell {
 
         let board = cx.new(|cx| Board::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
         let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
         let watch = vec![
@@ -183,10 +184,12 @@ impl Shell {
                 search.focus_handle(cx).focus(window, cx);
             }
             let moved = results.clone();
-            dialog.title("Search").w(theme::SEARCH_WIDTH).child(
-                v_flex()
-                    .h(theme::SEARCH_HEIGHT)
-                    .gap(theme::CLOSE)
+            let dialog = dialog.w(theme::PALETTE).margin_top(theme::PALETTE_TOP).close_button(false).entrance(DialogEntrance::None);
+            dialog.p_0().rounded(theme::TRAY_RADIUS).bg(cx.theme().muted).child(
+                results::palette(&search, &results, window, cx)
+                    .id("search")
+                    .role(Role::Group)
+                    .aria_label("Search")
                     // The arrow keys move through what was found while the cursor stays in the field.
                     .capture_key_down(move |event: &KeyDownEvent, _, cx| {
                         let step = match event.keystroke.key.as_str() {
@@ -196,9 +199,7 @@ impl Shell {
                         };
                         moved.update(cx, |results, cx| results.move_by(step, cx));
                         cx.stop_propagation();
-                    })
-                    .child(Input::new(&search).aria_label("Search").prefix(Icon::new(IconName::Search).text_color(cx.theme().muted_foreground)).cleanable(true))
-                    .child(div().flex_1().min_h_0().child(results.clone())),
+                    }),
             )
         });
     }
