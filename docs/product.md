@@ -65,8 +65,9 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Reads Codex sessions that Codex has compressed | Built |
 | Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
-| Updates by itself while the app runs | In progress |
-| Keeps working when the window is closed, and on a computer without a screen | In progress |
+| Updates by itself while the app runs | Built |
+| Keeps working on a computer without a screen, with `agentmind run` | Built, not tried on Windows and Linux |
+| Keeps working when the window is closed | Built on macOS; on Windows and Linux, closing the window quits |
 | Reads and sends to OpenCode and GitHub Copilot sessions | Planned |
 | Reads Antigravity and Kiro sessions | Planned |
 

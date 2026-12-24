@@ -6,11 +6,29 @@
 
 **Status:** claimed
 
-- [ ] `crates/engine` holds everything the window asks for, and has no window code
-- [ ] `agentmind run` does all the background work without a window, and stops cleanly
-- [ ] Two engines never run on the same data folder, also after a crash
+- [x] `crates/engine` holds everything the window asks for, and has no window code
+- [x] `agentmind run` does all the background work without a window, and stops cleanly
+- [x] Two engines never run on the same data folder, also after a crash
 - [ ] A failure in one part, such as a bad transcript, an agent that hangs or a lost network, does not stop the others
 - [ ] The app keeps working in the background when its window is closed
 - [ ] Sessions, follow-ups, new tasks and changes work the same for this computer and for another one in the team
 - [ ] One test runs the whole path with stand-in agents: transcript, graph, follow-up, second computer
-- [ ] Measured with a large made-up history: first scan, a scan without changes, memory, and use of the processor when idle
+- [x] Measured with a large made-up history: first scan, a scan without changes, memory, and use of the processor when idle
+
+## Comments
+
+Still open:
+
+- **Failures:** a transcript that cannot be read, a panic, an agent that hangs and a locked database are tried. A lost network waits for team sync.
+- **Closed window:** works on macOS. On Windows and Linux closing quits, because GPUI has no tray icon and no event that could bring the window back.
+- **Another computer:** waits until team sync is connected, and so does the last step of the test.
+
+Measured on a Mac in a release build, with 300 made-up sessions of 537 MB:
+
+| What | Result |
+|---|---|
+| First scan | 3.8 s |
+| Scan without changes | 0.02 s |
+| Memory of `agentmind run` | 19 MB at most |
+| Processor when idle | 0.3 % of one core, plus about 1 % for starting `claude` to ask for its sessions |
+| A follow-up during a first scan that was slowed down on purpose | delivered within 3.5 s |

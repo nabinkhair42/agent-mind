@@ -4,7 +4,7 @@ AgentMind runs entirely on each person's computer. It reads the files that agent
 
 ## Parts
 
-One engine on each computer does the work; the window shows it. The engine is being built (issue 18). Until then its code is in `crates/desktop/`.
+One engine on each computer does the work; the window shows it. Team sync is not connected to it yet (issue 05).
 
 ```mermaid
 flowchart LR
@@ -53,9 +53,9 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 ## Engine
 
 - **One for each data folder.** A lock file keeps a second one from starting.
-- **It runs without a window.** The app keeps it running when the window is closed, and `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
-- **The parts fail separately.** Reading, follow-ups and team sync each go on when another one has a problem.
-- **It hides where a session lives.** The window asks for a session, and the engine answers from this computer or asks the other one.
+- **It runs without a window.** On a Mac it keeps running when the window is closed, and the Dock opens the window again. On Windows and Linux there would be no way back to the window, so closing it quits. On every system, `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
+- **The parts fail separately.** Reading, watching agents and sending follow-ups each have their own thread and their own connection to the graph, and start again after a failure.
+- **It hides where a session lives.** The window names a session, never a folder. Today the engine answers for this computer only. `App::folder` in `crates/engine/src/app.rs` is where it will ask the other one.
 
 ## Follow-ups
 
