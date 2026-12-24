@@ -11,8 +11,8 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
-use agentmind_sync::{self as sync, Live, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE};
+use agentmind_sync::{self as sync, Near, Network};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -136,18 +136,18 @@ impl App {
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
-        let near: Vec<(String, Live)> = self.team.near().into_iter().filter_map(|(peer, answer)| Some((peer.id, answer?.ok()?))).collect();
-        for (computer, open) in &near {
+        let near: Vec<Near> = self.team.near().into_iter().filter(|near| near.link.online()).collect();
+        for Near { peer, live: open, .. } in &near {
             // Without an id here, it was removed from the team a moment ago.
             let store = graph.store();
-            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(computer, &s.session).ok()?, s.clone()))));
+            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
         }
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
         // shortcut: one small query per session, ask messaging for all of them at once past a few thousand sessions.
         for session in &mut sessions {
             if let Some((computer, name, _)) = store.owner(&session.id).map_err(text)? {
-                if session.state == State::Elsewhere && near.iter().any(|(id, _)| *id == computer) {
+                if session.state == State::Elsewhere && near.iter().any(|near| near.peer.id == computer) {
                     session.state = State::Finished;
                 }
                 session.computer = Some(name);
@@ -229,41 +229,37 @@ impl App {
     pub fn computers(&self) -> Vec<Computer> {
         let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, problem: None };
         let team = self.team.near().into_iter();
-        let team = team.map(|(peer, answer)| Computer {
+        let team = team.map(|Near { peer, link, .. }| Computer {
+            problem: link.problem(&peer.name),
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
-            online: matches!(answer, Some(Ok(_))),
-            problem: answer.and_then(Result::err),
+            online: link.online(),
         });
         std::iter::once(here).chain(team).collect()
     }
 
     /// How this computer stands with one of the others. Only looks at what is in memory, like `computers`.
     pub fn link(&self, computer: &str) -> Link {
-        match self.team.near().into_iter().find(|(peer, _)| peer.id == computer) {
-            _ if computer == HERE => Link::Online,
-            Some((peer, Some(Ok(_)))) if peer.synced_at.is_empty() => Link::FirstSync(0),
-            Some((_, Some(Ok(_)))) => Link::Online,
-            Some((_, Some(Err(why)))) if why.ends_with(OFFLINE) => Link::Offline,
-            Some((_, Some(Err(why)))) if why.contains("no longer knows") => Link::Removed,
-            Some((_, Some(Err(why)))) => Link::Stopped(why),
-            _ => Link::Connecting,
+        if computer == HERE {
+            return Link::Online;
         }
+        self.team.near().into_iter().find(|near| near.peer.id == computer).map_or(Link::Connecting, |near| near.link)
+    }
+
+    /// Whether other computers can find this one. Only looks at what is in memory, like `computers`.
+    pub fn reach(&self) -> Reach {
+        self.team.reach()
     }
 
     /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
     pub fn invite(&self) -> Reply<String> {
-        self.team.with(async |team| team.invite().await)
+        self.team.change(async |team| team.invite().await)
     }
 
     /// What became of an invite made here.
     pub fn invited(&self, invite: &str) -> Reply<Invited> {
-        let state = self.team.with(async |team| team.invited(invite).await)?;
-        if state == Invited::Used {
-            self.know_team()?;
-        }
-        Ok(state)
+        self.team.change(async |team| team.invited(invite).await)
     }
 
     /// Ends an invite made here. It does nothing when the invite was used or ran out.
@@ -276,21 +272,12 @@ impl App {
 
     /// Joins the team of the computer that made the invite, and returns that computer's name.
     pub fn join(&self, invite: &str) -> Reply<String> {
-        let name = self.team.with(async |team| team.join(invite).await)?;
-        self.know_team()?;
-        Ok(name)
+        self.team.change(async |team| team.join(invite).await)
     }
 
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
-        self.team.with(async |team| team.remove(computer).await)?;
-        self.know_team()
-    }
-
-    fn know_team(&self) -> Reply<()> {
-        self.team.know(self.graph()?.store().peers().map_err(text)?);
-        self.agents.wake();
-        Ok(())
+        self.team.change(async |team| team.remove(computer).await)
     }
 
     /// Whether an agent can be started on this computer, and what is missing for follow-ups. Asks the agent's program.

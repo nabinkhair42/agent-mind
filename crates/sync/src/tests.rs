@@ -147,13 +147,13 @@ fn addr(team: &Team) -> EndpointAddr {
 fn invite(team: &Team) -> String {
     let secret = random_id();
     let removed = held(&team.store).removed().unwrap().len();
-    held(&team.invites).insert(secret.clone(), (SystemTime::now(), removed));
-    let code = serde_json::to_vec(&(addr(team), secret)).unwrap();
-    format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&code))
+    held(&team.invites).insert(secret.clone(), Made { at: SystemTime::now(), removed, used: false });
+    write_invite(&addr(team), &secret).unwrap()
 }
 
 fn hello(name: &str, members: &[String], removed: &[String]) -> Hello {
-    Hello { cursor: 0, name: name.into(), members: members.into(), removed: removed.into() }
+    let addr = SecretKey::generate().public().into();
+    Hello { cursor: 0, name: name.into(), addr, members: members.into(), removed: removed.into() }
 }
 
 async fn stop(team: Arc<Team>, running: JoinHandle<()>) {
@@ -253,9 +253,9 @@ async fn a_cut_connection_resumes_after_a_restart() {
     let (conn, _) = b.connect(&id, SYNC).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &hello("ben", &[], &[])).await.unwrap();
-    let (rows, cursor, more): (_, i64, bool) = receive(&mut rx, MAX_BATCH).await.unwrap();
-    assert!(more, "the graph must not arrive in one batch");
-    let (batch, from) = (Batch { rows, cursor, more }, id.clone());
+    let (rows, cursor, left): (_, i64, u32) = receive(&mut rx, MAX_BATCH).await.unwrap();
+    assert!(left > 0, "the graph must not arrive in one batch");
+    let (batch, from) = (Batch { rows, cursor, more: true }, id.clone());
     b.db(move |s| s.apply(&from, &batch)).await.unwrap();
     conn.close(VarInt::from_u32(0), b"");
     let got = messages(&b, "big").await;
@@ -301,7 +301,7 @@ async fn an_uninvited_computer_gets_nothing() {
     let stranger = net.open("eve", ()).await;
     write(&stranger, "planted", 3).await;
     // The stranger believes it joined; only the other side's list counts.
-    stranger.add_peer(a.id(), "ana".into()).await.unwrap();
+    stranger.add_peer(a.id(), "ana".into(), addr(&a)).await.unwrap();
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
     assert!(error.contains("no longer knows this computer"), "{error}");
@@ -318,31 +318,128 @@ async fn an_uninvited_computer_gets_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_invite_works_once_and_expires() {
+async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     let net = Net::new();
-    let (a, _ra) = net.start("ana").await;
+    let (a, ra) = net.start("ana").await;
     let (b, c) = (net.open("ben", ()).await, net.open("cy", ()).await);
+    let refused = async |team: &Team, invite: &str, why: &str| {
+        let error = team.join(invite).await.unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    };
     let used = invite(&a);
     assert_eq!(a.invited(&used).await.unwrap(), Invited::Waiting);
     b.join(&used).await.unwrap();
     assert_eq!(a.invited(&used).await.unwrap(), Invited::Used);
-    let error = c.join(&used).await.unwrap_err().to_string();
-    assert!(error.contains("already used or has expired"), "{error}");
+    refused(&c, &used, "already used").await;
+    a.cancel(&used);
+    assert_eq!(a.invited(&used).await.unwrap(), Invited::Used, "too late to cancel");
 
-    let cancelled = invite(&a);
+    let (cancelled, other) = (invite(&a), invite(&a));
     a.cancel(&cancelled);
     assert_eq!(a.invited(&cancelled).await.unwrap(), Invited::Ended);
-    assert!(c.join(&cancelled).await.is_err());
+    refused(&c, &cancelled, "was cancelled").await;
+    refused(&b, &other, "ana is already in your team").await;
+    assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
 
     let old = invite(&a);
-    for made in a.invites.lock().unwrap().values_mut() {
-        made.0 -= INVITE_LIFE;
-    }
+    held(&a.invites).values_mut().for_each(|made| made.at -= INVITE_LIFE);
     assert_eq!(a.invited(&old).await.unwrap(), Invited::Ended);
-    assert!(c.join(&old).await.is_err());
-    assert!(c.join("agentmind-nonsense").await.is_err());
-    assert!(a.join(&invite(&a)).await.unwrap_err().to_string().contains("made on this computer"));
-    assert_eq!((a.peers().await.unwrap().len(), c.peers().await.unwrap().len()), (1, 0));
+    refused(&c, &old, "ran out").await;
+    refused(&a, &invite(&a), "made on this computer").await;
+
+    // The answer to a computer that joined was lost, so only ana knows of it.
+    let lost = invite(&a);
+    a.add_peer(c.id(), "cy".into(), addr(&c)).await.unwrap();
+    held(&a.invites).values_mut().for_each(|made| made.used = true);
+    assert_eq!(c.join(&lost).await.unwrap(), "ana");
+
+    let d = net.open("dan", ()).await;
+    let late = invite(&a);
+    stop(a, ra).await;
+    refused(&d, &late, "did not answer").await;
+    let (_a, _ra) = net.start("ana").await;
+    net.lookup.set_endpoint_info(addr(&_a));
+    refused(&d, &late, "AgentMind was closed there").await;
+    assert!(d.peers().await.unwrap().is_empty());
+}
+
+#[test]
+fn an_invite_is_found_in_what_a_person_pastes() {
+    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [iroh::TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
+    // Every length, because base64 ends differently for each.
+    for extra in ["", "a", "ab"] {
+        let secret = random_id() + extra;
+        let invite = write_invite(&addr, &secret).unwrap();
+        let (start, end) = invite.split_at(100);
+        for text in [
+            invite.clone(),
+            format!("  {invite}\r\n"),
+            format!("{start}\n{end}"),
+            format!("> {start}\n> {end}\n>\n> See you"),
+            format!("Here is it:{invite} Paste it soon."),
+            format!("agentmind join \"{invite}\""),
+            format!("The agentmind-invite is **{invite}**, best, Ana"),
+        ] {
+            assert_eq!(read_invite(&text).unwrap(), (addr.clone(), secret.clone()), "{text}");
+        }
+        for at in [0, 40, 150, invite.len() - 11] {
+            let mut wrong = invite.clone();
+            wrong.replace_range(10 + at..11 + at, if &invite[10 + at..11 + at] == "x" { "y" } else { "x" });
+            assert!(read_invite(&wrong).unwrap_err().to_string().contains("not complete, or was changed"), "{at}");
+        }
+        assert!(read_invite(&invite[..invite.len() - 20]).unwrap_err().to_string().contains("not complete"));
+    }
+    for text in ["", "hello", "agentmind"] {
+        assert!(read_invite(text).unwrap_err().to_string().contains("no invite in this text"));
+    }
+    assert!(read_invite(&INVITE_PREFIX.repeat(100_000)).is_err());
+}
+
+async fn link(team: &Team, id: &str) -> Option<Link> {
+    team.computers().await.unwrap().into_iter().find(|near| near.peer.id == id).map(|near| near.link)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_comes_back_at_another_address_by_itself() {
+    let net = Net::new();
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    b.join(&invite(&a)).await.unwrap();
+    let (at, to) = (a.id(), b.id());
+    let online = async || link(&a, &to).await == Some(Link::Online) && link(&b, &at).await == Some(Link::Online);
+    eventually("both to be online", online).await;
+
+    // Everything ben had open is gone, and the lookup still has the old address.
+    let old = addr(&b);
+    let (endpoint, _file) = b.net.lock().await.take().unwrap();
+    endpoint.close().await;
+    drop(_file);
+    eventually("ana to notice", async || link(&a, &to).await == Some(Link::Offline)).await;
+    write(&a, "meanwhile", 2).await;
+    b.tell();
+    let begun = std::time::Instant::now();
+    eventually("both to be online again", online).await;
+    println!("back after {:?}", begun.elapsed());
+    assert_ne!(addr(&b), old);
+    eventually("ben to have what it missed", async || messages(&b, "meanwhile").await == 2).await;
+
+    set_name(&held(&b.store), "Studio Mac").unwrap();
+    b.tell();
+    eventually("the new name", async || a.peers().await.unwrap()[0].name == "Studio Mac").await;
+    a.remove(&to).await.unwrap();
+    eventually("ben to see that it was removed", async || link(&b, &at).await == Some(Link::Removed)).await;
+    assert_eq!(link(&a, &to).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_version_is_not_called_offline() {
+    let net = Net::new();
+    let ((a, _ra), b) = (net.start("ana").await, net.open("ben", ()).await);
+    b.join(&invite(&a)).await.unwrap();
+    a.bound().set_alpns(vec![b"agentmind/sync/99".to_vec()]);
+    let error = b.live(&a.id()).await.unwrap_err();
+    assert_eq!(error.to_string(), format!("ana {OTHER_VERSION}"));
+    assert!(matches!(error.downcast::<Cut>().unwrap().0, Link::Stopped(_)));
+    assert!(b.join(&invite(&a)).await.unwrap_err().to_string().contains("another version"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -436,7 +533,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     let (open, _) = x.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = open.open_bi().await.unwrap();
     send(&mut tx, &Ask::Live).await.unwrap();
-    receive::<Result<Live, String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
+    receive::<Result<(Live, i64), String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
 
     let unused = invite(&a);
     a.remove(&x.id()).await.unwrap();
@@ -496,7 +593,8 @@ async fn a_graph_that_was_not_cleaned_is_not_shared() {
     write(&a, "one", 3).await;
     set_rules(&a, 0).await;
     b.join(&invite(&a)).await.unwrap();
-    assert!(b.sync_with(&a.id()).await.is_err() && b.live(&a.id()).await.is_err());
+    assert!(b.sync_with(&a.id()).await.is_err());
+    assert!(b.live(&a.id()).await.unwrap_err().to_string().contains("still cleaning its history"));
     a.db(|s| Ok(s.conn.execute_batch("DROP TABLE meta")?)).await.unwrap();
     assert!(b.sync_with(&a.id()).await.is_err());
     assert_eq!(messages(&b, "one").await, 0);
@@ -665,7 +763,7 @@ async fn a_stranger_cannot_fill_the_memory() {
 async fn a_member_cannot_fill_the_disk() {
     let net = Net::new();
     let (a, e) = (net.open("ana", ()).await, net.open("eve", ()).await);
-    a.add_peer(e.id(), "eve".into()).await.unwrap();
+    a.add_peer(e.id(), "eve".into(), addr(&e)).await.unwrap();
     sql(&a, "UPDATE computer SET held = (4 << 30) - 20000000".into()).await;
     let server = e.clone();
     tokio::spawn(async move {
@@ -675,7 +773,7 @@ async fn a_member_cannot_fill_the_disk() {
         for i in 0u64.. {
             let row = |j| (format!("message:{i}.{j}"), Some(["user".into(), format!("{i}{j} ").repeat(3000), "2026-01-01".into()]), vec![]);
             let rows: Vec<Row> = (0..100).map(row).collect();
-            if send(&mut tx, &(rows, 1i64, true)).await.is_err() {
+            if send(&mut tx, &(rows, 1i64, 9)).await.is_err() {
                 return;
             }
         }
