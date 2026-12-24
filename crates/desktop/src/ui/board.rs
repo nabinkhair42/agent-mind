@@ -314,11 +314,13 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     };
 
     let title = SharedString::from(session.title.clone());
-    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false };
+    // Inside the card, because the column cuts off what is beside it.
+    let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
     pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
         panel::tray(cx)
-            .map(|d| if selected { d.shadow(vec![ring]) } else { d.group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover))) })
+            .relative()
+            .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
             .child(
                 small()
                     .pt(px(5.))
@@ -349,7 +351,8 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                     )
                     .child(body),
             )
-            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT))),
+            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
+            .when(selected, |d| d.child(ring())),
     )
 }
 

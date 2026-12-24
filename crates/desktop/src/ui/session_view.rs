@@ -258,7 +258,7 @@ impl SessionView {
             .size_full()
             .bg(canvas)
             .child(div().id("side-header").flex_none().w_full().child(bar.child(row)))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
     }
 
     fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -303,9 +303,12 @@ impl SessionView {
         .into_any_element()
     }
 
-    fn conversation(&self, window: &Window) -> Div {
+    fn conversation(&self, window: &Window, cx: &App) -> Div {
         v_flex()
             .size_full()
+            // Text scrolls away below the header, so a line shows where.
+            .border_t_1()
+            .border_color(cx.theme().border)
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
             .child(self.composer.clone())
     }
@@ -327,7 +330,7 @@ impl Render for SessionView {
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();
         if !seen || narrow {
-            let body = if seen { self.side(window, cx) } else { self.conversation(window) };
+            let body = if seen { self.side(window, cx) } else { self.conversation(window, cx) };
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
@@ -346,7 +349,7 @@ impl Render for SessionView {
                     })
                     .child(
                         resizable_panel().size_range(theme::SMALLEST_CONVERSATION..Pixels::MAX).child(
-                            v_flex().size_full().children(inside).child(div().flex_1().min_h_0().child(self.conversation(window))),
+                            v_flex().size_full().children(inside).child(div().flex_1().min_h_0().child(self.conversation(window, cx))),
                         ),
                     )
                     .child(

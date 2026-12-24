@@ -289,7 +289,14 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
         .selectable(true)
-        .style(TextViewStyle::default().code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS)))
+        .style(
+            TextViewStyle::default()
+                .code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS))
+                // A table is its rows, with one hardly visible line between them.
+                .table(StyleRefinement::default().border_0().rounded(px(0.)).bg(transparent_black()))
+                .table_head(StyleRefinement::default().bg(transparent_black()).text_color(theme.foreground).font_weight(FontWeight::MEDIUM))
+                .table_cell(StyleRefinement::default().border_color(transparent_black())),
+        )
         .inline_code_style(
             StyleRefinement::default()
                 .bg(theme.sidebar_accent)
