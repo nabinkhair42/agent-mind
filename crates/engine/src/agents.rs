@@ -5,7 +5,7 @@ use crate::app::{Followup, Way};
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
-use agentmind::ingest::{ANTIGRAVITY, Ingester, transcripts};
+use agentmind::ingest::{Ingester, transcripts};
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
@@ -83,17 +83,6 @@ impl Folders {
     /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
         transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
-    }
-
-    /// Whether an agent keeps anything here. It can be there without a command, in an editor or an app.
-    pub fn has(&self, agent: Agent) -> bool {
-        match agent {
-            Agent::Claude => self.claude.is_dir(),
-            Agent::Codex => self.codex.is_dir(),
-            Agent::OpenCode => self.opencode.join("opencode.db").exists(),
-            Agent::Copilot => self.copilot.is_dir(),
-            Agent::Antigravity => ANTIGRAVITY.iter().any(|app| self.gemini.join(app).is_dir()),
-        }
     }
 
     fn homes(&self) -> messaging::Homes {
@@ -299,7 +288,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
     loop {
         let (mut updated, mut last) = (false, Instant::now());
         if held(&agents.reading).asked {
-            let before = import::sessions(folders, &store.conn)?;
+            let before = import::sessions(&store.conn)?;
             import::forget_looks(&store.conn)?;
             ingester = Ingester::new(); // It remembers the same in memory.
             ask_opencode = last;
@@ -399,7 +388,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
             }
         }
         import::note(&store.conn, &mut new)?;
-        let found = if !more && held(&agents.reading).before.is_some() { Some(import::sessions(folders, &store.conn)?) } else { None };
+        let found = if !more && held(&agents.reading).before.is_some() { Some(import::sessions(&store.conn)?) } else { None };
         let first = !more && !agents.caught_up.swap(true, Ordering::Relaxed);
         if !more {
             let mut reading = held(&agents.reading);
@@ -564,10 +553,10 @@ mod tests {
         assert!(damaged.folder.ends_with("02") && damaged.why == "It is damaged." && damaged.files == 1, "{damaged:?}");
 
         let store = Store::open(&folders.graph()).unwrap();
-        let all = || import::agents(&folders, &store.conn).unwrap();
+        let all = || import::agents(&store.conn).unwrap();
         let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
-        let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.here, i.sessions, i.at.is_some())).collect::<Vec<_>>();
-        assert_eq!(counts(all()), [(true, 2, true), (true, 0, false), (true, 1, true), (false, 0, false), (false, 0, false)]);
+        let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
+        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false)]);
 
         // One look at which nothing is new, after which the reader knows the files from memory.
         agents.wake();

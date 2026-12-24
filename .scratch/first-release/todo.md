@@ -11,7 +11,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
 | Test between a Mac and a Windows PC | `windows-team` | Both programs are being built again with the corrected invites. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
-| The window on Linux | `linux-window` | Build, tests and pictures on Linux with the newest `main` are running, and the jump of 20 pixels in Sway is looked at |
+| The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
 | Prompt box: show follow-ups that wait for an offline computer | `prompt-box` | Being built. Drawing A or B comes after the owner's choice |
 
 ## Waits for the owner

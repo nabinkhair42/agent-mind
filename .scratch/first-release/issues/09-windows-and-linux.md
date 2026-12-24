@@ -43,8 +43,13 @@
 - The window opens on X11 (Openbox) and Wayland (Sway). The board, a session and its diff look right in light and dark.
 - System starts in the desktop's look and follows a change while the app is open. Light and Dark ignore the desktop.
 - Closing the window quits.
+- With `c7790a1`: lint has no warnings and all tests pass. The title menu, pin and archive, and all pages of Settings look right, on X11 in light, Sway in dark and Weston in both, where the app draws its own title bar.
 
-**Found:** the sidebar can stay empty after launch, issue 25.
+**Found:**
+
+- The sidebar can stay empty after launch, issue 25.
+- **A jump of 20 px in Sway, not ours and not corrected.** It happens to a floating window with a rule such as `for_window [...] border csd`. Without the rule, tiled and floating windows do not jump, and neither does Weston. A tiled window with the rule was not tried. Sway takes its title bar away 8 ms after the first picture. The kit then draws a shadow of 20 px inside the window, but tells the Wayland code about it only while drawing, after the new size was already answered. So the window shrinks by 20 px on each side, and gets its size back at the next change of focus. Calling `window.set_client_inset(px(20.))` before the first picture stops it, but GPUI then also keeps menus 20 px away from the edge on every desktop that draws the title bar itself. The right place is the kit: `gpui-component`, `window_border.rs`, and `gpui_platform_linux`, `wayland/window.rs`.
+- When the desktop puts the window's buttons at the left, they stand at the start of the page, right of the sidebar, and not in the corner of the window. They need a place in the design.
 
 **Still to try:** a real desktop with a graphics card, such as GNOME and KDE; an Intel or AMD processor; screens with scaling; a real mouse and input methods; the real `claude` and `codex`; the package in `packaging/linux`.
 
