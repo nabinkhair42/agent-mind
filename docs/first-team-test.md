@@ -42,7 +42,7 @@ echo '{"type":"user","timestamp":"2026-12-01T12:00:00Z","cwd":"/test","message":
 
 | | Where | Do this | You should see |
 |---|---|---|---|
-| 1 | Mac | `./agentmind invite` | one long word that starts with `agentmind-`, then `running` |
+| 1 | Mac | `./agentmind invite` | after up to 10 seconds, one long word that starts with `agentmind-`, then `running`. If a line says that the internet could not be reached, the invite only works on the same network |
 | 2 | PC | send yourself the long word, then `.\agentmind join <the long word>` within 10 minutes | `joined the team of` and the Mac's name, then `running` |
 | 3 | Mac, second window | `./agentmind search zitrone` | the session from the PC |
 | 4 | PC, second window | `.\agentmind search apfel` | the session from the Mac |

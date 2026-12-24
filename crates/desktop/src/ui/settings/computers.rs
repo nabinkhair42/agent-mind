@@ -3,7 +3,7 @@
 use super::super::{Back, Shared, now};
 use super::{Note, Page, card, finish, heading, quiet_button, row, say};
 use crate::theme;
-use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER};
+use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -419,13 +419,15 @@ impl Computers {
         let button = h_flex().gap(theme::CLOSE).children(cancel).child(button);
         let (note, shown) = match &self.invite {
             Invite::Waiting { code, made, .. } => {
-                let age = made.elapsed().unwrap_or_default();
+                let (age, limit) = (made.elapsed().unwrap_or_default(), only_nearby(code));
                 let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.muted).font_family(theme.mono_font_family.clone()).child(beginning(code));
                 let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(format!("{} · keep AgentMind open on both computers", time_left(age).unwrap_or_default()));
                 let shown = h_flex().flex_wrap().gap_x(theme::NEAR).gap_y(theme::TIGHT).text_size(theme::SMALL).child(code).child(left);
-                let how = match self.shared.backend.reach() {
+                let how = match (limit, self.shared.backend.reach()) {
+                    // That stays so when the internet is back.
+                    (Some(limit), _) => limit,
                     // Sooner it may only not be connected yet.
-                    Reach::Nearby if age > CONNECTED => "The internet cannot be reached, so only a computer on the same network can join.",
+                    (None, Reach::Nearby) if age > CONNECTED => "The internet cannot be reached, so only a computer on the same network can join.",
                     _ => "Paste it in Settings on the other computer. It works once.",
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
