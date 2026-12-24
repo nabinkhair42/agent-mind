@@ -62,7 +62,6 @@ pub const ICON: Pixels = px(16.);
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 pub const NOTE_WIDTH: Pixels = px(280.);
-pub const DIALOG_WIDTH: Pixels = px(520.);
 pub const SEARCH_WIDTH: Pixels = px(620.);
 pub const SEARCH_HEIGHT: Pixels = px(460.);
 
@@ -103,6 +102,7 @@ pub const SEND: Pixels = px(28.);
 pub const CHIP: Pixels = px(28.);
 pub const TRAY: Pixels = px(40.);
 pub const MENU: Pixels = px(280.);
+pub const SMALL_MENU: Pixels = px(200.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);

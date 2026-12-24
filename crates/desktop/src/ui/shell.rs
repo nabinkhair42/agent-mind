@@ -370,7 +370,13 @@ impl Render for Shell {
         let page = match &self.session {
             _ if self.writing => self.task.clone().into_any_element(),
             Some(session) => session.clone().into_any_element(),
-            None => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
+            None => {
+                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
+                // The shortcuts need a focus also while no board is drawn.
+                let focus = self.board.focus_handle(cx);
+                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(cx));
+                v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
+            }
         };
         let stale = self.stale.as_ref().map(|why| {
             h_flex()

@@ -333,7 +333,7 @@ impl NewTask {
                     .appearance(false)
                     .icon(Icon::empty())
                     .disabled(busy)
-                    .menu_width(theme::MENU)
+                    .menu_width(if *menu == self.project { theme::MENU } else { theme::SMALL_MENU })
                     .h(theme::CHIP - px(2.))
                     .pl(px(28.))
                     .pr(px(0.))
