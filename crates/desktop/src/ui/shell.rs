@@ -516,7 +516,7 @@ impl Shell {
             }
             Some(Ok(overview)) if overview.sessions.is_empty() => message(
                 "No sessions yet",
-                "Start Claude Code, Codex, OpenCode, GitHub Copilot or Antigravity in a project. Its session appears here a few seconds later.".into(),
+                "Start Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity or Kiro in a project. Its session appears here a few seconds later.".into(),
             )
             .into_any_element(),
             Some(Ok(_)) => self.board.clone().into_any_element(),
