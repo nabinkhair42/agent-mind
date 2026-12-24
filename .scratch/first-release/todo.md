@@ -6,15 +6,16 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Engine that connects computers | `settings-engine` | Last security check, then merge together with Settings |
+| Engine that connects computers | `settings-engine` | The security fixes are done (7d085ee). In the last check, then merge together with Settings |
 | Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
-| Right sidebar, step two: file column, full width | `side-panel` | Its helper finishes two files, then test and merge |
 | Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
+| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Being built. Finished sessions leave the sidebar, the board keeps them |
+| Settings, page "Data controls": the archived sessions with Unarchive, and where the data is, as in ChatGPT | `settings` | Starts as soon as `pin-archive` can be joined with it |
 | Full names of projects on another computer | `settings-engine` | With the next change of the engine |
-| Agents that a session starts (issue 20) | `session-agents` | Join with `main`, drawings for the owner |
-| Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | After the merge of the engine |
-| Test with many separate computers | `many-computers` | Passes with five. Ten computers are next, then merge the script |
-| Speed of a team of ten | `team-speed` | Built. Needs 30 minutes without other builds for its numbers |
+| Agents that a session starts (issue 20) | `session-agents` | Engine part done, drawings shown. The tab "Agents" is being built |
+| Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | Built. Checked and merged with the engine; then the prompt box shows them |
+| Test with many separate computers | `many-computers` | Passed with five. Running again on the fixed engine, then ten computers, then merge the script |
+| Speed of a team of ten | `team-speed` | Built. A quiet team stays quiet: the bad number came from a sleeping Mac. Final numbers after the engine is merged |
 | Test between a Mac and a Windows PC | `windows-team` | Build both programs from the approved engine |
 
 ## Waits for the owner
@@ -24,16 +25,19 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - A private GitHub repository (issue 08)
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
-- Finding computers on the same network without internet: it would show everybody there that AgentMind runs
+- Connecting two computers nearby without copying an invite: both show the same six digits, and a computer is visible only while Settings > Computers is open. Far apart, the invite stays
 - The interface as a whole. Packages wait for that.
 
 ## Later
 
+- "Needs you" at once instead of after up to 30 seconds: a proposal is being written
+- A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
 - Follow-ups from the window to a real session, tried with the owner
 - Windows and Linux with real screens (issue 09)
+- From the Codex menu on a session: mark as unread, and fork, which needs a function of each agent
 - Kiro (issue 16), and Antigravity with a real conversation (issue 15)
-- The AgentMind mark inside the window
+- The AgentMind icon in the taskbar when the program runs on Windows and Linux, checked on real screens
 
 ## How work gets into `main`
 

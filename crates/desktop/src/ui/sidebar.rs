@@ -1,6 +1,6 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::{Down, Open, Shared, Up, secret};
+use super::{Down, Open, Shared, Up, icons, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -330,12 +330,14 @@ impl Render for Sidebar {
             .text_size(theme::BODY)
             .text_color(cx.theme().sidebar_foreground);
 
+        let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
+        let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON)).child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind"));
         let rows = list(self.list.clone(), cx.processor(|this, ix, window, cx| this.line(ix, window, cx))).size_full();
         view.bg(side)
             .border_r_1()
             .border_color(line)
             // The window can be moved by its top row, where its button lies.
-            .child(div().id("sidebar-top").flex_none().w_full().child(TitleBar::new().window_controls(false).h(theme::HEADER).bg(side).border_b_0()))
+            .child(div().id("sidebar-top").flex_none().w_full().child(top.child(name)))
             .child(actions)
             .child(
                 div()
