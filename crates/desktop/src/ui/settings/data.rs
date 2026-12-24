@@ -92,9 +92,8 @@ impl Data {
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let kept = self.shared.kept();
-        let named = kept.named(&self.sessions);
-        self.count = archived(&named, &kept.archived, "").len();
-        let new = archived(&named, &kept.archived, &self.filter.read(cx).value());
+        self.count = archived(&self.sessions, &kept.archived, "").len();
+        let new = archived(&self.sessions, &kept.archived, &self.filter.read(cx).value());
         drop(kept);
         let (mut range, mut count) = difference(&self.rows, &new);
         // One line stands in the place of no rows.

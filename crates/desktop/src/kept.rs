@@ -164,7 +164,7 @@ mod tests {
         let all = [open.clone(), other].map(Arc::new);
         assert!(!kept.wake(&all));
         let listed = kept.listed(&all);
-        assert!(!lines(&listed, &Default::default(), None).iter().any(|line| matches!(line, Line::Session(s) if s.id == "open")));
+        assert!(!lines(&listed, &[], None).iter().any(|line| matches!(line, Line::Session(s) if s.id == "open")));
         assert_eq!(columns(&listed, None, 300).concat().len(), 1);
 
         let asks = Session { needs_you: Some("permission".into()), ..open.clone() };
