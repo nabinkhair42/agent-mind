@@ -343,16 +343,16 @@ mod tests {
         }
         for (id, project, at) in [("a", "me/new", "2026-02-01"), ("b", "me/new", "2026-03-01"), ("c", "me/old", "2026-01-01")] {
             put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), "", at).unwrap();
-            put_edge(&tx, &format!("session:{id}"), "in", &format!("project:{project}")).unwrap();
+            put_edge(&tx, &format!("session:{id}"), "in", &format!("project:{project}"), at).unwrap();
         }
         for i in 0..150 {
             // Every ten messages share a time, so paging has to break ties.
             let (id, at) = (format!("message:a:{i}"), format!("2026-02-01T00:{:02}", i / 10));
             put_node(&tx, &id, "message", "user", &format!("note {i} about coupons"), &at).unwrap();
-            put_edge(&tx, &id, "said_in", "session:a").unwrap();
+            put_edge(&tx, &id, "said_in", "session:a", &at).unwrap();
         }
         put_node(&tx, "commit:x", "commit", "1a2b3c4 Add coupons", "", "2026-02-01").unwrap();
-        put_edge(&tx, "session:a", "committed", "commit:x").unwrap();
+        put_edge(&tx, "session:a", "committed", "commit:x", "2026-02-01").unwrap();
         for (path, session, cwd) in [("/x/rollout-1.jsonl", "a", "/"), ("/x/b.jsonl", "b", "/no/such/folder")] {
             tx.execute(
                 "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)",
