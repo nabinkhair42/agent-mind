@@ -1,20 +1,22 @@
-//! The rows of the sidebar: each project with its open sessions, and its finished ones behind one row.
+//! The rows of the sidebar: the pinned sessions, and each project with its open ones.
 
 use crate::board::Column;
 use crate::graph::Session;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Line {
+    /// The heading of the pinned sessions.
+    Pinned,
     Project { name: String, open: usize },
     Session(Arc<Session>),
-    Finished { project: String, count: usize, shown: bool },
 }
 
-/// `unfolded` holds the projects whose finished sessions are shown. The session on screen always has its row.
-pub fn lines(sessions: &[Arc<Session>], unfolded: &HashSet<String>, current: Option<&str>) -> Vec<Line> {
+/// `pinned` stand first, in that order, and not again below their project. A finished session has no other row, but the
+/// one on screen always has one.
+pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>) -> Vec<Line> {
     let mut sorted: Vec<&Arc<Session>> = sessions.iter().collect();
     // As on the board: column by column, latest activity first, by the minute.
     sorted.sort_by_key(|s| (Column::of(s) as usize, Reverse(s.at / 60), &s.id));
@@ -26,22 +28,15 @@ pub fn lines(sessions: &[Arc<Session>], unfolded: &HashSet<String>, current: Opt
         }
         groups[place].push(session);
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<_> = pinned.iter().filter_map(|id| sessions.iter().find(|s| s.id == *id)).cloned().map(Line::Session).collect();
+    if !lines.is_empty() {
+        lines.insert(0, Line::Pinned);
+    }
     for group in groups {
-        let project = group[0].project.clone();
-        let (finished, open): (Vec<_>, Vec<_>) = group.into_iter().partition(|s| Column::of(s) == Column::Finished);
-        let shown = unfolded.contains(&project);
-        lines.push(Line::Project { name: project.clone(), open: open.len() });
-        lines.extend(open.into_iter().cloned().map(Line::Session));
-        if !shown {
-            lines.extend(finished.iter().filter(|s| current == Some(&s.id)).map(|s| Line::Session(Arc::clone(s))));
-        }
-        if !finished.is_empty() {
-            lines.push(Line::Finished { project, count: finished.len(), shown });
-        }
-        if shown {
-            lines.extend(finished.into_iter().cloned().map(Line::Session));
-        }
+        let open = |s: &Session| Column::of(s) != Column::Finished;
+        lines.push(Line::Project { name: group[0].project.clone(), open: group.iter().filter(|s| open(s)).count() });
+        let below = group.into_iter().filter(|s| (open(s) || current == Some(&s.id)) && !pinned.contains(&s.id));
+        lines.extend(below.cloned().map(Line::Session));
     }
     lines
 }
@@ -86,32 +81,32 @@ mod tests {
     #[test]
     fn rows_are_held_only_when_there_are_some() {
         let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
-        let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Ready)];
+        let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Finished)];
         assert!(!hold(&mut [], &after));
-        let mut held = lines(&before, &HashSet::new(), None);
+        let mut held = lines(&before, &[], None);
         assert!(hold(&mut held, &after));
         assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
     }
 
     #[test]
-    fn projects_follow_the_board_and_finished_sessions_fold() {
+    fn projects_follow_the_board_and_pinned_sessions_stand_once() {
         let sessions = [
             session("old", "shop", 1, State::Finished),
-            session("done", "shop", 9, State::Finished),
+            session("done", "blog", 9, State::Finished),
             session("ready", "api", 8, State::Ready),
             session("busy", "shop", 2, State::Working),
         ];
-        let names = |unfolded: &[&str], current| {
-            let unfolded = unfolded.iter().map(|p| p.to_string()).collect();
+        let names = |pinned: &[&str], current| {
+            let pinned: Vec<_> = pinned.iter().map(|id| id.to_string()).collect();
             let name = |line| match line {
+                Line::Pinned => "Pinned".into(),
                 Line::Project { name, open } => format!("{name}:{open}"),
                 Line::Session(s) => s.id.clone(),
-                Line::Finished { count, .. } => format!("+{count}"),
             };
-            lines(&sessions, &unfolded, current).into_iter().map(name).collect::<Vec<_>>().join(" ")
+            lines(&sessions, &pinned, current).into_iter().map(name).collect::<Vec<_>>().join(" ")
         };
-        assert_eq!(names(&[], None), "shop:1 busy +2 api:1 ready");
-        assert_eq!(names(&["shop"], Some("old")), "shop:1 busy +2 done old api:1 ready");
-        assert_eq!(names(&[], Some("old")), "shop:1 busy old +2 api:1 ready");
+        assert_eq!(names(&[], None), "shop:1 busy api:1 ready blog:0");
+        assert_eq!(names(&[], Some("old")), "shop:1 busy old api:1 ready blog:0");
+        assert_eq!(names(&["ready", "old", "gone"], Some("old")), "Pinned ready old shop:1 busy api:1 blog:0");
     }
 }

@@ -4,12 +4,14 @@ mod agents;
 mod board;
 mod commits;
 mod composer;
+pub mod folder;
 mod icons;
 mod marks;
 mod new_task;
 pub mod panel;
 mod results;
 pub mod secret;
+mod session_menu;
 mod session_view;
 mod settings;
 mod shell;
@@ -21,19 +23,20 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 18] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 21] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -52,6 +55,10 @@ pub fn bind_keys(cx: &mut App) {
         ("secondary-,", Box::new(OpenSettings), Some("Shell")),
         ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
         ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
+        // While the menu of a session is open.
+        ("p", Box::new(Pin), Some("PopupMenu")),
+        ("r", Box::new(Rename), Some("PopupMenu")),
+        ("a", Box::new(Archive), Some("PopupMenu")),
         ("secondary-q", Box::new(Quit), None),
     ];
     let keys = keys.map(|(key, action, context)| {
@@ -72,9 +79,20 @@ pub struct Shared {
     pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
+    /// Pins, own names and the archive.
+    pub kept: Arc<Mutex<Kept>>,
 }
 
 impl Shared {
+    pub fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn save_kept(&self, cx: &App) {
+        let kept = self.kept.clone();
+        cx.background_spawn(async move { Kept::save(&kept) }).detach();
+    }
+
     pub fn keep_layout(&self, change: impl FnOnce(&mut Layout), cx: &App) {
         let mut layout = self.layout.get();
         change(&mut layout);

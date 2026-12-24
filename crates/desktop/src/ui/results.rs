@@ -53,20 +53,16 @@ impl Results {
 
     /// Titles and projects are matched at once from memory; messages, commits and files follow.
     pub fn search(&mut self, query: String, sessions: &[Arc<Session>], cx: &mut Context<Self>) {
-        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
-        let wanted = |s: &&Arc<Session>| {
-            let text = format!("{} {}", s.title, s.project).to_lowercase();
-            words.iter().all(|w| text.contains(w))
-        };
-        self.rows = sessions.iter().filter(wanted).cloned().map(Row::Session).collect();
+        let (wanted, all) = (words::matches(&query), query.trim().is_empty());
+        self.rows = sessions.iter().filter(|s| wanted(s)).cloned().map(Row::Session).collect();
         if !self.rows.is_empty() {
-            self.rows.insert(0, Row::Heading(if words.is_empty() { "Latest sessions" } else { "Sessions" }));
+            self.rows.insert(0, Row::Heading(if all { "Latest sessions" } else { "Sessions" }));
         }
-        (self.query, self.searching) = (query, !words.is_empty());
+        (self.query, self.searching) = (query, !all);
         self.scroll = VirtualListScrollHandle::new();
         self.selected = 0;
         self.arrange(cx);
-        if words.is_empty() {
+        if all {
             self.task = Task::ready(());
             return;
         }
@@ -131,6 +127,8 @@ impl Results {
 
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let kept = self.shared.kept();
+        let archived = |id: &str| if kept.archived.contains_key(id) { "Archived · " } else { "" };
         let (icon, text, beside, label) = match &self.rows[ix] {
             Row::Heading(name) => {
                 let heading = h_flex().w_full().h(theme::PALETTE_HEADING).px(theme::CLOSE).pt(theme::CLOSE).pb(theme::TIGHT);
@@ -138,8 +136,9 @@ impl Results {
             }
             Row::Session(s) => {
                 let (project, ago) = (words::project(&s.project), words::ago(s.at, now()));
-                let label = [&s.title, project, words::state(s), &words::facts(s), &ago].join(", ");
-                (icons::agent(s.agent), secret::line("title", &s.title, cx), format!("{project} · {ago}"), label)
+                let beside = format!("{}{project} · {ago}", archived(&s.id));
+                let label = [&s.title, words::state(s), &words::facts(s), &beside].join(", ");
+                (icons::agent(s.agent), secret::line("title", &s.title, cx), beside, label)
             }
             Row::Hit(hit) => {
                 let (icon, kind) = match hit.kind.as_str() {
@@ -149,8 +148,10 @@ impl Results {
                     _ => (Lucide::File, "File"),
                 };
                 let ago = words::ago(hit.at, now());
-                let label = [kind, &hit.text.replace(['\u{2}', '\u{3}'], ""), &hit.title, words::project(&hit.project), &ago].join(", ");
-                (Icon::new(icon), marked(&hit.text, cx), format!("{} · {ago}", hit.title), label)
+                let title = kept.names.get(&hit.session).unwrap_or(&hit.title);
+                let beside = format!("{}{title} · {ago}", archived(&hit.session));
+                let label = [kind, &hit.text.replace(['\u{2}', '\u{3}'], ""), words::project(&hit.project), &beside].join(", ");
+                (Icon::new(icon), marked(&hit.text, cx), beside, label)
             }
             Row::Failed(why) => {
                 let text = "Messages, commits and files could not be searched. Select to try again.";
