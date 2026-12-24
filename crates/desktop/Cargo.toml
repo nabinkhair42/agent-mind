@@ -8,9 +8,16 @@ description = "Every coding agent session on one screen"
 [features]
 # Lets a script click, type and take screenshots. Never build a published app with it.
 driver = ["gpui-kit/driver-in-release"]
+# Prints frame times to the terminal.
+frame-times = ["gpui-kit/profiler"]
 
 [dependencies]
 agentmind = { path = "../.." }
+agentmind-changes = { path = "../changes" }
 agentmind-messaging = { path = "../messaging" }
-gpui-kit = "1.1.0"
+async-channel = "2.3.1"
+gpui-kit = { version = "1.1.0", features = ["tree-sitter-languages"] }
+rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
 rusqlite.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true

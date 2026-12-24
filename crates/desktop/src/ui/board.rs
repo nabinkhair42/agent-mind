@@ -1,0 +1,477 @@
+//! The first screen: every session as a panel, in one column for each state.
+
+use super::icons::mark;
+use super::{Down, Left, Open, OpenSession, Right, Shared, Up, now, panel, secret};
+use crate::theme;
+use agentmind_desktop::app::Size as Changed;
+use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
+use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::words;
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const FINISHED: usize = 3;
+
+pub struct Board {
+    shared: Shared,
+    focus: FocusHandle,
+    sessions: Vec<Arc<Session>>,
+    project: Option<String>,
+    columns: [Vec<Arc<Session>>; 4],
+    lists: [ListState; 4],
+    selected: Option<String>,
+    /// The mouse is down. Cards wait to move until it is up, so a click always lands on the card it started on.
+    pressed: bool,
+    /// How much each session changed, with the time of its last activity when Git was asked.
+    sizes: HashMap<String, (i64, Option<Changed>)>,
+    /// Sessions that wait for Git, the last one first.
+    unmeasured: Vec<Arc<Session>>,
+    measuring: Option<Task<()>>,
+}
+
+impl EventEmitter<OpenSession> for Board {}
+
+impl Focusable for Board {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Board {
+    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
+        Self {
+            shared,
+            focus: cx.focus_handle().tab_stop(true),
+            sessions: Vec::new(),
+            project: None,
+            columns: Default::default(),
+            lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
+            selected: None,
+            pressed: false,
+            sizes: HashMap::new(),
+            unmeasured: Vec::new(),
+            measuring: None,
+        }
+    }
+
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, project: Option<String>, cx: &mut Context<Self>) {
+        if self.project != project {
+            for list in &self.lists {
+                list.scroll_to(ListOffset::default());
+            }
+        }
+        (self.sessions, self.project) = (sessions, project);
+        if !self.pressed {
+            self.arrange(cx);
+        }
+    }
+
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let new = columns(&self.sessions, self.project.as_deref(), now());
+        for (ix, list) in self.lists.iter().enumerate().filter(|(ix, _)| new[*ix] != self.columns[*ix]) {
+            let (old, new, top) = (&self.columns[ix], &new[ix], list.logical_scroll_top());
+            let (range, count) = difference(old, new);
+            list.splice(range, count);
+            // Keeps the size of every card already drawn, and guesses the others for the scrollbar.
+            let guess = if ix == FINISHED { theme::FINISHED_ROW } else { theme::CARD_GUESS };
+            let _ = list.clone().with_uniform_item_height(guess);
+            // A column at its top stays there and shows what is new.
+            let at_top = top.item_ix == 0 && top.offset_in_item <= px(0.);
+            if let Some(item_ix) = keep_place(old, new, top.item_ix).filter(|_| !at_top) {
+                list.scroll_to(ListOffset { item_ix, ..top });
+            } else if at_top {
+                list.scroll_to(ListOffset::default());
+            }
+        }
+        self.columns = new;
+        cx.notify();
+    }
+
+    /// Runs after the click that this ends, so the click still finds its card.
+    fn released(&mut self, cx: &mut Context<Self>) {
+        let board = cx.entity();
+        cx.defer(move |cx| {
+            board.update(cx, |this, cx| {
+                if std::mem::take(&mut this.pressed) {
+                    this.arrange(cx);
+                }
+            })
+        });
+    }
+
+    /// The column and row of the selected session.
+    fn place(&self) -> Option<(usize, usize)> {
+        let id = self.selected.as_ref()?;
+        self.columns.iter().enumerate().find_map(|(column, cards)| Some((column, cards.iter().position(|s| s.id == *id)?)))
+    }
+
+    fn select(&mut self, column: usize, row: usize, cx: &mut Context<Self>) {
+        let list = &self.lists[column];
+        self.selected = Some(self.columns[column][row].id.clone());
+        let view = list.viewport_bounds();
+        if !list.bounds_for_item(row).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()) {
+            list.scroll_to_reveal_item(row);
+        }
+        cx.notify();
+    }
+
+    fn select_first(&mut self, cx: &mut Context<Self>) {
+        if let Some(column) = self.columns.iter().position(|c| !c.is_empty()) {
+            self.select(column, 0, cx);
+        }
+    }
+
+    fn along(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some((column, row)) = self.place() else { return self.select_first(cx) };
+        if let Some(row) = row.checked_add_signed(step).filter(|r| *r < self.columns[column].len()) {
+            self.select(column, row, cx);
+        }
+    }
+
+    /// To the card beside this one, in the next column that has any.
+    fn across(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some((from, row)) = self.place() else { return self.select_first(cx) };
+        let top = |column: usize, row| self.lists[column].bounds_for_item(row).map(|b| b.top());
+        let here = top(from, row).unwrap_or_default();
+        let mut next = from.checked_add_signed(step);
+        while let Some(column) = next.filter(|c| *c < COLUMNS.len()) {
+            let away = |row: &usize| top(column, *row).map(|t| (t - here).abs());
+            if !self.columns[column].is_empty() {
+                let near = (0..self.columns[column].len()).filter(|r| away(r).is_some()).min_by(|a, b| away(a).partial_cmp(&away(b)).unwrap());
+                return self.select(column, near.unwrap_or(0), cx);
+            }
+            next = column.checked_add_signed(step);
+        }
+    }
+
+    /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
+    fn place_name(&self, session: &Session) -> String {
+        let agent = words::agent(session.agent).filter(|_| self.project.is_some());
+        agent.unwrap_or_else(|| words::project(&session.project)).into()
+    }
+
+    /// Asks Git about the cards that were drawn, one after the other, away from the window's thread.
+    // shortcut: asks again only after the session did something, watch the folder if edits by hand must count at once.
+    fn measure(&mut self, session: &Arc<Session>, cx: &mut Context<Self>) {
+        if session.folder.is_none() || self.sizes.get(&session.id).is_some_and(|(at, _)| *at == session.at) {
+            return;
+        }
+        let before = self.sizes.get(&session.id).and_then(|(_, size)| *size);
+        self.sizes.insert(session.id.clone(), (session.at, before));
+        self.unmeasured.push(session.clone());
+        if self.measuring.is_some() {
+            return;
+        }
+        let backend = self.shared.backend.clone();
+        self.measuring = Some(cx.spawn(async move |this, cx| {
+            while let Ok(Some(session)) = this.update(cx, |this, _| this.unmeasured.pop()) {
+                let (backend, asked) = (backend.clone(), session.clone());
+                let size = cx.background_spawn(async move { backend.size(&asked.id, asked.folder.as_ref()?) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.sizes.insert(session.id.clone(), (session.at, size));
+                    cx.notify();
+                });
+            }
+            let _ = this.update(cx, |this, _| this.measuring = None);
+        }));
+    }
+
+    fn column(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (column, count) = (COLUMNS[ix], self.columns[ix].len());
+        let theme = cx.theme();
+        let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
+        let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));
+        v_flex()
+            .id(("column", ix))
+            .role(Role::List)
+            .aria_label(format!("{}, {count}", column.name()))
+            .flex_1()
+            .min_w(theme::COLUMN_WIDTH)
+            .h_full()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .h(theme::COLUMN_HEADER)
+                    .pt(theme::TIGHT)
+                    .px(theme::TIGHT)
+                    .gap(theme::CLOSE)
+                    .text_size(theme::BODY)
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(column.name()))
+                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(count.to_string())),
+            )
+            .child(if count == 0 {
+                let text = match column {
+                    Column::Finished if self.project.is_some() => "No finished sessions in this project.",
+                    _ => column.empty(),
+                };
+                div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
+            } else if ix == FINISHED {
+                // As high as its rows, until the column ends.
+                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. + px(2.);
+                let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
+                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
+            } else {
+                div().flex_1().min_h_0().child(scrolled).into_any_element()
+            })
+    }
+
+    fn row(&mut self, column: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.columns[column][row].clone();
+        let selected = self.selected.as_ref() == Some(&session.id) && self.focus.is_focused(window);
+        let id = session.id.clone();
+        let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.selected = Some(id.clone());
+            cx.emit(OpenSession { id: id.clone(), message: None });
+        });
+        if column == FINISHED {
+            let last = row + 1 == self.columns[column].len();
+            return finished(&session, self.place_name(&session), selected, last, cx).on_click(click).test_support().into_any_element();
+        }
+        if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
+            self.measure(&session, cx);
+        }
+        let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
+        div().w_full().pb(theme::NEAR).child(card(&session, self.place_name(&session), COLUMNS[column], size, selected, cx).on_click(click).test_support()).into_any_element()
+    }
+}
+
+/// What both kinds of card share: the name for screen readers, and that it can be clicked.
+fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
+    let ago = words::ago(session.at, now());
+    let mut label = vec![session.title.as_str(), words::project(&session.project), &ago];
+    label.extend(words::agent(session.agent));
+    label.extend(words::computer(session));
+    label.extend(more);
+    label.retain(|part| !part.is_empty());
+    div()
+        .id(ElementId::Name(session.id.clone().into()))
+        .role(Role::Button)
+        .aria_label(label.join(", "))
+        .w_full()
+        .group("card")
+        .cursor_pointer()
+}
+
+fn card(session: &Session, place: String, column: Column, size: Option<Changed>, selected: bool, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let quiet = theme.muted_foreground;
+    let latest = &session.latest;
+    let followup = session.followup.as_deref().unwrap_or_default();
+    let small = || h_flex().px(px(10.)).gap(px(7.)).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
+
+    let (said, lines, color) = match column {
+        Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
+        Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
+        _ => (latest.line.as_str(), 2, quiet),
+    };
+    let doing = latest.file.as_deref().filter(|_| column == Column::Working).map(words::short_path);
+    let body = if column == Column::Working {
+        let what = match &doing {
+            Some(file) => h_flex()
+                .min_w_0()
+                .gap(theme::TIGHT)
+                .child(div().flex_none().text_color(quiet).child("Edited"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(theme::SMALL)
+                        .child(agentmind_desktop::app::shown_path(file)),
+                )
+                .into_any_element(),
+            None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
+        };
+        let ring = Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground);
+        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(div().flex_none().child(ring)).child(what).into_any_element()
+    } else {
+        div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
+    };
+
+    let footer = match column {
+        Column::NeedsYou => words::asks(session).map(|asks| {
+            let color = if session.needs_you.is_some() { theme::blue_on_tray(theme) } else { theme::red_on_tray(theme) };
+            small()
+                .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
+                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(color).child(asks.to_string()))
+        }),
+        _ if !followup.is_empty() => Some(
+            small()
+                .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
+                .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
+                .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
+        ),
+        // The number of files is known at once. The lines join it later, in the same row.
+        Column::Ready if latest.files > 0 => {
+            let size = size.unwrap_or(Changed { files: latest.files, added: 0, removed: 0 });
+            Some(small().child(panel::size(size.files, size.added, size.removed, cx)))
+        }
+        _ => None,
+    };
+
+    let title = SharedString::from(session.title.clone());
+    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false };
+    let strong = theme::strong_line(theme);
+    let asks = words::asks(session).unwrap_or_default();
+    pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
+        panel::tray(cx)
+            .child(
+                small()
+                    .pt(px(5.))
+                    .pb(px(7.))
+                    .child(mark(session.agent, cx))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(div().min_w_0().truncate().child(place))
+                            .children(computer(session, cx)),
+                    )
+                    .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
+            )
+            .child(
+                panel::surface(cx)
+                    .p(theme::NEAR)
+                    .text_size(theme::BODY)
+                    .line_height(px(20.))
+                    .map(|d| if selected { d.border_color(theme.ring).shadow(vec![ring]) } else { d.group_hover("card", move |d| d.border_color(strong)) })
+                    .child(
+                        div()
+                            .id("title")
+                            .text_size(theme::READING)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                            .child(secret::lines("title", &session.title, 2, cx)),
+                    )
+                    .child(body),
+            )
+            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT))),
+    )
+}
+
+/// Named only when it is not this one.
+fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
+    let name = words::computer(session)?;
+    let icon = Icon::new(assets::IconName::Monitor).with_size(px(13.)).text_color(cx.theme().muted_foreground);
+    Some(h_flex().flex_none().gap(theme::TIGHT).child("·").child(icon).child(name))
+}
+
+fn finished(session: &Session, place: String, selected: bool, last: bool, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let commits = match session.latest.commits {
+        // Another computer's commits may simply not be known here.
+        0 if session.state == State::Elsewhere => String::new(),
+        0 => "No commits".into(),
+        n => words::count(n, "commit"),
+    };
+    pressable(session, &[&commits])
+        .h(theme::FINISHED_ROW)
+        .px(theme::NEAR)
+        .flex()
+        .pt(px(10.))
+        .gap(px(9.))
+        .border_1()
+        .border_color(transparent_black())
+        .map(|d| match selected {
+            true => d.rounded(theme::CLOSE).border_color(theme.ring),
+            false => d.when(!last, |d| d.border_b_1().border_color(theme.border).border_x_0().border_t_0()),
+        })
+        .hover(|d| d.bg(theme.list_hover))
+        .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    h_flex()
+                        .gap(theme::CLOSE)
+                        .text_size(theme::BODY)
+                        .line_height(px(20.))
+                        .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
+                        .child(quiet(words::ago(session.at, now()), cx)),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(6.))
+                        .text_size(theme::SMALL)
+                        .line_height(px(16.))
+                        .text_color(theme.muted_foreground)
+                        .child(div().min_w_0().truncate().child(place))
+                        .children(computer(session, cx))
+                        .child(div().flex_1())
+                        .child(quiet(commits, cx)),
+                ),
+        )
+}
+
+fn quiet(text: String, cx: &App) -> Div {
+    div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(text)
+}
+
+impl Render for Board {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("board")
+            .key_context("Cards")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.along(-1, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.along(1, cx)))
+            .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
+            .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
+            .on_action(cx.listener(|this, _: &Open, _, cx| {
+                if let Some(id) = this.selected.clone() {
+                    cx.emit(OpenSession { id, message: None });
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.pressed = true))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))
+            .size_full()
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .flex()
+                    .items_stretch()
+                    .h_full()
+                    .min_w(theme::COLUMN_WIDTH * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2.)
+                    .px(theme::PAGE)
+                    .gap(theme::COLUMN_GAP)
+                    .children((0..COLUMNS.len()).map(|ix| self.column(ix, cx))),
+            )
+    }
+}
+
+/// The board's own shape while the first reading takes place.
+pub fn loading(cx: &App) -> impl IntoElement + use<> {
+    let quiet = cx.theme().muted;
+    h_flex()
+        .id("loading")
+        .role(Role::Status)
+        .aria_label("Reading your sessions")
+        .size_full()
+        .items_start()
+        .overflow_hidden()
+        .px(theme::PAGE)
+        .gap(theme::COLUMN_GAP)
+        .children(COLUMNS.map(|column| {
+            v_flex()
+                .flex_1()
+                .min_w(theme::COLUMN_WIDTH)
+                .gap(theme::NEAR)
+                .child(
+                    h_flex()
+                        .h(theme::COLUMN_HEADER)
+                        .pl(theme::MARKER)
+                        .text_size(theme::BODY)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(column.name()),
+                )
+                .children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet)))
+        }))
+}

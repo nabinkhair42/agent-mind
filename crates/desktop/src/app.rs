@@ -1,8 +1,12 @@
 //! Everything the window can ask for. These calls touch the disk, so never make them on the window's thread.
 
 use crate::agents::{self, Agents};
-use crate::graph::{self, Commit, Folder, Graph, Hit, Page, Place, Project};
-use std::sync::OnceLock;
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session};
+use crate::secrets::hide;
+use agentmind_changes as changes;
+pub use agentmind_changes::{FileChange, Kind};
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
 
@@ -11,31 +15,80 @@ pub struct App {
     agents: Agents,
 }
 
-/// What happens to a follow-up for a session.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Sending {
-    Now,
-    /// The agent is busy, so it is delivered when it finishes.
-    Later,
-    Stopped,
-    /// The session runs, but cannot be reached.
-    Unreachable,
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Overview {
+    /// Latest activity first.
+    pub sessions: Vec<Arc<Session>>,
+    pub projects: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Followup {
     pub id: i64,
+    /// As it may be shown. The agent gets it as it was written.
     pub text: String,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Detail {
     pub commits: Vec<Commit>,
+    /// Paths relative to the session's folder.
     pub files: Vec<String>,
-    pub sending: Sending,
     pub queue: Vec<Followup>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Size {
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// A computer that can run a task.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+}
+
+const HERE: &str = "here";
+
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else if cfg!(windows) {
+    "This PC"
+} else {
+    "This computer"
+};
+
+/// Which changes to show.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Compare {
+    /// The files this session edited, since the branch began.
+    Session,
+    Uncommitted,
+    Branch,
+    Commit(String),
+}
+
+impl Compare {
+    fn scope(&self) -> changes::Scope {
+        match self {
+            Self::Session | Self::Branch => changes::Scope::Branch,
+            Self::Uncommitted => changes::Scope::Uncommitted,
+            Self::Commit(hash) => changes::Scope::Commit(hash.clone()),
+        }
+    }
+}
+
+/// One file's changes as text the diff view can read.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Diff {
+    pub text: String,
+    /// The file was too large to show completely.
+    pub cut: bool,
 }
 
 impl App {
@@ -50,8 +103,20 @@ impl App {
         self.graph.get_or_init(open).as_ref().map_err(String::clone)
     }
 
-    pub fn overview(&self) -> Reply<Vec<Project>> {
-        graph::overview(&self.graph()?.store().conn, &self.agents.live()).map_err(text)
+    pub fn overview(&self) -> Reply<Overview> {
+        let graph = self.graph()?;
+        let mut sessions = graph.sessions(&self.agents.live()).map_err(text)?;
+        let store = graph.store();
+        // shortcut: one small query per session, ask messaging for all of them at once past a few thousand sessions.
+        for session in &mut sessions {
+            let queue = self.agents.queue(&store, &session.id).map_err(text)?;
+            session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
+            session.failed = queue.last().is_some_and(|q| q.failed.is_some());
+            let shown = if session.failed { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
+            session.followup = shown.map(|q| q.text.clone());
+        }
+        let projects = graph::projects(&store.conn).map_err(text)?;
+        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {
@@ -59,9 +124,16 @@ impl App {
         Ok(Detail {
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
-            sending: self.agents.sending(session),
             queue: self.agents.queue(&store, session).map_err(text)?,
         })
+    }
+
+    /// How much a session on this computer changed. None when its folder has nothing to compare.
+    pub fn size(&self, session: &str, folder: &Path) -> Option<Size> {
+        let edited = graph::files(&self.graph().ok()?.store().conn, session).ok()?;
+        let files = changed_files(folder, &Compare::Session, &edited).ok().filter(|f| !f.is_empty())?;
+        let sum = |count: fn(&FileChange) -> u32| files.iter().map(|f| count(f) as usize).sum();
+        Some(Size { files: files.len(), added: sum(|f| f.added), removed: sum(|f| f.removed) })
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -79,8 +151,120 @@ impl App {
     pub fn send(&self, session: &str, message: &str) -> Reply<()> {
         self.agents.send(&self.graph()?.store(), session, message).map_err(text)
     }
+
+    pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
+        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
+    }
+
+    pub fn computers() -> Vec<Computer> {
+        vec![Computer { id: HERE.into(), name: THIS_COMPUTER.into() }]
+    }
+
+    /// Can take half a minute: the agent has to start before it says which session it is.
+    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str) -> Reply<String> {
+        if computer != HERE {
+            return Err("Tasks can only be started on this computer for now.".into());
+        }
+        self.agents.start_task(agent, folder, task).map_err(text)
+    }
+}
+
+pub fn changed_files(folder: &Path, compare: &Compare, edited: &[String]) -> Reply<Vec<FileChange>> {
+    let files = changes::changed_files(folder, &compare.scope()).map_err(text)?;
+    if *compare == Compare::Session { changes::session_files(folder, files, edited).map_err(text) } else { Ok(files) }
+}
+
+/// A file's name as it may be drawn.
+pub fn shown_path(path: &str) -> String {
+    changes::visible(path)
+}
+
+pub fn diff(folder: &Path, compare: &Compare, file: &FileChange) -> Reply<Diff> {
+    let diff = changes::diff(folder, &compare.scope(), file).map_err(text)?;
+    Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+}
+
+fn as_text(path: &str, diff: &changes::Diff) -> String {
+    use changes::LineKind::{Added, Removed, Same};
+    let path = shown_path(path);
+    let mut out = format!("--- a/{path}\n+++ b/{path}\n");
+    for hunk in &diff.hunks {
+        // A sentence about the file's mode has no lines. The backslash makes it a note, as Git does with its own.
+        out += if hunk.heading.starts_with("@@") { "" } else { "\\ " };
+        out += &hide(&hunk.heading);
+        out.push('\n');
+        let lines: Vec<&str> = hunk.lines.iter().map(|l| l.text.as_str()).collect();
+        for (line, text) in hunk.lines.iter().zip(hide_lines(&lines)) {
+            out += match line.kind {
+                _ if line.old.is_none() && line.new.is_none() => "",
+                Same => " ",
+                Added => "+",
+                Removed => "-",
+            };
+            out += &text;
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Like `hide`, but keeps the number of lines, which a diff needs. A secret can span several lines.
+fn hide_lines(lines: &[&str]) -> Vec<String> {
+    // A hunk can start inside a private key. Then only the key's last line says what the lines above it are.
+    let edge = |line: &&str, word: &str| line.contains(word) && line.contains("PRIVATE KEY-----");
+    let begin = lines.iter().position(|l| edge(l, "-----BEGIN")).unwrap_or(lines.len());
+    if let Some(end) = lines[..begin].iter().rposition(|l| edge(l, "-----END")) {
+        let covered = std::iter::repeat_n("[secret removed]".to_string(), end + 1);
+        return covered.chain(hide_lines(&lines[end + 1..])).collect();
+    }
+    let clean = hide(&lines.join("\n"));
+    let clean: Vec<&str> = clean.split('\n').collect();
+    if clean.len() == lines.len() {
+        return clean.into_iter().map(String::from).collect();
+    }
+    // Lines that match from the top and from the bottom were not touched; everything between them is covered.
+    let same = lines.iter().zip(&clean).take_while(|(a, b)| a == b).count();
+    let rest = lines.len().min(clean.len()) - same;
+    let end = lines.iter().rev().zip(clean.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
+    let covered = |ix| if (same..lines.len() - end).contains(&ix) { "[secret removed]" } else { lines[ix] };
+    (0..lines.len()).map(|ix| covered(ix).to_string()).collect()
 }
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use changes::{Hunk, Line, LineKind};
+
+    #[test]
+    fn a_diff_keeps_line_numbers_on_both_sides_and_hides_secrets() {
+        let line = |kind, old, new, text: &str| Line { kind, old, new, text: text.into() };
+        let lines = vec![
+            line(LineKind::Same, Some(4), Some(4), "fn total() {"),
+            line(LineKind::Removed, Some(5), None, "    0.0"),
+            line(LineKind::Added, None, Some(5), "    let cents = 0;"),
+            line(LineKind::Added, None, Some(6), "    token = \"abcdefgh\""),
+            line(LineKind::Added, None, None, "\\ No newline at end of file"),
+        ];
+        let diff = changes::Diff { hunks: vec![Hunk { heading: "@@ -4,2 +4,3 @@ impl Cart".into(), lines }], cut: false };
+        let want = "--- a/a.rs\n+++ b/a.rs\n@@ -4,2 +4,3 @@ impl Cart\n fn total() {\n-    0.0\n+    let cents = 0;\n+    token = \"[secret removed: token]\"\n\\ No newline at end of file\n";
+        assert_eq!(as_text("a.rs", &diff), want);
+    }
+
+    #[test]
+    fn a_secret_over_several_lines_keeps_every_other_line_in_place() {
+        let key = ["let a = 1;", "-----BEGIN PRIVATE KEY-----", "MIIEabc", "def", "-----END PRIVATE KEY-----", "let b = 2;"];
+        let clean = hide_lines(&key);
+        assert_eq!(clean.len(), key.len());
+        assert_eq!((clean[0].as_str(), clean[5].as_str()), (key[0], key[5]));
+        assert!(clean[1..5].iter().all(|l| l == "[secret removed]"), "{clean:?}");
+        assert_eq!(hide_lines(&["password = abcdefgh", "x"]), ["password = [secret removed: password]", "x"]);
+        // The hunk begins or ends inside the key.
+        let covered = |lines: &[&str]| hide_lines(lines).iter().map(|l| l == "[secret removed]").collect::<Vec<_>>();
+        assert_eq!(covered(&key[2..]), [true, true, true, false]);
+        assert_eq!(covered(&key[..4]), [false, true, true, true]);
+    }
 }

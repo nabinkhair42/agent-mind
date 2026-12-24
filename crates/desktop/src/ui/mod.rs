@@ -1,0 +1,109 @@
+//! The window. It draws from memory only: everything that touches the disk runs in the background.
+
+mod board;
+mod composer;
+mod icons;
+mod new_task;
+pub mod panel;
+mod results;
+pub mod secret;
+mod session_view;
+mod shell;
+mod sidebar;
+mod transcript;
+
+pub use icons::Icons;
+pub use shell::Shell;
+
+use crate::theme;
+use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::layout::Layout;
+use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
+use gpui_kit::*;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, Quit]);
+
+pub fn bind_keys(cx: &mut App) {
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 14] = [
+        ("up", Box::new(Up), Some("Cards")),
+        ("down", Box::new(Down), Some("Cards")),
+        ("left", Box::new(Left), Some("Cards")),
+        ("right", Box::new(Right), Some("Cards")),
+        ("enter", Box::new(Open), Some("Cards")),
+        ("escape", Box::new(Back), Some("Shell")),
+        // "secondary" is Cmd on a Mac and Ctrl elsewhere.
+        ("secondary-[", Box::new(Back), Some("Shell")),
+        ("secondary-k", Box::new(Search), Some("Shell")),
+        ("secondary-n", Box::new(NewTask), Some("Shell")),
+        ("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
+        ("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
+        ("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
+        ("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
+        ("secondary-q", Box::new(Quit), None),
+    ];
+    let keys = keys.map(|(key, action, context)| {
+        let context = context.map(|c| KeyBindingContextPredicate::parse(c).expect("a valid context").into());
+        KeyBinding::load(key, action, context, true, None, cx).expect("a valid shortcut")
+    });
+    cx.bind_keys(keys);
+}
+
+/// What every view needs.
+#[derive(Clone)]
+pub struct Shared {
+    pub backend: Arc<Backend>,
+    /// Follow-ups that were typed but not sent, by session.
+    pub drafts: Rc<RefCell<HashMap<String, String>>>,
+    pub layout: Rc<Cell<Layout>>,
+}
+
+impl Shared {
+    pub fn keep_layout(&self, change: impl FnOnce(&mut Layout), cx: &App) {
+        let mut layout = self.layout.get();
+        change(&mut layout);
+        if self.layout.replace(layout) != layout {
+            cx.background_spawn(async move { layout.save() }).detach();
+        }
+    }
+}
+
+/// Opens a session, at one message when it was found by searching.
+#[derive(Clone)]
+pub struct OpenSession {
+    pub id: String,
+    pub message: Option<i64>,
+}
+
+/// The sidebar is a strip of icons, because the person chose so or because the window is narrow.
+fn folded(shared: &Shared, window: &Window) -> bool {
+    window.viewport_size().width < theme::ROOMY || !shared.layout.get().sidebar_open
+}
+
+/// Whether the Mac's three window buttons lie in the top left corner of the page.
+fn on_mac(window: &Window) -> bool {
+    cfg!(target_os = "macos") && !window.is_fullscreen()
+}
+
+/// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons.
+fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
+    let left = if on_mac(window) && folded(shared, window) { theme::TRAFFIC_LIGHTS_WIDTH - theme::STRIP } else { theme::PAGE };
+    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar);
+    div().id("page-header").flex_none().w_full().child(bar.child(h_flex().flex_1().min_w_0().pr(theme::NEAR).gap(px(10.)).child(content)))
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Draws a view from its last picture until the view itself changes. Screen readers need it drawn every time.
+fn still<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
+    if window.is_a11y_active() {
+        return view.clone().into_any_element();
+    }
+    AnyView::from(view.clone()).cached(StyleRefinement::default().size_full()).into_any_element()
+}

@@ -1,0 +1,329 @@
+//! The window's frame: the sidebar, and the page beside it.
+
+use super::board::Board;
+use super::new_task::{self, NewTask as TaskForm};
+use super::results::Results;
+use super::session_view::SessionView;
+use super::sidebar::{Go, Sidebar};
+use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still};
+use crate::theme;
+use agentmind_desktop::app::{App as Backend, Overview};
+use agentmind_desktop::board::Column;
+use agentmind_desktop::layout::{Layout, Look};
+use agentmind_desktop::words;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// "2 min" on a card must not stay "2 min".
+const CLOCK: Duration = Duration::from_secs(30);
+
+pub struct Shell {
+    shared: Shared,
+    /// None until the graph has been read for the first time.
+    overview: Option<Result<Overview, String>>,
+    /// Why the last reading failed, while the one before it stays on screen.
+    stale: Option<String>,
+    /// The project whose board is shown; none for all of them.
+    project: Option<String>,
+    sidebar: Entity<Sidebar>,
+    board: Entity<Board>,
+    results: Entity<Results>,
+    /// The session that is open, in place of the board.
+    session: Option<Entity<SessionView>>,
+    search: Entity<InputState>,
+    task: Entity<TaskForm>,
+    changed: async_channel::Sender<()>,
+    _watch: Vec<Subscription>,
+}
+
+impl Shell {
+    pub fn new(layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (changed, changes) = async_channel::bounded(1);
+        // A full channel means the window already knows it is out of date.
+        let backend = Arc::new(Backend::start({
+            let changed = changed.clone();
+            move || {
+                let _ = changed.try_send(());
+            }
+        }));
+        let shared = Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)) };
+
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
+                let overview = cx.background_spawn(async move { backend.overview() }).await;
+                if this.update_in(cx, |this, window, cx| this.show(overview, window, cx)).is_err() {
+                    return;
+                }
+                let _ = changes.recv().await;
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK).await;
+                if this.update(cx, |this, _| this.refresh()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+
+        let board = cx.new(|cx| Board::new(shared.clone(), cx));
+        let results = cx.new(|_| Results::new(shared.clone()));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files"));
+        let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
+        let watch = vec![
+            cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
+            cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
+                // First, because closing gives the focus back to where it was.
+                window.close_dialog(cx);
+                this.open(open.clone(), window, cx);
+            }),
+            cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => this.find(cx),
+                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, cx)),
+                _ => {}
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                let look = this.shared.layout.get().look;
+                if look == Look::System {
+                    theme::show(look, Some(window), cx);
+                }
+            }),
+        ];
+        // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
+        theme::show(layout.look, Some(window), cx);
+        board.focus_handle(cx).focus(window, cx);
+        let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
+        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, search, changed, _watch: watch }
+    }
+
+    fn refresh(&self) {
+        let _ = self.changed.try_send(());
+    }
+
+    fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
+        // What was read before is worth more than an error in its place.
+        self.stale = overview.as_ref().err().filter(|_| matches!(self.overview, Some(Ok(_)))).cloned();
+        if self.stale.is_some() {
+            return cx.notify();
+        }
+        self.overview = Some(overview);
+        if let Some(Ok(overview)) = &self.overview {
+            let sessions = overview.sessions.clone();
+            self.sidebar.update(cx, |sidebar, cx| sidebar.show(sessions, cx));
+        }
+        self.arrange(cx);
+        if let (Some(session), Some(Ok(overview))) = (&self.session, &self.overview) {
+            session.update(cx, |session, cx| session.update(&overview.sessions, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        if let Some(Ok(overview)) = &self.overview {
+            let (sessions, project) = (overview.sessions.clone(), self.project.clone());
+            self.board.update(cx, |board, cx| board.show(sessions, project, cx));
+        }
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &self.overview else { return };
+        let query = self.search.read(cx).value().trim().to_string();
+        self.results.update(cx, |results, cx| results.search(query, &overview.sessions, cx));
+    }
+
+    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        self.find(cx);
+        let (search, results, first) = (self.search.clone(), self.results.clone(), Cell::new(true));
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                search.focus_handle(cx).focus(window, cx);
+            }
+            let moved = results.clone();
+            dialog.title("Search").w(theme::SEARCH_WIDTH).child(
+                v_flex()
+                    .h(theme::SEARCH_HEIGHT)
+                    .gap(theme::CLOSE)
+                    // The arrow keys move through what was found while the cursor stays in the field.
+                    .capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                        let step = match event.keystroke.key.as_str() {
+                            "up" => -1,
+                            "down" => 1,
+                            _ => return,
+                        };
+                        moved.update(cx, |results, cx| results.move_by(step, cx));
+                        cx.stop_propagation();
+                    })
+                    .child(Input::new(&search).aria_label("Search").prefix(Icon::new(IconName::Search).text_color(cx.theme().muted_foreground)).cleanable(true))
+                    .child(div().flex_1().min_h_0().child(results.clone())),
+            )
+        });
+    }
+
+    fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        match go {
+            Go::NewTask => self.new_task(window, cx),
+            Go::Search => self.search(window, cx),
+            Go::Board => self.show_board(None, window, cx),
+            Go::Project(name) => self.show_board(Some(name), window, cx),
+            Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
+            Go::Finished(_) => {}
+        }
+    }
+
+    fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let page = project.clone().map_or(Go::Board, Go::Project);
+        (self.session, self.project) = (None, project);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
+        self.arrange(cx);
+        self.board.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &self.overview else { return };
+        let Some(session) = overview.sessions.iter().find(|s| s.id == open.id).cloned() else { return };
+        let view = match &self.session {
+            Some(view) => view.clone(),
+            None => cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx)),
+        };
+        view.update(cx, |view, cx| view.open(session, open.message, window, cx));
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
+        self.session = Some(view);
+        cx.notify();
+    }
+
+    /// From a session to the board it was opened from, and from one project's board to all of them.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.project.clone().filter(|_| self.session.is_some());
+        self.show_board(project, window, cx);
+    }
+
+    fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Most often the task is for the project on screen.
+        let project = self.session.as_ref().map_or(self.project.clone(), |s| Some(s.read(cx).session().project.clone()));
+        new_task::open(&self.task, project, window, cx);
+    }
+
+    fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.sidebar.read(cx).beside(step) {
+            self.open(OpenSession { id, message: None }, window, cx);
+        }
+    }
+
+    fn fold(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A narrow window has folded it already, and must not change what the person chose.
+        if window.viewport_size().width < theme::ROOMY {
+            return;
+        }
+        self.shared.keep_layout(|layout| layout.sidebar_open ^= true, cx);
+        self.sidebar.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// The board's name and how many sessions are open.
+    fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let of = |project: &Option<String>| project.as_deref().map_or("Board", words::project).to_string();
+        let open = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|overview| {
+            let mine = overview.sessions.iter().filter(|s| self.project.as_ref().is_none_or(|p| *p == s.project));
+            mine.filter(|s| Column::of(s) != Column::Finished).count()
+        });
+        let quiet = cx.theme().muted_foreground;
+        let content = h_flex()
+            .min_w_0()
+            .gap(px(10.))
+            .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::SEMIBOLD).child(of(&self.project)))
+            .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
+            .children(self.project.is_some().then(|| {
+                Button::new("all-projects")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .accessibility_label("Show all projects")
+                    .tooltip("Show all projects")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx)))
+            }));
+        header(content, &self.shared, window, cx).into_any_element()
+    }
+
+    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let message = |title: &str, text: String| {
+            let header = EmptyHeader::new()
+                .title(EmptyTitle::new().child(title.to_string()))
+                .description(EmptyDescription::new().child(text));
+            Empty::new().header(header)
+        };
+        match &self.overview {
+            None => super::board::loading(cx).into_any_element(),
+            Some(Err(e)) => {
+                let retry = Button::new("retry").outline().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh()));
+                message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(retry)).into_any_element()
+            }
+            Some(Ok(overview)) if overview.sessions.is_empty() => message(
+                "No sessions yet",
+                "Start Claude Code or Codex in a project. Its session appears here a few seconds later.".into(),
+            )
+            .into_any_element(),
+            Some(Ok(_)) => self.board.clone().into_any_element(),
+        }
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = match &self.session {
+            Some(session) => session.clone().into_any_element(),
+            None => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
+        };
+        let stale = self.stale.as_ref().map(|why| {
+            h_flex()
+                .id("stale")
+                .role(Role::Status)
+                .flex_none()
+                .px(theme::PAGE)
+                .py(theme::CLOSE)
+                .gap(theme::CLOSE)
+                .text_size(theme::BODY)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().danger))
+                .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
+                .child(Button::new("again").outline().small().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh())))
+        });
+        let sidebar = if folded(&self.shared, window) { theme::STRIP } else { theme::SIDEBAR };
+        div()
+            .id("shell")
+            .key_context("Shell")
+            .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
+            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
+                if let Some(session) = &this.session {
+                    session.update(cx, |session, cx| session.toggle_changes(window, cx));
+                }
+            }))
+            .flex()
+            .size_full()
+            .bg(cx.theme().title_bar)
+            .text_color(cx.theme().foreground)
+            .child(div().flex_none().w(sidebar).h_full().child(still(&self.sidebar, window)))
+            .child(v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale))
+    }
+}

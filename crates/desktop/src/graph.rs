@@ -1,9 +1,9 @@
 //! What the window shows, read from the graph.
 
-use agentmind::store::Store;
-use rusqlite::{Connection, InterruptHandle, Result, Row, params};
+use agentmind::store::{Store, clip};
+use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -15,6 +15,8 @@ pub struct Graph {
     finder: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
+    /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
+    latest: Mutex<HashMap<String, (i64, Latest)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,12 +28,12 @@ pub enum Agent {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
     Working,
-    Free,
-    /// Running, but the agent does not say whether it is busy.
-    Running,
-    Stopped,
+    Ready,
+    /// Open, but the agent does not say whether it is busy.
+    Open,
+    Finished,
     /// The session is on another computer, so this one cannot tell.
-    Unknown,
+    Elsewhere,
 }
 
 /// What an agent on this computer is doing right now.
@@ -39,27 +41,47 @@ pub enum State {
 pub struct Live {
     pub agent: Agent,
     pub state: State,
-    pub can_send: bool,
+    /// What the session waits for, in the agent's words.
+    pub needs_you: Option<String>,
+    /// Why it cannot take a follow-up; none when it can.
+    pub blocked: Option<String>,
 }
 
-/// Running sessions by node id.
+/// Open sessions by node id.
 pub type LiveMap = HashMap<String, Live>;
-
-#[derive(Clone, PartialEq, Debug)]
-pub struct Project {
-    pub name: String,
-    pub sessions: Vec<Session>,
-}
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Session {
     pub id: String,
     pub title: String,
-    pub at: String,
+    pub project: String,
+    /// Last activity, in seconds since 1970.
+    pub at: i64,
     pub agent: Option<Agent>,
     pub state: State,
-    /// Its transcript is on this computer.
-    pub here: bool,
+    pub needs_you: Option<String>,
+    pub blocked: Option<String>,
+    pub folder: Option<PathBuf>,
+    pub latest: Latest,
+    /// Follow-ups that wait for delivery.
+    pub queued: usize,
+    /// Its latest follow-up was not delivered.
+    pub failed: bool,
+    /// The follow-up that failed, or else the next one to be delivered.
+    pub followup: Option<String>,
+}
+
+/// What a session did last, as far as the graph knows.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Latest {
+    /// The first line of its latest message.
+    pub line: String,
+    /// The last line of its latest message when that came from the agent, because questions come at the end.
+    pub ask: Option<String>,
+    /// The file it edited, when that came after its latest message.
+    pub file: Option<String>,
+    pub files: usize,
+    pub commits: usize,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -80,11 +102,14 @@ pub struct Message {
     pub key: i64,
     pub who: String,
     pub body: String,
+    /// Local time as `2026-01-31 14:05`, or empty.
     pub at: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Page {
+    /// The local date, to leave it out of today's times.
+    pub today: String,
     pub messages: Vec<Message>,
     pub older: bool,
     pub newer: bool,
@@ -106,7 +131,7 @@ pub struct Hit {
     pub project: String,
     /// "commit", "file", or who said the message.
     pub kind: String,
-    pub at: String,
+    pub at: i64,
     /// The message to open at; none for a commit or a file.
     pub message: Option<i64>,
     /// Matches are wrapped in \u{2} and \u{3}.
@@ -121,11 +146,54 @@ impl Graph {
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
             latest_search: AtomicU64::new(0),
+            latest: Mutex::default(),
         })
     }
 
     pub fn store(&self) -> MutexGuard<'_, Store> {
         self.main.lock().unwrap()
+    }
+
+    /// Every session, latest activity first. Follow-ups are left for the caller to count.
+    pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
+        let store = self.store();
+        let sources = sources(&store.conn)?;
+        let mut known = self.latest.lock().unwrap();
+        let mut stmt = store.conn.prepare_cached(
+            "SELECT s.id, s.label, p.label, coalesce(unixepoch(s.at), 0)
+             FROM node s JOIN edge e ON e.src = s.id AND e.rel = 'in' JOIN node p ON p.id = e.dst
+             WHERE s.kind = 'session' ORDER BY s.at DESC, s.id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut sessions = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (id, at): (String, i64) = (row.get(0)?, row.get(3)?);
+            let (open, source) = (live.get(&id), sources.get(&id));
+            let latest = match known.get(&id) {
+                Some((read, latest)) if *read == at => latest.clone(),
+                _ => {
+                    let latest = latest(&store.conn, &id)?;
+                    known.insert(id.clone(), (at, latest.clone()));
+                    latest
+                }
+            };
+            sessions.push(Session {
+                title: row.get(1)?,
+                project: row.get(2)?,
+                at,
+                agent: open.map(|o| o.agent).or(source.map(|s| s.0)),
+                state: open.map_or(if source.is_some() { State::Finished } else { State::Elsewhere }, |o| o.state),
+                needs_you: open.and_then(|o| o.needs_you.clone()),
+                blocked: open.and_then(|o| o.blocked.clone()),
+                folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
+                latest,
+                queued: 0,
+                failed: false,
+                followup: None,
+                id,
+            });
+        }
+        Ok(sessions)
     }
 
     /// Stops any search still running: only the newest one matters.
@@ -140,47 +208,68 @@ impl Graph {
     }
 }
 
-/// Projects with the latest activity first, each with its newest sessions first.
-pub fn overview(conn: &Connection, live: &LiveMap) -> Result<Vec<Project>> {
-    let agents = agents(conn)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT p.label, s.id, s.label, s.at FROM node p
-         LEFT JOIN edge e ON e.dst = p.id AND e.rel = 'in'
-         LEFT JOIN node s ON s.id = e.src
-         WHERE p.kind = 'project' ORDER BY p.at DESC, p.id, s.at DESC",
-    )?;
-    let mut rows = stmt.query([])?;
-    let mut projects: Vec<Project> = Vec::new();
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(0)?;
-        if projects.last().is_none_or(|p| p.name != name) {
-            projects.push(Project { name, sessions: Vec::new() });
-        }
-        if let Some(id) = row.get::<_, Option<String>>(1)? {
-            let running = live.get(&id);
-            let here = running.is_some() || agents.contains_key(&id);
-            projects.last_mut().unwrap().sessions.push(Session {
-                agent: running.map(|r| r.agent).or_else(|| agents.get(&id).copied()),
-                state: running.map_or(if here { State::Stopped } else { State::Unknown }, |r| r.state),
-                title: row.get(2)?,
-                at: row.get(3)?,
-                here,
-                id,
-            });
-        }
-    }
-    Ok(projects)
+/// Every project, latest activity first.
+pub fn projects(conn: &Connection) -> Result<Vec<String>> {
+    conn.prepare_cached("SELECT label FROM node WHERE kind = 'project' ORDER BY at DESC, label")?
+        .query_map([], |r| r.get(0))?
+        .collect()
 }
 
+/// The agent and folder of every session whose transcript is on this computer.
 /// The graph does not name the agent, but Codex names its transcripts `rollout-…`.
-fn agents(conn: &Connection) -> Result<HashMap<String, Agent>> {
-    conn.prepare_cached("SELECT session, path FROM source")?
+fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
+    conn.prepare_cached("SELECT session, path, cwd FROM source")?
         .query_map([], |r| {
-            let (session, path): (String, String) = (r.get(0)?, r.get(1)?);
+            let (session, path, cwd): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
             let codex = path.rsplit(['/', '\\']).next().is_some_and(|f| f.starts_with("rollout-"));
-            Ok((format!("session:{session}"), if codex { Agent::Codex } else { Agent::Claude }))
+            Ok((format!("session:{session}"), (if codex { Agent::Codex } else { Agent::Claude }, cwd.into())))
         })?
         .collect()
+}
+
+fn latest(conn: &Connection, session: &str) -> Result<Latest> {
+    let message = conn
+        .prepare_cached(
+            "SELECT label, substr(body, 1, 600), substr(body, -600), at FROM node WHERE rowid = (
+               SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src
+               WHERE e.dst = ?1 AND e.rel = 'said_in' ORDER BY n.at DESC, n.rowid DESC LIMIT 1)",
+        )?
+        .query_row([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
+    let (who, start, end, said): (String, String, String, String) = message.unwrap_or_default();
+    // With `max`, SQLite takes the label from the same row.
+    let mut newest = conn.prepare_cached(
+        "SELECT count(*), coalesce(n.label, ''), coalesce(max(n.at), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel = ?2",
+    )?;
+    let mut newest = |rel| newest.query_row([session, rel], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?)));
+    let (files, file, edited): (usize, String, String) = newest("edited")?;
+    let (commits, _, _): (usize, String, String) = newest("committed")?;
+    Ok(Latest {
+        line: clip(&lines(&start).next().unwrap_or_default(), 200),
+        ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
+        file: (files > 0 && edited >= said).then_some(file),
+        files,
+        commits,
+    })
+}
+
+/// The last sentence of a line too long for a card, so that a question is not cut off.
+fn ending(line: String) -> String {
+    match line.rsplit_once(". ") {
+        Some((_, last)) if line.chars().count() > 100 && !last.is_empty() => last.into(),
+        _ => line,
+    }
+}
+
+/// The lines with words in them, without their Markdown marks.
+fn lines(body: &str) -> impl Iterator<Item = String> {
+    let marks = |c: char| c.is_whitespace() || "#>*-`_".contains(c);
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with("```"))
+        .map(move |l| l.trim_matches(marks))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.replace("**", "").replace('`', ""))
 }
 
 /// Where each project was last worked on here, latest first. Folders that are gone are left out.
@@ -229,24 +318,25 @@ fn linked(conn: &Connection, session: &str, rel: &str) -> Result<Vec<String>> {
 
 /// One page of a session, oldest message first.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
+    let today = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
     Ok(match place {
         Place::Latest => {
             let (messages, older) = read(conn, session, "", None)?;
-            Page { messages, older, newer: false }
+            Page { today, messages, older, newer: false }
         }
         Place::Before(key) => {
             let (messages, older) = read(conn, session, "<", Some(key))?;
-            Page { messages, older, newer: true }
+            Page { today, messages, older, newer: true }
         }
         Place::After(key) => {
             let (messages, newer) = read(conn, session, ">", Some(key))?;
-            Page { messages, older: true, newer }
+            Page { today, messages, older: true, newer }
         }
         Place::Around(key) => {
             let (mut messages, older) = read(conn, session, "<=", Some(key))?;
             let (after, newer) = read(conn, session, ">", Some(key))?;
             messages.extend(after);
-            Page { messages, older, newer }
+            Page { today, messages, older, newer }
         }
     })
 }
@@ -261,7 +351,7 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     };
     // Picks the rows first, so sorting a long session never carries its message bodies.
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT m.rowid, m.label, m.body, m.at FROM (
+        "SELECT m.rowid, m.label, m.body, coalesce(strftime('%Y-%m-%d %H:%M', m.at, 'localtime'), '') FROM (
            SELECT n.rowid AS r, n.at AS t FROM edge e JOIN node n ON n.id = e.src
            WHERE e.dst = ?1 AND e.rel = 'said_in' AND {bound}
            ORDER BY n.at {order}, n.rowid {order} LIMIT {})
@@ -301,7 +391,7 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
     };
     let mut hits = conn
         .prepare_cached(
-            "SELECT s.id, s.label, p.label, n.kind, n.at, NULL, n.label
+            "SELECT s.id, s.label, p.label, n.kind, coalesce(unixepoch(n.at), 0), NULL, n.label
              FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
              JOIN node s ON s.id = e.src JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
              WHERE n.kind IN ('commit', 'file') AND instr(lower(n.label), lower(?1)) > 0
@@ -314,7 +404,7 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
     let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
     hits.extend(
         conn.prepare_cached(
-            "SELECT s.id, s.label, p.label, n.label, n.at, n.rowid, f.text
+            "SELECT s.id, s.label, p.label, n.label, coalesce(unixepoch(n.at), 0), n.rowid, f.text
              FROM (SELECT rowid AS r, rank AS score, snippet(node_fts, 1, char(2), char(3), '…', 16) AS text
                    FROM node_fts WHERE node_fts MATCH ?1 ORDER BY rank LIMIT 50) f
              JOIN node n ON n.rowid = f.r JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
@@ -366,25 +456,41 @@ mod tests {
     }
 
     #[test]
-    fn projects_and_sessions_are_grouped_newest_first() {
-        let graph = graph("group");
+    fn sessions_are_newest_first_with_their_state_and_latest_line() {
+        let graph = graph("sessions");
         let live = LiveMap::from([(
             "session:b".into(),
-            Live { agent: Agent::Claude, state: State::Working, can_send: true },
+            Live { agent: Agent::Claude, state: State::Working, needs_you: None, blocked: None },
         )]);
-        let projects = overview(&graph.store().conn, &live).unwrap();
-        let names: Vec<_> = projects.iter().map(|p| (p.name.as_str(), p.sessions.len())).collect();
-        assert_eq!(names, [("me/new", 2), ("me/old", 1), ("me/empty", 0)]);
-        let states: Vec<_> =
-            projects.iter().flat_map(|p| &p.sessions).map(|s| (s.id.as_str(), s.state, s.agent, s.here)).collect();
+        let sessions = graph.sessions(&live).unwrap();
+        let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
-            states,
+            got,
             [
-                ("session:b", State::Working, Some(Agent::Claude), true),
-                ("session:a", State::Stopped, Some(Agent::Codex), true),
-                ("session:c", State::Unknown, None, false),
+                ("session:b", "me/new", State::Working, Some(Agent::Claude)),
+                ("session:a", "me/new", State::Finished, Some(Agent::Codex)),
+                ("session:c", "me/old", State::Elsewhere, None),
             ]
         );
+        assert_eq!(sessions[1].latest.line, "note 149 about coupons");
+        assert_eq!(projects(&graph.store().conn).unwrap(), ["me/new", "me/old", "me/empty"]);
+
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        put_node(&tx, "message:a:new", "message", "user", "## Newer", "2026-02-02").unwrap();
+        put_edge(&tx, "message:a:new", "said_in", "session:a", "2026-02-02").unwrap();
+        put_node(&tx, "session:a", "session", "Title a", "", "2026-02-02").unwrap();
+        tx.commit().unwrap();
+        drop(store);
+        assert_eq!(graph.sessions(&live).unwrap()[1].latest.line, "Newer");
+    }
+
+    #[test]
+    fn a_line_is_plain_text() {
+        assert_eq!(lines("```rust\n\n## The **cart** uses `cents`\n\n- more?\n").collect::<Vec<_>>(), ["The cart uses cents", "more?"]);
+        let long = format!("{}. And the old orders?", "word ".repeat(30));
+        assert_eq!(ending(long), "And the old orders?");
+        assert_eq!(ending("Done. More?".into()), "Done. More?");
     }
 
     #[test]
