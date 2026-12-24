@@ -147,6 +147,11 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Whether a menu has the keyboard. What only the pointer opened would lie over it.
+fn in_menu(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("PopupMenu"))
+}
+
 /// Draws a view from its last picture until the view itself changes. Screen readers need it drawn every time.
 fn still<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
     if window.is_a11y_active() {

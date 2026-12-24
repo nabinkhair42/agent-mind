@@ -2,7 +2,7 @@
 
 use super::session_menu::{self, Asked, What};
 use super::settings::Page;
-use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, secret, toggle_at};
+use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_menu, now, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -20,11 +20,15 @@ use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The space inside a row at its sides, and what it leaves for the icon and the text.
 const PAD: Pixels = px(7.);
 /// SIDEBAR without the line at its side, twice CLOSE around the row, the row's own ring and twice PAD.
 const ROW: Pixels = px(224.);
+/// How long the pointer rests on a session before its card comes, and how long the card stays on the way to another row.
+const REST: Duration = Duration::from_millis(400);
+const LINGER: Duration = Duration::from_millis(120);
 /// Pin and Archive in a row.
 const BUTTON: Pixels = px(22.);
 
@@ -57,6 +61,10 @@ pub struct Sidebar {
     chosen: FocusHandle,
     /// The session below the pointer.
     hovered: Option<String>,
+    /// The session whose card is open.
+    card: Option<String>,
+    /// Opens or closes the card in a moment.
+    resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
 }
@@ -83,6 +91,8 @@ impl Sidebar {
             button: None,
             chosen: cx.focus_handle(),
             hovered: None,
+            card: None,
+            resting: Task::ready(()),
             pointed: false,
         }
     }
@@ -100,6 +110,7 @@ impl Sidebar {
     /// Nothing tells it that the pointer has left when it is taken away from below it.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.hovered = None;
+        self.put_away(cx);
         if std::mem::take(&mut self.pointed) {
             self.arrange(cx);
         }
@@ -107,11 +118,36 @@ impl Sidebar {
 
     pub fn turn_to(&mut self, page: Go, cx: &mut Context<Self>) {
         (self.page, self.cursor, self.button) = (page.clone(), page, None);
+        self.put_away(cx);
         if !self.pointed {
             self.arrange(cx);
             self.reveal();
         }
         cx.notify();
+    }
+
+    /// The pointer came to a session or left one. An open card changes to the next session at once.
+    fn rest(&mut self, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if on.is_some() && self.card.is_some() {
+            (self.card, self.resting) = (on, Task::ready(()));
+            return cx.notify();
+        }
+        let wait = if on.is_some() { REST } else { LINGER };
+        self.resting = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.card = on.filter(|_| !in_menu(window));
+                cx.notify();
+            });
+        });
+    }
+
+    /// Closes the card, until the pointer comes to a session again.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.resting = Task::ready(());
+        if self.card.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
@@ -292,27 +328,33 @@ impl Sidebar {
                     state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
                 };
                 let room = ROW + PAD - theme::INDENT - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
-                let (title, cut) = secret::fading("title", &session.title, room, window, cx);
+                let (title, _) = secret::fading("title", &session.title, room, window, cx);
                 let id = session.id.clone();
                 let button = self
                     .button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx)
                     .pl(theme::INDENT)
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         if *hovered {
                             this.hovered = Some(id.clone());
+                            this.rest(Some(id.clone()), window, cx);
                         } else if this.hovered.as_ref() == Some(&id) {
                             this.hovered = None;
+                            this.rest(None, window, cx);
                         }
                         cx.notify();
                     }))
                     .child(div().flex_1().min_w_0().child(title))
-                    .when(cut, |d| in_full(d, session.title.clone().into()))
                     .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)))
                     .when(lit, |d| d.child(session_menu::chosen(&self.chosen)))
                     .test_support();
                 let (view, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
                 let button = session_menu::letters(button, &view, &session);
-                row.child(button.context_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx))).into_any_element()
+                let card = (self.card.as_ref() == Some(&session.id)).then(|| {
+                    // Beside the sidebar. Near the bottom of the window it moves up.
+                    let place = div().absolute().top_0().left(theme::SIDEBAR + theme::TIGHT);
+                    place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(&session, self.computer(), window, cx))))
+                });
+                row.relative().children(card).child(button.context_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx))).into_any_element()
             }
         }
     }
@@ -339,9 +381,14 @@ impl Sidebar {
         h_flex().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(buttons(session).iter().map(button)).into_any_element()
     }
 
+    /// The name of this computer.
+    fn computer(&self) -> String {
+        self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
+    }
+
     /// This computer, by its name: AgentMind has no accounts. It leads to Settings.
     fn user(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let name = self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into());
+        let name = self.computer();
         let quiet = theme::label(cx.theme());
         self.button("user", Go::Settings(Page::Computers), format!("{name}, settings"), window, cx)
             .tooltip(|window, cx| Tooltip::new("Settings").action(&OpenSettings, Some("Shell")).build(window, cx))
@@ -350,6 +397,65 @@ impl Sidebar {
             .child(Icon::new(IconName::Settings).with_size(theme::ICON).flex_none().text_color(quiet))
             .test_support()
     }
+}
+
+/// What a session is about, beside its row. It holds nothing to click, so the pointer goes through it.
+fn card(session: &Session, here: String, window: &Window, cx: &App) -> Div {
+    let theme = cx.theme();
+    let quiet = theme.muted_foreground;
+    let said = words::gist(session).map(|(text, asks)| {
+        let text = secret::lines("gist", text, 2, cx);
+        if !asks {
+            return div().text_color(quiet).child(text);
+        }
+        let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
+        // The dot stands beside the first line.
+        let dot = div().flex_none().h(px(18.)).flex().items_center().child(div().size(theme::DOT).rounded_full().bg(color));
+        div().flex().gap(px(7.)).text_color(color).child(dot).child(div().min_w_0().child(text))
+    });
+    let fact = |icon: Icon, name: &str| {
+        let icon = icon.with_size(theme::SMALL_ICON).flex_none();
+        h_flex().h(px(28.)).min_w_0().gap(theme::CLOSE).child(icon).child(div().min_w_0().truncate().child(name.to_string()))
+    };
+    let computer = match words::computer(session) {
+        Some(theirs) => fact(Icon::new(assets::IconName::Monitor), theirs),
+        None => fact(Icon::new(assets::IconName::Laptop), &here),
+    };
+    v_flex()
+        .w(theme::CARD)
+        .max_w(window.viewport_size().width - theme::SIDEBAR - theme::TIGHT - theme::CLOSE)
+        .rounded(theme::CARD_RADIUS)
+        .border_1()
+        .border_color(theme.foreground.opacity(0.08))
+        .bg(theme.popover)
+        .shadow_lg()
+        .text_size(theme::BODY)
+        .line_height(px(18.))
+        .text_color(theme.foreground)
+        .child(
+            v_flex()
+                .p(px(14.))
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .gap(theme::NEAR)
+                        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::lines("whole-title", &session.title, 3, cx)))
+                        .child(div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(words::ago(session.at, now()))),
+                )
+                .children(said),
+        )
+        .child(
+            v_flex()
+                .px(px(14.))
+                .py(px(6.))
+                .border_t_1()
+                .border_color(theme.border)
+                .text_color(quiet)
+                .child(fact(Icon::new(IconName::Folder), words::project(&session.project)))
+                .child(computer)
+                .children(words::agent(session.agent).map(|name| fact(icons::agent(session.agent), name))),
+        )
 }
 
 /// The whole text beside the row, where it covers no other row.
@@ -428,7 +534,13 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &Left, _, cx| this.across(-1, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
-            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
+                this.put_away(cx);
+                this.chosen.dispatch_action(&ShowContextMenu, window, cx);
+            }))
+            // A press opens the session or its menu, and scrolling takes the row away from below the pointer.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.put_away(cx)))
+            .on_scroll(cx.listener(|this, _, _, cx| this.put_away(cx)))
             .on_hover(cx.listener(|this, pointed: &bool, _, cx| {
                 this.pointed = *pointed;
                 if !pointed {

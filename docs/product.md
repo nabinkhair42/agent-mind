@@ -26,6 +26,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
+| A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Written, not tried yet |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Give a session a name of its own, on this computer only | Built on macOS |
 | One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS |

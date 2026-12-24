@@ -178,6 +178,13 @@ pub fn asks(session: &Session) -> Option<&str> {
     })
 }
 
+/// What a session is about, in the card beside its row: what it asks, or else its last message, and whether it asks.
+/// None when there is neither, so that the card has no empty line.
+pub fn gist(session: &Session) -> Option<(&str, bool)> {
+    let line = session.latest.line.trim();
+    asks(session).map(|asks| (asks, true)).or((!line.is_empty()).then_some((line, false)))
+}
+
 /// The file with the folder it is in.
 pub fn short_path(path: &str) -> String {
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
@@ -325,6 +332,17 @@ mod tests {
         assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
         let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
         assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
+    }
+
+    #[test]
+    fn a_card_says_what_is_asked_before_the_last_message_and_nothing_when_there_is_neither() {
+        let mut session = crate::kept::tests::session("a", 0, State::Ready);
+        session.latest.line = " \n".into();
+        assert_eq!(gist(&session), None);
+        session.latest.line = "Done. ".into();
+        assert_eq!(gist(&session), Some(("Done.", false)));
+        session.needs_you = Some("It asked you a question.".into());
+        assert_eq!(gist(&session), Some(("Asks a question", true)));
     }
 
     #[test]

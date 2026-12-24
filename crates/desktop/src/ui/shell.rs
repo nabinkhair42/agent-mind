@@ -252,6 +252,7 @@ impl Shell {
         }
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         self.find(cx);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.put_away(cx));
         let (search, results, first) = (self.search.clone(), self.results.clone(), Cell::new(true));
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
