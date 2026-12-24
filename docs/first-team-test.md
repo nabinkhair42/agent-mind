@@ -2,7 +2,7 @@
 
 About 10 minutes. It uses made-up sessions in a folder of its own. In these windows AgentMind finds neither your real sessions nor your agents.
 
-**Before you start**, make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `7b3a7a7`. The PC needs nothing else.
+**Before you start**, make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `c7790a1`. The PC needs nothing else.
 
 ## 1. In every window you open
 
@@ -42,7 +42,7 @@ echo '{"type":"user","timestamp":"2026-12-01T12:00:00Z","cwd":"/test","message":
 
 | | Where | Do this | You should see |
 |---|---|---|---|
-| 1 | Mac | `./agentmind invite` | after up to 10 seconds, one long word that starts with `agentmind-`, then `running`. If a line says that the internet could not be reached, the invite only works on the same network |
+| 1 | Mac | `./agentmind invite` | after a few seconds, 10 at most, one long word that starts with `agentmind-`, then `running`. If a line says that the internet could not be reached, the invite only works on the same network |
 | 2 | PC | send yourself the long word, then `.\agentmind join <the long word>` within 10 minutes | `joined the team of` and the Mac's name, then `running` |
 | 3 | Mac, second window | `./agentmind search zitrone` | the session from the PC |
 | 4 | PC, second window | `.\agentmind search apfel` | the session from the Mac |
