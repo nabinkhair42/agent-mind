@@ -51,6 +51,18 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
     }
 }
 
+/// The state of a session in the composer, in a few words. `sending` says the rest.
+pub fn brief(session: &Session) -> String {
+    match (session.state, &session.blocked) {
+        (State::Elsewhere, _) => "Cannot be reached".into(),
+        (State::Finished, _) => "Finished".into(),
+        (_, Some(_)) => "Cannot receive follow-ups".into(),
+        _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
+        (State::Working, _) => "Working".into(),
+        (State::Ready | State::Open, _) => "Ready".into(),
+    }
+}
+
 /// Why the session needs you, when it does.
 pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {

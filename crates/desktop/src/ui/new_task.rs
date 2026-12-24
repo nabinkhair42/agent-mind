@@ -1,14 +1,14 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
-use super::composer::{field, known, problem, send_button};
+use super::composer::{field, known, problem, send_button, shelf, writing};
 use super::{Shared, header, icons};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::graph::{Agent, Folder};
 use agentmind_desktop::{task, words};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -338,7 +338,7 @@ impl NewTask {
                     .pl(px(28.))
                     .pr(px(0.))
                     .py(px(0.))
-                    .text_size(theme::BODY),
+                    .text_size(if *menu == self.agent { theme::SMALL } else { theme::BODY }),
             )
     }
 }
@@ -355,14 +355,8 @@ impl Render for NewTask {
         let project = self
             .menu("Project", &self.project, Icon::new(IconName::Folder), empty, window, cx)
             .when_some(path, |d, path| d.tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)));
-        let tray = h_flex()
-            .h(theme::TRAY + theme::BUBBLE_RADIUS)
-            .pb(theme::BUBBLE_RADIUS)
-            .mx(theme::NEAR)
-            .px(theme::ROW_SIDE)
+        let menus = h_flex()
             .gap(theme::TIGHT)
-            .rounded_t(theme::BUBBLE_RADIUS)
-            .bg(theme::tray(theme))
             .child(self.menu("Computer", &self.computer, Icon::new(assets::IconName::Laptop), "", window, cx))
             .child(project);
 
@@ -370,32 +364,31 @@ impl Render for NewTask {
         let known_words = self.known(cx);
         let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));
         let told = self.told.as_ref().map(|told| match told {
-            Ok(good) => div().id("told").role(Role::Status).p(theme::TIGHT).text_size(theme::SMALL).text_color(theme.muted_foreground).child(good.clone()),
+            Ok(good) => div().id("told").role(Role::Status).px(theme::ROW_SIDE).pt(theme::TIGHT).text_size(theme::SMALL).text_color(theme.muted_foreground).child(good.clone()),
             Err(why) => problem(why.clone(), cx).max_h(theme::QUEUE).overflow_y_scroll(),
         });
         let line = h_flex()
             .w_full()
-            .gap(theme::CLOSE)
-            .child(self.menu("Agent", &self.agent, icons::agent(self.with(cx)), "", window, cx).flex_none())
+            .gap(theme::TIGHT)
+            // Its icon stands below the first letter of the text.
+            .child(self.menu("Agent", &self.agent, icons::agent(self.with(cx)), "", window, cx).flex_none().ml(theme::ROW_SIDE - theme::CLOSE - px(1.)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_size(theme::SMALL)
                     .text_color(theme.muted_foreground)
-                    .children(known_words.map(|words| known(words.into()))),
+                    .children(known_words.map(|words| known(words.clone(), words))),
             )
             .child(
-                send_button("Start the task")
+                send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)
-                    .disabled(!self.ready(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
             );
         let focused = self.text.focus_handle(cx).is_focused(window);
         let field = field(focused && self.ringed, cx)
-            .mt(-theme::BUBBLE_RADIUS)
-            .children(told.map(|told| div().px(theme::ROW_SIDE).child(told)))
-            .child(Textarea::new(&self.text).appearance(false).text_size(theme::READING).aria_label(label).disabled(busy))
+            .children(told)
+            .child(writing(&self.text).aria_label(label).disabled(busy))
             .child(line);
 
         let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
@@ -415,7 +408,7 @@ impl Render for NewTask {
                     .justify_center()
                     .px(theme::BESIDE)
                     .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).child(tray).child(field)),
+                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(menus)).child(field)),
             )
     }
 }
