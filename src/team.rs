@@ -236,8 +236,9 @@ impl Store {
             self.conn.execute(now, [])?;
         }
         self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id])?;
-        self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
-        self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1", [id]).map(drop)
+        // One that knew this computer until now is left as it is, because its next refusal would be a real one.
+        self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND value <> '0' AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
+        self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value <> '0'", [id]).map(drop)
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
@@ -722,6 +723,25 @@ mod tests {
         s.conn.execute("UPDATE computer SET synced_at = '' WHERE id = 'unheard'", []).unwrap();
         s.note_refusal("unheard", false).unwrap();
         assert_eq!(s.teammates("").unwrap(), 3);
+    }
+
+    #[test]
+    fn a_refusal_counts_unless_it_comes_just_after_an_invite_ended_an_earlier_one() {
+        let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        s.admit("ben").unwrap();
+        s.conn.execute("UPDATE computer SET synced_at = 'now'", []).unwrap();
+        let refuses = || {
+            s.note_unknown("ben").unwrap();
+            s.refused_by("ben").unwrap()
+        };
+        assert!(refuses());
+        // He is called before he has stored this computer.
+        s.admit("ben").unwrap();
+        assert!(!refuses() && s.teammates("").unwrap() == 1);
+        // They talk. A second invite between them changes nothing, so a removal right after it counts.
+        s.note_refusal("ben", false).unwrap();
+        s.admit("ben").unwrap();
+        assert!(refuses() && s.teammates("").unwrap() == 0);
     }
 
     #[test]
