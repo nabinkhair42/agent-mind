@@ -1400,13 +1400,13 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
         let _: Value = receive(&mut rx, MAX_ASK).await.unwrap();
         let why = format!("password=hunter2hunter2\nAgentMind: {}", "x".repeat(5000));
-        let fates = vec![("other", Fate::Sent), ("mine", Fate::Failed(why)), ("sent", Fate::Sent)];
+        let fates = vec![("other", Fate::Sent), ("mine", Fate::Failed(why)), ("mine", Fate::Sent), ("mine", Fate::Gone), ("sent", Fate::Sent)];
         send(&mut tx, &Ok::<_, String>((Live::default(), 0i64, fates))).await.unwrap();
         conn.closed().await;
     });
     let (team, id) = (a.clone(), e.id());
     let following = tokio::spawn(async move { drop(team.follow(&id, &Notify::new()).await) });
-    eventually("the answer", async || !told.0.lock().unwrap().is_empty()).await;
+    eventually("the last answer", async || told.0.lock().unwrap().iter().any(|(request, _)| request == "sent")).await;
     following.abort();
     let told = told.0.lock().unwrap().clone();
     let [(mine, Fate::Failed(why)), (sent, Fate::Sent)] = told.as_slice() else { panic!("{told:?}") };

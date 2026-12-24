@@ -7,7 +7,7 @@ Computers in a team exchange the knowledge graph directly through iroh, encrypte
 - **A computer sends only its own rows, directly to each teammate.** The receiver takes the owner from the encrypted connection, never from the data, and keeps the rows under that computer's number, as in `session:@2/<id>`. So nobody can change or delete what another computer wrote.
 - **Projects with a git remote, and their files, are the same on every computer.** They are never sent. Their label and time follow from the sessions that name them, so nobody can rename or delete them.
 - **Every member may invite a computer and remove one.** There are no roles.
-- **A removal is permanent for that key and always wins,** in whatever order the news arrives. To come back, a computer needs a new invite, and it makes itself a new key.
+- **A removal is permanent for that key and always wins,** in whatever order the news arrives, with one exception that "After a theft" names. To come back, a computer needs a new invite, and it makes itself a new key.
 
 We considered signing every row, so that teammates could pass on each other's rows. It needs much more code, for the one gain that history also arrives while its owner is away.
 
@@ -40,5 +40,6 @@ A team of two without internet has no third member. When both moved, one of them
 
 - Until a teammate knows of the removal, the lost computer can still act as a member there. It can read, send follow-ups, and remove others. Those join again with a new invite.
 - It can invite a second computer before it is removed. That one stays until a person removes it too.
-- It can name computers that do not exist, until the 1,000 places for computers that are known only from others are full. A new computer still joins with an invite, but the others may not take it in when they hear of it.
+- It can name computers that do not exist, until the 1,000 places for computers that are known only from others are full. A new computer still joins with an invite, but the others may not take it in when they hear of it. They tell it that it connects by itself, which is not true then. An invite made directly on each of them helps.
+- It can also name made-up computers as removed, until the 1,000 places for removed ones are full. The removal of a computer that is not known here yet is then not kept. If a member that has not heard of the removal names that computer, it gets in here, until this computer syncs with one that knows.
 - With only Ana, Ben and a stolen computer: if the stolen one removes Ana at Ben first, Ben refuses Ana and never hears that Ana removed the stolen one. This ends when Ana joins Ben again, when Ben removes the stolen computer, or when Ben meets another computer that knows.

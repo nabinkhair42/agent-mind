@@ -828,7 +828,7 @@ impl Team {
         let mut failed = false;
         loop {
             let (handler, from) = (self.handler.clone(), id.to_string());
-            let about = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
+            let mut about = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
             let ask = Ask::Live { about: about.clone() };
             let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
@@ -842,8 +842,8 @@ impl Team {
                 }
             };
             failed = false;
-            // It decides only about what it was asked.
-            fates.retain(|(request, _)| about.contains(request));
+            // It decides only about what it was asked, and once.
+            fates.retain(|(request, _)| about.iter().position(|asked| asked == request).map(|at| about.swap_remove(at)).is_some());
             if !fates.is_empty() {
                 let told = |fate| if let Fate::Failed(why) = fate { Fate::Failed(said(&peer.name, &why)) } else { fate };
                 let fates: Vec<_> = fates.into_iter().map(|(request, fate)| (request, told(fate))).collect();

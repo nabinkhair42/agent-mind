@@ -178,10 +178,24 @@ impl Others {
 }
 
 /// A computer that no longer knows this one has follow-ups that it will never say more about.
+// shortcut: it goes by the last known link. When that computer has just taken this one back, a follow-up that it got since
+// then is marked as failed too. Ask the link itself if that happens to people.
 fn never_answered(store: &Store, computer: &str) {
     let status = "failed: That computer no longer knows this one, so nobody can say whether its agent took it.";
     let all = messaging::unanswered(store, computer).unwrap_or_default();
     all.iter().for_each(|request| drop(messaging::ended(store, computer, request, status)));
+}
+
+/// `again` says that an earlier try may have arrived.
+fn outcome(delivery: Delivery, again: bool) -> Outcome {
+    let may_be_there = if again { " This may have arrived before that. Ask there before you send it again." } else { "" };
+    match delivery {
+        Delivery::Done => Outcome::There,
+        Delivery::Refused(why) => Outcome::Failed(why),
+        Delivery::NotSent(Link::Removed) => Outcome::Failed(format!("That computer no longer knows this one, so it needs a new invite.{may_be_there}")),
+        Delivery::NotSent(_) => Outcome::NotSent,
+        Delivery::Unsure => Outcome::Unsure,
+    }
 }
 
 /// Until all are handed over, or one is not taken now. That one goes first the next time.
@@ -194,13 +208,7 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, computer: String, ch
             Err(e) => return eprintln!("agentmind: a follow-up for another computer cannot be read: {e}"),
         };
         changed();
-        let outcome = match team.follow_up(&computer, &sent.request, &sent.session, &sent.text).await {
-            Delivery::Done => Outcome::There,
-            Delivery::Refused(why) => Outcome::Failed(why),
-            Delivery::NotSent(Link::Removed) => Outcome::Failed("That computer no longer knows this one, so it needs a new invite.".into()),
-            Delivery::NotSent(_) => Outcome::NotSent,
-            Delivery::Unsure => Outcome::Unsure,
-        };
+        let outcome = outcome(team.follow_up(&computer, &sent.request, &sent.session, &sent.text).await, sent.again);
         if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {
             // It stays marked as being sent, and goes again with the same request.
             return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
@@ -295,4 +303,19 @@ impl Handler for Here {
 /// computer's own have a transcript here.
 fn own(session: &str) -> String {
     format!("session:{session}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_follow_up_that_may_have_arrived_says_so_when_this_computer_was_removed() {
+        let why = |again| match outcome(Delivery::NotSent(Link::Removed), again) {
+            Outcome::Failed(why) => why,
+            _ => panic!("it cannot arrive any more"),
+        };
+        assert!(why(false).ends_with("needs a new invite."));
+        assert!(why(true).contains("needs a new invite. This may have arrived"));
+    }
 }
