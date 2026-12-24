@@ -8,7 +8,7 @@ use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, para
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 const PAGE: usize = 60;
 
@@ -138,14 +138,14 @@ impl Graph {
     }
 
     pub fn store(&self) -> MutexGuard<'_, Store> {
-        self.main.lock().unwrap()
+        held(&self.main)
     }
 
     /// Every session, latest activity first. Follow-ups are left for the caller to count.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
         let store = self.store();
         let sources = sources(&store.conn)?;
-        let mut known = self.latest.lock().unwrap();
+        let mut known = held(&self.latest);
         let mut stmt = store.conn.prepare_cached(
             "SELECT s.id, s.label, p.label, coalesce(unixepoch(s.at), 0)
              FROM node s JOIN edge e ON e.src = s.id AND e.rel = 'in' JOIN node p ON p.id = e.dst
@@ -195,12 +195,17 @@ impl Graph {
     pub fn search(&self, query: &str) -> Result<Vec<Hit>> {
         let turn = self.latest_search.fetch_add(1, Ordering::SeqCst) + 1;
         self.stop_search.interrupt();
-        let finder = self.finder.lock().unwrap();
+        let finder = held(&self.finder);
         if turn != self.latest_search.load(Ordering::SeqCst) {
             return Ok(Vec::new());
         }
         search(&finder.conn, query)
     }
+}
+
+/// Also after a panic in another call, which leaves nothing half done: SQLite takes back what was not finished.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Every project, latest activity first.

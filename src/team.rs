@@ -1,0 +1,499 @@
+//! The part of the graph that a team shares, and who is in the team. `crates/sync` carries it between computers.
+//!
+//! A computer sends only its own rows. What we receive is kept under the number of the computer that sent it,
+//! as in `session:@2/<id>`, so nobody can change our rows or those of a third computer.
+//! Projects with a git remote, and their files, are the same thing on every computer. They are never sent:
+//! a session names them, and their label and time follow from that, so nobody can rename or remove them.
+
+use crate::store::{Store, put_edge, put_node};
+use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const SCHEMA: &str = "
+-- Each of our own rows has one entry, and a new number whenever it changes, so a teammate can ask for
+-- everything after the last number they saw. An entry without a node was removed.
+CREATE TABLE IF NOT EXISTS change(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE);
+-- Every other computer that is or was in the team. A removal is never undone. `cursor` is how far we have
+-- read its changes, and `held` how many bytes of it we keep.
+CREATE TABLE IF NOT EXISTS computer(
+  n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, removed INTEGER NOT NULL DEFAULT 0,
+  cursor INTEGER NOT NULL DEFAULT 0, synced_at TEXT NOT NULL DEFAULT '', held INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS request(
+  peer TEXT NOT NULL, id TEXT NOT NULL, reply TEXT, at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY(peer, id)) WITHOUT ROWID;
+";
+
+/// What is shared. A new kind or relation must be added here, or it stays on this computer.
+const KINDS: [&str; 4] = ["session", "message", "commit", "project"];
+const LINKS: [(&str, &str, &str); 4] =
+    [("message", "said_in", "session"), ("session", "in", "project"), ("session", "edited", "file"), ("session", "committed", "commit")];
+const MAX_BATCH_ROWS: usize = 2000;
+const MAX_BATCH_BYTES: usize = 512 * 1024;
+const MAX_ROW_BYTES: usize = 1024 * 1024;
+// shortcut: a session shares only its newest links up to this size, about 2,500 files, send links apart if that is too few.
+const MAX_LINK_BYTES: usize = 256 * 1024;
+/// Most we keep from one computer. 126,000 messages take about 200 MB.
+const MAX_HELD: i64 = 4 << 30;
+/// Most computers a team can ever have had, so that a member cannot fill the disk with made-up ones.
+const MAX_COMPUTERS: i64 = 1000;
+const UNNAMED: &str = "Unnamed computer";
+
+/// A node together with the edges that start at it: its id, then label, body and time, or None once it was
+/// removed, then the relation, target and time of each edge.
+pub type Row = (String, Option<[String; 3]>, Vec<[String; 3]>);
+
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub rows: Vec<Row>,
+    /// Where the next batch starts.
+    pub cursor: i64,
+    pub more: bool,
+}
+
+/// Another computer in the team.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    /// When everything it had was last received; empty if never.
+    pub synced_at: String,
+}
+
+pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
+    let ours = |id: &str| {
+        format!("({id} GLOB 'session:[^@]*' OR {id} GLOB 'message:[^@]*' OR {id} GLOB 'commit:[^@]*' OR {id} GLOB 'project:local/*')")
+    };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(SCHEMA)?;
+    for (name, event, id) in [
+        ("node_ai", "INSERT ON node", "new.id"),
+        ("node_au", "UPDATE OF label, body, at ON node", "new.id"),
+        ("node_ad", "DELETE ON node", "old.id"),
+        ("edge_ai", "INSERT ON edge", "new.src"),
+        ("edge_au", "UPDATE OF at ON edge", "new.src"),
+        ("edge_ad", "DELETE ON edge", "old.src"),
+    ] {
+        // Not INSERT OR REPLACE: inside a trigger, the statement that fired it decides what a conflict does.
+        tx.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS change_{name} AFTER {event} WHEN {} BEGIN
+               DELETE FROM change WHERE id = {id};
+               INSERT INTO change(id) VALUES ({id});
+             END;",
+            ours(id)
+        ))?;
+    }
+    let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
+    // Numbers go on from the time in microseconds. A graph that was lost, or restored from a backup, would
+    // otherwise repeat numbers that teammates have already seen.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_micros() as i64;
+    tx.execute("INSERT INTO sqlite_sequence(name, seq) SELECT 'change', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'change')", [])?;
+    tx.execute("UPDATE sqlite_sequence SET seq = max(seq, ?1) WHERE name = 'change'", [now])?;
+    if first {
+        // A graph from before it could be shared.
+        tx.execute(&format!("INSERT INTO change(id) SELECT id FROM node WHERE {} ORDER BY rowid", ours("id")), [])?;
+    }
+    tx.commit()
+}
+
+impl Store {
+    /// The computer a session came from: its id, its name, and the session's id there without `session:`.
+    /// None for a session of this computer.
+    pub fn owner(&self, session: &str) -> Result<Option<(String, String, String)>> {
+        let Some((n, there)) = session.strip_prefix("session:@").and_then(|s| s.split_once('/')) else { return Ok(None) };
+        self.conn
+            .prepare_cached("SELECT c.id, coalesce(t.label, ?2) FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.n = ?1")?
+            .query_row([n, UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, there.into())))
+            .optional()
+    }
+
+    /// The name teammates see for this computer, once its user has picked one.
+    pub fn my_name(&self) -> Result<Option<String>> {
+        self.conn.query_row("SELECT value FROM meta WHERE key = 'name'", [], |r| r.get(0)).optional()
+    }
+
+    pub fn set_my_name(&self, name: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO meta VALUES ('name', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [name])?;
+        Ok(())
+    }
+
+    /// Everyone in the team except this computer.
+    pub fn peers(&self) -> Result<Vec<Peer>> {
+        self.conn
+            .prepare_cached(
+                "SELECT c.id, coalesce(t.label, ?1), c.synced_at FROM computer c
+                 LEFT JOIN node t ON t.id = 'teammate:@' || c.n WHERE NOT c.removed ORDER BY c.n",
+            )?
+            .query_map([UNNAMED], |r| Ok(Peer { id: r.get(0)?, name: r.get(1)?, synced_at: r.get(2)? }))?
+            .collect()
+    }
+
+    pub fn removed(&self) -> Result<Vec<String>> {
+        self.conn.prepare_cached("SELECT id FROM computer WHERE removed ORDER BY n")?.query_map([], |r| r.get(0))?.collect()
+    }
+
+    /// Changes who is in the team. A computer that was ever removed stays out, whatever arrives in whatever
+    /// order, so `removed` may also name one we have not heard of yet. Returns those that were still in it.
+    pub fn update_team(&mut self, added: &[String], removed: &[String]) -> Result<Vec<String>> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for id in added.iter().chain(removed) {
+            tx.prepare_cached("INSERT INTO computer(id) SELECT ?1 WHERE (SELECT count(*) FROM computer) < ?2 ON CONFLICT DO NOTHING")?
+                .execute(params![id, MAX_COMPUTERS])?;
+        }
+        let mut dropped = Vec::new();
+        for id in removed {
+            if tx.prepare_cached("UPDATE computer SET removed = 1 WHERE id = ?1 AND NOT removed")?.execute([id])? > 0 {
+                dropped.push(id.clone());
+            }
+        }
+        tx.commit()?;
+        Ok(dropped)
+    }
+
+    pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        put_node(&tx, &format!("teammate:@{}", number(&tx, peer)?), "teammate", name, "", "")?;
+        tx.commit()
+    }
+
+    /// Where to resume reading a peer. Fails for a computer that is not in the team.
+    pub fn cursor(&self, peer: &str) -> Result<i64> {
+        self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
+    }
+
+    /// The next batch of our own rows.
+    pub fn changes(&mut self, after: i64) -> Result<Batch> {
+        let tx = self.conn.transaction()?;
+        let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
+        let mut out = Batch { cursor: last.max(after), ..Batch::default() };
+        let limit = latest_time(&tx)?;
+        let mut stmt = tx.prepare_cached("SELECT seq, id FROM change WHERE seq > ?1 ORDER BY seq")?;
+        let mut found = stmt.query([after])?;
+        let (mut bytes, mut count) = (0, 0);
+        while let Some(r) = found.next()? {
+            let row = read_row(&tx, &r.get::<_, String>(1)?)?;
+            bytes += size(&row);
+            count += 1;
+            // The peer would skip anything else.
+            if valid(&row, &limit) {
+                out.rows.push(row);
+            }
+            if bytes >= MAX_BATCH_BYTES || count >= MAX_BATCH_ROWS {
+                (out.cursor, out.more) = (r.get(0)?, true);
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Stores a batch of a peer's own rows together with how far we got, so a cut connection loses nothing.
+    /// `peer` must come from the connection, because it decides whose rows these are.
+    pub fn apply(&mut self, peer: &str, batch: &Batch) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = number(&tx, peer)?;
+        let limit = latest_time(&tx)?;
+        let mut grown = 0;
+        for row in batch.rows.iter().filter(|row| valid(row, &limit)) {
+            grown += store_row(&tx, n, row)?;
+        }
+        let held: i64 = tx.query_row(
+            "UPDATE computer SET held = held + ?2, cursor = ?3, synced_at = iif(?4, synced_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+             WHERE n = ?1 RETURNING held",
+            params![n, grown, batch.cursor, batch.more],
+            |r| r.get(0),
+        )?;
+        if held > MAX_HELD {
+            return Err("it has sent more than the 4 GB that AgentMind keeps from one computer".into());
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Records a request before it is carried out. Returns the earlier reply if it was already seen,
+    /// which is empty when we stopped before knowing the outcome.
+    pub fn begin_request(&self, peer: &str, id: &str) -> Result<Option<String>> {
+        self.conn.execute("DELETE FROM request WHERE at < unixepoch() - 7 * 86400", [])?;
+        if self.conn.execute("INSERT OR IGNORE INTO request(peer, id) VALUES (?1, ?2)", [peer, id])? == 1 {
+            return Ok(None);
+        }
+        self.conn
+            .query_row("SELECT coalesce(reply, '') FROM request WHERE peer = ?1 AND id = ?2", [peer, id], |r| r.get(0))
+            .map(Some)
+    }
+
+    /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.
+    pub fn end_request(&self, peer: &str, id: &str, reply: Option<&str>) -> Result<()> {
+        match reply {
+            Some(reply) => self.conn.execute("UPDATE request SET reply = ?3 WHERE peer = ?1 AND id = ?2", [peer, id, reply])?,
+            None => self.conn.execute("DELETE FROM request WHERE peer = ?1 AND id = ?2", [peer, id])?,
+        };
+        Ok(())
+    }
+
+    /// How many requests of a peer were carried out in the last week.
+    pub fn requests(&self, peer: &str) -> Result<i64> {
+        self.conn.query_row("SELECT count(*) FROM request WHERE peer = ?1", [peer], |r| r.get(0))
+    }
+}
+
+/// The number of a computer that is in the team.
+fn number(tx: &Transaction, peer: &str) -> Result<i64> {
+    tx.query_row("SELECT n FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
+}
+
+/// A row with the ids it has here.
+fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
+    let text = tx
+        .prepare_cached("SELECT label, body, at FROM node WHERE id = ?1")?
+        .query_row([id], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
+        .optional()?;
+    let (mut links, mut bytes) = (Vec::new(), 0);
+    let mut stmt = tx.prepare_cached("SELECT rel, dst, at FROM edge WHERE src = ?1 AND rel <> 'from' ORDER BY at DESC")?;
+    let mut found = stmt.query([id])?;
+    while let Some(r) = found.next()?.filter(|_| text.is_some()) {
+        let link: [String; 3] = [r.get(0)?, r.get(1)?, r.get(2)?];
+        bytes += link.iter().map(String::len).sum::<usize>();
+        if bytes > MAX_LINK_BYTES {
+            break;
+        }
+        links.push(link);
+    }
+    Ok((id.into(), text, links))
+}
+
+/// Replaces what we had of this row. Returns by how many bytes the graph grew.
+fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
+    let (id, kind) = (stored_id(n, &row.0), kind_of(&row.0));
+    let old = read_row(tx, &id)?;
+    tx.prepare_cached("DELETE FROM edge WHERE src = ?1")?.execute([&id])?;
+    if let Some([label, body, at]) = &row.1 {
+        put_node(tx, &id, kind, label, body, at)?;
+        // `put_node` keeps the later time, but the owner knows best.
+        tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2")?.execute([&id, at])?;
+        if kind == "session" {
+            put_edge(tx, &id, "from", &format!("teammate:@{n}"), "")?;
+        }
+    } else {
+        tx.prepare_cached("DELETE FROM node WHERE id = ?1")?.execute([&id])?;
+    }
+    for [rel, target, at] in &row.2 {
+        let stored = stored_id(n, target);
+        if let Some(label) = label_of(target) {
+            put_node(tx, &stored, kind_of(target), label, "", at)?;
+        }
+        put_edge(tx, &id, rel, &stored, at)?;
+    }
+    // Projects and files that no session names any more.
+    for [_, target, _] in old.2.iter().filter(|[_, target, _]| label_of(target).is_some()) {
+        tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([target])?;
+    }
+    Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64)
+}
+
+/// A day ahead, for clocks that differ. Later times are not accepted.
+fn latest_time(tx: &Transaction) -> Result<String> {
+    tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')", [], |r| r.get(0))
+}
+
+fn valid(row: &Row, limit: &str) -> bool {
+    let (id, text, links) = row;
+    let kind = kind_of(id);
+    let time = |at: &str| at.is_empty() || (at.len() <= 40 && at.is_ascii() && at.as_bytes()[0].is_ascii_digit() && at < limit);
+    KINDS.contains(&kind)
+        && !is_shared(id)
+        && size(row) <= MAX_ROW_BYTES
+        && text.as_ref().map_or(links.is_empty(), |[_, _, at]| time(at))
+        && links.iter().all(|[rel, target, at]| LINKS.contains(&(kind, rel, kind_of(target))) && time(at))
+}
+
+/// Bytes, with some room for what the tables and their indexes add. Nothing is kept of a removed row.
+fn size((id, text, links): &Row) -> usize {
+    let Some(text) = text else { return 0 };
+    let bytes = |parts: &[String; 3]| parts.iter().map(String::len).sum::<usize>();
+    200 + id.len() + bytes(text) + links.iter().map(|link| 100 + 2 * bytes(link)).sum::<usize>()
+}
+
+/// The kind an id claims to be: ids look like `session:<uuid>`.
+fn kind_of(id: &str) -> &str {
+    id.split_once(':').map_or("", |(kind, _)| kind)
+}
+
+/// Whether this id means the same thing on every computer.
+fn is_shared(id: &str) -> bool {
+    ["project:", "file:"].iter().any(|kind| id.strip_prefix(kind).is_some_and(|name| !name.starts_with("local/") && !name.starts_with('@')))
+}
+
+fn stored_id(n: i64, id: &str) -> String {
+    match id.split_once(':') {
+        Some((kind, name)) if !is_shared(id) => format!("{kind}:@{n}/{name}"),
+        _ => id.into(),
+    }
+}
+
+/// The label of a shared project or of any file, which is part of its id: `file:<project>:<path>`.
+fn label_of(id: &str) -> Option<&str> {
+    match id.split_once(':')? {
+        ("file", name) => name.split_once(':').map(|(_, path)| path),
+        ("project", name) if is_shared(id) => Some(name),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+
+    fn store() -> Store {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        store.update_team(&["a", "b", "eve"].map(String::from), &[]).unwrap();
+        store
+    }
+
+    fn write(store: &mut Store, text: &str, at: &str) {
+        let tx = store.conn.transaction().unwrap();
+        put_node(&tx, "project:host/shop", "project", "host/shop", "", at).unwrap();
+        put_node(&tx, "project:local/1", "project", "local/notes", "", at).unwrap();
+        put_node(&tx, "file:host/shop:src/a.rs", "file", "src/a.rs", "", at).unwrap();
+        put_node(&tx, "session:s", "session", "Title", "", at).unwrap();
+        put_node(&tx, "message:s:1", "message", "user", text, at).unwrap();
+        for (src, rel, dst) in [
+            ("session:s", "in", "project:host/shop"),
+            ("session:s", "in", "project:local/1"),
+            ("session:s", "edited", "file:host/shop:src/a.rs"),
+            ("message:s:1", "said_in", "session:s"),
+        ] {
+            put_edge(&tx, src, rel, dst, at).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    fn pull(from: &mut Store, name: &str, to: &mut Store) -> usize {
+        let batch = from.changes(to.cursor(name).unwrap()).unwrap();
+        assert!(!batch.more);
+        to.apply(name, &batch).unwrap();
+        batch.rows.len()
+    }
+
+    fn all(store: &Store, sql: &str) -> Vec<String> {
+        store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_>>().unwrap()
+    }
+
+    const EVERYTHING: &str = "SELECT id || ' ' || label || ' ' || body || ' ' || at FROM node UNION ALL SELECT src || ' ' || rel || ' ' || dst || ' ' || at FROM edge ORDER BY 1";
+
+    fn row(id: &str, text: Option<[&str; 3]>, links: &[[&str; 3]]) -> Row {
+        (id.into(), text.map(|t| t.map(String::from)), links.iter().map(|l| l.map(String::from)).collect())
+    }
+
+    #[test]
+    fn a_graph_from_before_teams_is_shared_too() {
+        let path = std::env::temp_dir().join(format!("agentmind-team-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut old = Store::open(&path).unwrap();
+        write(&mut old, "hello", AT);
+        old.conn.execute_batch("DELETE FROM change").unwrap();
+        drop(old);
+        let mut new = Store::open(&path).unwrap();
+        assert_eq!(new.changes(0).unwrap().rows.len(), 3, "the session, its message and the project without a remote");
+        drop(new);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn changes_and_removals_replace_what_a_teammate_has() {
+        let (mut a, mut b) = (store(), store());
+        write(&mut a, "before", "2026-01-05");
+        write(&mut b, "mine", AT);
+        let mine = all(&b, EVERYTHING);
+        assert_eq!((pull(&mut a, "a", &mut b), pull(&mut a, "a", &mut b)), (3, 0), "nothing is sent twice");
+        assert_eq!(all(&b, "SELECT label FROM node WHERE id GLOB '*:@*' ORDER BY id"), ["user", "local/notes", "Title"]);
+        assert_eq!(b.owner("session:@1/s").unwrap(), Some(("a".into(), UNNAMED.into(), "s".into())));
+        assert_eq!(b.owner("session:s").unwrap(), None);
+        assert_eq!(b.changes(0).unwrap().rows.len(), 3, "a computer does not pass on what others wrote");
+        assert!(b.conn.query_row("SELECT held FROM computer WHERE id = 'a'", [], |r| r.get::<_, i64>(0)).unwrap() > 600);
+
+        // A transcript was rewritten, and the message now has other words and an older time.
+        a.conn.execute_batch("DELETE FROM edge; DELETE FROM node;").unwrap();
+        write(&mut a, "after", AT);
+        pull(&mut a, "a", &mut b);
+        assert_eq!(all(&b, "SELECT body || at FROM node WHERE id = 'message:@1/s:1'"), [format!("after{AT}")]);
+        a.conn.execute_batch("DELETE FROM edge; DELETE FROM node;").unwrap();
+        pull(&mut a, "a", &mut b);
+        assert_eq!(all(&b, EVERYTHING).len(), mine.len());
+        assert_eq!(all(&b, "SELECT held || '' FROM computer WHERE id = 'a'"), ["0"]);
+        b.conn.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+    }
+
+    #[test]
+    fn a_graph_that_was_lost_counts_on() {
+        let (mut a, mut b) = (store(), store());
+        write(&mut a, "first", AT);
+        pull(&mut a, "a", &mut b);
+        std::thread::sleep(Duration::from_millis(5));
+        let mut a = store();
+        write(&mut a, "read again", AT);
+        assert_eq!(pull(&mut a, "a", &mut b), 3);
+        assert_eq!(all(&b, "SELECT body FROM node WHERE kind = 'message'"), ["read again"]);
+    }
+
+    #[test]
+    fn a_teammate_can_only_write_its_own_rows() {
+        let (mut a, mut b) = (store(), store());
+        write(&mut a, "words", AT);
+        write(&mut b, "mine", AT);
+        pull(&mut a, "a", &mut b);
+        let before = all(&b, EVERYTHING);
+        let long = "x".repeat(MAX_ROW_BYTES);
+        let rows = vec![
+            // Not allowed at all.
+            row("project:host/shop", Some(["renamed", "", AT]), &[]),
+            row("project:host/shop", None, &[]),
+            row("file:host/shop:src/a.rs", None, &[]),
+            row("teammate:@1", Some(["ana", "", AT]), &[]),
+            row("source:x", Some(["", "", ""]), &[]),
+            row("session:future", Some(["", "", "9999-01-01"]), &[]),
+            row("session:time", Some(["", "", "~forever"]), &[]),
+            row("session:long", Some(["", &long, ""]), &[]),
+            row("session:link", Some(["", "", AT]), &[["owns", "project:host/shop", AT]]),
+            row("session:link", Some(["", "", AT]), &[["from", "teammate:@1", AT]]),
+            row("session:link", Some(["", "", AT]), &[["in", "project:host/shop", "9999-01-01"]]),
+            // Allowed, but kept as its own.
+            row("session:s", Some(["forged", "", AT]), &[["in", "project:host/shop", AT], ["in", "project:@1/local/1", AT]]),
+            row("message:@1/s:1", Some(["user", "forged", AT]), &[["said_in", "session:@1/s", AT]]),
+            row("message:s:1", None, &[]),
+        ];
+        b.apply("eve", &Batch { rows, cursor: 1, more: false }).unwrap();
+        let after = all(&b, EVERYTHING);
+        assert!(before.iter().all(|line| after.contains(line)), "{after:#?}");
+        let new: Vec<_> = after.iter().filter(|line| !before.contains(line)).collect();
+        assert_eq!(new.len(), 6, "{new:#?}");
+        assert!(new.iter().all(|line| line.split(' ').next().unwrap().contains(":@3/")), "{new:#?}");
+        assert_eq!(b.owner("session:@1/s").unwrap().unwrap().0, "a");
+        assert_eq!(b.changes(0).unwrap().rows.len(), 3);
+    }
+
+    #[test]
+    fn a_computer_that_sends_too_much_is_stopped() {
+        let mut b = store();
+        b.conn.execute("UPDATE computer SET held = ?1 WHERE id = 'eve'", [MAX_HELD - 100]).unwrap();
+        let batch = Batch { rows: vec![row("session:x", Some(["", "", AT]), &[])], cursor: 9, more: true };
+        assert!(b.apply("eve", &batch).unwrap_err().to_string().contains("4 GB"));
+        assert_eq!((b.cursor("eve").unwrap(), all(&b, EVERYTHING).len()), (0, 0));
+        b.apply("a", &batch).unwrap();
+    }
+
+    #[test]
+    fn a_removal_wins_in_any_order() {
+        let mut b = store();
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(b.update_team(&ids(&["a", "eve"]), &ids(&["eve", "unknown"])).unwrap(), ["eve", "unknown"]);
+        assert!(b.update_team(&ids(&["eve", "unknown"]), &ids(&["eve"])).unwrap().is_empty());
+        assert_eq!(b.peers().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(b.cursor("eve").is_err() && b.apply("eve", &Batch::default()).is_err() && b.name_peer("eve", "ana").is_err());
+        // Made-up computers run into a limit, and removing a real one still works.
+        let many: Vec<String> = (0..2000).map(|i| format!("fake{i}")).collect();
+        b.update_team(&many, &many).unwrap();
+        b.update_team(&many, &ids(&["a"])).unwrap();
+        assert_eq!((b.peers().unwrap().len(), b.removed().unwrap().len()), (1, MAX_COMPUTERS as usize - 1));
+    }
+}

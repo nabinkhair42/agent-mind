@@ -3,6 +3,7 @@
 mod agents;
 
 use agentmind::store::Store;
+use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -66,11 +67,15 @@ CREATE TABLE IF NOT EXISTS follow_up(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session TEXT NOT NULL,
   text TEXT NOT NULL,
-  sender TEXT, -- NULL when this computer's user typed it here
+  sender TEXT, -- id of the computer it came from, NULL when this computer's user typed it here
   status TEXT NOT NULL DEFAULT 'waiting',
   claimed_at INTEGER);
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
+CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
+  UPDATE follow_up SET status = 'failed: The computer that sent this was removed from the team.'
+  WHERE sender = new.id AND status = 'waiting';
+END;
 ";
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
@@ -85,16 +90,16 @@ pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     insert(store, session, text, None)
 }
 
-/// Saves a follow-up from another device or a teammate. The agent is told who sent it, and it never counts
-/// as the words of this computer's user.
-pub fn enqueue_from(store: &Store, session: &str, sender: &str, text: &str) -> Res<i64> {
-    let name: String = sender.chars().filter(|c| !c.is_control()).take(60).collect();
+/// Saves a follow-up from another computer in the team. The agent is told who sent it, and it never counts as
+/// the words of this computer's user. It fails if that computer is removed before it is delivered.
+pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str) -> Res<i64> {
+    let name: String = sender.name.chars().filter(|c| !c.is_control()).take(60).collect();
     if name.trim().is_empty() {
         return Err("This follow-up does not say who sent it.".into());
     }
     check(text)?;
     let text = format!("Follow-up from {}, sent through AgentMind and not typed by this computer's user:\n\n{text}", name.trim());
-    insert(store, session, &text, Some(name.trim()))
+    insert(store, session, &text, Some(&sender.id))
 }
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
@@ -103,10 +108,13 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res
         return Err("That session does not exist.".into());
     }
     store.conn.execute_batch(SCHEMA)?;
-    change(store, session, |db| {
-        db.execute("INSERT INTO follow_up(session, text, sender) VALUES (?1, ?2, ?3)", params![session, text, sender])?;
-        Ok(db.last_insert_rowid())
-    })
+    let saved = change(store, session, |db| {
+        // Checked in the same step, because the sender can be removed at this very moment.
+        let sql = "INSERT INTO follow_up(session, text, sender) SELECT ?1, ?2, ?3
+                   WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
+        db.query_row(sql, params![session, text, sender], |r| r.get(0)).optional()
+    })?;
+    saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
 }
 
 /// Every follow-up for one session, oldest first.
@@ -318,6 +326,10 @@ mod tests {
         Store::open(Path::new(":memory:")).unwrap()
     }
 
+    fn sam(name: &str) -> Peer {
+        Peer { id: "sam".into(), name: name.into(), synced_at: String::new() }
+    }
+
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
         LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, needs_you: None, can_send: true, blocked: None }
     }
@@ -403,7 +415,7 @@ mod tests {
     fn empty_oversized_and_command_like_text_is_refused() {
         let store = memory();
         for text in ["/clear", " \u{feff}/clear", "\n!ls"] {
-            assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", "Sam", text).is_err());
+            assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", &sam("Sam"), text).is_err());
         }
         assert!(enqueue(&store, "a", " \n").is_err());
         assert!(enqueue(&store, "a", &"x".repeat(MAX_BYTES + 1)).is_err());
@@ -455,13 +467,27 @@ mod tests {
 
     #[test]
     fn another_sender_is_named_and_never_speaks_as_the_user() {
-        let store = memory();
-        enqueue_from(&store, "a", "Sam\n/clear", "run !ls").unwrap();
+        let mut store = memory();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        enqueue_from(&store, "a", &sam("Sam\n/clear"), "run !ls").unwrap();
         let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a").unwrap().unwrap()).unwrap();
         assert_eq!(next["asUser"], false);
         assert!(next["text"].as_str().unwrap().starts_with("Follow-up from Sam/clear, sent through AgentMind"));
         assert!(next["text"].as_str().unwrap().ends_with("\n\nrun !ls"));
-        assert!(enqueue_from(&store, "a", " ", "hi").is_err());
-        assert!(enqueue_from(&store, "../a", "Sam", "hi").is_err());
+        assert!(enqueue_from(&store, "a", &sam(" "), "hi").is_err());
+        assert!(enqueue_from(&store, "../a", &sam("Sam"), "hi").is_err());
+    }
+
+    #[test]
+    fn a_removed_computer_no_longer_reaches_an_agent() {
+        let mut store = memory();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        enqueue_from(&store, "a", &sam("Sam"), "do this later").unwrap();
+        enqueue(&store, "a", "mine").unwrap();
+        store.update_team(&[], &["sam".into()]).unwrap();
+        assert_eq!(statuses(&store, "a"), ["failed: The computer that sent this was removed from the team.", "waiting"]);
+        assert!(claude_next(&store, "a").unwrap().unwrap().contains("mine"));
+        let error = enqueue_from(&store, "a", &sam("Sam"), "again").unwrap_err().to_string();
+        assert!(error.contains("not in the team"), "{error}");
     }
 }

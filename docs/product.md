@@ -70,13 +70,11 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Reads and sends to OpenCode and GitHub Copilot sessions | Planned |
 | Reads Antigravity and Kiro sessions | Planned |
 
-A review of real history found that some secrets, commits and edited files were missed. These gaps must close before team sync is turned on.
-
 ### Team
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them | In progress |
+| Computers in a team share the knowledge graph directly, encrypted between them | Built and tested on one computer, not yet in the app |
 | A computer joins with an invite that works once | In progress |
 | See, and send to, sessions on another computer | In progress |
 
