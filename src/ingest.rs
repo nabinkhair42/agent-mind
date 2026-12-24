@@ -12,9 +12,9 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -148,6 +148,8 @@ pub struct Ingester {
     roots: HashMap<String, Option<String>>,
     projects: HashMap<String, Project>,
     logs: HashMap<String, Log>,
+    /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
+    stuck: HashMap<String, Instant>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
 }
@@ -348,7 +350,7 @@ impl Ingester {
             }
         }
         for root in &roots {
-            for (_, hash, subject) in self.log(root, from, to).iter().filter(|(time, _, _)| (from..=to).contains(time)) {
+            for (_, hash, subject) in self.log(root, from, to)?.iter().filter(|(time, _, _)| (from..=to).contains(time)) {
                 let known = printed.iter().position(|(short, _)| hash.starts_with(short));
                 let words = squeeze(subject);
                 if known.is_some() || (words.len() >= 8 && squeezed.contains(&words)) {
@@ -369,14 +371,14 @@ impl Ingester {
     }
 
     /// Every commit git still knows of, including amended ones and those of removed branches.
-    fn log(&mut self, root: &str, from: i64, to: i64) -> &[Commit] {
+    fn log(&mut self, root: &str, from: i64, to: i64) -> Res<&[Commit]> {
         let repository = main_folder(root);
         let known = self.logs.get(&repository);
         if known.is_none_or(|log| from < log.since || to > log.asked) {
             let since = known.map_or(from, |log| log.since.min(from)) - 30 * 86400;
             let asked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             let since_arg = format!("--since=@{since}");
-            let out = git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg]);
+            let out = self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
             let commit = |line: &str| {
                 let mut parts = line.splitn(3, ' ');
                 Some((parts.next()?.parse().ok()?, parts.next()?.to_string(), parts.next()?.to_string()))
@@ -384,7 +386,19 @@ impl Ingester {
             let commits = out.unwrap_or_default().lines().filter_map(commit).collect();
             self.logs.insert(repository.clone(), Log { since, asked, commits });
         }
-        &self.logs[&repository].commits
+        Ok(&self.logs[&repository].commits)
+    }
+
+    /// None when git refuses. An error when it was cut off, so that the transcript is read again later: "no commits"
+    /// would otherwise be recorded for good.
+    fn git(&mut self, root: &str, args: &[&str]) -> Res<Option<String>> {
+        if self.stuck.get(root).is_none_or(|at| at.elapsed() > GIT_RETRY) {
+            if let Some(answer) = git(root, args, GIT_LIMIT) {
+                return Ok(answer);
+            }
+            self.stuck.insert(root.into(), Instant::now());
+        }
+        Err("git did not answer in time in this session's project".into())
     }
 
     /// The git remote names a project the same way on every computer.
@@ -396,7 +410,10 @@ impl Ingester {
         if let Some(project) = self.projects.get(&place) {
             return Ok(project.clone());
         }
-        let remote = root.and_then(|root| git(&root, &["remote", "get-url", "origin"]));
+        let remote = match root {
+            Some(root) => self.git(&root, &["remote", "get-url", "origin"])?,
+            None => None,
+        };
         let project = match remote.and_then(|url| normalize_remote(url.trim(), &ssh_hosts())) {
             Some(name) => Project { id: clean(&name), label: clean(&name) },
             None => {
@@ -447,25 +464,51 @@ fn fingerprint(tail: &[u8]) -> i64 {
     hash.finish() as i64
 }
 
+/// Shorter than others wait for the graph, which is locked while a transcript is read.
+const GIT_LIMIT: Duration = Duration::from_secs(20);
+const GIT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// Runs a command that must not hold anything up for good. What it writes to standard error is left out.
+pub fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut pipe = child.stdout.take().unwrap();
+    let (done, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = done.send(pipe.read_to_end(&mut out).map(|_| out));
+    });
+    let read = read.recv_timeout(limit);
+    if read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    let stdout = read.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "it did not answer in time"))??;
+    Ok(Output { status, stdout, stderr: Vec::new() })
+}
+
 /// Runs git in a folder that may belong to anyone: nothing it is configured to start may run.
-fn git(folder: &str, args: &[&str]) -> Option<String> {
+/// None when it was cut off, and Some(None) when it is missing or refuses.
+fn git(folder: &str, args: &[&str], limit: Duration) -> Option<Option<String>> {
     let mut command = Command::new("git");
     // Ctrl+C must not stop git halfway: its commits would then be missing for good.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // No console, and no window for one.
-    let out = command
+    command
         .args(["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(["-c", "log.showSignature=false", "-C", folder])
         .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    match output(&mut command, limit) {
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => None,
+        // Without a code, something stopped it.
+        Ok(out) if out.status.code().is_none() => None,
+        out => Some(out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())),
+    }
 }
 
 /// A worktree's `.git` is a file that points into the repository it belongs to.
@@ -1034,6 +1077,32 @@ mod tests {
         assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_commit_is_not_lost_when_git_does_not_answer() {
+        let (dir, mut store) = setup("stuck");
+        let (at, repo, path) = (now(&store), dir.join("shop"), dir.join(format!("{A}.jsonl")));
+        run_git(&repo, &["init", "-q"]);
+        write(&path, &[bash(&at, "c1", &repo, "git commit -m x"), result(&at, "c1", "[main 1a2b3c4] Add coupons")]);
+        let mut ingester = Ingester::new();
+        ingester.stuck.insert(tidy(&repo.to_string_lossy()), Instant::now());
+        assert!(ingester.file(&mut store, Agent::Claude, &path).is_err());
+        assert!(!store.recent("", 24).unwrap().contains("1a2b3c4"));
+        ingester.stuck.clear();
+        assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it is read again");
+        assert!(store.recent("", 24).unwrap().contains("1a2b3c4 Add coupons"));
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_answer_is_stopped() {
+        let begun = Instant::now();
+        let cut = output(Command::new("sleep").arg("20"), Duration::from_millis(100)).unwrap_err();
+        assert!(cut.kind() == io::ErrorKind::TimedOut && begun.elapsed() < Duration::from_secs(5));
+        assert_eq!(output(Command::new("echo").arg("hi"), Duration::from_secs(5)).unwrap().stdout, b"hi\n");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use super::Shared;
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer};
+use agentmind_desktop::app::{Computer, HERE};
 use agentmind_desktop::graph::{Agent, Folder};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,7 +11,7 @@ use gpui_kit::component::form::{Field, Form};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -92,7 +92,7 @@ pub fn open(form: &Entity<NewTask>, project: Option<String>, window: &mut Window
 
 impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let computers = Backend::computers().into_iter().map(Place).collect::<Vec<_>>();
+        let computers = shared.backend.computers().into_iter().map(Place).collect::<Vec<_>>();
         let computer = cx.new(|cx| SelectState::new(SearchableVec::new(computers), Some(IndexPath::new(0)), window, cx));
         let project = cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true));
         let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10).placeholder("Fix the total on the checkout page and add a test").submit_on_enter(true));
@@ -103,6 +103,7 @@ impl NewTask {
                 _ => {}
             }),
             cx.observe(&project, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&computer, window, |this, _, _: &SelectEvent<SearchableVec<Place>>, window, cx| this.read_folders(None, window, cx)),
             // The buttons are drawn by the dialog, which only follows the window.
             cx.observe_self(|_, cx| cx.refresh_windows()),
         ];
@@ -111,9 +112,20 @@ impl NewTask {
 
     fn read_folders(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
+        let computers = backend.computers().into_iter().map(Place).collect::<Vec<_>>();
+        let chosen = self.computer.read(cx).selected_value().filter(|id| computers.iter().any(|c| c.0.id == **id));
+        let computer = chosen.cloned().unwrap_or_else(|| HERE.into());
+        self.computer.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(computers), window, cx);
+            select.set_selected_value(&computer, window, cx);
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let folders = cx.background_spawn(async move { backend.folders() }).await;
+            let asked = computer.clone();
+            let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.computer.read(cx).selected_value() != Some(&computer) {
+                    return; // Another one was chosen meanwhile, or this one left the team.
+                }
                 let found = folders.as_deref().unwrap_or_default();
                 let known = |name: &String| found.iter().any(|f| f.project == *name);
                 let chosen = this.project.read(cx).selected_value().cloned();

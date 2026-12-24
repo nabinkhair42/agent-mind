@@ -4,7 +4,7 @@
 //! refused unless the other computer is in the team. Each one sends only its own rows, so the connection
 //! also proves whose rows they are.
 
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind::team::{Batch, Peer};
 use agentmind_changes::{Diff, FileChange, Scope};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
@@ -32,7 +32,7 @@ const ASK: &[u8] = b"agentmind/ask/1";
 const INVITE_PREFIX: &str = "agentmind-";
 const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const INTERVAL: Duration = Duration::from_secs(30);
-const CONNECT_WAIT: Duration = Duration::from_secs(20);
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For someone we do not know yet.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
@@ -48,6 +48,8 @@ const MAX_DIFF: usize = 1024 * 1024;
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 const MAX_TEXT: usize = 30_000;
 const MAX_NAME: usize = 60;
+/// Ends the error of a request that may have arrived.
+pub const RETRY: &str = "It is safe to try again.";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Connections that have not shown yet that they belong to the team, and connections of one teammate.
 const MAX_STRANGERS: usize = 32;
@@ -127,17 +129,26 @@ struct Hello {
     removed: Vec<String>,
 }
 
+/// Makes the way to the other computers.
+pub type Network = Arc<dyn Fn() -> Builder + Send + Sync>;
+
+/// Straight to the other computer where that works, otherwise through iroh's public relays.
+pub fn internet() -> Network {
+    Arc::new(|| Endpoint::builder(presets::N0))
+}
+
 /// This computer's place in the team.
 pub struct Team {
     data: PathBuf,
-    network: Box<dyn Fn() -> Builder + Send + Sync>,
+    network: Network,
     /// Nothing is open until there is a team, or an invite to make or accept one. The file holds the key and
     /// the lock that stops a second copy from using it.
     net: tokio::sync::Mutex<Option<(Endpoint, File)>>,
     store: Arc<Mutex<Store>>,
     handler: Arc<dyn Handler>,
-    /// Kept in memory only, so an invite also ends when the app closes.
-    invites: Mutex<HashMap<String, SystemTime>>,
+    /// When each was made, and how many computers had been removed by then. Kept in memory only, so an invite also
+    /// ends when the app closes.
+    invites: Mutex<HashMap<String, (SystemTime, usize)>>,
     /// Connections to peers, so that they can be counted, and closed when a peer is removed.
     open: Mutex<Vec<(String, WeakConnectionHandle)>>,
     /// Reading a peer twice at once would fetch the same data twice.
@@ -152,14 +163,10 @@ pub struct Team {
 
 impl Team {
     /// Uses the computer's key in an existing data folder, and makes one when it is first needed.
-    pub fn open(data: &Path, store: Arc<Mutex<Store>>, handler: impl Handler) -> Arc<Self> {
-        Self::open_with(data, store, handler, || Endpoint::builder(presets::N0))
-    }
-
-    fn open_with(data: &Path, store: Arc<Mutex<Store>>, handler: impl Handler, network: impl Fn() -> Builder + Send + Sync + 'static) -> Arc<Self> {
+    pub fn open(data: &Path, store: Arc<Mutex<Store>>, handler: impl Handler, network: Network) -> Arc<Self> {
         Arc::new(Self {
             data: data.into(),
-            network: Box::new(network),
+            network,
             net: tokio::sync::Mutex::default(),
             store,
             handler: Arc::new(handler),
@@ -204,6 +211,10 @@ impl Team {
         Ok(())
     }
 
+    pub async fn name(&self) -> Res<String> {
+        self.db(my_name).await
+    }
+
     pub async fn peers(&self) -> Res<Vec<Peer>> {
         self.db(|s| Ok(s.peers()?)).await
     }
@@ -225,8 +236,8 @@ impl Team {
             return;
         }
         // The removed computer may have seen an invite that nobody used yet.
-        self.invites.lock().unwrap().clear();
-        self.open.lock().unwrap().retain(|(id, conn)| {
+        held(&self.invites).clear();
+        held(&self.open).retain(|(id, conn)| {
             let Some(conn) = conn.upgrade() else { return false };
             if removed.contains(id) {
                 conn.close(REFUSED, b"");
@@ -244,7 +255,8 @@ impl Team {
         let _ = timeout(Duration::from_secs(5), endpoint.online()).await;
         let secret = random_id();
         let invite = serde_json::to_vec(&(endpoint.addr(), &secret))?;
-        self.invites.lock().unwrap().insert(secret, SystemTime::now());
+        let removed = self.db(|s| Ok(s.removed()?.len())).await?;
+        held(&self.invites).insert(secret, (SystemTime::now(), removed));
         Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
     }
 
@@ -440,7 +452,7 @@ impl Team {
         let id = conn.remote_id().to_string();
         {
             // Listed before the check, so a removal at this very moment is either seen below or closes it.
-            let mut open = self.open.lock().unwrap();
+            let mut open = held(&self.open);
             open.retain(|(_, conn)| conn.upgrade().is_some_and(|conn| conn.close_reason().is_none()));
             if open.iter().filter(|(other, _)| *other == id).count() >= MAX_OPEN {
                 return Err("a teammate has too many connections open at once".into());
@@ -483,8 +495,10 @@ impl Team {
 
     /// Lets a computer join that has an invite. The error is the reason to close with.
     async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
-        self.invites.lock().unwrap().retain(|_, made| made.elapsed().is_ok_and(|age| age < INVITE_LIFE));
-        if self.invites.lock().unwrap().is_empty() {
+        // Another process can remove a computer too, and that one may have seen the invite.
+        let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
+        held(&self.invites).retain(|_, (made, then)| made.elapsed().is_ok_and(|age| age < INVITE_LIFE) && *then == removed.len());
+        if held(&self.invites).is_empty() {
             return Err(REFUSED);
         }
         let id = conn.remote_id().to_string();
@@ -492,10 +506,10 @@ impl Team {
             let (mut tx, mut rx) = conn.accept_bi().await?;
             let (secret, name): (String, String) = receive(&mut rx, MAX_SHORT).await?;
             // Checked first, because the computer tries again with a new key and the same invite.
-            if self.invites.lock().unwrap().contains_key(&secret) && self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
+            if held(&self.invites).contains_key(&secret) && removed.contains(&id) {
                 return Ok(Err(REMOVED));
             }
-            if self.invites.lock().unwrap().remove(&secret).is_none() {
+            if held(&self.invites).remove(&secret).is_none() {
                 return Ok(Err(REFUSED));
             }
             self.add_peer(id, clean_name(&name)).await?;
@@ -527,7 +541,12 @@ impl Team {
         let mut after = hello.cursor;
         self.learn(id, hello).await?;
         loop {
-            let batch = self.db(move |s| Ok(s.changes(after)?)).await?;
+            let peer = id.to_string();
+            let batch = self.db(move |s| {
+                s.cursor(&peer)?; // Fails once the computer is removed, also by another process.
+                Ok(s.changes(after)?)
+            });
+            let batch = batch.await?;
             send(&mut tx, &(&batch.rows, batch.cursor, batch.more)).await?;
             if !batch.more {
                 break;
@@ -564,7 +583,7 @@ impl Team {
     }
 
     async fn take(&self, conn: &Connection, id: &str) -> Res<()> {
-        let lock = self.pulls.lock().unwrap().entry(id.to_string()).or_default().clone();
+        let lock = held(&self.pulls).entry(id.to_string()).or_default().clone();
         let _one_at_a_time = lock.lock().await;
         let peer = id.to_string();
         let hello = self.db(move |s| {
@@ -595,7 +614,7 @@ impl Team {
         let reply = match reply {
             Ok(reply) => reply.map_err(|e| format!("{}: {e}", peer.name).into()),
             Err(_) if closed_with(&conn, REFUSED) => Err(not_joined(&peer.name)),
-            Err(_) => Err(format!("The connection to {} dropped before it answered. It is safe to try again.", peer.name).into()),
+            Err(_) => Err(format!("The connection to {} dropped before it answered. {RETRY}", peer.name).into()),
         };
         conn.close(VarInt::from_u32(0), b"");
         reply
@@ -665,7 +684,7 @@ impl Team {
 
     async fn db<T: Send + 'static>(&self, f: impl FnOnce(&mut Store) -> Res<T> + Send + 'static) -> Res<T> {
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || f(&mut store.lock().unwrap())).await?
+        tokio::task::spawn_blocking(move || f(&mut held(&store))).await?
     }
 }
 

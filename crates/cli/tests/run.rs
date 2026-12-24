@@ -7,25 +7,27 @@ use std::process::{Child, Command, Stdio};
 fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     let home = std::env::temp_dir().join(format!("agentmind-run-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let run = || {
+    let call = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentmind"));
         // No agent can be found, and the person's own folders are out of reach.
-        command.arg("run").env("PATH", &home).env("SHELL", home.join("none")).env("HOME", &home).env("USERPROFILE", &home);
+        command.args(args).env("PATH", &home).env("SHELL", home.join("none")).env("HOME", &home).env("USERPROFILE", &home);
         command.env("AGENTMIND_HOME", home.join("data")).env("CLAUDE_CONFIG_DIR", &home).env("CODEX_HOME", &home);
-        command.stderr(Stdio::piped());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     };
     let start = || {
-        let mut engine = run().spawn().unwrap();
+        let mut engine = call(&["run"]).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(engine.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
         assert!(line.contains("running. Press Ctrl+C"), "{line}");
         engine
     };
     let mut engine: Child = start();
-    let second = run().output().unwrap();
-    assert!(!second.status.success());
-    assert!(String::from_utf8_lossy(&second.stderr).contains("already running on this computer"));
+    for second in [&["run"][..], &["invite"], &["join", "x"]] {
+        let second = call(second).output().unwrap();
+        assert!(!second.status.success());
+        assert!(String::from_utf8_lossy(&second.stderr).contains("already running on this computer. Close it first"));
+    }
 
     engine.kill().unwrap(); // Like a crash: nothing is cleaned up.
     engine.wait().unwrap();
@@ -38,5 +40,24 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     }
     engine.kill().unwrap();
     engine.wait().unwrap();
+
+    // No engine runs from here on, because one with a team would look for it on the internet.
+    let says = |args: &[&str]| {
+        let out = call(args).output().unwrap();
+        (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+    };
+    assert!(says(&["team"]).1.contains("No other computer"));
+    let ids = ["a".repeat(64), "b".repeat(64)];
+    let mut store = agentmind::store::Store::open(&home.join("data/graph.db")).unwrap();
+    store.update_team(&ids, &[]).unwrap();
+    for id in &ids {
+        store.name_peer(id, "Studio Mac").unwrap();
+    }
+    assert!(!says(&["remove", "Studio", "Mac"]).0, "two have this name");
+    assert!(says(&["remove", "aaaaaaaa"]).0);
+    assert_eq!(says(&["team"]).1, "bbbbbbbb  Studio Mac  last synced: never\n");
+    assert!(says(&["remove", "Studio", "Mac"]).0);
+    assert!(!says(&["remove", "Studio", "Mac"]).0 && !says(&["remove"]).0);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(home).unwrap();
 }

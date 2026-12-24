@@ -7,6 +7,10 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
 
   agentmind run                       do all the work of the app without its window
+  agentmind team                      list the other computers of your team
+  agentmind invite                    like run, and make an invite for one other computer
+  agentmind join <invite>             like run, and join the team that made the invite
+  agentmind remove <computer>         remove a computer from the team for good, by its name or id
   agentmind scan                      update the graph once
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
@@ -24,16 +28,26 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "scan", "recent", "search", "mcp", "claude-next", "claude-done"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "mcp", "claude-next", "claude-done"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
     let folders = Folders::find()?;
-    if command == "run" {
+    let words = args[1..].join(" ");
+    // An invite only works while its computer runs, and a new member has everything only after a while.
+    if ["run", "invite", "join"].contains(&command) {
         let (stop, stopped) = std::sync::mpsc::channel();
         ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
         let engine = App::open(folders)?;
         engine.start(|| {});
+        match command {
+            "invite" => {
+                println!("{}", engine.invite()?);
+                eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
+            }
+            "join" => eprintln!("agentmind: joined the team of {}", engine.join(&words)?),
+            _ => {}
+        }
         eprintln!("agentmind: running. Press Ctrl+C to stop.");
         stopped.recv()?;
         eprintln!("agentmind: stopping");
@@ -54,11 +68,31 @@ fn run() -> Res<()> {
             }
             eprintln!("agentmind: updated {updated} sessions");
         }
+        "team" => {
+            let peers = store.peers()?;
+            if peers.is_empty() {
+                println!("No other computer is in your team. Start one with: agentmind invite");
+            }
+            for peer in peers {
+                let synced = if peer.synced_at.is_empty() { "never" } else { &peer.synced_at };
+                println!("{}  {}  last synced: {synced}", &peer.id[..8], peer.name);
+            }
+        }
+        // Works beside a running engine too, which looks at the list again for every connection.
+        "remove" => {
+            let peers = store.peers()?;
+            let mut found = peers.iter().filter(|p| p.name == words || words.len() >= 8 && p.id.starts_with(&words));
+            let (Some(peer), None) = (found.next(), found.next()) else {
+                return Err("name one computer as agentmind team lists it, by its name or its id".into());
+            };
+            store.update_team(&[], std::slice::from_ref(&peer.id))?;
+            eprintln!("agentmind: removed {}. It keeps what it already has.", peer.name);
+        }
         "recent" => {
             let hours = if arg(2).is_empty() { 24 } else { arg(2).parse().map_err(|_| "hours must be a number")? };
             println!("{}", store.recent(arg(1), hours)?)
         }
-        "search" => println!("{}", store.search(&args[1..].join(" "), "")?),
+        "search" => println!("{}", store.search(&words, "")?),
         // The Claude Code plugin in crates/messaging/claude-mod calls these two.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1))?.unwrap_or_default()),
         "claude-done" => {

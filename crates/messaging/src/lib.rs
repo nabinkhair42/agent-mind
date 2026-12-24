@@ -16,6 +16,20 @@ pub enum Agent {
     Codex,
 }
 
+impl Agent {
+    /// As other computers know it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Claude, Self::Codex].into_iter().find(|agent| agent.name() == name)
+    }
+}
+
 /// An agent session that is running on this machine right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveSession {
@@ -93,13 +107,16 @@ pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
 /// Saves a follow-up from another computer in the team. The agent is told who sent it, and it never counts as
 /// the words of this computer's user. It fails if that computer is removed before it is delivered.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str) -> Res<i64> {
+    insert(store, session, &signed("Follow-up", sender, text)?, Some(&sender.id))
+}
+
+fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
     let name: String = sender.name.chars().filter(|c| !c.is_control()).take(60).collect();
     if name.trim().is_empty() {
-        return Err("This follow-up does not say who sent it.".into());
+        return Err("This does not say who sent it.".into());
     }
     check(text)?;
-    let text = format!("Follow-up from {}, sent through AgentMind and not typed by this computer's user:\n\n{text}", name.trim());
-    insert(store, session, &text, Some(&sender.id))
+    Ok(format!("{what} from {}, sent through AgentMind and not typed by this computer's user:\n\n{text}", name.trim()))
 }
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
@@ -151,6 +168,11 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
         Agent::Claude => agents::start_claude(&folder, text),
         Agent::Codex => agents::start_codex(&folder, text),
     }
+}
+
+/// Like `start`, for another computer in the team. The agent is told who sent the task.
+pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str) -> Res<String> {
+    start(store, agent, cwd, &signed("Task", sender, text)?)
 }
 
 /// The folder the graph is in. None for a graph in memory.

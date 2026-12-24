@@ -59,6 +59,12 @@ pub struct Store {
     pub conn: Connection,
 }
 
+/// Takes a lock, also after a panic in another call. That leaves nothing half done, because SQLite takes back what was
+/// not finished.
+pub fn held<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         // One at a time: SQLite does not wait when two connections set up a new file.

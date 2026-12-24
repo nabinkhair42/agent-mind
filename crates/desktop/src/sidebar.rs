@@ -60,6 +60,7 @@ mod tests {
                 project: project.into(),
                 at: at * 60,
                 agent: None,
+                computer: None,
                 state,
                 needs_you: None,
                 blocked: None,

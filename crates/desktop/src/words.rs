@@ -20,9 +20,8 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
 }
 
 /// None for this computer, which needs no mention.
-// shortcut: the graph does not say which computer it was, use its name once team sync provides it.
-pub fn computer(session: &Session) -> Option<&'static str> {
-    (session.state == State::Elsewhere).then_some("Another computer")
+pub fn computer(session: &Session) -> Option<&str> {
+    session.computer.as_deref()
 }
 
 /// Who worked on it and where, as far as that is known and worth saying.
@@ -43,7 +42,7 @@ pub fn project(name: &str) -> &str {
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let name = agent(session.agent).unwrap_or("The agent");
     match (session.state, &session.blocked) {
-        (State::Elsewhere, _) => Err("This session is on another computer. Follow-ups can only be sent there for now.".into()),
+        (State::Elsewhere, _) => Err(format!("{} cannot be reached now. Open AgentMind there to send a follow-up.", computer(session).unwrap_or("The computer of this session"))),
         (State::Finished, _) => Err("This session is finished. Open it again to send a follow-up.".into()),
         (_, Some(why)) => Err(why.clone()),
         _ if session.needs_you.is_some() => {

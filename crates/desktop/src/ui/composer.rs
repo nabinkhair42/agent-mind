@@ -202,7 +202,7 @@ impl Render for Composer {
         });
         // Who receives the text, and where.
         let chip = || h_flex().min_w_0().h(px(26.)).px(theme::CLOSE).gap(px(6.));
-        let computer = words::computer(&session).unwrap_or(THIS_COMPUTER);
+        let computer = words::computer(&session).unwrap_or(THIS_COMPUTER).to_string();
         let receiver = h_flex()
             .flex_1()
             .min_w_0()

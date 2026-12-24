@@ -261,7 +261,10 @@ dependencies = [
  "agentmind",
  "agentmind-changes",
  "agentmind-messaging",
+ "agentmind-sync",
+ "iroh",
  "rusqlite",
+ "tokio",
 ]
 
 [[package]]

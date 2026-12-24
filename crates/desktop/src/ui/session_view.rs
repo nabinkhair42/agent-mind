@@ -119,7 +119,7 @@ impl SessionView {
         self.unread = !self.changes_seen(window);
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
-            State::Elsewhere => Place::Elsewhere("the computer it ran on".into()),
+            State::Elsewhere => Place::Elsewhere(words::computer(&self.session).unwrap_or("the computer it ran on").into()),
             _ => Place::Here,
         };
         let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone() };

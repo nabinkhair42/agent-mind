@@ -106,6 +106,11 @@ impl Store {
             .optional()
     }
 
+    /// The other way round: the id a teammate's session has here.
+    pub fn theirs(&self, computer: &str, session: &str) -> Result<String> {
+        Ok(format!("session:@{}/{session}", number(&self.conn, computer)?))
+    }
+
     /// The name teammates see for this computer, once its user has picked one.
     pub fn my_name(&self) -> Result<Option<String>> {
         self.conn.query_row("SELECT value FROM meta WHERE key = 'name'", [], |r| r.get(0)).optional()
@@ -235,7 +240,7 @@ impl Store {
 }
 
 /// The number of a computer that is in the team.
-fn number(tx: &Transaction, peer: &str) -> Result<i64> {
+fn number(tx: &Connection, peer: &str) -> Result<i64> {
     tx.query_row("SELECT n FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
 }
 

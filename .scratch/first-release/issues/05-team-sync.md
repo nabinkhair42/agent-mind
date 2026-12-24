@@ -9,11 +9,19 @@
 - [x] An invite works once
 - [ ] Changes made while a computer slept arrive when it wakes
 - [x] No text leaves the computer without passing the secret filter
-- [ ] The engine runs it and carries out what teammates ask for
+- [x] The engine runs it and carries out what teammates ask for
 - [ ] Tried between two real computers, also through a relay
 
 ## Comments
 
 Tested with several computers simulated on one Mac. On Windows and Linux it was only type-checked.
+
+The engine's test joins two engines over local connections: a session of the second appears on the first, takes a follow-up and a new task there with the sender named, and shows its changes. What the first did while the second engine was closed arrives when it opens again. A computer that really slept has not been tried.
+
+Known limits of the connected engine:
+
+- A follow-up that a teammate accepted and could not deliver later is shown only on that computer.
+- What a teammate's sessions do is up to 10 seconds old, and a computer that comes back is noticed after up to 20 seconds.
+- `agentmind invite` and `agentmind join` have not been tried over the internet.
 
 Known limit: someone who knows a computer's address can take the 32 places for unknown connections for up to 10 seconds at a time, which delays teammates.

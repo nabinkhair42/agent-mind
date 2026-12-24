@@ -34,8 +34,8 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 Several parts were written at the same time, each in its own place. Issue 06 joins them.
 
-1. **Merge the `engine` branch**, which moves the engine out of the window (issue 18).
-2. **Connect team sync to the engine** (issue 05).
+1. **Show the team in the window**: invites, joining, the list of computers and removing one. The engine can do all of it; today only the command line offers it.
+2. **Try a team on two real computers**, also through a relay (issue 05).
 3. **Run all tests together**, then apply one formatting style in a commit of its own.
 
 ## On hold: iPhone and Android
