@@ -294,9 +294,9 @@ impl Shell {
         }
     }
 
-    fn step_question(&mut self, step: isize, cx: &mut Context<Self>) {
+    fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
         if let Some(session) = self.session.as_ref().filter(|_| !self.writing) {
-            session.update(cx, |session, cx| session.step_question(step, cx));
+            session.update(cx, |session, cx| session.step_question(step, window, cx));
         }
     }
 
@@ -442,8 +442,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousQuestion, _, cx| this.step_question(-1, cx)))
-            .on_action(cx.listener(|this, _: &NextQuestion, _, cx| this.step_question(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
                 if let Some(session) = this.session.as_ref().filter(|_| !this.writing) {

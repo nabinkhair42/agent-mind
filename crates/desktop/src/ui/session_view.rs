@@ -159,8 +159,11 @@ impl SessionView {
         self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
     }
 
-    pub fn step_question(&mut self, step: isize, cx: &mut Context<Self>) {
-        self.marks.update(cx, |m, cx| m.step(step, cx));
+    /// Only while the conversation is on the screen.
+    pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
+        if !self.changes_seen(window) || !(self.whole || self.narrow(window)) {
+            self.marks.update(cx, |m, cx| m.step(step, cx));
+        }
     }
 
     pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
