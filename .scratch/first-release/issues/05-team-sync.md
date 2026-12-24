@@ -22,6 +22,8 @@ The engine's test joins two engines over local connections: a session of the sec
 
 The first invite of a computer was often written before its relay was found, and then failed on every other network. iroh waits 3 seconds for an answer over UDP before it takes a relay, and AgentMind waited just as long. It now waits up to 10 seconds, goes on as soon as the relay is there, and says when an invite only works on the same network. `connect.rs` has a relay that is silent over UDP: with the old wait it failed 8 times of 8. The numbers are below.
 
+**When the computer that made the invite cannot answer directly**, for example behind a firewall that only lets in, joining failed every time (seen 6 of 6 times on 25 December 2026), although the relay was there. iroh sends the first packet to all addresses at once, the other computer answers only where that packet came first, and it ignores what comes through the relay until the two are connected. Now an invite that names a relay is tried through the relay alone for 3 seconds, and then with all addresses. The direct way is found after that, as before. Left is: when the relay needs longer than 3 seconds, it can still fail. Then the person tries again, or makes the invite on the other computer. The test for this has not run yet.
+
 Known limits of the connected engine:
 
 - Without internet, each invite takes 10 seconds, because iroh does not say sooner that no relay will come. `agentmind invite` only listens to Ctrl+C after that.

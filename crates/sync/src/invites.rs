@@ -4,10 +4,11 @@ use crate::contact::{address, closed_with, keep_address, other_version, possible
 use crate::{CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id, write_key};
 use agentmind::store::held;
 use data_encoding::BASE64URL_NOPAD;
-use iroh::endpoint::{Connection, VarInt};
-use iroh::{EndpointAddr, RelayMode, SecretKey, Watcher};
+use iroh::endpoint::{ConnectError, Connection, VarInt};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant, SystemTime};
+use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 
 pub(crate) const INVITE_PREFIX: &str = "agentmind-";
@@ -18,6 +19,9 @@ pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 const KNOCK_WAIT: Duration = Duration::from_secs(3);
+
+/// For reaching the other computer through the relay alone.
+const RELAY_FIRST: Duration = Duration::from_secs(3);
 
 /// What a computer that wants to join says.
 #[derive(Serialize, Deserialize)]
@@ -163,7 +167,7 @@ impl Team {
             if addr.id == endpoint.id() {
                 return Err("This invite was made on this computer. Paste it on the other one.".into());
             }
-            let conn = match timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await {
+            let conn = match reach(&endpoint, &addr).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(e)) if other_version(&e) => return Err(format!("{they} {OTHER_VERSION}").into()),
                 _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both computers are online, then try again.").into()),
@@ -302,6 +306,18 @@ impl Team {
         self.changed.send_replace(());
         Ok(())
     }
+}
+
+/// A computer answers only where the first word reached it, until the two are connected. When it cannot send there, as
+/// behind some firewalls, whatever comes through the relay is lost too. So the relay is tried alone first.
+async fn reach(endpoint: &Endpoint, addr: &EndpointAddr) -> Result<Result<Connection, ConnectError>, Elapsed> {
+    let relays = EndpointAddr::from_parts(addr.id, addr.addrs.iter().filter(|addr| addr.is_relay()).cloned());
+    if !relays.is_empty()
+        && let Ok(Ok(conn)) = timeout(RELAY_FIRST, endpoint.connect(relays, JOIN)).await
+    {
+        return Ok(Ok(conn));
+    }
+    timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await
 }
 
 pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {
