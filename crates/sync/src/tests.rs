@@ -467,8 +467,9 @@ async fn an_uninvited_computer_gets_nothing() {
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
     assert!(error.contains("has not heard of this computer yet"), "{error}");
+    let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await;
+    assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this computer yet")), "{sent:?}");
     for error in [
-        stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await.unwrap_err(),
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this").await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
@@ -498,6 +499,8 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     let (cancelled, other) = (invite(&a), invite(&a));
     assert_eq!(a.cancel(&cancelled).await.unwrap(), Invited::Ended);
     refused(&c, &cancelled, "was cancelled, or").await;
+    assert_eq!(b.join(&other).await.unwrap(), "ana", "both may have moved, so this brings them together again");
+    b.touch(&a.id(), |t| t.link = Link::Online);
     refused(&b, &other, "ana is already in your team").await;
     assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
 
@@ -691,7 +694,12 @@ async fn a_computer_comes_back_at_another_address_by_itself() {
     b.tell();
     eventually("the new name", async || a.peers().await.unwrap()[0].name == "Studio Mac").await;
     a.remove(&to).await.unwrap();
+    assert!(!held(&b.store).refused_by(&at).unwrap());
     eventually("ben to see that it was removed", async || link(&b, &at).await == Some(Link::Removed)).await;
+    assert!(held(&b.store).refused_by(&at).unwrap(), "the command line can say it too");
+    b.join(&invite(&a)).await.unwrap();
+    eventually("ben to be back", async || link(&b, &at).await == Some(Link::Online)).await;
+    assert!(!held(&b.store).refused_by(&at).unwrap());
     assert_eq!(link(&a, &to).await, None);
 }
 
@@ -738,7 +746,7 @@ async fn requests_reach_one_computer_once() {
     eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
     conn.close(VarInt::from_u32(0), b"");
     for _ in 0..2 {
-        assert_eq!(cat.follow_up(&id, "r1", "s", "slow").await.unwrap(), "queue-1");
+        assert_eq!(cat.follow_up(&id, "r1", "s", "slow").await, Delivery::Done);
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
@@ -750,17 +758,14 @@ async fn requests_reach_one_computer_once() {
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
     let error = cat.new_task(&id, "r3", "claude", "/etc", "x").await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
-    let error = cat.follow_up(&id, "r4", "s", "fail").await.unwrap_err().to_string();
-    assert_eq!(error, "ana: no such session");
-    let error = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string();
-    assert!(error.contains("too long"), "{error}");
-    let error = cat.follow_up("someone", "r6", "s", "hi").await.unwrap_err().to_string();
-    assert!(error.contains("has not joined"), "{error}");
+    assert_eq!(cat.follow_up(&id, "r4", "s", "fail").await, Delivery::Refused("ana: no such session".into()));
+    let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await;
+    assert!(matches!(&long, Delivery::Refused(why) if why.contains("too long")), "{long:?}");
+    assert!(matches!(cat.follow_up("someone", "r6", "s", "hi").await, Delivery::NotSent(_)));
     assert_eq!(app.0.lock().unwrap().len(), 2);
 
     stop(a, running).await;
-    let error = cat.follow_up(&id, "r7", "s", "hi").await.unwrap_err().to_string();
-    assert!(error.contains("ana is offline"), "{error}");
+    assert_eq!(cat.follow_up(&id, "r7", "s", "hi").await, Delivery::NotSent(Link::Offline));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -810,8 +815,8 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     x.sync_with(&a.id()).await.unwrap();
     let (open, _) = x.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = open.open_bi().await.unwrap();
-    send(&mut tx, &Ask::Live).await.unwrap();
-    receive::<Result<(Live, i64), String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
+    send(&mut tx, &Ask::Live { about: vec![] }).await.unwrap();
+    receive::<Result<News, String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
 
     let unused = invite(&a);
     a.remove(&x.id()).await.unwrap();
@@ -819,7 +824,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     write(&a, "later", 3).await;
     write(&x, "planted", 3).await;
     assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&a.id(), "r1", "s", "hi").await.is_err());
+    assert!(x.follow_up(&a.id(), "r1", "s", "hi").await != Delivery::Done);
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
@@ -831,7 +836,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     assert!(x.id() != old && knows(&a, &x.id()).await && !knows(&a, &old).await, "it is a new computer now");
     x.sync_with(&a.id()).await.unwrap();
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (3, 3));
-    x.follow_up(&a.id(), "r3", "s", "hi").await.unwrap();
+    assert_eq!(x.follow_up(&a.id(), "r3", "s", "hi").await, Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -855,7 +860,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     let running = tokio::spawn(b.clone().run());
     eventually("b to drop the removed computer", async || !knows(&b, &id).await).await;
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&b_id, "r1", "s", "hi").await.is_err());
+    assert!(x.follow_up(&b_id, "r1", "s", "hi").await != Delivery::Done);
     // Nor does it get anywhere by naming one computer as the target while calling another.
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
@@ -929,7 +934,7 @@ async fn a_computer_without_a_name_can_be_removed() {
     x.sync_with(&a.id()).await.unwrap();
     sql(&a, "DELETE FROM node WHERE kind = 'teammate'".into()).await;
     a.remove(&x.id()).await.unwrap();
-    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this").await.is_err());
+    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this").await != Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -998,7 +1003,7 @@ async fn a_member_cannot_touch_what_others_wrote() {
     let session = anas(&b).await;
     let (computer, name, there) = b.db(move |s| Ok(s.owner(&session)?.unwrap())).await.unwrap();
     assert_eq!((computer.clone(), name.as_str()), (a.id(), "ana"));
-    b.follow_up(&computer, "r", &there, "private plan").await.unwrap();
+    assert_eq!(b.follow_up(&computer, "r", &there, "private plan").await, Delivery::Done);
     assert_eq!(*ana_app.0.lock().unwrap(), ["ben to one: private plan"]);
     assert!(eve_app.0.lock().unwrap().is_empty());
 }
@@ -1154,8 +1159,8 @@ async fn a_slow_task_holds_up_no_follow_up() {
     };
     let others = async {
         sleep(Duration::from_millis(300)).await;
-        c.follow_up(&id, "r2", "s", "hi").await.unwrap();
-        b.follow_up(&id, "r3", "s", "hi").await.unwrap();
+        assert_eq!(c.follow_up(&id, "r2", "s", "hi").await, Delivery::Done);
+        assert_eq!(b.follow_up(&id, "r3", "s", "hi").await, Delivery::Done);
         begun.elapsed()
     };
     let (task, others) = tokio::join!(task, others);
@@ -1179,6 +1184,30 @@ async fn a_computer_that_fails_to_answer_is_asked_again() {
     .await;
     fails.store(false, Ordering::SeqCst);
     eventually_in(15, "ana to be online again", async || link(&b, &id).await == Some(Link::Online)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_may_have_arrived_is_never_done_twice() {
+    let net = Net::new();
+    let app = App::default();
+    let a = net.open("ana", app.clone()).await;
+    let running = tokio::spawn(a.clone().run());
+    let b = net.open("ben", ()).await;
+    b.join(&invite(&a)).await.unwrap();
+    let id = a.id();
+    // Ana's computer stops while the follow-up is being queued.
+    let stopping = async {
+        eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
+        stop(a, running).await;
+    };
+    let (sent, ()) = tokio::join!(b.follow_up(&id, "r1", "s", "slow"), stopping);
+    assert_eq!(sent, Delivery::Unsure);
+    assert_eq!(b.follow_up(&id, "r1", "s", "slow").await, Delivery::NotSent(Link::Offline));
+    let a = net.open("ana", app.clone()).await;
+    tokio::spawn(a.clone().run());
+    let sent = b.follow_up(&id, "r1", "s", "slow").await;
+    assert!(matches!(&sent, Delivery::Refused(why) if why.contains("may not have finished")), "{sent:?}");
+    assert_eq!(app.0.lock().unwrap().len(), 1);
 }
 
 /// The command line can do this beside a running engine.

@@ -26,9 +26,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
-const JOIN: &[u8] = b"agentmind/join/4";
-const SYNC: &[u8] = b"agentmind/sync/4";
-const ASK: &[u8] = b"agentmind/ask/4";
+const JOIN: &[u8] = b"agentmind/join/5";
+const SYNC: &[u8] = b"agentmind/sync/5";
+const ASK: &[u8] = b"agentmind/ask/5";
 
 const INVITE_PREFIX: &str = "agentmind-";
 /// How long an invite works.
@@ -135,13 +135,39 @@ pub trait Handler: Send + Sync + 'static {
     fn diff(&self, _session: &str, _scope: &Scope, _file: &FileChange) -> Result<Diff, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
+    fn fate(&self, _queued: &str, _sender: &Peer) -> Fate {
+        Fate::Waits
+    }
+    /// The requests that a teammate took and whose end the app wants to know, 100 at most.
+    fn unanswered(&self, _computer: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn ended(&self, _computer: &str, _request: &str, _fate: Fate) {}
 }
 
 impl Handler for () {}
 
+/// What became of a follow-up on the computer that has the session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Fate {
+    Waits,
+    /// The agent has it.
+    Sent,
+    /// A sentence says why the agent does not.
+    Failed(String),
+    /// It is not in the queue there any more.
+    Gone,
+}
+
+/// A computer's answer to `Ask::Live`: its sessions, the number of its last change, so that the teammate knows when to
+/// sync, and what it knows about the requests that were asked about.
+type News = (Live, i64, Vec<(String, Fate)>);
+
 #[derive(Serialize, Deserialize)]
 enum Ask {
-    Live,
+    /// Also asks what became of these requests.
+    Live { about: Vec<String> },
     ChangedFiles { session: String, scope: Scope },
     Diff { session: String, scope: Scope, path: String },
     FollowUp { request: String, session: String, text: String },
@@ -291,6 +317,19 @@ impl Made {
             _ => Err(RAN_OUT),
         }
     }
+}
+
+/// What became of a follow-up for another computer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Delivery {
+    /// It is in the queue there.
+    Done,
+    /// That computer does not take it. A sentence says why.
+    Refused(String),
+    /// It never left.
+    NotSent(Link),
+    /// It may have arrived. Trying again with the same request is safe for a week.
+    Unsure,
 }
 
 /// Makes the way to the other computers, if possible at the port that they know from last time. 0 is any port.
@@ -510,14 +549,15 @@ impl Team {
     }
 
     /// Joins the computer that made the invite, and with it its team. Returns its name.
-    /// `invite` is what a person pasted, so other words can stand around it. The same computer can try again with it.
+    /// `invite` is what a person pasted, so other words can stand around it. The same computer can try again with it, and
+    /// two that already are in one team but lost each other find each other again.
     pub async fn join(&self, invite: &str) -> Res<String> {
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
         if self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
             return Err("The computer that made this invite was removed from the team. Make the invite on this computer instead.".into());
         }
-        let knew = self.peer(&id).await?.is_some();
+        let together = self.touch(&id, |t| t.link.online());
         let mut renewed = false;
         for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
@@ -557,7 +597,8 @@ impl Team {
             };
             self.add_peer(id, name.clone(), addr).await?;
             conn.close(VarInt::from_u32(0), b"");
-            if knew && known {
+            // Two that lost each other, because both moved while they were closed, find each other again this way.
+            if together && known {
                 return Err(format!("{name} is already in your team. The invite can still be used for another computer.").into());
             }
             return Ok(name);
@@ -576,15 +617,28 @@ impl Team {
 
     /// Asks one computer which sessions are running and where a new task could start.
     pub async fn live(&self, computer: &str) -> Res<Live> {
-        self.ask(computer, &Ask::Live).await.map(|(live, _): (Live, i64)| live)
+        self.ask(computer, &Ask::Live { about: Vec::new() }).await.map(|(live, ..): News| live)
     }
 
-    /// Queues a follow-up on the computer that owns the session and returns its queue id. `computer` and
-    /// `session` come from `Store::owner`, `request` from `random_id`; reuse it when retrying the same
-    /// follow-up so it is queued once.
-    pub async fn follow_up(&self, computer: &str, request: &str, session: &str, text: &str) -> Res<String> {
-        let (request, session, text) = (request.into(), session.into(), text.into());
-        self.ask(computer, &Ask::FollowUp { request, session, text }).await
+    /// Queues a follow-up on the computer that owns the session. With the same `request` it is queued only once.
+    pub async fn follow_up(&self, computer: &str, request: &str, session: &str, text: &str) -> Delivery {
+        let ask = Ask::FollowUp { request: request.into(), session: session.into(), text: text.into() };
+        if let Err(e) = check(&ask) {
+            return Delivery::Refused(e.to_string());
+        }
+        let (conn, peer) = match self.connect(computer, ASK).await {
+            Ok(connected) => connected,
+            Err(e) => return Delivery::NotSent(why_not(e)),
+        };
+        let answer = question::<String>(&conn, &peer, &ask).await;
+        conn.close(VarInt::from_u32(0), b"");
+        match answer {
+            Ok(_) => Delivery::Done,
+            // It hung up before it read this.
+            Err(e) if e.is::<Cut>() => Delivery::NotSent(why_not(e)),
+            Err(e) if e.to_string().ends_with(RETRY) => Delivery::Unsure,
+            Err(e) => Delivery::Refused(e.to_string()),
+        }
     }
 
     /// Starts a task on one computer and returns the new session id. `request` works as in `follow_up`.
@@ -719,6 +773,10 @@ impl Team {
                 Err(Unclear) if resets < 3 => continue,
                 Err(Unclear) => Link::Offline,
             };
+            if link == Link::Removed {
+                let there = id.to_string();
+                let _ = self.db(move |s| Ok(s.note_refusal(&there, true)?)).await;
+            }
             let was_online = self.touch(id, |t| {
                 t.live = Live::default();
                 std::mem::replace(&mut t.link, link).online()
@@ -747,11 +805,13 @@ impl Team {
         drop(_place);
         let (conn, peer) = match conn {
             Ok(conn) => conn,
-            Err(e) => return Ok(e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0)),
+            Err(e) => return Ok(why_not(e)),
         };
         let mut failed = false;
         loop {
-            let (live, last): (Live, i64) = match question(&conn, &peer, &Ask::Live).await {
+            let (handler, from) = (self.handler.clone(), id.to_string());
+            let about = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
+            let (live, last, fates): News = match question(&conn, &peer, &Ask::Live { about }).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
                 Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer)),
@@ -763,8 +823,16 @@ impl Team {
                 }
             };
             failed = false;
+            if !fates.is_empty() {
+                let (handler, from) = (self.handler.clone(), id.to_string());
+                let _ = tokio::task::spawn_blocking(move || fates.into_iter().for_each(|(request, fate)| handler.ended(&from, &request, fate))).await;
+            }
             let there = id.to_string();
-            let behind = self.db(move |s| Ok(s.cursor(&there)? < last)).await.unwrap_or(false);
+            let look = self.db(move |s| {
+                s.note_refusal(&there, false)?;
+                Ok(s.cursor(&there)? < last)
+            });
+            let behind = look.await.unwrap_or(false);
             let new = self.touch(id, |t| {
                 let new = t.link != Link::Online || t.live != live;
                 // What could not be stored would only fail again. That waits for the interval.
@@ -1072,7 +1140,7 @@ impl Team {
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
-                    let looked_up = tokio::task::spawn_blocking(move || look_up(&*handler, &store, ask)).await;
+                    let looked_up = tokio::task::spawn_blocking(move || look_up(&*handler, &store, &peer, ask)).await;
                     looked_up.unwrap_or_else(|_| Err("there was an unexpected problem in AgentMind there".into()))
                 }
             };
@@ -1138,12 +1206,18 @@ impl Team {
 }
 
 /// Answers what only reads. Nothing here needs to be remembered for a retry.
-fn look_up(handler: &dyn Handler, store: &Mutex<Store>, ask: Ask) -> Result<Value, String> {
+fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask) -> Result<Value, String> {
     let answer = match ask {
-        // With the number of the last change here, so that the teammate knows when to sync.
-        Ask::Live => {
-            let last = held(store).conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get::<_, i64>(0));
-            serde_json::to_value((handler.live(), last.map_err(|e| e.to_string())?))
+        Ask::Live { about } => {
+            let last = held(store).conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0));
+            let fates = about.into_iter().take(100).map(|request| {
+                // Only this teammate's own requests are found.
+                let queued = held(store).reply(&peer.id, &request).ok().flatten();
+                let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
+                (request, fate)
+            });
+            let news: News = (handler.live(), last.map_err(|e| e.to_string())?, fates.collect());
+            serde_json::to_value(news)
         }
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?),
         Ask::Diff { session, scope, path } => {
@@ -1291,7 +1365,7 @@ pub fn random_id() -> String {
 
 fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live => return Ok(()),
+        Ask::Live { .. } => return Ok(()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -1324,6 +1398,11 @@ fn closed_with(conn: &Connection, code: VarInt) -> bool {
 fn cut(link: Link, name: &str) -> Error {
     let why = link.problem(name).unwrap_or_default();
     Box::new(Cut(link, why))
+}
+
+/// Why a teammate was not reached.
+fn why_not(e: Error) -> Link {
+    e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0)
 }
 
 /// Why a connection to a teammate ended.

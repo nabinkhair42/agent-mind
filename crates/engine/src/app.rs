@@ -47,8 +47,23 @@ pub struct Followup {
     pub failed: Option<String>,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
-    /// This person wrote it, it waits, and nothing in it is hidden.
+    /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
+    /// The computer it is for, when that is not this one, and how far it got.
+    pub to: Option<(String, Way)>,
+    /// When it was written, in seconds since 1970. None when nobody noted it.
+    pub at: Option<i64>,
+}
+
+/// How far a follow-up for another computer got.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// It waits here until that computer can be reached, for 7 days at most. It can be reworded and removed.
+    Here,
+    /// It is being sent, or was sent and the answer was lost. It may have arrived, so it is too late to change it.
+    Leaving,
+    /// That computer has it, and it waits there until the session is free.
+    There,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -220,17 +235,24 @@ impl App {
         Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
     }
 
-    /// For a teammate's session this returns once that computer has it. A follow-up that fails there later shows up there.
+    /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
+    /// the queue until that computer says that the agent has it, or why not.
     pub fn send(&self, session: &str, message: &str) -> Reply<()> {
-        if let Some((computer, there)) = self.elsewhere(session)? {
-            let send = async |team: &sync::Team, id: &str| team.follow_up(&computer, id, &there, message).await;
-            return self.team.send([&computer, &there, message], send).map(drop);
+        if let Some((computer, _)) = self.elsewhere(session)? {
+            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
+                return Err(near.link.problem(&near.peer.name).unwrap_or_default());
+            }
+            agentmind_messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            self.team.post();
+            return Ok(());
         }
         self.agents.send(&self.graph()?.store(), session, message).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
-        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
+        self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)?;
+        self.team.post();
+        Ok(())
     }
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
@@ -285,7 +307,8 @@ impl App {
         self.team.change(async |team| team.cancel(invite).await)
     }
 
-    /// Joins the team of the computer that made the invite, and returns that computer's name.
+    /// Joins the team of the computer that made the invite, and returns that computer's name. Also brings two computers of
+    /// a team together again that could not find each other.
     pub fn join(&self, invite: &str) -> Reply<String> {
         self.team.change(async |team| team.join(invite).await)
     }

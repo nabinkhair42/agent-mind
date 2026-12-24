@@ -207,6 +207,19 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
+    /// Notes whether a computer still knows this one, for `agentmind team`, which cannot ask it.
+    pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<()> {
+        if self.refused_by(peer)? != refused {
+            self.set_meta(&format!("refused:{peer}"), if refused { "1" } else { "0" })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a computer removed this one from the team, as far as this one knows.
+    pub fn refused_by(&self, peer: &str) -> Result<bool> {
+        Ok(self.meta(&format!("refused:{peer}"))?.as_deref() == Some("1"))
+    }
+
     /// Where to resume reading a peer. Fails for a computer that is not in the team.
     pub fn cursor(&self, peer: &str) -> Result<i64> {
         self.conn.query_row("SELECT cursor FROM computer WHERE id = ?1 AND NOT removed", [peer], |r| r.get(0))
@@ -299,6 +312,12 @@ impl Store {
         self.conn
             .query_row("SELECT coalesce(reply, '') FROM request WHERE peer = ?1 AND id = ?2", [peer, id], |r| r.get(0))
             .map(Some)
+    }
+
+    /// The reply to an earlier request of a peer. None when it has none, or is forgotten.
+    pub fn reply(&self, peer: &str, id: &str) -> Result<Option<String>> {
+        let sql = "SELECT reply FROM request WHERE peer = ?1 AND id = ?2 AND reply IS NOT NULL";
+        self.conn.prepare_cached(sql)?.query_row([peer, id], |r| r.get(0)).optional()
     }
 
     /// Saves the reply for a repeat of the same request, or forgets a failed one so it can be tried again.

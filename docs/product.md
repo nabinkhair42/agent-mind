@@ -86,7 +86,8 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
-| Learn that a follow-up failed later on another computer | Planned: today it shows only there |
+| Learn that a follow-up failed later on another computer | Built in the engine, tried only between two engines on one computer |
+| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back |
 
 ## Platforms
 
@@ -99,7 +100,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **The graph can miss files that an agent changed through shell commands**, and commits whose message is not in the command.
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
-- **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
+- **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
