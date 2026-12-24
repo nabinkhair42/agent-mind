@@ -30,18 +30,39 @@ CREATE TABLE IF NOT EXISTS source(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
-CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
-  INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
-END;
-CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
-  INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
-END;
-CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, body ON node
-WHEN old.label <> new.label OR old.body <> new.body BEGIN
-  INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
-  INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
-END;
 ";
+
+/// Keep the search index the same as the nodes. Those after `indexed_to` are not in it yet, see `index_later`.
+fn triggers() -> String {
+    let there = |rowid: &str| format!("{rowid} <= coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to'), {})", i64::MAX);
+    let add = "INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);";
+    let remove = "INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);";
+    format!(
+        "DROP TRIGGER IF EXISTS node_ai; DROP TRIGGER IF EXISTS node_ad; DROP TRIGGER IF EXISTS node_au;
+         CREATE TRIGGER node_ai AFTER INSERT ON node WHEN {} BEGIN {add} END;
+         CREATE TRIGGER node_ad AFTER DELETE ON node WHEN {} BEGIN {remove} END;
+         CREATE TRIGGER node_au AFTER UPDATE OF label, body ON node
+         WHEN (old.label <> new.label OR old.body <> new.body) AND {} BEGIN {remove} {add} END;",
+        there("new.rowid"),
+        there("old.rowid"),
+        there("old.rowid"),
+    )
+}
+
+/// From here on, new nodes wait for `index_now`, which must follow in the same transaction. SQLite writes the search
+/// index to the file for every node that a trigger adds to it, which takes longer than all the rest.
+pub(crate) fn index_later(tx: &Transaction) -> Result<()> {
+    tx.execute("INSERT INTO meta SELECT 'indexed_to', coalesce(max(rowid), 0) FROM node", []).map(drop)
+}
+
+pub(crate) fn index_now(tx: &Transaction) -> Result<()> {
+    tx.execute(
+        "INSERT INTO node_fts(rowid, label, body) SELECT rowid, label, body FROM node
+         WHERE rowid > (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to')",
+        [],
+    )?;
+    tx.execute("DELETE FROM meta WHERE key = 'indexed_to'", []).map(drop)
+}
 
 /// How far one transcript file has been read, and what we know about its session.
 #[derive(Default, Clone)]
@@ -357,6 +378,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     // With the time, a session's latest message is found without reading all of them. Takes about 8 seconds, once, for 900,000 messages.
     tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
+    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'node_ai' AND instr(sql, 'indexed_to'))", [], |r| r.get(0))? {
+        tx.execute_batch(&triggers())?;
+    }
     if lacks("source", "hash")? {
         tx.execute_batch(
             "ALTER TABLE source ADD COLUMN size INTEGER NOT NULL DEFAULT -1;
@@ -475,6 +499,44 @@ mod tests {
         assert_eq!(store.conn.query_row(title, [], |r| r.get::<_, String>(0)).unwrap(), "Title");
         drop(store);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn nodes_that_are_indexed_later_are_found_like_all_others() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        // As an earlier version made it.
+        store
+            .conn
+            .execute_batch(
+                "DROP TRIGGER node_ai; CREATE TRIGGER node_ai AFTER INSERT ON node BEGIN
+                   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
+                 END;",
+            )
+            .unwrap();
+        upgrade(&mut store.conn).unwrap();
+        let tx = store.conn.transaction().unwrap();
+        let put = |id: &str, text: &str| put_node(&tx, id, "message", "user", text, "").unwrap();
+        let remove = |id: &str| assert_eq!(tx.execute("DELETE FROM node WHERE id = ?1", [id]).unwrap(), 1);
+        let found = |word: &str| {
+            let sql = "SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1";
+            tx.query_row(sql, [word], |r| r.get::<_, i64>(0)).unwrap()
+        };
+        put("a", "apple");
+        put("b", "banana");
+        index_later(&tx).unwrap();
+        remove("b"); // Its number is free now, and the next one gets it.
+        put("c", "cherry");
+        put("d", "damson");
+        put("d", "elder");
+        put("e", "fig");
+        remove("e");
+        put("a", "grape");
+        index_now(&tx).unwrap();
+        put("f", "hazel");
+        assert_eq!(["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel"].map(found), [0, 0, 1, 0, 1, 0, 1, 1]);
+        // Fails when the index is not what the nodes say.
+        tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+        assert_eq!(tx.query_row("SELECT count(*) FROM meta WHERE key = 'indexed_to'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

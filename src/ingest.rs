@@ -2,7 +2,7 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 use crate::secrets::clean;
-use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
+use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -43,7 +43,7 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
             }
         } else if (path.extension().is_some_and(|e| e == "jsonl")
             || (agent == Agent::Codex && packed(&path) && !plain(&path).exists()))
-            && path.exists() // A link can point at a transcript that is gone.
+            && (entry.file_type().is_ok_and(|t| t.is_file()) || path.exists()) // A link can point at a transcript that is gone.
             && (depth == if agent == Agent::Claude { 1 } else { 3 } || parent_session(&path).is_some())
         {
             out.push((agent, path));
@@ -150,6 +150,8 @@ pub struct Ingester {
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
+    /// Size and time of every transcript that has nothing new. The graph knows them too, but asking it takes longer.
+    seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
 }
@@ -163,10 +165,15 @@ impl Ingester {
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
         let meta = path.metadata()?;
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
-        let (plain, state) = (plain(path), (meta.len(), modified));
+        let state = (meta.len(), modified);
+        if self.seen.get(path) == Some(&state) {
+            return Ok(false);
+        }
+        let plain = plain(path);
         let key = plain.to_string_lossy();
         let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
         if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, modified), |r| r.get(0))? {
+            self.seen.insert(path.into(), state);
             return Ok(false);
         }
         let changed = self.read(store, agent, path, &plain, state);
@@ -224,7 +231,9 @@ impl Ingester {
             // Forgetting the subagents' files has them read again, so their edits come back.
             let below = format!("{}{}", plain.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
+            self.seen.clear();
         }
+        index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
         loop {
@@ -292,6 +301,7 @@ impl Ingester {
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
         }
         forget(&tx, &pass)?;
+        index_now(&tx)?;
         let changed = pass.src.offset != start || rewritten;
         pass.src.hash = fingerprint(&tail);
         self.tail = tail;
