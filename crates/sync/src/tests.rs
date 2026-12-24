@@ -323,7 +323,9 @@ async fn an_invite_works_once_and_expires() {
     let (a, _ra) = net.start("ana").await;
     let (b, c) = (net.open("ben", ()).await, net.open("cy", ()).await);
     let used = invite(&a);
+    assert_eq!(a.invited(&used).await.unwrap(), Invited::Waiting);
     b.join(&used).await.unwrap();
+    assert_eq!(a.invited(&used).await.unwrap(), Invited::Used);
     let error = c.join(&used).await.unwrap_err().to_string();
     assert!(error.contains("already used or has expired"), "{error}");
 
@@ -331,6 +333,7 @@ async fn an_invite_works_once_and_expires() {
     for made in a.invites.lock().unwrap().values_mut() {
         made.0 -= INVITE_LIFE;
     }
+    assert_eq!(a.invited(&old).await.unwrap(), Invited::Ended);
     assert!(c.join(&old).await.is_err());
     assert!(c.join("agentmind-nonsense").await.is_err());
     assert!(a.join(&invite(&a)).await.unwrap_err().to_string().contains("made on this computer"));
@@ -736,6 +739,7 @@ async fn a_removal_by_another_process_ends_open_invites() {
     let open = invite(&a);
     let mut beside = Store::open(&net.dir("ana").join("graph.db")).unwrap();
     beside.update_team(&[], &[b.id()]).unwrap();
+    assert_eq!(a.invited(&open).await.unwrap(), Invited::Ended);
     assert!(b.live(&a.id()).await.is_err());
     assert!(b.join(&open).await.is_err() && c.join(&open).await.is_err());
     c.join(&invite(&a)).await.unwrap();

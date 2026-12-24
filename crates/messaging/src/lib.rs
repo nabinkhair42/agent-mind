@@ -2,6 +2,8 @@
 
 mod agents;
 
+pub use agents::prepared;
+
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -52,6 +54,15 @@ pub enum Blocked {
     RestartSession,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
+}
+
+/// How far an agent on this computer is prepared for follow-ups.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Prepared {
+    Ready,
+    /// Claude Code has the AgentMind mod, switched off.
+    ModOff,
+    ModMissing,
 }
 
 impl std::fmt::Display for Blocked {

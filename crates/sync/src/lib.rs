@@ -30,7 +30,8 @@ const SYNC: &[u8] = b"agentmind/sync/1";
 const ASK: &[u8] = b"agentmind/ask/1";
 
 const INVITE_PREFIX: &str = "agentmind-";
-const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
+/// How long an invite works.
+pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const INTERVAL: Duration = Duration::from_secs(30);
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For someone we do not know yet.
@@ -47,9 +48,12 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 const MAX_TEXT: usize = 30_000;
-const MAX_NAME: usize = 60;
+/// The most characters a computer's name keeps.
+pub const MAX_NAME: usize = 60;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
+/// Ends the error of a computer that did not answer.
+pub const OFFLINE: &str = "is offline. Try again when AgentMind is open there.";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Connections that have not shown yet that they belong to the team, and connections of one teammate.
 const MAX_STRANGERS: usize = 32;
@@ -129,6 +133,15 @@ struct Hello {
     removed: Vec<String>,
 }
 
+/// What became of an invite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Invited {
+    Waiting,
+    Used,
+    /// Its time ran out, or a computer was removed.
+    Ended,
+}
+
 /// Makes the way to the other computers.
 pub type Network = Arc<dyn Fn() -> Builder + Send + Sync>;
 
@@ -149,6 +162,8 @@ pub struct Team {
     /// When each was made, and how many computers had been removed by then. Kept in memory only, so an invite also
     /// ends when the app closes.
     invites: Mutex<HashMap<String, (SystemTime, usize)>>,
+    /// The secrets of invites that let a computer in.
+    used: Mutex<HashSet<String>>,
     /// Connections to peers, so that they can be counted, and closed when a peer is removed.
     open: Mutex<Vec<(String, WeakConnectionHandle)>>,
     /// Reading a peer twice at once would fetch the same data twice.
@@ -171,6 +186,7 @@ impl Team {
             store,
             handler: Arc::new(handler),
             invites: Mutex::default(),
+            used: Mutex::default(),
             open: Mutex::default(),
             pulls: Mutex::default(),
             requests: tokio::sync::Mutex::default(),
@@ -260,14 +276,19 @@ impl Team {
         Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
     }
 
+    /// What became of an invite made here. A removal ends every invite, because the removed computer may have seen it.
+    pub async fn invited(&self, invite: &str) -> Res<Invited> {
+        let (_, secret) = read_invite(invite).ok_or("That is not an invite.")?;
+        let removed = self.db(|s| Ok(s.removed()?.len())).await?;
+        if held(&self.invites).get(&secret).is_some_and(|invite| still_works(invite, removed)) {
+            return Ok(Invited::Waiting);
+        }
+        Ok(if held(&self.used).contains(&secret) { Invited::Used } else { Invited::Ended })
+    }
+
     /// Joins the computer that made the invite, and with it its team. Returns its name.
     pub async fn join(&self, invite: &str) -> Res<String> {
-        let (addr, secret): (EndpointAddr, String) = invite
-            .trim()
-            .strip_prefix(INVITE_PREFIX)
-            .and_then(|code| BASE64URL_NOPAD.decode(code.as_bytes()).ok())
-            .and_then(|json| serde_json::from_slice(&json).ok())
-            .ok_or("This is not a complete AgentMind invite. Copy the whole invite and try again.")?;
+        let (addr, secret) = read_invite(invite).ok_or("This is not a complete AgentMind invite. Copy the whole invite and try again.")?;
         let id = addr.id.to_string();
         if self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
             return Err("The computer that made this invite was removed from the team. Make the invite on this computer instead.".into());
@@ -443,7 +464,7 @@ impl Team {
                 Some(peer) => Ok((conn, peer)),
                 None => Err(format!("{} was removed from the team.", peer.name).into()),
             },
-            _ => Err(format!("{} is offline. Try again when AgentMind is open there.", peer.name).into()),
+            _ => Err(format!("{} {OFFLINE}", peer.name).into()),
         }
     }
 
@@ -497,7 +518,7 @@ impl Team {
     async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
         // Another process can remove a computer too, and that one may have seen the invite.
         let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
-        held(&self.invites).retain(|_, (made, then)| made.elapsed().is_ok_and(|age| age < INVITE_LIFE) && *then == removed.len());
+        held(&self.invites).retain(|_, invite| still_works(invite, removed.len()));
         if held(&self.invites).is_empty() {
             return Err(REFUSED);
         }
@@ -509,8 +530,12 @@ impl Team {
             if held(&self.invites).contains_key(&secret) && removed.contains(&id) {
                 return Ok(Err(REMOVED));
             }
-            if held(&self.invites).remove(&secret).is_none() {
-                return Ok(Err(REFUSED));
+            {
+                let mut invites = held(&self.invites);
+                if invites.remove(&secret).is_none() {
+                    return Ok(Err(REFUSED));
+                }
+                held(&self.used).insert(secret);
             }
             self.add_peer(id, clean_name(&name)).await?;
             send(&mut tx, &self.db(my_name).await?).await?;
@@ -755,6 +780,15 @@ fn clean(message: &impl Serialize) -> Res<Value> {
 fn is_clean(store: &Store) -> bool {
     let cleaned: Result<String, _> = store.conn.query_row("SELECT value FROM meta WHERE key = 'secret_rules'", [], |r| r.get(0));
     cleaned.is_ok_and(|rules| rules.parse().is_ok_and(|rules: u32| rules >= agentmind::secrets::RULES))
+}
+
+fn read_invite(invite: &str) -> Option<(EndpointAddr, String)> {
+    let code = invite.trim().strip_prefix(INVITE_PREFIX)?;
+    serde_json::from_slice(&BASE64URL_NOPAD.decode(code.as_bytes()).ok()?).ok()
+}
+
+fn still_works((made, then): &(SystemTime, usize), removed: usize) -> bool {
+    *then == removed && made.elapsed().is_ok_and(|age| age < INVITE_LIFE)
 }
 
 fn my_name(store: &mut Store) -> Res<String> {
