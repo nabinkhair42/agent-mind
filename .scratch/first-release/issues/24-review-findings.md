@@ -20,6 +20,7 @@
 - A computer that was removed and joins again has a new key, so a follow-up from before can reach a session there twice.
 - A member can make up 200 computers at one address. That address then gets about 3.5 MB in 40 seconds.
 - A member can end the open invites of others by removing a computer, also a made-up one. A new invite works.
+- When the last other computer of a team is removed and AgentMind is closed there soon after, the removed one may only see it as offline, because a computer without a team is not on the network. Its waiting follow-ups then fail after 7 days.
 
 ## Not looked at
 

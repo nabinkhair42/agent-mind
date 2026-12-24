@@ -279,7 +279,9 @@ fn follow_ups_wait(root: &Path) {
     drop(ben);
     until("ben is offline again", 5, || ana.link() == Some(Link::Offline));
     ana.send(2, "to nobody");
-    agentmind::store::Store::open(&folders.graph()).unwrap().update_team(&[], &[id]).unwrap();
+    // Without anybody in his team, ben would not be on the network at all.
+    let other = iroh::SecretKey::generate().public().to_string();
+    agentmind::store::Store::open(&folders.graph()).unwrap().update_team(&[other], &[id]).unwrap();
     let _ben = open(root, "ben", &network);
     until("ana hears that she was removed", 10, || ana.link() == Some(Link::Removed));
     until("nothing waits for ben any more", 10, || ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
