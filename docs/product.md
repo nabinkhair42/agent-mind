@@ -30,6 +30,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Give a session a name of its own, on this computer only | Built on macOS |
 | One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
+| Search sessions, messages, commits and files from every page | Built on macOS. In progress: each session once with its three best lines, and commands such as New task |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 

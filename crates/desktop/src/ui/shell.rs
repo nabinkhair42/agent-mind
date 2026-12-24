@@ -104,12 +104,16 @@ impl Shell {
                 window.close_dialog(cx);
                 this.open(open.clone(), window, cx);
             }),
+            cx.subscribe_in(&results, window, |this, _, go: &Go, window, cx| {
+                window.close_dialog(cx);
+                this.go(go.clone(), window, cx);
+            }),
             cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
-            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| match event {
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.find(cx),
-                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, cx)),
+                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, window, cx)),
                 _ => {}
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
