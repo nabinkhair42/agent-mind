@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 /// Between this computer's own programs, without any server that knows where the others are.
 fn direct() -> Network {
-    Arc::new(|| {
+    Arc::new(|port| {
         let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
-        builder.clear_ip_transports().bind_addr("127.0.0.1:0").unwrap()
+        builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap()
     })
 }
 
@@ -38,7 +38,7 @@ impl AddressLookupBuilder for Handle {
 /// Only through a relay, like two computers whose networks let nothing in.
 fn relayed(relay: &RelayMap, handle: &Handle) -> Network {
     let (relay, handle) = (relay.clone(), handle.clone());
-    Arc::new(move || {
+    Arc::new(move |_| {
         let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(relay.clone())).portmapper_config(PortmapperConfig::Disabled);
         builder.clear_ip_transports().ca_tls_config(CaTlsConfig::insecure_skip_verify()).address_lookup(handle.clone())
     })
@@ -164,7 +164,7 @@ fn on_the_same_network(root: &Path) {
     ana.app.set_name("Ana's Mac").unwrap();
     work(&ana.folders, 4, 1);
     until("the new session is read", 10, || ana.app.overview().unwrap().sessions.iter().any(|s| s.id.ends_with(&session(4))));
-    let ben = open(root, "ben", &network); // At another port, which nobody told ana.
+    let ben = open(root, "ben", &network);
     until("back after a restart: both are online", 10, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
     until("the name from meanwhile", 5, || ben.app.computers()[1].name == "Ana's Mac");
     until("the session from meanwhile", 5, || ben.sees(4, 1));

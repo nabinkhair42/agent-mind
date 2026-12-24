@@ -54,7 +54,8 @@ impl Handler for App {
 }
 
 struct Net {
-    lookup: MemoryLookup,
+    /// Stands for the servers that know where every computer is. None when they cannot be reached.
+    lookup: Option<MemoryLookup>,
     root: PathBuf,
 }
 
@@ -64,7 +65,13 @@ impl Net {
         let name = format!("agentmind-sync-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let root = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&root);
-        Self { lookup: MemoryLookup::new(), root }
+        Self { lookup: Some(MemoryLookup::new()), root }
+    }
+
+    fn without_servers() -> Self {
+        let mut net = Self::new();
+        net.lookup = None;
+        net
     }
 
     fn dir(&self, name: &str) -> PathBuf {
@@ -75,20 +82,19 @@ impl Net {
 
     /// Not on the network yet.
     fn quiet(&self, name: &str, handler: impl Handler) -> Arc<Team> {
-        self.quiet_at("127.0.0.1:0", name, handler)
+        self.quiet_at("127.0.0.1", name, handler)
     }
 
-    fn quiet_at(&self, at: &'static str, name: &str, handler: impl Handler) -> Arc<Team> {
-        let (lookup, dir) = (self.lookup.clone(), self.dir(name));
+    fn quiet_at(&self, at: &str, name: &str, handler: impl Handler) -> Arc<Team> {
+        let (lookup, dir, at) = (self.lookup.clone(), self.dir(name), at.parse::<std::net::IpAddr>().unwrap());
         let store = Store::open(&dir.join("graph.db")).unwrap();
-        let network = move || {
-            Endpoint::builder(presets::Minimal)
-                .relay_mode(RelayMode::Disabled)
-                .portmapper_config(PortmapperConfig::Disabled)
-                .address_lookup(lookup.clone())
-                .clear_ip_transports()
-                .bind_addr(at)
-                .unwrap()
+        let network = move |port| {
+            let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
+            let builder = builder.clear_ip_transports().bind_addr((at, port)).unwrap();
+            match &lookup {
+                Some(lookup) => builder.address_lookup(lookup.clone()),
+                None => builder,
+            }
         };
         Team::open(&dir, Arc::new(Mutex::new(store)), handler, Arc::new(network))
     }
@@ -97,8 +103,13 @@ impl Net {
         let team = self.quiet(name, handler);
         team.endpoint().await.unwrap();
         set_name(&held(&team.store), name).unwrap();
-        self.lookup.set_endpoint_info(addr(&team));
+        self.moved(&team);
         team
+    }
+
+    /// The servers hear where a computer is now.
+    fn moved(&self, team: &Team) {
+        self.lookup.as_ref().map(|lookup| lookup.set_endpoint_info(addr(team)));
     }
 
     async fn start(&self, name: &str) -> (Arc<Team>, JoinHandle<()>) {
@@ -158,7 +169,8 @@ fn invite(team: &Team) -> String {
 
 fn hello(members: &[String], removed: &[String]) -> Hello {
     let addr = SecretKey::generate().public().into();
-    Hello { cursor: 0, addr, members: members.into(), removed: removed.into() }
+    let members = members.iter().map(|id| Member { id: id.clone(), name: None, addr: None }).collect();
+    Hello { cursor: 0, addr, members, removed: removed.into() }
 }
 
 async fn stop(team: Arc<Team>, running: JoinHandle<()>) {
@@ -305,6 +317,142 @@ async fn a_member_introduces_a_new_computer_to_the_others() {
     eventually("c to have a's session", async || messages(&c, "one").await == 3).await;
 }
 
+/// Stands for another program at the port of a computer that was just closed.
+async fn take_port(addr: &EndpointAddr) -> std::net::UdpSocket {
+    let Some(iroh::TransportAddr::Ip(at)) = addr.addrs.first() else { panic!("{addr:?}") };
+    loop {
+        match std::net::UdpSocket::bind(at) {
+            Ok(socket) => return socket,
+            Err(_) => sleep(Duration::from_millis(10)).await,
+        }
+    }
+}
+
+/// Everyone has everyone's session, with its name.
+async fn all_have_all(teams: &[Arc<Team>]) {
+    let missing = async || {
+        let mut missing = Vec::new();
+        for (n, team) in teams.iter().enumerate() {
+            for (m, other) in teams.iter().enumerate().filter(|(m, _)| *m != n) {
+                if messages(team, &format!("s{m}")).await != 2 || owners(team, &format!("s{m}")).await != [format!("pc{m}")] {
+                    missing.push(format!("{n} from {m}: {:?}", link(team, &other.id()).await));
+                }
+            }
+        }
+        missing
+    };
+    let begun = Instant::now();
+    while !missing().await.is_empty() {
+        assert!(begun.elapsed() < Duration::from_secs(20), "{:#?}", missing().await);
+        sleep(Duration::from_millis(50)).await;
+    }
+    println!("all {} have everything after {:?}", teams.len(), begun.elapsed());
+}
+
+async fn several(net: &Net, count: usize) -> Vec<Arc<Team>> {
+    let mut teams = Vec::new();
+    for n in 0..count {
+        let (team, _) = net.start(&format!("pc{n}")).await;
+        write(&team, &format!("s{n}"), 2).await;
+        teams.push(team);
+    }
+    teams
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chain_finds_each_other_without_servers() {
+    let teams = several(&Net::without_servers(), 5).await;
+    for pair in teams.windows(2) {
+        pair[1].join(&invite(&pair[0])).await.unwrap();
+    }
+    all_have_all(&teams).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_join_at_once_through_different_members_without_servers() {
+    let teams = several(&Net::without_servers(), 9).await;
+    let mut joining = JoinSet::new();
+    for n in 1..teams.len() {
+        let (team, invite) = (teams[n].clone(), invite(&teams[(n - 1) / 2]));
+        joining.spawn(async move { team.join(&invite).await.unwrap() });
+    }
+    joining.join_all().await;
+    all_have_all(&teams).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_find_each_other_after_both_were_closed_without_servers() {
+    let net = Net::without_servers();
+    let ((a, ra), (b, rb)) = (net.start("ana").await, net.start("ben").await);
+    b.join(&invite(&a)).await.unwrap();
+    let (at, to, ports) = (a.id(), b.id(), [&a, &b].map(|team| addr(team)));
+    let online = async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
+    eventually("both to be online", async || online(&a, &b).await).await;
+    stop(a, ra).await;
+    stop(b, rb).await;
+    let ((a, ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    assert_eq!([&a, &b].map(|team| addr(team)), ports, "each one keeps its port");
+    eventually("both to be online again", async || online(&a, &b).await).await;
+
+    // Another program takes the port while ana is closed. Ana calls ben from another one.
+    stop(a, ra).await;
+    let _other = take_port(&ports[0]).await;
+    let (a, _ra) = net.start("ana").await;
+    assert_ne!(addr(&a), ports[0]);
+    eventually("both to be online at a new port", async || online(&a, &b).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_member_helps_two_that_both_moved_without_servers() {
+    let net = Net::without_servers();
+    let ((a, ra), (b, rb), (c, _rc)) = (net.start("ana").await, net.start("ben").await, net.start("cy").await);
+    b.join(&invite(&a)).await.unwrap();
+    c.join(&invite(&a)).await.unwrap();
+    let (at, to) = (a.id(), b.id());
+    let online = async |a: &Team, b: &Team| link(a, &to).await == Some(Link::Online) && link(b, &at).await == Some(Link::Online);
+    eventually("ana and ben to be online", async || online(&a, &b).await).await;
+    eventually("cy and ben to be online", async || link(&c, &to).await == Some(Link::Online)).await;
+    let old = [&a, &b].map(|team| addr(team));
+    stop(a, ra).await;
+    stop(b, rb).await;
+    // Neither can have its port again, so neither is where the other one knows it.
+    let _taken = [take_port(&old[0]).await, take_port(&old[1]).await];
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    assert!(addr(&a) != old[0] && addr(&b) != old[1]);
+    eventually("ana and ben to be online again", async || online(&a, &b).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_member_says_about_others_is_only_a_hint() {
+    let net = Net::without_servers();
+    let ((a, ra), b) = (net.start("ana").await, net.open("ben", ()).await);
+    b.join(&invite(&a)).await.unwrap();
+    ra.abort(); // Nobody is called from here on.
+    let (made_up, victim) = (SecretKey::generate().public(), "192.0.2.7");
+    let says = |id: &str, name: &str, ports: std::ops::Range<u16>| {
+        let addrs = ports.map(|port| iroh::TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
+        let members = vec![Member { id: id.into(), name: Some(name.into()), addr: Some(EndpointAddr::from_parts(id.parse().unwrap(), addrs)) }];
+        Hello { members, ..hello(&[], &[]) }
+    };
+    let shown = async |team: &Team, id: &str| team.peer(id).await.unwrap().unwrap().name;
+    // Of a computer that nobody met, a name without what cannot be seen, and a few addresses at most.
+    let id = made_up.to_string();
+    a.learn(&b.id(), says(&id, "Studio\u{202e} ghp_abcdefghijklmnopqrstuvwxyz", 40..60)).await.unwrap();
+    assert_eq!(shown(&a, &id).await, "Studio [secret removed: GitHub token]");
+    assert!(a.address_of(&id).await.unwrap().is_empty(), "ports of well-known services are not called");
+    a.learn(&b.id(), says(&id, "Ben", 5000..6000)).await.unwrap();
+    assert_eq!(a.address_of(&id).await.unwrap().addrs.len(), MAX_HINTS);
+    assert!(shown(&a, &id).await.starts_with("Ben (") && shown(&a, &b.id()).await.starts_with("ben ("), "a taken name shows whose it is");
+    // Ben gave his own name and address.
+    let mine = a.address_of(&b.id()).await.unwrap();
+    a.learn(&b.id(), says(&b.id(), "Eve", 7000..7001)).await.unwrap();
+    assert!(shown(&a, &b.id()).await.starts_with("ben ("));
+    assert!(mine.addrs.is_subset(&a.address_of(&b.id()).await.unwrap().addrs));
+    // And what was only heard is not passed on.
+    let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id)))).await.unwrap();
+    assert_eq!(heard, (None, None));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_uninvited_computer_gets_nothing() {
     let net = Net::new();
@@ -370,7 +518,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     stop(a, ra).await;
     refused(&d, &late, "did not answer").await;
     let (_a, _ra) = net.start("ana").await;
-    net.lookup.set_endpoint_info(addr(&_a));
+    net.moved(&_a);
     refused(&d, &late, "AgentMind was closed there").await;
     assert!(d.peers().await.unwrap().is_empty());
 }
@@ -464,7 +612,7 @@ async fn a_good_invite_works_on_a_bad_connection() {
     for n in 0..8 {
         let (addr, secret) = read_invite(&invite(&a)).unwrap();
         let invite = write_invite(&EndpointAddr::from_parts(addr.id, [iroh::TransportAddr::Ip(way)]), &secret).unwrap();
-        let team = net.quiet_at("[::1]:0", &format!("far {n}"), ());
+        let team = net.quiet_at("::1", &format!("far {n}"), ());
         joining.spawn(async move {
             let begun = Instant::now();
             (team.join(&invite).await.map_err(|e| e.to_string()), begun.elapsed())
@@ -798,7 +946,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     eventually("ana to be told what to do", async || link(&a, &b.id()).await == Some(Link::Removed)).await;
 
     a.join(&invite(&b)).await.unwrap();
-    net.lookup.set_endpoint_info(addr(&a));
+    net.moved(&a);
     a.wake.send_replace(());
     eventually("ben to drop the stolen computer", async || !knows(&b, &x.id()).await).await;
     assert!(knows(&b, &a.id()).await && knows(&a, &b.id()).await);
