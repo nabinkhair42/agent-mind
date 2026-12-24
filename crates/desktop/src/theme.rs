@@ -65,6 +65,8 @@ pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
+/// The most that the title of a session takes in the header.
+pub const TITLE: Pixels = px(280.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
 /// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
