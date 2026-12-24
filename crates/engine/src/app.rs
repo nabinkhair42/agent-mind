@@ -2,7 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
@@ -253,6 +253,11 @@ impl App {
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
+    }
+
+    /// What the person asked in a session, or only from one question on.
+    pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
+        graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
 
     pub fn search(&self, query: &str) -> Reply<Vec<Hit>> {
