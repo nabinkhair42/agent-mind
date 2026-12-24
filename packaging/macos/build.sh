@@ -32,6 +32,24 @@ codesign --verify --strict --deep "$app"
 
 ln -s /Applications "$out/dmg/Applications"
 dmg=$out/AgentMind-$version-$(uname -m).dmg
-hdiutil create -quiet -volname AgentMind -srcfolder "$out/dmg" -format UDZO "$dmg"
+# The icon of the opened image: a file with this name, and the mark "has its own icon" on the volume, which only a
+# writable image can take.
+hdiutil create -quiet -volname AgentMind -srcfolder "$out/dmg" -format UDRW "$out/writable.dmg"
+mkdir "$out/volume"
+hdiutil attach -quiet -nobrowse -mountpoint "$out/volume" "$out/writable.dmg"
+cp packaging/icon/agentmind.icns "$out/volume/.VolumeIcon.icns"
+xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$out/volume"
+hdiutil detach -quiet "$out/volume"
+hdiutil convert -quiet "$out/writable.dmg" -format UDZO -o "$dmg"
+rm "$out/writable.dmg"
+rmdir "$out/volume"
 hdiutil verify -quiet "$dmg"
+# The icon of the image file itself. It is kept beside the file's contents, so a download loses it.
+osascript -l JavaScript - "$PWD/packaging/icon/agentmind.icns" "$dmg" <<'JS'
+ObjC.import("AppKit");
+function run([icon, file]) {
+  const path = $(file).stringByStandardizingPath;
+  if (!$.NSWorkspace.sharedWorkspace.setIconForFileOptions($.NSImage.alloc.initWithContentsOfFile(icon), path, 0)) throw new Error("the image file got no icon");
+}
+JS
 echo "$dmg"
