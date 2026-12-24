@@ -5,11 +5,8 @@ use super::{Down, Open, OpenSettings, Shared, Up, secret};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::layout::Look;
 use agentmind_desktop::sidebar::{Line, lines};
 use agentmind_desktop::{app, words};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
@@ -138,6 +135,7 @@ impl Sidebar {
             rows.extend(Page::ALL.map(Go::Settings));
         } else {
             rows.extend(self.lines.iter().map(target));
+            rows.push(Go::Settings(Page::Computers));
         }
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
@@ -253,33 +251,16 @@ impl Sidebar {
         }
     }
 
-    /// This computer, by its name: AgentMind has no accounts.
-    fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (shared, this, quiet) = (self.shared.clone(), cx.entity().downgrade(), theme::label(cx.theme()));
-        let name = SharedString::from(self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into()));
-        let button = Button::new("user").ghost().accessibility_label(format!("{name}, settings"));
-        let button = button.w_full().h(theme::NAV_ROW).px(theme::CLOSE).rounded(theme::RADIUS).child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap(theme::CLOSE)
-                .text_size(theme::BODY)
-                .text_color(cx.theme().sidebar_foreground)
-                .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet))
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(Icon::new(IconName::Settings).with_size(theme::SMALL_ICON).flex_none().text_color(quiet)),
-        );
-        button.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-            let (now, this) = (shared.layout.get().look, this.clone());
-            let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |_, cx| cx.emit(Go::Settings(Page::Computers)));
-            };
-            let settings = PopupMenuItem::new("Settings").action(Box::new(OpenSettings)).on_click(open);
-            Look::ALL.into_iter().fold(menu.min_w(theme::MENU).item(settings).separator().label("Look"), |menu, (name, look)| {
-                let shared = shared.clone();
-                menu.item(PopupMenuItem::new(name).checked(look == now).on_click(move |_, window, cx| shared.look(look, window, cx)))
-            })
-        })
+    /// This computer, by its name: AgentMind has no accounts. It leads to Settings.
+    fn user(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let name = self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into());
+        let quiet = theme::label(cx.theme());
+        self.button("user", Go::Settings(Page::Computers), format!("{name}, settings"), window, cx)
+            .tooltip(|window, cx| Tooltip::new("Settings").action(&OpenSettings, Some("Shell")).build(window, cx))
+            .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(Icon::new(IconName::Settings).with_size(theme::ICON).flex_none().text_color(quiet))
+            .test_support()
     }
 }
 
@@ -364,6 +345,6 @@ impl Render for Sidebar {
                     .child(rows)
                     .child(Scrollbar::vertical(&self.list)),
             )
-            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))
+            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(window, cx)))
     }
 }

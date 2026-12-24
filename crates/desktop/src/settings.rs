@@ -1,8 +1,8 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{Computer, INVITE_LIFE, MAX_NAME, OFFLINE};
+use crate::app::{Computer, INVITE_LIFE, MAX_NAME, OFFLINE, Prepared};
 use crate::graph::{Agent, Session, State};
-use crate::words::{ago, count};
+use crate::words::{self, ago, count};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,16 +68,56 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// How many of an agent's open sessions on this computer take follow-ups.
-pub fn sessions(sessions: &[Arc<Session>], agent: Agent) -> String {
+/// What a page says about one agent.
+#[derive(PartialEq, Debug, Default)]
+pub struct Standing {
+    /// What needs the person, in a word or two. None while all is well.
+    pub needs: Option<&'static str>,
+    pub line: String,
+    /// What to do about it, and the command for that.
+    pub step: Option<String>,
+    pub command: Option<String>,
+}
+
+/// Whether an agent is on this computer and follow-ups reach it. `found` is what its program answered, and `install`
+/// the command that installs the mod, when there is one.
+pub fn standing(agent: Agent, found: &Result<Prepared, String>, sessions: &[Arc<Session>], install: Option<&str>) -> Standing {
+    let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
     let open = || sessions.iter().filter(|s| s.agent == Some(agent) && s.computer.is_none() && !matches!(s.state, State::Finished | State::Elsewhere));
-    match (open().count(), open().filter(|s| s.blocked.is_none()).count()) {
-        (0, _) => "No session is open.".into(),
-        (1, 1) => "1 session is open and can receive follow-ups.".into(),
-        (1, _) => "1 session is open and cannot receive follow-ups.".into(),
-        (n, can) if can == n => format!("{n} sessions are open and can receive follow-ups."),
-        (n, 0) => format!("{n} sessions are open. None can receive follow-ups."),
-        (n, can) => format!("{n} sessions are open. {can} can receive follow-ups."),
+    let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
+    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
+    match found {
+        Err(why) if why.ends_with("was not found on this computer.") => {
+            step("Not found", why, &format!("Install {name}, until this command works in a terminal."), Some(&format!("{program} --version")))
+        }
+        Err(why) => Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
+        Ok(Prepared::ModMissing) => {
+            let how = match install {
+                Some(_) => "Run this command in a terminal to install it. It changes your Claude Code settings.",
+                None => "To install it, follow crates/messaging/claude-mod/README.md in the source code of AgentMind. That changes your Claude Code settings.",
+            };
+            step("Mod missing", "Follow-ups do not reach it, because the AgentMind mod is not installed in it.", how, install)
+        }
+        Ok(Prepared::ModOff) => {
+            let how = "Run this command in a terminal to switch it on. It changes your Claude Code settings.";
+            step("Mod off", "Follow-ups do not reach it, because the AgentMind mod is switched off in it.", how, Some("claude plugin enable agentmind@agentmind"))
+        }
+        Ok(Prepared::Ready) => {
+            let line = match (all, can) {
+                (0, _) => "Follow-ups reach it. No session is open.".into(),
+                (1, 1) => "Follow-ups reach its open session.".into(),
+                (1, _) => "Follow-ups do not reach its open session.".into(),
+                _ if all == can => format!("Follow-ups reach all {all} open sessions."),
+                (_, 0) => format!("Follow-ups do not reach its {all} open sessions."),
+                _ => format!("Follow-ups reach {can} of {all} open sessions."),
+            };
+            match agent {
+                _ if all == can => Standing { line, ..Standing::default() },
+                Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
+                // Nothing the person must do: such a session cannot take any.
+                _ => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
+            }
+        }
     }
 }
 
@@ -146,5 +186,40 @@ mod tests {
         assert_eq!((left(540).unwrap().as_str(), left(600), left(900)), ("1 minute left", None, None));
         assert_eq!(beginning(&format!("agentmind-{}", "x".repeat(300))).chars().count(), 25);
         assert_eq!(beginning("short"), "…");
+    }
+
+    #[test]
+    fn an_agent_says_what_it_needs() {
+        let session = |blocked: bool| {
+            Arc::new(Session {
+                id: "a".into(),
+                title: "a".into(),
+                project: "shop".into(),
+                at: 0,
+                agent: Some(Agent::Claude),
+                computer: None,
+                state: State::Ready,
+                needs_you: None,
+                blocked: blocked.then(|| "made up".into()),
+                folder: None,
+                latest: Default::default(),
+                queued: 0,
+                failed: false,
+                followup: None,
+            })
+        };
+        let says = |found: Result<Prepared, &str>, sessions: &[Arc<Session>]| {
+            let all = standing(Agent::Claude, &found.map_err(String::from), sessions, None);
+            (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
+        };
+        let (free, stuck) = (session(false), session(true));
+        assert_eq!(says(Ok(Prepared::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
+        assert_eq!(says(Ok(Prepared::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
+        assert_eq!(says(Ok(Prepared::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
+        assert_eq!(says(Ok(Prepared::ModOff), &[]).2, "claude plugin enable agentmind@agentmind");
+        assert_eq!(says(Ok(Prepared::ModMissing), &[]).2, "", "without an installed app there is no command to show");
+        let missing = says(Err("The claude command was not found on this computer."), &[]);
+        assert_eq!((missing.0, missing.2.as_str()), ("Not found", "claude --version"));
+        assert_eq!(says(Err("made up"), &[]), ("Not working", "made up".into(), "".into()));
     }
 }

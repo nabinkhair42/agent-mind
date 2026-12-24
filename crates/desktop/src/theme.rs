@@ -57,8 +57,6 @@ pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.
 pub const INDENT: Pixels = px(31.);
 pub const FOOTER: Pixels = px(52.);
-/// The menu of the user control, as wide as its row.
-pub const MENU: Pixels = px(240.);
 pub const ICON: Pixels = px(16.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
@@ -100,7 +98,10 @@ pub const BUBBLE_RADIUS: Pixels = px(18.);
 pub const OVERLAP: Pixels = BUBBLE_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(220.);
+pub const SETTING_ROW: Pixels = px(60.);
 pub const FIELD: Pixels = px(240.);
+/// The button that makes an invite and then copies it, wide enough for each of its labels.
+pub const INVITE: Pixels = px(124.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);

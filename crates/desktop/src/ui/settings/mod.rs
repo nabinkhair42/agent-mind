@@ -118,8 +118,7 @@ impl Render for Settings {
             View::Agents(view) => view.clone().into_any_element(),
             View::General => general::page(&self.shared, cx).into_any_element(),
         };
-        let title = div().id("title").role(Role::Heading).text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(self.page.name());
-        let column = v_flex().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).gap(theme::WIDE).child(title).child(view);
+        let column = div().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
         let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
         v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY).child(header(ways, &self.shared, window, cx)).child(
             div()
@@ -135,22 +134,23 @@ impl Render for Settings {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
+/// The name of a page, and the one thing to do there when there is one.
+fn heading(page: Page, action: Option<Button>) -> Div {
+    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(page.name());
+    h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
+}
+
 /// Rows that belong together, in one card.
-fn section(name: Option<&'static str>, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+fn card(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     let theme = cx.theme();
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
-    v_flex()
-        .w_full()
-        .gap(theme::CLOSE)
-        .children(name.map(|name| div().text_color(theme.muted_foreground).child(name)))
-        .child(v_flex().w_full().rounded(theme::RADIUS).bg(theme.muted).children(rows.map(|row| row.mx(theme::APART))))
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().mx(theme::APART).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    v_flex().w_full().rounded(theme::TRAY_RADIUS).bg(theme.muted).children(rows)
 }
 
 /// What it is and its present state, and one control. In a narrow window the control goes below.
-fn row(name: impl Into<SharedString>, note: Note, control: impl IntoElement, cx: &App) -> Div {
-    let name: SharedString = name.into();
-    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().truncate().child(name.clone())).child(say(name, note, cx));
-    h_flex().flex_wrap().gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
+fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(name).child(say(id, note, cx));
+    h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
 }
 
 /// Read aloud when it changes. `about` tells one such line from the others.
