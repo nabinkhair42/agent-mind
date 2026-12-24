@@ -23,7 +23,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Every page and state looked at again and corrected, also in a narrow window | `window-polish` | Started |
 | Window buttons at the left on Linux | `linux-buttons` | Started. With a recommendation for what closing the window does on Windows and Linux |
 | Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Started. A security review follows |
-| Out of credit (issue 23), Kiro (16) and Antigravity (15): facts first | none | Started, research only |
+| Out of credit (issue 23), Kiro (16) and Antigravity (15) | none | The facts are there. Building starts when the queue work of `prompt-engine` is merged |
+| Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none | Found by reading, not seen yet. Comes right after `prompt-engine` |
 
 ## Waits for the owner
 
@@ -31,7 +32,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
-- When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
+- When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23). Recommended: by themselves when the agent named the time
 - The interface as a whole. Packages for others wait for that; the owner gets one for their own Mac now
 
 ## Later

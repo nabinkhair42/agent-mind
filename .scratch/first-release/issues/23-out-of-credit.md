@@ -14,8 +14,10 @@
 ## Facts
 
 - AgentMind stores no login and never switches accounts. The person does that in the agent.
-- Not checked yet: how each agent reports that its limit is reached, whether it names the time, and whether a waiting message is refused, lost or kept.
+- [The research of 25 December](../research-credit-kiro-antigravity.md) says how each agent reports a used-up limit, with links, and proposes the smallest build. Nothing in it was tried with a running agent.
+- Claude Code and Codex name the time of the reset in the transcript. OpenCode does so only sometimes, Copilot never.
+- Today AgentMind marks a follow-up as `sent` in all these cases. Codex starts every queued message at the limit, refuses each and drops it from its queue, so one limit can use up all that wait there.
 
 ## For the owner
 
-- Should a follow-up be sent by itself as soon as there is credit again, or only after a click?
+- Should a follow-up be sent by itself as soon as there is credit again, or only after a click? Recommended: by itself when the agent named a time, else after a click on "Try now".
