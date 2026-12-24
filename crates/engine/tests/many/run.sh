@@ -131,18 +131,23 @@ together() { begin; computers 1 "$team" a; since=$(now); gather 1 "$team"; since
 
 # names_relay <invite>: whether it works beyond the network of the computer that made it.
 names_relay() { case $(printf %s "${1#agentmind-}" | tr -- '-_' '+/' | base64 -d 2>/dev/null) in *'"Relay"'*) echo "names the relay" ;; *) echo "names NO relay" ;; esac; }
-# Everyone asks to join at the same moment, also those whose own inviter has not joined yet. One running engine can make many
-# invites, which the real program cannot.
+# A tree of invites: c1 invites c2 and c3, c2 invites c4 and c5, and so on. Those of one row join at the same moment. Each row waits
+# for the one before: a computer that invites somebody before it joins itself has a team of its own, and two teams never become one.
+# One running engine can make many invites, which the real program cannot.
 gather_at_once() {
-    local n
+    local n first=2 last
     for n in $(all); do up "$n" & done; wait
-    say "$((team - 1)) join at the same moment, through a tree of invites"
+    say "$((team - 1)) join through a tree of invites, a row at a time"
     sleep "${WARM:-0}"
-    for n in $(seq 2 "$team"); do (
-        asked=$(now); at=$(invite $((n / 2))); took=$(echo "$(now) - $asked" | bc)
-        by="with an invite of c$((n / 2)) that $(names_relay "$at") and took $(printf %.1f "$took") s"
-        if join "$n" "$at"; then say "c$n joined $by"; else say "c$n did NOT join $by"; fi
-    ) & done; wait
+    while [ "$first" -le "$team" ]; do
+        last=$((first * 2 - 1 < team ? first * 2 - 1 : team))
+        for n in $(seq "$first" "$last"); do (
+            asked=$(now); at=$(invite $((n / 2))); took=$(echo "$(now) - $asked" | bc)
+            by="with an invite of c$((n / 2)) that $(names_relay "$at") and took $(printf %.1f "$took") s"
+            if join "$n" "$at"; then say "c$n joined $by"; else say "c$n did NOT join $by"; fi
+        ) & done; wait
+        first=$((last + 1))
+    done
     since=$(now)
 }
 # move <number>: gives it another address in the same network.
