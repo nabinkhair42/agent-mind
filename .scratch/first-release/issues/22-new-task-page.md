@@ -15,5 +15,5 @@
 
 - "A connected one" was a second engine in another folder of the same Mac, with made-up data. Two real computers were not tried, nor Windows and Linux.
 - The menus start with the last choice, no longer with the project on the screen.
-- A task sent to another computer begins with "Task from <name>, sent through AgentMind…". The reader takes that line as the title, so all of them look alike until the agent names its session.
-- Another computer sends no project names, so its projects show their folder's name: `api`, not `acme/api`.
+- A task sent to another computer begins with "Task from <name>, sent through AgentMind…". Its title is now its own first words, on every computer that reads it with this version; the line stays in the conversation. A session that already has the old title keeps it until its transcript is read again from the start.
+- Another computer sends no project names, so its projects show their folder's name: `api`, not `acme/api`. The graph here cannot tell either: it knows the projects of a teammate's sessions, but no folder. Comparing names would guess wrong when a session ran in a subfolder, such as `monorepo/api` beside `acme/api`, and a task would start in the wrong project. It needs the project names beside the folders in `Live` (`crates/sync`).
