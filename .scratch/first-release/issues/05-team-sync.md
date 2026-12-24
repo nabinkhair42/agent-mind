@@ -16,11 +16,11 @@
 
 Tested with several computers simulated on one Mac. On Windows and Linux it was only type-checked.
 
-The engine's test joins two engines over local connections: a session of the second appears on the first, takes a follow-up and a new task there with the sender named, and shows its changes. What the first did while the second engine was closed arrives when it opens again. A computer that really slept has not been tried.
+The engine's test joins two engines over local connections: a session of the second appears on the first, takes a follow-up and a new task there with the sender named, and shows its changes. What the first did while the second engine was closed arrives when it opens again. A container that was paused for 20 minutes was in step again afterwards. A laptop with a closed lid has not been tried.
 
 `agentmind invite` and `agentmind join` were also tried as two programs on one Mac with the real network settings: a session arrived about 3 seconds after joining, and a used invite was refused. Both programs were on the same computer, so this says nothing about relays.
 
-The first invite of a computer was often written before its relay was found, and then failed on every other network. iroh waits 3 seconds for an answer over UDP before it takes a relay, and AgentMind waited just as long. It now waits up to 10 seconds, goes on as soon as the relay is there, and says when an invite only works on the same network. `connect.rs` has a relay that is silent over UDP: with the old wait it failed 8 times of 8. The fix was not tried with iroh's public relays.
+The first invite of a computer was often written before its relay was found, and then failed on every other network. iroh waits 3 seconds for an answer over UDP before it takes a relay, and AgentMind waited just as long. It now waits up to 10 seconds, goes on as soon as the relay is there, and says when an invite only works on the same network. `connect.rs` has a relay that is silent over UDP: with the old wait it failed 8 times of 8. The numbers are below.
 
 Known limits of the connected engine:
 
@@ -45,7 +45,19 @@ Speed, measured on 24 December 2026 with `crates/engine/examples/team_cost.rs`: 
 - The new version ran on a quiet Mac, 95 to 98 % idle except once at 86 %. A person used the Mac during some of the runs of the version before, so those numbers can be too high. That version is commit 825aac8.
 - While a new computer gets everything from nine others, it needs at most 113 MB, and its board answers within 14 ms.
 - **A quiet team of ten**, measured for five minutes, costs each computer about 0.6 % of one processor core, 13 wake-ups and 2 kB sent a second, and 41 MB. An engine without a team needs 0.4 to 0.5 %. Nearly all of that is looking every 1.5 seconds whether a transcript changed, so it grows with the number of transcripts. In another run, while the Mac's screen was off, the same work took 1.1 %. The likely reason is that the processor ran slower: at low priority the same work takes 1.15 %.
+- **The first reading of 5,000 sessions** by one engine without a team takes 58 and 71 seconds in two runs, against 74 before the work on speed, with a quiet Mac. So the faster indexes cost nothing there.
 - Not measured: a real laptop on battery, and a quiet computer with many thousand transcripts.
+
+**The first invite of a computer and its relay**, measured on 24 December 2026 with `crates/engine/tests/many`. Two networks had only a relay between them, and four computers joined at the same moment, two of them from the other network. Each row is ten runs:
+
+| | Invites that name the relay | Joined from the other network | Joined in the same network |
+|---|---|---|---|
+| Before the correction, commit 4cde838 | 4 of the 20 used from the other network | 4 of 20 | 20 of 20 |
+| After it, commit d4a7b87 | 40 of 40 | 20 of 20 | 20 of 20 |
+
+- An invite took 3.2 to 3.3 seconds after the correction, because it goes on as soon as the relay is there.
+- With iroh's public relay, the real program in a container with internet named it in 0 of 5 first invites before, and in 5 of 5 after, within 3.9 to 4.1 seconds. On the Mac itself it was there after 2.1 to 2.8 seconds. Windows was not measured.
+- With a fifth of all packets lost, one computer of four once could not join within 10 seconds, before the correction. It says so, and the same invite can be used again. In three runs after it, all 12 joined, and all 600 follow-ups arrived once and in order.
 
 Known limits of what a stranger or a wrong clock can do:
 
