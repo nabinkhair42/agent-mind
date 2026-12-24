@@ -2,9 +2,10 @@
 
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
+use agentmind::subagents;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
-use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
+use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params, params_from_iter};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,6 +53,8 @@ pub struct Session {
     pub blocked: Option<String>,
     pub folder: Option<PathBuf>,
     pub latest: Latest,
+    /// How many of its sub-agents work now.
+    pub agents_working: usize,
     /// Follow-ups that wait for delivery.
     pub queued: usize,
     /// Its latest follow-up was not delivered.
@@ -71,6 +74,33 @@ pub struct Latest {
     pub file: Option<String>,
     pub files: usize,
     pub commits: usize,
+}
+
+/// An agent that a session started. Its id also opens its conversation, files and commits.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SubAgent {
+    pub id: String,
+    pub task: String,
+    /// What it was started as, such as `Explore`. Can be empty.
+    pub role: String,
+    pub state: AgentState,
+    /// In seconds since 1970, or 0 when not known.
+    pub started: i64,
+    /// Last activity, in the same way.
+    pub at: i64,
+    /// The sub-agent in the same list that started it. None when the session did.
+    pub parent: Option<String>,
+    pub files: usize,
+    pub commits: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum AgentState {
+    Working,
+    /// It ended, also when it failed or was stopped.
+    Finished,
+    /// Nothing says that it ended, and nothing says that it still works.
+    Unknown,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -192,6 +222,7 @@ impl Graph {
                 }),
                 folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
                 latest,
+                agents_working: 0,
                 queued: 0,
                 failed: false,
                 followup: None,
@@ -211,6 +242,69 @@ impl Graph {
         }
         search(&finder.conn, query)
     }
+}
+
+/// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
+const SILENT: i64 = 10 * 60;
+
+/// `open` is the session, when it is open, and `at` the sub-agent's last activity.
+// shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when its session's agent
+// does not say when it was opened, which only Claude Code does.
+fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> AgentState {
+    let Some(tools) = subagents::state(body).0 else { return AgentState::Finished };
+    let Some(open) = open else { return AgentState::Unknown };
+    match open.started_at.map(|opened| at >= opened) {
+        Some(false) => AgentState::Unknown, // Left over from before the session was closed and opened again.
+        Some(true) if tools > 0 => AgentState::Working, // A tool can take hours.
+        _ if now - at < SILENT => AgentState::Working,
+        _ => AgentState::Unknown,
+    }
+}
+
+/// The sub-agents of a session: working ones first, then by when they started, latest first.
+pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) -> Result<Vec<SubAgent>> {
+    let mut agents = conn
+        .prepare_cached(
+            "SELECT n.id, n.label, n.body, coalesce(unixepoch(e.at), 0), coalesce(unixepoch(n.at), 0), unixepoch('now'),
+               (SELECT p.src FROM edge s JOIN edge p ON p.src = s.dst AND p.rel = 'part_of' AND p.dst = ?1 WHERE s.src = n.id AND s.rel = 'started_by'),
+               (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'edited'), (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'committed')
+             FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'part_of' ORDER BY e.at DESC, n.id",
+        )?
+        .query_map([session], |r| {
+            let (body, at): (String, i64) = (r.get(2)?, r.get(4)?);
+            Ok(SubAgent {
+                id: r.get(0)?,
+                task: r.get(1)?,
+                role: subagents::state(&body).1.into(),
+                state: agent_state(&body, at, r.get(5)?, open),
+                started: r.get(3)?,
+                at,
+                parent: r.get(6)?,
+                files: r.get::<_, i64>(7)? as usize,
+                commits: r.get::<_, i64>(8)? as usize,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    agents.sort_by_key(|agent| agent.state != AgentState::Working);
+    Ok(agents)
+}
+
+/// How many sub-agents work in each open session that has any. One query for all.
+pub fn agents_working(conn: &Connection, live: &LiveMap) -> Result<HashMap<String, usize>> {
+    let mut working = HashMap::new();
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT e.dst, n.body, coalesce(unixepoch(n.at), 0), unixepoch('now') FROM edge e JOIN node n ON n.id = e.src
+         WHERE e.dst IN ({}) AND e.rel = 'part_of'",
+        vec!["?"; live.len()].join(", ")
+    ))?;
+    let mut rows = stmt.query(params_from_iter(live.keys()))?;
+    while let Some(row) = rows.next()? {
+        let (session, body): (String, String) = (row.get(0)?, row.get(1)?);
+        if agent_state(&body, row.get(2)?, row.get(3)?, live.get(&session)) == AgentState::Working {
+            *working.entry(session).or_default() += 1;
+        }
+    }
+    Ok(working)
 }
 
 /// Every project, latest activity first.
@@ -500,6 +594,7 @@ mod tests {
                 agent: "claude".into(),
                 session: "b".into(),
                 busy: Some(true),
+                started_at: None,
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,
                 blocked: None,
@@ -527,6 +622,76 @@ mod tests {
         tx.commit().unwrap();
         drop(store);
         assert_eq!(graph.sessions(&live).unwrap()[1].latest.line, "Newer");
+    }
+
+    #[test]
+    fn a_sub_agent_works_only_while_the_facts_say_so() {
+        let live = |started_at| LiveSession { started_at, ..LiveSession::default() };
+        let now = 100_000;
+        for (body, at, open, want) in [
+            ("ended\nExplore", now, Some(live(Some(0))), AgentState::Finished),
+            ("ended", now, None, AgentState::Finished),
+            ("0", now - 5, Some(live(Some(0))), AgentState::Working),
+            ("0", now - 5, Some(live(None)), AgentState::Working),
+            ("0", now - 5, None, AgentState::Unknown),
+            // Silent for an hour: a tool can take that long, a model cannot.
+            ("2", now - 3600, Some(live(Some(0))), AgentState::Working),
+            ("0", now - 3600, Some(live(Some(0))), AgentState::Unknown),
+            ("2", now - 3600, Some(live(None)), AgentState::Unknown),
+            // From before the session was opened again.
+            ("2", now - 5, Some(live(Some(now - 1))), AgentState::Unknown),
+            ("nonsense", 0, Some(live(Some(0))), AgentState::Unknown),
+        ] {
+            assert_eq!(agent_state(body, at, now, open.as_ref()), want, "{body} {at} {open:?}");
+        }
+    }
+
+    #[test]
+    fn three_hundred_sub_agents_are_listed_quickly_and_working_ones_first() {
+        let graph = graph("agents");
+        let mut store = graph.store();
+        let now: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).unwrap();
+        let tx = store.conn.transaction().unwrap();
+        for session in ["a", "b"] {
+            for i in 0..300 {
+                let (id, session) = (format!("subagent:{session}/{i}"), format!("session:{session}"));
+                let state = if i % 100 == 7 { "1" } else { "ended" };
+                put_node(&tx, &id, "subagent", &format!("Task {i}"), &format!("{state}\nExplore"), &now).unwrap();
+                put_edge(&tx, &id, "part_of", &session, &format!("2026-02-01T{:02}:{:02}:00Z", i / 60, i % 60)).unwrap();
+                for n in 0..20 {
+                    put_node(&tx, &format!("file:p:{n}"), "file", &format!("src/{n}.rs"), "", &now).unwrap();
+                    put_edge(&tx, &id, "edited", &format!("file:p:{n}"), &now).unwrap();
+                }
+                for n in 0..if i == 7 { 70 } else { 2 } {
+                    put_node(&tx, &format!("sub{id}:{n}"), "submessage", "assistant", "Text about coupons", &now).unwrap();
+                    put_edge(&tx, &format!("sub{id}:{n}"), "said_in", &id, &now).unwrap();
+                }
+            }
+        }
+        for parent in ["subagent:a/7", "subagent:b/7", "subagent:a/none"] {
+            put_edge(&tx, "subagent:a/8", "started_by", parent, &now).unwrap();
+        }
+        tx.commit().unwrap();
+
+        let live = LiveMap::from([("session:a".into(), LiveSession::default()), ("session:c".into(), LiveSession::default())]);
+        let begun = std::time::Instant::now();
+        let agents = sub_agents(&store.conn, "session:a", live.get("session:a")).unwrap();
+        let listed = begun.elapsed();
+        let working = agents_working(&store.conn, &live).unwrap();
+        println!("300 sub-agents: listed in {listed:?}, counted in {:?}", begun.elapsed() - listed);
+        assert!(cfg!(debug_assertions) || listed.as_millis() < 30, "{listed:?}");
+        assert_eq!(working, HashMap::from([("session:a".into(), 3)]), "not the ones of a closed session");
+        assert_eq!(agents.iter().take(4).map(|a| a.task.as_str()).collect::<Vec<_>>(), ["Task 207", "Task 107", "Task 7", "Task 299"]);
+        assert_eq!((agents.len(), agents[0].files, agents[0].commits, agents[0].role.as_str()), (300, 20, 0, "Explore"));
+        let nested: Vec<_> = agents.iter().filter_map(|a| Some((a.id.as_str(), a.parent.as_deref()?))).collect();
+        assert_eq!(nested, [("subagent:a/8", "subagent:a/7")]);
+
+        let page = messages(&store.conn, "subagent:a/7", Place::Latest).unwrap();
+        assert_eq!((page.messages.len(), page.older, files(&store.conn, "subagent:a/7").unwrap().len()), (60, true, 20));
+        drop(store);
+        // Many messages of sub-agents, and still only sessions here.
+        assert_eq!(graph.sessions(&live).unwrap().len(), 3);
+        assert_eq!(graph.search("coupons").unwrap().len(), 51);
     }
 
     #[test]

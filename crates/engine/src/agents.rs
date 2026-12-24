@@ -257,7 +257,7 @@ fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, needs_you: s.needs_you, can_send: s.can_send, blocked }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
 fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {

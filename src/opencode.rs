@@ -3,9 +3,11 @@
 
 use crate::ingest::{Ingester, Pass, can_commit, iso, patched, said_in};
 use crate::secrets::clean;
-use crate::store::{Store, clip, load_source, put_node, save_source};
+use crate::store::{Source, Store, clip, load_source, put_node, save_source};
+use crate::subagents::Subagent;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,23 +35,34 @@ pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> 
         .query_map([], |r| Ok(Session { id: r.get(0)?, parent: r.get(1)?, directory: r.get(2)?, title: r.get(3)?, updated: r.get(4)? }))?
         .collect::<Result<_, _>>()?;
     let key = |id: &str| format!("{}#{id}", db.to_string_lossy());
+    let parents: HashMap<String, String> = sessions.iter().filter_map(|s| Some((s.id.clone(), s.parent.clone()?))).collect();
     let mut changed = false;
     for session in sessions {
+        // The session at the top leads them all. The limit is for a circle, which nothing rules out.
+        let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
+        let top = above.last();
+        let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
         let known: Option<i64> = store
             .conn
             .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
             .query_row([key(&session.id)], |r| r.get(0))
             .optional()?;
-        if known == Some(session.updated) {
+        // A graph from before sub-agents reads them again.
+        let unknown = match &mut agent {
+            Some(agent) => !agent.load(&store.conn)?,
+            None => false,
+        };
+        if known == Some(session.updated) && !unknown {
             continue;
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut src = load_source(&tx, &key(&session.id))?;
+        let mut src = if unknown { Source::default() } else { load_source(&tx, &key(&session.id))? };
         (src.session, src.cwd) = (session.id.clone(), session.directory.clone());
         if !session.title.is_empty() {
             src.title = clip(&clean(&session.title), 80);
         }
-        let mut pass = Pass::new(src, session.parent.as_deref());
+        let mut pass = Pass::new(src, top.map(String::as_str));
+        pass.agent = agent;
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(
             "SELECT * FROM (
@@ -65,8 +78,19 @@ pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> 
                 (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?);
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
             let at = iso(&tx, &Value::from(created))?;
+            if let Some(agent) = &mut pass.agent {
+                agent.seen(&at);
+                match kind.as_str() {
+                    "user" | "assistant" => agent.running = Some(0),
+                    "idle" => agent.running = None, // Written when a turn ends, however it ends.
+                    _ => {}
+                }
+                if let Some(role) = data["agent"].as_str() {
+                    agent.role = role.into();
+                }
+            }
             match kind.as_str() {
-                "user" if !pass.subagent => {
+                "user" => {
                     if let Some(text) = data["text"].as_str().filter(|t| !t.trim().is_empty()) {
                         said_in(&tx, &mut pass, "user", text.trim(), &at, &id)?;
                     }
@@ -79,11 +103,17 @@ pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> 
                     for part in &parts {
                         match part["type"].as_str() {
                             Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
-                            Some("tool") => tool(ingester, &tx, &mut pass, part, &at)?,
+                            Some("tool") => {
+                                let runs = part["state"]["status"] == "running";
+                                if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
+                                    *tools += 1;
+                                }
+                                tool(ingester, &tx, &mut pass, part, &at)?
+                            }
                             _ => {}
                         }
                     }
-                    if !text.is_empty() && !pass.subagent {
+                    if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
                 }
@@ -102,6 +132,9 @@ pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> 
             put_node(&tx, &pass.session, "session", title, "", &at)?;
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
+        }
+        if let Some(agent) = &pass.agent {
+            agent.save(&tx, &pass.src.title)?;
         }
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
@@ -205,7 +238,10 @@ mod tests {
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 0, 'tool', 'c2', 0, 1798091150000, ?1)", [patch.to_string()]).unwrap();
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 1, 'text', NULL, 0, 1798091150000, ?1)", [json!({"text":"Login fixed"}).to_string()]).unwrap();
         session("ses_two", Some("ses_one"), "", 1798091300000);
-        message("msg_s1", "ses_two", "assistant", 1, 1798091300000, json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))]}));
+        message("msg_s1", "ses_two", "assistant", 1, 1798091300000, json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))], "agent": "explore"}));
+        // One that the sub-agent started, and that still waits for a tool.
+        session("ses_four", Some("ses_two"), "Read the helper", 1798091310000);
+        message("msg_s4", "ses_four", "assistant", 1, 1798091310000, json!({"content":[{"type":"tool","name":"shell","state":{"status":"running","input":{"command":"ls"}}}]}));
         session("ses_three", None, "token=quokka77 in the title", 1798091400000);
         message("msg_u3", "ses_three", "user", 1, 1798091400000, json!({"text":"hello"}));
 
@@ -214,16 +250,27 @@ mod tests {
         let mut said = column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id");
         said.sort();
         assert_eq!(said, ["Add coupon support", "Coupons now work", "Login fixed", "hello"]);
-        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' ORDER BY 1";
+        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
+        let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
+        let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";
+        let below = "subagent:ses_one/ses_four|Read the helper|1||part_of session:ses_one|started_by subagent:ses_one/ses_two";
+        assert_eq!(column(&store, agents), [&format!("{lead}0|explore|part_of session:ses_one"), below]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'submessage'"), ["sub says"]);
+        message("msg_s2", "ses_two", "idle", 2, 1798091450000, json!({"outcome":"succeeded"}));
+        session("ses_two", Some("ses_one"), "", 1798091450000);
+        // A graph from before sub-agents.
+        store.conn.execute_batch("DELETE FROM edge WHERE src = 'subagent:ses_one/ses_four'; DELETE FROM node WHERE id = 'subagent:ses_one/ses_four'").unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap() && !read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, agents), [&format!("{lead}ended|explore|part_of session:ses_one"), below]);
 
         message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
         session("ses_one", None, "Add coupons", 1798091500000);
         assert!(read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'").len(), 5);
-        assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_one", "ses_three", "ses_two"]);
+        assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_four", "ses_one", "ses_three", "ses_two"]);
         drop(theirs);
         std::fs::remove_dir_all(&dir).unwrap();
     }

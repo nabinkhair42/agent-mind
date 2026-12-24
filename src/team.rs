@@ -24,9 +24,19 @@ CREATE TABLE IF NOT EXISTS request(
 ";
 
 /// What is shared. A new kind or relation must be added here, or it stays on this computer.
-const KINDS: [&str; 4] = ["session", "message", "commit", "project"];
-const LINKS: [(&str, &str, &str); 4] =
-    [("message", "said_in", "session"), ("session", "in", "project"), ("session", "edited", "file"), ("session", "committed", "commit")];
+/// An AgentMind that does not know it skips the whole row, so a row it knows must never get a new relation.
+const KINDS: [&str; 6] = ["session", "message", "commit", "project", "subagent", "submessage"];
+const LINKS: [(&str, &str, &str); 9] = [
+    ("message", "said_in", "session"),
+    ("session", "in", "project"),
+    ("session", "edited", "file"),
+    ("session", "committed", "commit"),
+    ("submessage", "said_in", "subagent"),
+    ("subagent", "part_of", "session"),
+    ("subagent", "started_by", "subagent"),
+    ("subagent", "edited", "file"),
+    ("subagent", "committed", "commit"),
+];
 const MAX_BATCH_ROWS: usize = 2000;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 const MAX_ROW_BYTES: usize = 1024 * 1024;
@@ -60,9 +70,11 @@ pub struct Peer {
 }
 
 pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
-    let ours = |id: &str| {
+    let ours: fn(&str) -> String = |id| {
         format!("({id} GLOB 'session:[^@]*' OR {id} GLOB 'message:[^@]*' OR {id} GLOB 'commit:[^@]*' OR {id} GLOB 'project:local/*')")
     };
+    // Triggers of their own, because graphs from before sub-agents already have the others.
+    let agents: fn(&str) -> String = |id| format!("({id} GLOB 'subagent:[^@]*' OR {id} GLOB 'submessage:[^@]*')");
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(SCHEMA)?;
     for (name, event, id) in [
@@ -74,13 +86,19 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
         ("edge_ad", "DELETE ON edge", "old.src"),
     ] {
         // Not INSERT OR REPLACE: inside a trigger, the statement that fired it decides what a conflict does.
-        tx.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS change_{name} AFTER {event} WHEN {} BEGIN
-               DELETE FROM change WHERE id = {id};
-               INSERT INTO change(id) VALUES ({id});
-             END;",
-            ours(id)
-        ))?;
+        for (set, whose) in [("change", ours), ("change_agents", agents)] {
+            tx.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS {set}_{name} AFTER {event} WHEN {} BEGIN
+                   DELETE FROM change WHERE id = {id};
+                   INSERT INTO change(id) VALUES ({id});
+                 END;",
+                whose(id)
+            ))?;
+        }
+    }
+    // Before it knew sub-agents, this computer skipped those of its teammates. So it asks for everything once more.
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_subagents', '1')", [])? == 1 {
+        tx.execute("UPDATE computer SET cursor = 0", [])?;
     }
     let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
     // Numbers go on from the time in microseconds. A graph that was lost, or restored from a backup, would
@@ -426,6 +444,44 @@ mod tests {
         assert_eq!(all(&b, EVERYTHING).len(), mine.len());
         assert_eq!(all(&b, "SELECT held || '' FROM computer WHERE id = 'a'"), ["0"]);
         b.conn.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+    }
+
+    #[test]
+    fn subagents_reach_a_teammate_and_an_older_one_skips_them() {
+        let (mut a, mut b) = (store(), store());
+        write(&mut a, "hello", AT);
+        let tx = a.conn.transaction().unwrap();
+        put_node(&tx, "subagent:s/one", "subagent", "Find the cart", "0\nExplore", AT).unwrap();
+        put_node(&tx, "subagent:s/two", "subagent", "Check it", "ended\n", AT).unwrap();
+        put_node(&tx, "submessage:s/one:1", "submessage", "user", "look here", AT).unwrap();
+        for (src, rel, dst) in [
+            ("subagent:s/one", "part_of", "session:s"),
+            ("subagent:s/two", "part_of", "session:s"),
+            ("subagent:s/two", "started_by", "subagent:s/one"),
+            ("subagent:s/one", "edited", "file:host/shop:src/a.rs"),
+            ("submessage:s/one:1", "said_in", "subagent:s/one"),
+        ] {
+            put_edge(&tx, src, rel, dst, AT).unwrap();
+        }
+        tx.commit().unwrap();
+        // What a version without them accepts, which decides row by row.
+        let known = ["session", "message", "commit", "project"];
+        let batch = a.changes(0).unwrap();
+        let (old, new): (Vec<_>, Vec<_>) = batch.rows.iter().partition(|row| known.contains(&kind_of(&row.0)));
+        assert_eq!((old.len(), new.len()), (3, 3));
+        assert!(old.iter().flat_map(|row| &row.2).all(|[_, target, _]| !target.starts_with("sub")), "it still knows every link of these");
+
+        pull(&mut a, "a", &mut b);
+        let links = all(&b, "SELECT src || ' ' || rel || ' ' || dst FROM edge WHERE src GLOB 'sub*' ORDER BY 1");
+        assert_eq!(links, [
+            "subagent:@1/s/one edited file:host/shop:src/a.rs",
+            "subagent:@1/s/one part_of session:@1/s",
+            "subagent:@1/s/two part_of session:@1/s",
+            "subagent:@1/s/two started_by subagent:@1/s/one",
+            "submessage:@1/s/one:1 said_in subagent:@1/s/one",
+        ]);
+        assert!(b.changes(0).unwrap().rows.is_empty(), "a computer does not pass on what others wrote");
+        assert!(b.search("look", "").unwrap().contains("Nothing found"));
     }
 
     #[test]

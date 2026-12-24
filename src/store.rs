@@ -26,17 +26,22 @@ CREATE TABLE IF NOT EXISTS source(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
-CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
+-- What sub-agents said is left out, or it would push out what sessions said. In one step with the triggers this
+-- replaces, so that nothing is written without either.
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS node_ai; DROP TRIGGER IF EXISTS node_ad; DROP TRIGGER IF EXISTS node_au;
+CREATE TRIGGER IF NOT EXISTS search_ai AFTER INSERT ON node WHEN new.kind NOT IN ('subagent', 'submessage') BEGIN
   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
 END;
-CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
+CREATE TRIGGER IF NOT EXISTS search_ad AFTER DELETE ON node WHEN old.kind NOT IN ('subagent', 'submessage') BEGIN
   INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
 END;
-CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, body ON node
-WHEN old.label <> new.label OR old.body <> new.body BEGIN
+CREATE TRIGGER IF NOT EXISTS search_au AFTER UPDATE OF label, body ON node
+WHEN old.kind NOT IN ('subagent', 'submessage') AND (old.label <> new.label OR old.body <> new.body) BEGIN
   INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);
   INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
 END;
+COMMIT;
 ";
 
 /// How far one transcript file has been read, and what we know about its session.
@@ -403,8 +408,12 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
     }
-    // The search index keeps removed words until it is rebuilt.
-    tx.execute("INSERT INTO node_fts(node_fts) VALUES ('rebuild')", [])?;
+    // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.
+    tx.execute_batch(
+        "INSERT INTO node_fts(node_fts) VALUES ('rebuild');
+         INSERT INTO node_fts(node_fts, rowid, label, body)
+           SELECT 'delete', rowid, label, body FROM node WHERE kind IN ('subagent', 'submessage');",
+    )?;
     tx.commit()?;
     // Free pages and the write-ahead log still hold the old text. If another program keeps the log
     // open, the graph is already clean to read, and the next start tries the wipe again.

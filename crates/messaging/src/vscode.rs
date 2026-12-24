@@ -71,6 +71,7 @@ pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
                 session: id,
                 cwd: folder,
                 busy: Some(status & IN_PROGRESS != 0),
+                started_at: None,
                 needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
                 can_send: true,
                 blocked: None,

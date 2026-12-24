@@ -2,7 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session, State};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Session, State, SubAgent};
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
@@ -129,7 +129,8 @@ impl App {
         Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
-    pub fn overview(&self) -> Reply<Overview> {
+    /// The open sessions of the whole team, and what each computer that is online said.
+    fn live(&self) -> Reply<(LiveMap, Vec<(String, Live)>)> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
         let near: Vec<(String, Live)> = self.team.near().into_iter().filter_map(|(peer, answer)| Some((peer.id, answer?.ok()?))).collect();
@@ -138,10 +139,18 @@ impl App {
             let store = graph.store();
             live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(computer, &s.session).ok()?, s.clone()))));
         }
+        Ok((live, near))
+    }
+
+    pub fn overview(&self) -> Reply<Overview> {
+        let graph = self.graph()?;
+        let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
+        let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         // shortcut: one small query per session, ask messaging for all of them at once past a few thousand sessions.
         for session in &mut sessions {
+            session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name, _)) = store.owner(&session.id).map_err(text)? {
                 if session.state == State::Elsewhere && near.iter().any(|(id, _)| *id == computer) {
                     session.state = State::Finished;
@@ -156,6 +165,12 @@ impl App {
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
         Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
+    }
+
+    /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
+    pub fn sub_agents(&self, session: &str) -> Reply<Vec<SubAgent>> {
+        let (live, _) = self.live()?;
+        graph::sub_agents(&self.graph()?.store().conn, session, live.get(session)).map_err(text)
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {

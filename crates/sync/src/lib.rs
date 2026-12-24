@@ -77,6 +77,8 @@ pub struct LiveSession {
     pub session: String,
     /// None when the agent does not say.
     pub busy: Option<bool>,
+    /// When this run of the session began, in seconds since 1970. None when the agent or an older AgentMind does not say.
+    pub started_at: Option<i64>,
     /// What the session waits for the user to do.
     pub needs_you: Option<String>,
     pub can_send: bool,

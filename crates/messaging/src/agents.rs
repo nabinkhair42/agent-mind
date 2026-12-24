@@ -150,6 +150,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
             (_, Some("idle")) => Some(false),
             _ => None,
         },
+        started_at: row["startedAt"].as_i64().map(|ms| ms / 1000),
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
@@ -197,6 +198,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 agent: Agent::Codex,
                 cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
                 busy: None,
+                started_at: None,
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
@@ -356,7 +358,7 @@ mod tests {
     #[test]
     fn claude_listing_keeps_running_sessions_and_reads_busy() {
         let rows: Vec<Value> = serde_json::from_str(
-            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle"},
+            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle","startedAt":1798091000500},
                 {"pid":2,"sessionId":"b","cwd":"/w","kind":"interactive","status":"busy"},
                 {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting","waitingFor":"permission prompt"},
                 {"pid":4,"sessionId":"d","cwd":"/w","kind":"background","state":"working","status":"idle"},
@@ -367,6 +369,7 @@ mod tests {
         let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
         let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
+        assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
     }

@@ -56,6 +56,7 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
                 session: id.to_string(),
                 cwd: s["location"]["directory"].as_str().unwrap_or_default().to_string(),
                 busy: Some(busy),
+                started_at: None,
                 needs_you,
                 can_send: true,
                 blocked: None,
