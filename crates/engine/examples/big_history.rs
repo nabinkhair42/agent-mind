@@ -342,6 +342,7 @@ fn main() {
     let overview = timed("overview", 5, || app.overview().unwrap());
     println!("  {} sessions, {} projects", overview.sessions.len(), overview.projects.len());
     timed("detail", 5, || app.detail(&longest).unwrap());
+    timed("what was imported", 5, || app.import().unwrap());
     let page = timed("messages, latest page", 5, || app.messages(&longest, Place::Latest).unwrap());
     timed("questions, all", 5, || app.questions(&longest, None).unwrap());
     timed("messages, page before", 5, || app.messages(&longest, Place::Before(page.messages[0].key)).unwrap());
@@ -395,6 +396,19 @@ fn main() {
     std::thread::sleep(Duration::from_secs(13));
     let used = cpu_seconds() - cpu;
     println!("idle for {:.0?}: {used:.2} s of processor time, {:.1}%", begun.elapsed(), 100.0 * used / begun.elapsed().as_secs_f64());
+    worst.store(0, Ordering::Relaxed);
+    done.store(false, Ordering::Relaxed);
+    app.import_again();
+    std::thread::scope(|s| {
+        s.spawn(read);
+        let begun = Instant::now();
+        while app.import().unwrap().reading {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        done.store(true, Ordering::Relaxed);
+        println!("import again: {:.1?}, {:?} new sessions", begun.elapsed(), app.import().unwrap().found);
+    });
+    println!("overview and messages during it: at most {:.1?}", Duration::from_micros(worst.load(Ordering::Relaxed)));
     app.stop();
     println!("memory at the end: {} kB", memory_kb());
 }

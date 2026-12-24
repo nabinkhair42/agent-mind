@@ -8,9 +8,11 @@
 
 The screens, the messages, the attacks and the tests are in [the design](../nearby-design.md).
 
-- [ ] The owner decided when a computer becomes visible: as soon as the card is shown (recommended), or after one more button
-- [ ] The owner decided whether two existing teams may become one this way (recommended: yes, with a clear sentence)
-- [ ] A second reader checked the design for safety before anything is built
+- [ ] The owner decided when a computer becomes visible: after a button "Look for computers" (recommended), or as soon as the card is shown
+- [ ] The owner decided whether two existing teams may become one this way (recommended: not in the first version)
+- [x] A second reader checked the design for safety before anything is built. Six points must change
+- [x] The six points are in the design, and the second reader has seen it again. The three further points from that reading are in too
+- [ ] `join` no longer gives this computer a new key while it is in another team, and refuses to unite two teams. If this feature moves behind the first release, this part is built on its own
 - [ ] Finding was tried on a real Windows computer before the rest is built, because its firewall is the largest risk
 - [ ] Both computers show the same digits, and nothing is shared before both confirmed
 - [ ] The limits of the design hold: ten minutes, 20 rows, one comparison, three attempts

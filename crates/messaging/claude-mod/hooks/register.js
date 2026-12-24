@@ -17,6 +17,8 @@ async function tick($, program) {
   const beat = beats++
   if (!isReady && beat % 30 === 0) isReady = (await $.process.run([program, 'help'])).exitCode === 0
   if (!isReady) return
+  // Without it nothing could ever be sent, as in Claude Code before 2.1.333.
+  if ((await $.session.info()).state === undefined) return
   // AgentMind offers "send" only for sessions whose file was written in the last 30 seconds.
   if (beat % 5 === 0) await $.fs.write(await signal($, session, 'alive'), '')
   if (isSending || isPaused) return
@@ -52,8 +54,13 @@ export function register(on, options) {
     isPaused = false
     return next(e)
   })
+  // Only a sign that AgentMind should look now. What the session does, it asks `claude agents --json`.
+  on('session.state', async ($, e, next) => {
+    if (isReady) await $.fs.write(await signal($, await $.session.id(), 'state'), '').catch(() => {})
+    return next(e)
+  })
   on('session.end', async ($, e, next) => {
-    await $.fs.remove(await signal($, e.sessionId, 'alive')).catch(() => {})
+    for (const name of ['alive', 'state']) await $.fs.remove(await signal($, e.sessionId, name)).catch(() => {})
     return next(e)
   })
 }

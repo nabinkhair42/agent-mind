@@ -2,7 +2,7 @@
 
 AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. It never interrupts a turn. Every two seconds it looks for one small file in `~/.agentmind/claude`, and it starts a program only when a follow-up is in the queue.
 
-It needs Claude Code 2.1.292 or later: older versions can submit a follow-up twice when they reload a plugin. Claude Code's documentation says that plugins like this one also run in the Code tab of the Claude desktop app, except in WSL and SSH sessions, and in the VS Code extension from version 2.1.299.
+It needs Claude Code 2.1.333 or later: older versions do not tell a plugin whether the session is idle, so nothing would ever be sent. From version 2.1.323 on, Claude Code itself refuses to load the plugin when it is too old for it. Claude Code's documentation says that plugins like this one also run in the Code tab of the Claude desktop app, except in WSL and SSH sessions, and in the VS Code extension.
 
 ## Install
 
