@@ -1,0 +1,263 @@
+//! Invites, and how a computer joins the team with one.
+
+use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
+use crate::{CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, RAN_OUT, REFUSED, REMOVED, Res, Team, USED, clean_name, random_id, write_key};
+use agentmind::store::held;
+use data_encoding::BASE64URL_NOPAD;
+use iroh::endpoint::{Connection, VarInt};
+use iroh::{EndpointAddr, RelayMode, SecretKey, Watcher};
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::time::{sleep, timeout};
+
+pub(crate) const INVITE_PREFIX: &str = "agentmind-";
+/// How long an invite works.
+pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
+/// For the first contact with a relay, without which an invite works on the same network only. iroh alone looks for one for
+/// 3 seconds, and connects after that.
+const RELAY_WAIT: Duration = Duration::from_secs(10);
+/// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
+const KNOCK_WAIT: Duration = Duration::from_secs(3);
+
+/// What a computer that wants to join says.
+#[derive(Serialize, Deserialize)]
+struct Knock {
+    secret: String,
+    name: String,
+    addr: EndpointAddr,
+}
+
+/// What became of an invite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Invited {
+    Waiting,
+    Used,
+    /// Its time ran out, or a computer was removed.
+    Ended,
+}
+
+pub(crate) struct Made {
+    pub(crate) at: SystemTime,
+    /// A clock that nobody sets, but it can stand still while the computer sleeps.
+    pub(crate) begun: Instant,
+    /// How many computers had been removed by then. A removed one may have seen the invite.
+    pub(crate) removed: usize,
+    pub(crate) used: bool,
+}
+
+impl Made {
+    fn age(&self) -> Duration {
+        self.begun.elapsed().max(self.at.elapsed().unwrap_or_default())
+    }
+
+    /// The reason to turn a computer away that brings this invite.
+    fn check(&self, removed: usize) -> Result<(), VarInt> {
+        match self {
+            Self { used: true, .. } => Err(USED),
+            _ if self.removed != removed => Err(REFUSED),
+            _ if self.age() < INVITE_LIFE => Ok(()),
+            _ => Err(RAN_OUT),
+        }
+    }
+}
+
+impl Team {
+    /// A secret that lets one computer join within ten minutes, while `run` is running here.
+    pub async fn invite(&self) -> Res<String> {
+        let endpoint = self.endpoint().await?;
+        let ready = async {
+            if !matches!((self.network)(0).1, RelayMode::Disabled) {
+                return endpoint.online().await;
+            }
+            // No relay will ever come, only the first address.
+            let mut addr = endpoint.watch_addr();
+            while addr.get().is_empty() && addr.updated().await.is_ok() {}
+        };
+        // Without internet the invite still works on the same network, and `only_nearby` says so.
+        let _ = timeout(RELAY_WAIT, ready).await;
+        let addr = address(&endpoint);
+        if addr.is_empty() {
+            return Err("This computer is not connected to a network. Connect it and try again.".into());
+        }
+        let secret = random_id();
+        let removed = self.db(|s| Ok(s.removed()?.len())).await?;
+        let invite = write_invite(&addr, &secret)?;
+        held(&self.invites).insert(secret, Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false });
+        Ok(invite)
+    }
+
+    /// What became of an invite made here. A removal ends every invite, because the removed computer may have seen it.
+    pub async fn invited(&self, invite: &str) -> Res<Invited> {
+        let (_, secret) = read_invite(invite)?;
+        let removed = self.db(|s| Ok(s.removed()?.len())).await?;
+        Ok(match held(&self.invites).get(&secret).map(|made| made.check(removed)) {
+            Some(Ok(())) => Invited::Waiting,
+            Some(Err(USED)) => Invited::Used,
+            _ => Invited::Ended,
+        })
+    }
+
+    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    pub async fn cancel(&self, invite: &str) -> Res<Invited> {
+        let (_, secret) = read_invite(invite)?;
+        held(&self.invites).retain(|made, invite| *made != secret || invite.used);
+        self.invited(invite).await
+    }
+
+    /// Joins the computer that made the invite, and with it its team. Returns its name.
+    /// `invite` is what a person pasted, so other words can stand around it. The same computer can try again with it, and
+    /// two that already are in one team but lost each other find each other again.
+    pub async fn join(&self, invite: &str) -> Res<String> {
+        let (addr, secret) = read_invite(invite)?;
+        let id = addr.id.to_string();
+        if self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
+            return Err("The computer that made this invite was removed from the team. Make the invite on this computer instead.".into());
+        }
+        let together = self.touch(&id, |t| t.link.online());
+        let mut renewed = false;
+        for tries_left in (0..3).rev() {
+            let endpoint = self.endpoint().await?;
+            if addr.id == endpoint.id() {
+                return Err("This invite was made on this computer. Paste it on the other one.".into());
+            }
+            let conn = match timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await {
+                Ok(Ok(conn)) => conn,
+                Ok(Err(e)) if other_version(&e) => return Err(format!("The computer that made this invite {OTHER_VERSION}").into()),
+                _ => return Err("The computer that made this invite did not answer. Check that AgentMind is open there and that both computers are online, then try again.".into()),
+            };
+            let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint) };
+            let reply = timeout(HELLO_WAIT, async {
+                let (mut tx, mut rx) = conn.open_bi().await?;
+                send(&mut tx, &knock).await?;
+                receive::<(String, bool)>(&mut rx, MAX_SHORT).await
+            });
+            let (name, known) = match reply.await {
+                Ok(Ok((name, known))) => (clean_name(&name), known),
+                // This computer was removed once, and its old key stays shut out for good.
+                _ if closed_with(&conn, REMOVED) && !renewed => {
+                    self.renew_key().await?;
+                    renewed = true;
+                    continue;
+                }
+                _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
+                _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
+                _ if closed_with(&conn, REFUSED) => {
+                    return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
+                }
+                // The invite lets in the same computer again, so nothing can go wrong twice.
+                _ if tries_left > 0 => {
+                    sleep(Duration::from_secs(1)).await; // Perhaps many ask at the same moment.
+                    continue;
+                }
+                _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
+            };
+            self.add_peer(id, name.clone(), addr).await?;
+            conn.close(VarInt::from_u32(0), b"");
+            // Two that lost each other, because both moved while they were closed, find each other again this way.
+            if together && known {
+                return Err(format!("{name} is already in your team. The invite can still be used for another computer.").into());
+            }
+            return Ok(name);
+        }
+        Err("This invite does not work on this computer. Ask for a new one.".into())
+    }
+
+    async fn renew_key(&self) -> Res<()> {
+        if let Some((endpoint, mut file)) = self.net.lock().await.take() {
+            endpoint.close().await;
+            write_key(&mut file, &SecretKey::generate())?;
+            held(&self.invites).clear(); // They name the old key.
+        }
+        Ok(())
+    }
+
+    /// Lets a computer join that has an invite. The error is the reason to close with.
+    pub(crate) async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
+        // Another process can remove a computer too, and that one may have seen the invite.
+        let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
+        // Old ones are kept for a day, only to say why they do not work.
+        held(&self.invites).retain(|_, made| made.age() < 24 * 6 * INVITE_LIFE);
+        if held(&self.invites).is_empty() {
+            return Err(REFUSED);
+        }
+        let id = conn.remote_id().to_string();
+        let join = async {
+            let knock = async {
+                let (tx, mut rx) = conn.accept_bi().await?;
+                Ok::<(_, Knock), Error>((tx, receive(&mut rx, MAX_SHORT).await?))
+            };
+            let (mut tx, knock) = timeout(KNOCK_WAIT, knock).await??;
+            // A member that comes again may not have heard that it was let in. That takes no invite.
+            let known = self.peer(&id).await?.is_some();
+            if !known {
+                let mut invites = held(&self.invites);
+                let Some(made) = invites.get_mut(&knock.secret) else { return Ok(Err(REFUSED)) };
+                if let Err(why) = made.check(removed.len()) {
+                    return Ok(Err(why));
+                }
+                // The computer tries again with a new key and the same invite.
+                if removed.contains(&id) {
+                    return Ok(Err(REMOVED));
+                }
+                made.used = true;
+            }
+            self.add_peer(id, clean_name(&knock.name), knock.addr).await?;
+            send(&mut tx, &(self.name().await?, known)).await?;
+            Ok::<_, Error>(Ok(()))
+        };
+        // Too slow, or cut off. That says nothing about the invite, so the computer can try again.
+        let unclear = VarInt::from_u32(0);
+        timeout(HELLO_WAIT, join).await.map_err(|_| unclear)?.map_err(|_| unclear)?
+    }
+
+    pub(crate) async fn add_peer(&self, id: String, name: String, addr: EndpointAddr) -> Res<()> {
+        let addr = possible(addr, &self.relays().await?, MAX_ADDRESSES);
+        self.db(move |s| {
+            s.admit(&id)?;
+            keep_address(s, &id, &addr);
+            Ok(s.name_peer(&id, &name)?)
+        })
+        .await?;
+        self.wake.send_replace(());
+        self.changed.send_replace(());
+        Ok(())
+    }
+}
+
+pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {
+    let invite = serde_json::to_vec(&(addr, secret, checksum(addr, secret)?))?;
+    Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&invite)))
+}
+
+/// A sentence for the user when an invite does not work from everywhere.
+pub fn only_nearby(invite: &str) -> Option<&'static str> {
+    let (addr, _) = read_invite(invite).ok()?;
+    let limit = "The internet could not be reached, so this invite only works for a computer on the same network.";
+    addr.relay_urls().next().is_none().then_some(limit)
+}
+
+/// Finds an invite in pasted text. Mail and chat programs break it into lines, and put words and marks around it.
+pub(crate) fn read_invite(text: &str) -> Res<(EndpointAddr, String)> {
+    if !text.contains(INVITE_PREFIX) {
+        return Err(format!("There is no invite in this text. An invite starts with {INVITE_PREFIX} and is one long word.").into());
+    }
+    let read = |(at, _): (usize, &str)| {
+        let code = text[at + INVITE_PREFIX.len()..].chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        let mut code: String = code.take(MAX_SHORT).collect();
+        // Words that follow become a tail behind the invite, which reading one value leaves out.
+        while !code.len().is_multiple_of(4) {
+            code.push('A');
+        }
+        let bytes = BASE64URL_NOPAD.decode(code.as_bytes()).ok()?;
+        let (addr, secret, sum) = serde_json::Deserializer::from_slice(&bytes).into_iter::<(EndpointAddr, String, u32)>().next()?.ok()?;
+        (checksum(&addr, &secret).ok()? == sum).then_some((addr, secret))
+    };
+    let found = text.match_indices(INVITE_PREFIX).take(10).find_map(read);
+    found.ok_or("This invite is not complete, or it comes from another version of AgentMind. Copy the whole invite, and check that both computers have the newest version.".into())
+}
+
+/// Finds a wrong character. It protects against nothing else.
+fn checksum(addr: &EndpointAddr, secret: &str) -> Res<u32> {
+    let bytes = serde_json::to_vec(&(addr, secret))?;
+    Ok(bytes.iter().fold(7, |sum: u32, byte| sum.wrapping_mul(31).wrapping_add(u32::from(*byte))))
+}
