@@ -111,6 +111,13 @@ impl Others {
         runtime.block_on(ask(&team)).map_err(text)
     }
 
+    /// Lets the team know of a change here, if team sync runs. Otherwise they hear of it when it does.
+    pub fn tell(&self) {
+        if let Some((_, team)) = &*held(&self.running) {
+            team.tell();
+        }
+    }
+
     /// Asks one computer, but not when it is known to be offline, because finding that out again takes long.
     pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
         if let Some((_, Some(Err(why)))) = self.near().iter().find(|(peer, _)| peer.id == computer) {

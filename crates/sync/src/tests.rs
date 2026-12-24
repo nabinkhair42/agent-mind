@@ -91,7 +91,7 @@ impl Net {
     async fn open(&self, name: &str, handler: impl Handler) -> Arc<Team> {
         let team = self.quiet(name, handler);
         team.endpoint().await.unwrap();
-        team.set_name(name).await.unwrap();
+        set_name(&held(&team.store), name).unwrap();
         self.lookup.set_endpoint_info(addr(&team));
         team
     }
@@ -328,6 +328,11 @@ async fn an_invite_works_once_and_expires() {
     assert_eq!(a.invited(&used).await.unwrap(), Invited::Used);
     let error = c.join(&used).await.unwrap_err().to_string();
     assert!(error.contains("already used or has expired"), "{error}");
+
+    let cancelled = invite(&a);
+    a.cancel(&cancelled);
+    assert_eq!(a.invited(&cancelled).await.unwrap(), Invited::Ended);
+    assert!(c.join(&cancelled).await.is_err());
 
     let old = invite(&a);
     for made in a.invites.lock().unwrap().values_mut() {

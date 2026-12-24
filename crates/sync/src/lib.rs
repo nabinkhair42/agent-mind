@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
@@ -142,6 +142,39 @@ pub enum Invited {
     Ended,
 }
 
+/// How this computer stands with another one of the team.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub enum Link {
+    /// It was not reached yet since AgentMind started here.
+    #[default]
+    Connecting,
+    /// Everything it has is on its way here for the first time, and this many percent have arrived.
+    FirstSync(u8),
+    Online,
+    /// AgentMind is closed there, or one of the two computers has no network.
+    Offline,
+    /// It no longer knows this computer, because somebody removed it from the team.
+    Removed,
+    /// It can be reached, but the two cannot work together. A sentence for the user.
+    Stopped(String),
+}
+
+impl Link {
+    pub fn online(&self) -> bool {
+        matches!(self, Self::FirstSync(_) | Self::Online)
+    }
+
+    /// Why the computer with this name cannot be used, as a sentence.
+    pub fn problem(&self, name: &str) -> Option<String> {
+        match self {
+            Self::Offline => Some(format!("{name} {OFFLINE}")),
+            Self::Removed => Some(format!("{name} no longer knows this computer. Ask for a new invite.")),
+            Self::Stopped(why) => Some(why.clone()),
+            Self::Connecting | Self::FirstSync(_) | Self::Online => None,
+        }
+    }
+}
+
 /// Makes the way to the other computers.
 pub type Network = Arc<dyn Fn() -> Builder + Send + Sync>;
 
@@ -219,16 +252,13 @@ impl Team {
         Ok(endpoint)
     }
 
-    /// Sets the name teammates see for this computer.
-    pub async fn set_name(&self, name: &str) -> Res<()> {
-        let name = clean_name(name);
-        self.db(move |s| Ok(s.set_my_name(&name)?)).await?;
+    /// Syncs with everyone now, for example because this computer has a new name.
+    pub fn tell(&self) {
         self.wake.send_replace(());
-        Ok(())
     }
 
     pub async fn name(&self) -> Res<String> {
-        self.db(my_name).await
+        self.db(|s| name(s)).await
     }
 
     pub async fn peers(&self) -> Res<Vec<Peer>> {
@@ -286,6 +316,13 @@ impl Team {
         Ok(if held(&self.used).contains(&secret) { Invited::Used } else { Invited::Ended })
     }
 
+    /// Ends an invite made here that nobody used yet.
+    pub fn cancel(&self, invite: &str) {
+        if let Some((_, secret)) = read_invite(invite) {
+            held(&self.invites).remove(&secret);
+        }
+    }
+
     /// Joins the computer that made the invite, and with it its team. Returns its name.
     pub async fn join(&self, invite: &str) -> Res<String> {
         let (addr, secret) = read_invite(invite).ok_or("This is not a complete AgentMind invite. Copy the whole invite and try again.")?;
@@ -302,10 +339,10 @@ impl Team {
                 Ok(Ok(conn)) => conn,
                 _ => return Err("Could not reach the computer that made this invite. Check that AgentMind is open there.".into()),
             };
-            let my_name = self.db(my_name).await?;
+            let me = self.name().await?;
             let reply: Res<String> = async {
                 let (mut tx, mut rx) = conn.open_bi().await?;
-                send(&mut tx, &(&secret, my_name)).await?;
+                send(&mut tx, &(&secret, me)).await?;
                 receive(&mut rx, MAX_SHORT).await
             }
             .await;
@@ -538,7 +575,7 @@ impl Team {
                 held(&self.used).insert(secret);
             }
             self.add_peer(id, clean_name(&name)).await?;
-            send(&mut tx, &self.db(my_name).await?).await?;
+            send(&mut tx, &self.name().await?).await?;
             Ok::<_, Error>(Ok(()))
         };
         timeout(HELLO_WAIT, join).await.map_err(|_| REFUSED)?.map_err(|_| REFUSED)?
@@ -613,7 +650,7 @@ impl Team {
         let peer = id.to_string();
         let hello = self.db(move |s| {
             let members = s.peers()?.into_iter().map(|p| p.id).collect();
-            Ok(Hello { cursor: s.cursor(&peer)?, name: my_name(s)?, members, removed: s.removed()? })
+            Ok(Hello { cursor: s.cursor(&peer)?, name: name(s)?, members, removed: s.removed()? })
         });
         let (mut tx, mut rx) = conn.open_bi().await?;
         send(&mut tx, &hello.await?).await?;
@@ -791,9 +828,30 @@ fn still_works((made, then): &(SystemTime, usize), removed: usize) -> bool {
     *then == removed && made.elapsed().is_ok_and(|age| age < INVITE_LIFE)
 }
 
-fn my_name(store: &mut Store) -> Res<String> {
-    let user = || std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    Ok(clean_name(&store.my_name()?.unwrap_or_else(user)))
+/// The name teammates see for this computer.
+pub fn name(store: &Store) -> Res<String> {
+    static FIRST: OnceLock<String> = OnceLock::new();
+    Ok(clean_name(&store.my_name()?.unwrap_or_else(|| FIRST.get_or_init(first_name).clone())))
+}
+
+pub fn set_name(store: &Store, name: &str) -> Res<()> {
+    Ok(store.set_my_name(&clean_name(name))?)
+}
+
+/// Until the person picks one. The account alone would name all computers of one person the same.
+fn first_name() -> String {
+    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+    let computer = if cfg!(target_os = "macos") {
+        let said = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output();
+        // Already names the person, as in "Ana's MacBook Pro".
+        match said.map(|said| String::from_utf8_lossy(&said.stdout).trim().to_string()) {
+            Ok(name) if !name.is_empty() => return name,
+            _ => String::new(),
+        }
+    } else {
+        std::env::var("COMPUTERNAME").or_else(|_| std::fs::read_to_string("/proc/sys/kernel/hostname")).unwrap_or_default()
+    };
+    [user.trim(), computer.trim()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" on ")
 }
 
 fn log_once(last: &mut String, error: String) {
