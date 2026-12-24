@@ -405,8 +405,9 @@ impl Render for SessionView {
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
-        // On a Mac the changes reach the top of the window. Elsewhere the window's buttons are there.
-        let (above, inside) = if cfg!(target_os = "macos") { (None, Some(header)) } else { (Some(header), None) };
+        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the system draws none.
+        let buttons = cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. });
+        let (above, inside) = if buttons { (Some(header), None) } else { (None, Some(header)) };
         let shared = self.shared.clone();
         page.children(above).child(
             div().flex_1().min_h_0().child(
