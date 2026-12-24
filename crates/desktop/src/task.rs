@@ -1,7 +1,7 @@
 //! What a new task needs before it can start.
 
 use crate::app::{Computer, HERE, MAX_BYTES, Reply};
-use crate::graph::Folder;
+use crate::graph::{Agent, Folder, Session, State};
 
 /// Where the last task on this computer ran, if that can still be told apart. A single project needs no choice.
 /// Otherwise nothing: a task must not start in a project that nobody chose.
@@ -17,6 +17,21 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
     all.next().filter(|_| all.next().is_none())
 }
 
+/// Whether a new session can go on from this one: where that is certain to work, and on this computer.
+pub fn forks(session: &Session) -> bool {
+    session.computer.is_none()
+        && match session.agent {
+            Some(Agent::Claude | Agent::Codex) => true,
+            // Its background server makes the copy, and an open session shows that it runs.
+            Some(Agent::OpenCode) => session.state != State::Finished,
+            _ => false,
+        }
+}
+
+pub fn too_long(task: &str) -> Option<String> {
+    (task.len() > MAX_BYTES).then(|| "This is too long. Keep it under 30,000 characters.".into())
+}
+
 /// Why a task cannot start now, in words. None also for an empty box, which speaks for itself.
 pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool, task: &str) -> Option<String> {
     let here = computer.id == HERE;
@@ -25,7 +40,7 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
         Err(why) => why.clone(),
         Ok(folders) if folders.is_empty() && here => "No project yet. Run Claude Code or Codex in a folder once, and it appears here.".into(),
         Ok(folders) if folders.is_empty() => format!("No project on {} yet. Run Claude Code or Codex in a folder there once.", computer.name),
-        _ if task.len() > MAX_BYTES => "This is too long. Keep it under 30,000 characters.".into(),
+        _ if too_long(task).is_some() => return too_long(task),
         _ if !chosen && !task.trim().is_empty() => "Choose a project first.".into(),
         _ => return None,
     })
@@ -49,6 +64,15 @@ mod tests {
         assert_eq!(recall(&all, "gone", "/a/gone"), None);
         assert_eq!(super::recall(&all, None), None);
         assert_eq!(super::recall(&all[..1], None), Some(&all[0]));
+    }
+
+    #[test]
+    fn only_what_is_certain_to_work_can_be_forked() {
+        let with = |agent, state| Session { agent, ..crate::kept::tests::session("a", 1, state) };
+        assert!(forks(&with(Some(Agent::Claude), State::Finished)) && forks(&with(Some(Agent::Codex), State::Working)));
+        assert!(forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished)));
+        assert!([Some(Agent::Copilot), Some(Agent::Antigravity), None].into_iter().all(|agent| !forks(&with(agent, State::Ready))));
+        assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
     }
 
     #[test]

@@ -69,6 +69,14 @@ _Avoid_: Favorite, starred
 Taken out of the sidebar and the board by a person, on this computer. Nothing is deleted, and it comes back when something happens in it. A finished session is not archived by itself.
 _Avoid_: Deleted, hidden, closed
 
+**Unread**:
+Finished its work while it was not on screen, or marked so by a person, on this computer. Opening the session ends it.
+_Avoid_: New, unseen, notification
+
+**Fork**:
+A new session that goes on from another one with all it knows. The other one stays as it is.
+_Avoid_: Branch, duplicate
+
 ### Screens
 
 **Board**:

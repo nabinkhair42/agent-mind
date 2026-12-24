@@ -26,9 +26,13 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
+| Projects without an open session behind one row at the end of the sidebar | Written, not tried yet |
+| A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Written, not tried yet |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Give a session a name of its own, on this computer only | Built on macOS |
-| One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
+| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS |
+| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built on macOS |
+| Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |

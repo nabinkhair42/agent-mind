@@ -1,14 +1,16 @@
 //! The menu of one session, the same below its title and on its row and its card.
 
-use super::{Archive, Pin, Rename, Shared, folder};
+use super::{Archive, Mark, Pin, Rename, Shared, folder};
 use crate::theme;
 use agentmind_desktop::app::{hide, shown_path};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::stays;
+use agentmind_desktop::task::forks;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +18,10 @@ pub enum What {
     /// Pins it, or takes the pin away.
     Pin,
     Rename,
+    /// Marks it as unread, or as read.
+    Mark,
+    /// Goes on from it in a new session.
+    Fork,
     /// Archives it, or brings it back.
     Archive,
 }
@@ -27,13 +33,17 @@ pub struct Asked {
     pub what: What,
 }
 
-/// The name and the icon of Pin and Archive, which say what a click does now.
+/// The name and the icon, which say what a click does now.
 pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
     let kept = shared.kept();
     let (name, icon) = match what {
         What::Pin if kept.pinned.iter().any(|pinned| pinned == id) => ("Unpin", IconName::PinOff),
         What::Pin => ("Pin", IconName::Pin),
         What::Rename => ("Rename", IconName::Pencil),
+        What::Mark if kept.unread.contains(id) => ("Mark as read", IconName::Eye),
+        What::Mark => ("Mark as unread", IconName::Eye),
+        // The kit's one points up.
+        What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
         What::Archive => ("Archive", IconName::Archive),
     };
@@ -80,9 +90,10 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
             None => menu,
         })
     });
+    let menu = menu.separator().item(item(What::Mark, "U", stays(session)));
     let menu = match session.folder.clone().filter(|_| there) {
         None => menu,
-        Some(path) => menu.separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| {
+        Some(path) => menu.when(forks(session), |menu| menu.separator().item(item(What::Fork, "", None))).separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| {
             let (files, code) = (path.clone(), path.clone());
             let menu = menu.item(plain(folder::FILES).on_click(move |_, _, cx| folder::show(files.clone(), cx)));
             if !folder::has_code() {
@@ -92,6 +103,16 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
         }),
     };
     menu.separator().item(item(What::Archive, "A", stays(session).filter(|_| !archived)))
+}
+
+/// Something of the chosen row or card that the keyboard's way to its menu can name. It has no size, so no click reaches it.
+pub fn chosen(focus: &FocusHandle) -> Div {
+    div().absolute().track_focus(focus)
+}
+
+/// The blue dot of a session that the person has not looked at since it finished, or marked as unread.
+pub fn unread(cx: &App) -> Div {
+    div().flex_none().size(theme::DOT).rounded_full().bg(cx.theme().link)
 }
 
 /// The kit has one height for the rows of a menu. The space around the icon makes them higher, and sets the words apart.
@@ -109,7 +130,7 @@ pub fn letters<T: EventEmitter<Asked>, E: InteractiveElement>(element: E, from: 
     let act = |what: What| {
         let (from, id, stays) = (from.clone(), session.id.clone(), stays(session).is_some());
         move |window: &mut Window, cx: &mut App| {
-            if what == What::Archive && stays {
+            if matches!(what, What::Archive | What::Mark) && stays {
                 return;
             }
             // First, because closing gives the focus back to where it was.
@@ -118,9 +139,10 @@ pub fn letters<T: EventEmitter<Asked>, E: InteractiveElement>(element: E, from: 
             window.defer(cx, move |_, cx| ask(&from, &id, what, cx));
         }
     };
-    let (pin, rename, archive) = (act(What::Pin), act(What::Rename), act(What::Archive));
+    let (pin, rename, mark, archive) = (act(What::Pin), act(What::Rename), act(What::Mark), act(What::Archive));
     element
         .on_action(move |_: &Pin, window, cx| pin(window, cx))
         .on_action(move |_: &Rename, window, cx| rename(window, cx))
+        .on_action(move |_: &Mark, window, cx| mark(window, cx))
         .on_action(move |_: &Archive, window, cx| archive(window, cx))
 }

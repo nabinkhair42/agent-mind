@@ -1,16 +1,19 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
 use super::composer::{field, known, problem, send_button, shelf, writing};
-use super::{Shared, header, icons};
+use super::session_menu::{self, What};
+use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{Computer, HERE, RUNNING, Reply};
-use agentmind_desktop::graph::{Agent, Folder};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
+use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::sync::Arc;
 use std::time::Duration;
 
 const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
@@ -77,6 +80,8 @@ pub struct NewTask {
     project: Menu,
     reading: Task<()>,
     agent: Menu,
+    /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
+    from: Option<Arc<Session>>,
     text: Entity<TextareaState>,
     stage: Stage,
     /// How the last start ended, when that did not lead to its session: an error, or good to know.
@@ -130,11 +135,21 @@ impl NewTask {
             cx.subscribe_in(&agent, window, |this, _, _: &SelectEvent<SearchableVec<Choice>>, window, cx| this.chose(window, cx)),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, text, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, from: None, text, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Forks this session with the next task, or starts anew. Not while a task starts, nor after one that failed: it is
+    /// still to be sent again.
+    pub fn go_on_from(&mut self, session: Option<Arc<Session>>) {
+        if self.stage == Stage::Writing && (session.is_some() || !matches!(self.told, Some(Err(_)))) {
+            // What a start had to say stays readable for whoever comes back to it.
+            self.told = self.told.take().filter(|_| session.is_none());
+            self.from = session;
+        }
     }
 
     /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
@@ -226,32 +241,50 @@ impl NewTask {
     }
 
     fn with(&self, cx: &App) -> Option<Agent> {
+        if let Some(session) = &self.from {
+            return session.agent;
+        }
         self.agent.read(cx).selected_value().and_then(|name| Agent::named(name))
     }
 
     fn obstacle(&self, cx: &App) -> Option<String> {
+        if self.from.is_some() {
+            return task::too_long(&self.text.read(cx).value());
+        }
         task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &self.text.read(cx).value())
     }
 
     fn ready(&self, cx: &App) -> bool {
         let written = !self.text.read(cx).value().trim().is_empty();
-        self.stage == Stage::Writing && written && self.folder(cx).is_some() && self.obstacle(cx).is_none()
+        self.stage == Stage::Writing && written && (self.from.is_some() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) {
             return;
         }
-        let (Some(computer), Some(folder), Some(agent)) = (self.at(cx), self.folder(cx), self.with(cx)) else { return };
-        let (computer, folder, text) = (computer.id.clone(), folder.clone(), self.text.read(cx).value().to_string());
+        let Some(agent) = self.with(cx) else { return };
+        let text = self.text.read(cx).value().to_string();
+        type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
+        let (project, begin): (String, Begin) = match (&self.from, self.at(cx), self.folder(cx)) {
+            (Some(session), ..) => {
+                let id = session.id.clone();
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
+            }
+            (None, Some(computer), Some(folder)) => {
+                let (computer, folder) = (computer.id.clone(), folder.clone());
+                (folder.project, Box::new(move |backend, task| backend.start_task(&computer, agent, &folder.path, task)))
+            }
+            _ => return,
+        };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
         let shared = self.shared.clone();
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
         shared.drafts.borrow_mut().remove(DRAFT);
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, path, task) = (shared.backend.clone(), folder.path, text.clone());
-            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &task) }).await;
+            let (backend, task) = (shared.backend.clone(), text.clone());
+            let started = cx.background_spawn(async move { begin(&backend, &task) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if !runs {
                 shared.drafts.borrow_mut().insert(DRAFT.into(), text);
@@ -271,7 +304,7 @@ impl NewTask {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.session() == Some(&id) {
-                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&folder.project));
+                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
                     let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
                     this.finish(Some(Ok(told)), window, cx);
                     cx.emit(Ended);
@@ -292,7 +325,7 @@ impl NewTask {
 
     /// The task runs and no longer belongs to this page.
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
-        (self.stage, self.told) = (Stage::Writing, told);
+        (self.stage, self.told, self.from) = (Stage::Writing, told, None);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         cx.notify();
     }
@@ -303,7 +336,7 @@ impl NewTask {
         match &self.stage {
             Stage::Writing => self.obstacle(cx),
             Stage::Starting => {
-                let there = self.at(cx).filter(|c| c.id != HERE).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                let there = self.at(cx).filter(|c| c.id != HERE && self.from.is_none()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
                 Some(format!("Starting {agent}{there}. This can take half a minute."))
             }
             Stage::Started(_) => Some(format!("{agent} started. Its session opens in a moment.")),
@@ -341,10 +374,40 @@ impl NewTask {
                     .text_size(if *menu == self.agent { theme::SMALL } else { theme::BODY }),
             )
     }
+
+    /// In place of the menus: the session that this one goes on from, and a way to start anew.
+    fn origin(&self, session: &Session, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let title = secret::line("from", &session.title, cx);
+        h_flex()
+            .h(theme::CHIP + theme::TIGHT * 2.)
+            .pl(theme::NEAR)
+            .pr(theme::TIGHT)
+            .gap(theme::CLOSE)
+            .text_size(theme::BODY)
+            .child(session_menu::face(What::Fork, &session.id, &self.shared).1.with_size(theme::SMALL_ICON).flex_none())
+            .child(div().flex_none().text_color(quiet).child("Fork of"))
+            .child(div().flex_1().min_w_0().child(title))
+            .child(
+                Button::new("no-fork")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .accessibility_label("Start a new task instead")
+                    .tooltip("Start a new task instead")
+                    .disabled(self.stage != Stage::Writing)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        (this.from, this.told) = (None, None);
+                        this.focus(window, cx);
+                        cx.notify();
+                    })),
+            )
+    }
 }
 
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let from = self.from.clone().map(|session| self.origin(&session, cx));
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",
@@ -374,7 +437,14 @@ impl Render for NewTask {
             .w_full()
             .gap(theme::TIGHT)
             // Its icon stands below the first letter of the text.
-            .child(self.menu("Agent", &self.agent, icons::agent(self.with(cx)), "", window, cx).flex_none().ml(theme::ROW_SIDE - theme::CLOSE - px(1.)))
+            .child(match &from {
+                None => self.menu("Agent", &self.agent, icons::agent(self.with(cx)), "", window, cx).flex_none().ml(theme::ROW_SIDE - theme::CLOSE - px(1.)).into_any_element(),
+                Some(_) => {
+                    let icon = icons::agent(self.with(cx)).with_size(theme::SMALL_ICON);
+                    let name = words::agent(self.with(cx)).unwrap_or_default();
+                    h_flex().flex_none().ml(theme::ROW_SIDE).mr(theme::CLOSE).gap(px(6.)).text_size(theme::SMALL).child(icon).child(name).into_any_element()
+                }
+            })
             .child(
                 div()
                     .flex_1()
@@ -413,7 +483,7 @@ impl Render for NewTask {
                     .justify_center()
                     .px(theme::BESIDE)
                     .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(menus)).child(field)),
+                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(from.unwrap_or(menus))).child(field)),
             )
     }
 }

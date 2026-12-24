@@ -217,6 +217,13 @@ impl Agents {
         self.wake();
         Ok(format!("session:{id}"))
     }
+
+    /// Goes on from a session of this computer in a new one, and returns its id.
+    pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, task: &str) -> Res<String> {
+        let id = messaging::fork(store, &folders.homes(), agent, bare(session), task)?;
+        self.wake();
+        Ok(format!("session:{id}"))
+    }
 }
 
 /// Leaves out what was delivered, and a failure that was sent again since.

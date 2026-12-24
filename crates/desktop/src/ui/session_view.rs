@@ -286,7 +286,7 @@ impl SessionView {
         let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {
                 // Over the open menu it would hide the first rows.
-                if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+                if super::in_menu(window) {
                     return cx.new(|_| EmptyView).into();
                 }
                 Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
