@@ -395,13 +395,15 @@ impl Render for NewTask {
             .child(line);
 
         let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
+        let mark = icons::agentmind().with_size(theme::LOGO).text_color(theme.foreground);
+        let above = v_flex().flex_none().h(window.viewport_size().height * 0.365).pb(theme::APART).justify_end().items_center().child(mark);
         v_flex()
             .id("new-task")
             .size_full()
             .child(header(div(), &self.shared, window, cx))
             .child(
                 // A share of the window and not the middle of what is left, so it stays where it is while the box grows.
-                v_flex().flex_1().min_h_0().overflow_hidden().child(div().h(window.viewport_size().height * 0.365)).child(heading.flex_none()),
+                v_flex().flex_1().min_h_0().overflow_hidden().child(above).child(heading.flex_none()),
             )
             .child(
                 div()

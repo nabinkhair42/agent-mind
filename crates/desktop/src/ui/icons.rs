@@ -11,6 +11,7 @@ use std::borrow::Cow;
 #[derive(rust_embed::RustEmbed)]
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
+#[include = "agentmind.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
@@ -32,6 +33,11 @@ impl AssetSource for Icons {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Assets.list(path)
     }
+}
+
+/// The mark of AgentMind itself, in the color of the text around it.
+pub fn agentmind() -> Icon {
+    Icon::empty().path("agentmind.svg")
 }
 
 pub fn agent(agent: Option<Agent>) -> Icon {
