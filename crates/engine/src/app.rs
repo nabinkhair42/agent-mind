@@ -12,6 +12,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
+pub use agentmind::models::{Choice, Model};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
@@ -462,8 +463,17 @@ impl App {
         Ok(())
     }
 
+    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides.
+    pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
+        let _ = (computer, agent);
+        Ok(Vec::new())
+    }
+
     /// Can take half a minute: the agent has to start before it says which session it is.
-    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str) -> Reply<String> {
+    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
+        if *choice != Choice::default() {
+            return Err("A model cannot be chosen yet.".into());
+        }
         if computer != HERE {
             let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task).await;
             let session = self.team.send([computer, folder, task], start)?;

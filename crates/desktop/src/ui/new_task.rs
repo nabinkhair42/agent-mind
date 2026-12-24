@@ -251,7 +251,7 @@ impl NewTask {
         shared.drafts.borrow_mut().remove(DRAFT);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, path, task) = (shared.backend.clone(), folder.path, text.clone());
-            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &task) }).await;
+            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &task, &Default::default()) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if !runs {
                 shared.drafts.borrow_mut().insert(DRAFT.into(), text);

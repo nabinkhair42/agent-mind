@@ -61,6 +61,10 @@ pub struct Session {
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
+    /// The model it last used, as a person reads it. None when that is not known.
+    pub model: Option<String>,
+    /// How hard that model thinks, as its agent calls it, such as `high`.
+    pub effort: Option<String>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -250,6 +254,8 @@ impl Graph {
                     queued: 0,
                     failed: None,
                     followup: None,
+                    model: None,
+                    effort: None,
                 });
             }
         }

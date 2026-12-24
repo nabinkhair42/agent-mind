@@ -75,6 +75,8 @@ mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            model: None,
+            effort: None,
         })
     }
 
