@@ -456,6 +456,8 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
         .collect::<Result<Vec<_>>>()?;
 
     // Quoting keeps user text from being read as FTS syntax; `*` finds the word still being typed.
+    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
+    // rank only the newest matches if that is too slow, which can miss a better old one.
     let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
     hits.extend(
         conn.prepare_cached(
