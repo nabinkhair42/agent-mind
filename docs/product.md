@@ -26,6 +26,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | In progress |
 | Light, dark and system looks on macOS, Windows and Linux | In progress |
 | A sidebar on every page, with each project and its open sessions | In progress |
+| Show the agents a session started: their task, state, conversation and edited files | Planned |
 | Settings for this computer, the agents, the team, the knowledge graph and secrets | Planned |
 
 ### Session view
@@ -85,7 +86,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. Nothing has been built on Windows yet. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
 
 ## Limits we accept
 

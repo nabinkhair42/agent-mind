@@ -2,7 +2,7 @@
 
 **What to build:** Copilot sessions from the terminal and from VS Code appear on the board and in the knowledge graph. Those in VS Code take follow-ups.
 
-**Blocked by:** 01, 06
+**Blocked by:** None (can start immediately)
 
 **Status:** ready-for-agent
 

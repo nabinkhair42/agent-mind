@@ -58,5 +58,6 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     assert_eq!(says(&["team"]).1, "bbbbbbbb  Studio Mac  last synced: never\n");
     assert!(says(&["remove", "Studio", "Mac"]).0);
     assert!(!says(&["remove", "Studio", "Mac"]).0 && !says(&["remove"]).0);
+    drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(home).unwrap();
 }
