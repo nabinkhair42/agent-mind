@@ -9,6 +9,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Engine that connects computers | `settings-engine` | Three security fixes, and a quiet team that must stay quiet. Then the last check, and merge together with Settings |
 | Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
 | Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
+| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Started today |
 | Full names of projects on another computer | `settings-engine` | With the next change of the engine |
 | Agents that a session starts (issue 20) | `session-agents` | Engine part done, drawings shown. The tab "Agents" is being built |
 | Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | Built. Checked and merged with the engine; then the prompt box shows them |
@@ -33,6 +34,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - One formatting style for all code, in a commit of its own (issue 06)
 - Follow-ups from the window to a real session, tried with the owner
 - Windows and Linux with real screens (issue 09)
+- From the Codex menu on a session: mark as unread, and fork, which needs a function of each agent
 - Kiro (issue 16), and Antigravity with a real conversation (issue 15)
 - The AgentMind icon in the taskbar when the program runs on Windows and Linux, checked on real screens
 
