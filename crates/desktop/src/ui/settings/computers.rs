@@ -1,7 +1,9 @@
 //! The computers of the team, this one first, and connecting one more.
 
+mod nearby;
+
 use super::super::{Back, Shared, now};
-use super::{Note, Page, card, finish, heading, quiet_button, row, say};
+use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
@@ -11,6 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use nearby::Finder;
 use std::time::{Duration, SystemTime};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -41,13 +44,15 @@ pub struct Computers {
     removing: Option<(String, Option<String>)>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
+    /// Connecting to one on the same network.
+    finder: Entity<Finder>,
     invite: Invite,
     invite_note: Option<Note>,
     code: Entity<InputState>,
     joining: bool,
     join_note: Option<Note>,
     _ticking: Task<()>,
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl Computers {
@@ -55,7 +60,13 @@ impl Computers {
         let name_field = cx.new(|cx| InputState::new(window, cx));
         // Masked, because an invite is a secret.
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("Paste an invite").masked(true));
+        let finder = cx.new(|cx| Finder::new(shared.clone(), cx));
         let watch = [
+            cx.observe(&finder, |this, finder, cx| {
+                // Without a team until now, the way to connect would close and take its news with it.
+                this.connecting |= finder.read(cx).is_open();
+                this.look(cx);
+            }),
             cx.subscribe_in(&name_field, window, |this, field, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     // Not while it is empty: the person may be about to write another one.
@@ -102,6 +113,7 @@ impl Computers {
             team: Vec::new(),
             removing: None,
             connecting: false,
+            finder,
             invite: Invite::None,
             invite_note: None,
             code,
@@ -151,6 +163,7 @@ impl Computers {
     fn take_name(&mut self, name: Result<String, String>, cx: &mut Context<Self>) {
         if let Ok(name) = &name {
             self.shared.name.replace(Some(name.clone()));
+            self.finder.update(cx, |finder, cx| finder.read_name(cx));
         }
         self.name = Some(name);
         cx.notify();
@@ -389,6 +402,8 @@ impl Computers {
         let button = button.small().on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;
             (this.invite_note, this.join_note) = (None, None);
+            // Nobody sees this computer once the card is gone.
+            this.finder.update(cx, |finder, cx| finder.stop(cx));
             // A pasted invite is a secret too.
             if !this.joining {
                 this.code.update(cx, |code, cx| code.set_value("", window, cx));
@@ -398,7 +413,7 @@ impl Computers {
         card("Team", Some(button.into_any_element()), rows, None, cx)
     }
 
-    fn connect(&self, alone: bool, cx: &mut Context<Self>) -> Div {
+    fn connect(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (label, icon) = match &self.invite {
             Invite::None => ("Make invite", None),
@@ -406,11 +421,9 @@ impl Computers {
             Invite::Waiting { copied: true, .. } => ("Copied", Some(IconName::Check)),
             Invite::Waiting { .. } => ("Copy invite", Some(IconName::Copy)),
         };
-        let button = Button::new("invite")
+        let button = quiet_button("invite", label, cx)
             .track_focus(&self.inviting)
-            .primary()
             .w(theme::INVITE)
-            .label(label)
             .when_some(icon, |button, icon| button.icon(icon))
             .loading(matches!(self.invite, Invite::Making))
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
@@ -434,17 +447,7 @@ impl Computers {
             }
             _ => (self.invite_note.clone().unwrap_or(Ok("Make an invite here, then paste it in Settings on the other computer.".into())), None),
         };
-        let invite = match alone {
-            true => v_flex()
-                .items_center()
-                .py(theme::WIDE)
-                .gap(theme::NEAR)
-                .child(drawing(cx))
-                .child(say("invite-note", note, cx).text_center())
-                .children(shown.map(|shown| shown.justify_center()))
-                .child(button),
-            false => v_flex().child(row("invite-note", "Invite another computer", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR))),
-        };
+        let invite = v_flex().child(row("invite-note", "Invite another computer", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
 
         let empty = self.code.read(cx).value().trim().is_empty();
         let paste = h_flex()
@@ -463,7 +466,7 @@ impl Computers {
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         let shares = "Computers in a team share all their sessions, directly and encrypted. What was shared cannot be taken back.";
-        card("Connect a computer", None, [invite.into_any_element(), join.into_any_element()], Some(shares), cx)
+        card("Connect a computer", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
     }
 }
 
@@ -504,7 +507,7 @@ fn drawing(cx: &App) -> Div {
 impl Render for Computers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let alone = self.team.is_empty();
-        let connect = (alone || self.connecting).then(|| self.connect(alone, cx));
+        let connect = (alone || self.connecting).then(|| self.connect(cx));
         let cards = v_flex().gap(theme::APART);
         // Connecting is what this page is for while there is no team.
         let cards = if alone { cards.children(connect).child(self.list(cx)) } else { cards.child(self.list(cx)).children(connect) };

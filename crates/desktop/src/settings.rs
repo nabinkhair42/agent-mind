@@ -195,8 +195,8 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
                 "What that one already received cannot be taken back."
             )
             .into(),
-            Why::NoAnswer => "This computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite.".into(),
-            Why::Busy => "This computer is busy. Try again in a moment, press Connect on that computer, or use an invite.".into(),
+            Why::NoAnswer => "The other computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite.".into(),
+            Why::Busy => "The other computer is busy. Try again in a moment, press Connect on that computer, or use an invite.".into(),
             Why::Stopped => "The other computer stopped. Nothing was shared.".into(),
             Why::TooLong => "This took too long. Press Connect again.".into(),
             Why::OtherVersion => "The other computer has another version of AgentMind. Update AgentMind on both computers.".into(),
