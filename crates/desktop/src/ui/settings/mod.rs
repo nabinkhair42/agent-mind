@@ -136,7 +136,7 @@ type Note = Result<SharedString, SharedString>;
 
 /// The name of a page, and the one thing to do there when there is one.
 fn heading(page: Page, action: Option<Button>) -> Div {
-    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(page.name());
+    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::PAGE_NAME).font_weight(FontWeight::MEDIUM).child(page.name());
     h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
 }
 

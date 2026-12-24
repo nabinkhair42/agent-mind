@@ -11,7 +11,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, Prepared};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, Prepared, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
 use std::fs::{File, TryLockError};
@@ -330,7 +330,8 @@ impl App {
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.start_task(&store, agent, folder, task).map_err(text)
+        // The reason can repeat what the agent printed.
+        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
     }
 }
 

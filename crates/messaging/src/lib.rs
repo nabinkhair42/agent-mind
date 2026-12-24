@@ -2,7 +2,7 @@
 
 mod agents;
 
-pub use agents::{agent, prepared};
+pub use agents::{RUNNING, agent, prepared};
 
 use agentmind::store::Store;
 use agentmind::team::Peer;

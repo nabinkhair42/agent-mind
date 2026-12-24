@@ -12,8 +12,10 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The name of a page that has no header.
-pub const HEADING: Pixels = px(20.);
+/// The name of a page in Settings, which has no header.
+pub const PAGE_NAME: Pixels = px(20.);
+/// The question on the New task page, the largest text.
+pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
 
@@ -114,6 +116,10 @@ pub const JOIN: Pixels = px(92.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
+/// A menu in the composer or on its tray, and how wide it opens.
+pub const CHIP: Pixels = px(28.);
+pub const MENU: Pixels = px(280.);
+pub const SMALL_MENU: Pixels = px(200.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
 pub const TEXT_SIDE: Pixels = px(2.);
 /// The least height of the text in the composer: two lines and the space around them.

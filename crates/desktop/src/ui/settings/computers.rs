@@ -224,10 +224,7 @@ impl Computers {
         let (backend, code) = (self.shared.backend.clone(), code.clone());
         cx.spawn_in(window, async move |this, cx| {
             let asked = code.clone();
-            let became = cx.background_spawn(async move {
-                backend.cancel_invite(&asked);
-                backend.invited(&asked)
-            });
+            let became = cx.background_spawn(async move { backend.cancel_invite(&asked) });
             let note: Note = match became.await {
                 Ok(Invited::Ended) => Ok("The invite was cancelled. Nobody can join with it.".into()),
                 Ok(Invited::Used) => Ok("A computer already joined with it.".into()),
@@ -366,7 +363,7 @@ impl Computers {
                 .accessibility_label(format!("Remove {}", other.name))
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(&asked, window, cx)));
             let link = self.shared.backend.link(&other.id);
-            let note = failed.map_or_else(|| Ok(status(other, &link, &self.team, now).into()), |why| Err(why.into()));
+            let note = failed.map_or_else(|| Ok(status(other, &link, now).into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
             rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, remove, cx), link.online(), cx).into_any_element());
         }

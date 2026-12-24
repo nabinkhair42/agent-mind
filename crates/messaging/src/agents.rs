@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
+/// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
+pub const RUNNING: &str = "The task is running, so do not start it again.";
+
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
@@ -118,7 +121,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("The task is running, so do not start it again. Claude Code did not say which session it is; run claude agents on that computer to find it.".into())
+    Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.

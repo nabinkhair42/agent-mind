@@ -24,25 +24,20 @@ pub fn name_problem(name: &str) -> Option<String> {
 }
 
 /// Whether a teammate's computer can be reached, and how old its sessions here are.
-pub fn status(computer: &Computer, link: &Link, all: &[Computer], now: i64) -> String {
+pub fn status(computer: &Computer, link: &Link, now: i64) -> String {
     let synced = match seconds(&computer.synced_at).map(|at| ago(at, now)) {
         None => "never synced".into(),
         Some(ago) if ago == "Now" => "synced just now".into(),
         Some(ago) => format!("synced {ago} ago"),
     };
-    let mut status = match link {
+    match link {
         Link::Connecting => format!("Connecting · {synced}"),
         Link::FirstSync(0) => "Online · getting its sessions".into(),
         Link::FirstSync(percent) => format!("Online · getting its sessions, {percent}%"),
         Link::Online => format!("Online · {synced}"),
         Link::Offline => format!("Offline · {synced}"),
         Link::Removed | Link::Stopped(_) => link.problem(&computer.name).unwrap_or_default(),
-    };
-    // Two computers can share a name.
-    if all.iter().filter(|c| c.name == computer.name).count() > 1 {
-        status += &format!(" · ID {}", computer.id.get(..8).unwrap_or(&computer.id));
     }
-    status
 }
 
 /// `2026-01-31T14:05:00.000Z` as seconds since 1970. None for a computer that never synced.
@@ -170,19 +165,19 @@ mod tests {
         let all = [
             one("a", "Laptop", "2026-03-01T00:04:30.000Z"),
             one("b", "Office PC", ""),
-            one("cccccccc-c", "Studio Mac", "2026-02-28T21:05:00.000Z"),
-            one("dddddddd-d", "Studio Mac", ""),
+            one("c", "Studio Mac", "2026-02-28T21:05:00.000Z"),
+            one("d", "Studio Mac", ""),
         ];
         assert_eq!(
             [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (3, Link::Removed)]
-                .map(|(ix, link)| status(&all[ix], &link, &all, now)),
+                .map(|(ix, link)| status(&all[ix], &link, now)),
             [
                 "Online · synced just now",
                 "Connecting · never synced",
                 "Online · getting its sessions",
                 "Online · getting its sessions, 40%",
-                "Offline · synced 3 h ago · ID cccccccc",
-                "Studio Mac no longer knows this computer. Ask for a new invite. · ID dddddddd",
+                "Offline · synced 3 h ago",
+                "Studio Mac no longer knows this computer. Ask for a new invite.",
             ]
         );
         assert_eq!([seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")], [Some(1), Some(1_709_208_000), None]);
