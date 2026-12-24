@@ -1,21 +1,26 @@
 //! OpenCode's background server: it says which sessions run or wait, and queues follow-ups for them.
 //! Everything goes over plain HTTP to the address in its service file, with the password from that file.
 
+use crate::local::{LIMIT, connect};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long ago a session may have changed to still count as open. OpenCode has no "closed" session: the
 /// server can continue any of them, so the board shows the ones a person is likely still working with.
 const RECENT: Duration = Duration::from_secs(24 * 3600);
 
+/// The largest answer that is read. Fifty sessions take a few hundred kilobytes.
+const LARGEST: u64 = 16 << 20;
+
 struct Server {
     url: String,
     password: String,
+    /// When all its answers must be in.
+    ends: Instant,
 }
 
 /// The server's address and password, or None when it is not running. The password is a secret: it never
@@ -24,7 +29,7 @@ fn server(state: &Path) -> Option<Server> {
     let file: Value = serde_json::from_slice(&std::fs::read(state.join("service.json")).ok()?).ok()?;
     let url = file["url"].as_str()?.to_string();
     let password = file["password"].as_str()?.to_string();
-    Some(Server { url, password })
+    Some(Server { url, password, ends: Instant::now() + LIMIT })
 }
 
 /// What the server knows: every session changed lately, whether it runs, and whether it waits for a person.
@@ -33,25 +38,29 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
     let Ok(listed) = server.get("/api/session?limit=50&archived=false") else { return Vec::new() };
     let running = server.get("/api/session/active").unwrap_or_default();
     let asks = |id: &str, what: &str| {
-        let answer = server.get(&format!("/api/session/{id}/{what}")).unwrap_or_default();
-        answer["data"].as_array().is_some_and(|open| !open.is_empty())
+        let answer = server.get(&format!("/api/session/{id}/{what}")).ok()?;
+        Some(!answer["data"].as_array()?.is_empty())
     };
-    // Only a running session can wait. What a helper agent asks counts for the session that started it.
-    let mut waiting = HashMap::new();
-    for s in listed["data"].as_array().into_iter().flatten() {
-        let Some(id) = s["id"].as_str().filter(|id| !running["data"][id].is_null()) else { continue };
-        let what = match () {
-            _ if asks(id, "permission") => "It needs your permission to continue.",
-            _ if asks(id, "form") => "It asked you a question.",
-            _ => continue,
+    let rows = || listed["data"].as_array().into_iter().flatten();
+    let parents: HashMap<&str, &str> = rows().filter_map(|s| Some((s["id"].as_str()?, s["parentID"].as_str()?))).collect();
+    // The limit is for a circle, which nothing rules out.
+    let top = |id| std::iter::successors(Some(id), |id| parents.get(id).copied()).take(64).last().unwrap_or(id);
+    // Only a running session can wait. What a helper agent asks counts for the session a person started.
+    let (mut waiting, mut unsure) = (HashMap::new(), HashSet::new());
+    for id in rows().filter_map(|s| s["id"].as_str()).filter(|id| !running["data"][id].is_null()) {
+        let what = match (asks(id, "permission"), asks(id, "form")) {
+            (Some(true), _) => "It needs your permission to continue.",
+            (_, Some(true)) => "It asked you a question.",
+            (Some(false), Some(false)) => continue,
+            _ => {
+                unsure.insert(top(id));
+                continue;
+            }
         };
-        waiting.insert(s["parentID"].as_str().unwrap_or(id), what);
+        waiting.insert(top(id), what);
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.);
-    listed["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    rows()
         .filter_map(|s| {
             let id = s["id"].as_str()?;
             let busy = !running["data"][id].is_null();
@@ -64,7 +73,8 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
                 agent: Agent::OpenCode,
                 session: id.to_string(),
                 cwd: s["location"]["directory"].as_str().unwrap_or_default().to_string(),
-                busy: Some(busy),
+                // Without an answer it is unknown, and nothing is sent.
+                busy: (busy || running["data"].is_object() && !unsure.contains(id)).then_some(busy),
                 needs_you,
                 can_send: true,
                 blocked: None,
@@ -73,11 +83,14 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
         .collect()
 }
 
-/// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn.
-pub fn send(state: &Path, session: &str, text: &str) -> Res<()> {
+/// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn. OpenCode takes one
+/// message id only once, so the same `key` never arrives twice.
+pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let body = json!({ "text": text, "delivery": "queue" });
-    let (status, answer) = server.request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))?;
+    let body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": "queue" });
+    let (status, answer) = server
+        .request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))
+        .map_err(|e| format!("OpenCode did not answer: {e}. You can send this again, it does not arrive twice."))?;
     match status {
         200 => Ok(()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
@@ -97,10 +110,7 @@ impl Server {
     /// One HTTP/1.1 request to the local server, without a library: the answer is small JSON.
     fn request(&self, method: &str, path: &str, body: Option<&str>) -> Res<(u16, Value)> {
         let address = self.url.strip_prefix("http://").ok_or("OpenCode's service file names no local address")?;
-        let socket = std::net::ToSocketAddrs::to_socket_addrs(address)?.next().ok_or("OpenCode's service file names no local address")?;
-        let mut stream = TcpStream::connect_timeout(&socket, Duration::from_secs(3))?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+        let mut stream = connect(address, self.ends)?;
         let auth = data_encoding::BASE64.encode(format!("opencode:{}", self.password).as_bytes());
         let body = body.unwrap_or_default();
         let head = format!(
@@ -110,8 +120,10 @@ impl Server {
         stream.write_all(head.as_bytes())?;
         stream.write_all(body.as_bytes())?;
         let mut answer = Vec::new();
-        stream.read_to_end(&mut answer)?;
-        let (status, body) = parse(&answer).ok_or("OpenCode sent an answer that is not HTTP")?;
+        if stream.take(LARGEST).read_to_end(&mut answer)? as u64 == LARGEST {
+            return Err("the answer is too large".into());
+        }
+        let (status, body) = parse(&answer).ok_or("the connection ended too early")?;
         Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
     }
 }
@@ -125,11 +137,10 @@ fn parse(answer: &[u8]) -> Option<(u16, Vec<u8>)> {
         let (mut rest, mut joined) = (&body[..], Vec::new());
         while let Some(end) = rest.windows(2).position(|w| w == b"\r\n") {
             let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..end]).trim().split(';').next()?, 16).ok()?;
-            if size == 0 || rest.len() < end + 2 + size {
-                break;
-            }
-            joined.extend_from_slice(&rest[end + 2..end + 2 + size]);
-            rest = rest.get(end + 2 + size + 2..).unwrap_or_default();
+            // The size can be any number, so nothing is added to it.
+            let Some(chunk) = rest[end + 2..].get(..size).filter(|chunk| !chunk.is_empty()) else { break };
+            joined.extend_from_slice(chunk);
+            rest = rest[end + 2..][size..].get(2..).unwrap_or_default();
         }
         body = joined;
     }
@@ -150,13 +161,18 @@ mod tests {
         let chunked = b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n2\r\n\"}\r\n0\r\n\r\n";
         assert_eq!(parse(chunked).unwrap(), (404, b"{\"a\"}".to_vec()));
         assert!(parse(b"nonsense").is_none());
+        let endless = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n{}\r\n";
+        assert_eq!(parse(endless).unwrap(), (200, Vec::new()));
     }
 
-    /// A stand-in server with the same answers as OpenCode's. It records every request it gets.
-    fn server(requests: Arc<Mutex<Vec<String>>>) -> u16 {
+    /// A stand-in server and its service file. `answer` gets the first line and the body of every request, and gives a
+    /// status and a body, or None to break the connection.
+    fn serve(name: &str, answer: impl Fn(&str, &str) -> Option<(u16, Value)> + Send + 'static) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::fs::write(dir.join("service.json"), json!({ "url": url, "password": "quokka-77" }).to_string()).unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let mut stream = BufReader::new(stream);
@@ -167,44 +183,57 @@ mod tests {
                 let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok()).unwrap_or(0);
                 let mut body = vec![0; length];
                 stream.read_exact(&mut body).unwrap();
-                let line = head.lines().next().unwrap().to_string();
-                requests.lock().unwrap().push(format!("{line} {}", String::from_utf8_lossy(&body)));
                 let expected = format!("Authorization: Basic {}", data_encoding::BASE64.encode(b"opencode:quokka-77"));
-                let (status, answer) = match () {
-                    _ if !head.contains(&expected) => ("401 Unauthorized", json!({ "message": "no" }).to_string()),
-                    _ if line.starts_with("GET /api/session?") => ("200 OK", json!({ "data": [
-                        { "id": "ses_a", "time": { "updated": now }, "location": { "directory": "/w" } },
-                        { "id": "ses_old", "time": { "updated": 1 }, "location": { "directory": "/o" } },
-                        { "id": "ses_child", "parentID": "ses_a", "time": { "updated": now } },
-                        { "id": "ses_asks", "time": { "updated": now }, "location": { "directory": "/q" } },
-                        { "id": "ses_busy", "time": { "updated": 1 }, "location": { "directory": "/b" } } ] }).to_string()),
-                    _ if line.starts_with("GET /api/session/active") => ("200 OK", json!({ "data": { "ses_busy": { "type": "running" }, "ses_child": { "type": "running" }, "ses_asks": { "type": "running" } } }).to_string()),
-                    _ if line.starts_with("GET /api/session/ses_child/permission ") => ("200 OK", json!({ "data": [{ "id": "per_1" }] }).to_string()),
-                    _ if line.starts_with("GET /api/session/ses_asks/form ") => ("200 OK", json!({ "data": [{ "id": "frm_1" }] }).to_string()),
-                    _ if line.contains("/permission ") || line.contains("/form ") => ("200 OK", json!({ "data": [] }).to_string()),
-                    _ if line.starts_with("POST /api/session/ses_a/prompt") => ("200 OK", "{}".into()),
-                    _ => ("404 Not Found", json!({ "name": "SessionNotFoundError" }).to_string()),
+                let answer = match head.contains(&expected) {
+                    true => answer(head.lines().next().unwrap(), &String::from_utf8_lossy(&body)),
+                    false => Some((401, json!({ "message": "no" }))),
                 };
-                let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
-                stream.get_mut().write_all(reply.as_bytes()).unwrap();
+                let Some((status, answer)) = answer else { continue };
+                let answer = answer.to_string();
+                // The client may have hung up on an answer that is too large.
+                let _ = write!(stream.get_mut(), "HTTP/1.1 {status} Made up\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
             }
         });
-        port
+        dir
+    }
+
+    fn now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+    }
+
+    fn one(id: &str) -> Value {
+        json!({ "data": [{ "id": id, "time": { "updated": now() }, "location": { "directory": "/w" } }] })
     }
 
     #[test]
     fn sessions_come_from_the_server_and_follow_ups_are_queued_there() {
-        let dir = std::env::temp_dir().join(format!("agentmind-opencode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let port = server(requests.clone());
-        let service = |password: &str| json!({ "url": format!("http://127.0.0.1:{port}"), "password": password }).to_string();
-        std::fs::write(dir.join("service.json"), service("wrong")).unwrap();
+        let log = requests.clone();
+        let dir = serve("list", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            Some(match () {
+                _ if line.starts_with("GET /api/session?") => (200, json!({ "data": [
+                    { "id": "ses_a", "time": { "updated": now() }, "location": { "directory": "/w" } },
+                    { "id": "ses_old", "time": { "updated": 1 }, "location": { "directory": "/o" } },
+                    { "id": "ses_child", "parentID": "ses_a", "time": { "updated": now() } },
+                    { "id": "ses_grandchild", "parentID": "ses_child", "time": { "updated": now() } },
+                    { "id": "ses_asks", "time": { "updated": now() }, "location": { "directory": "/q" } },
+                    { "id": "ses_busy", "time": { "updated": 1 }, "location": { "directory": "/b" } } ] })),
+                _ if line.starts_with("GET /api/session/active") => (200, json!({ "data": { "ses_busy": {}, "ses_grandchild": {}, "ses_asks": {} } })),
+                _ if line.starts_with("GET /api/session/ses_grandchild/permission ") => (200, json!({ "data": [{ "id": "per_1" }] })),
+                _ if line.starts_with("GET /api/session/ses_asks/form ") => (200, json!({ "data": [{ "id": "frm_1" }] })),
+                _ if line.contains("/permission ") || line.contains("/form ") => (200, json!({ "data": [] })),
+                _ if line.starts_with("POST /api/session/ses_a/prompt") => (200, json!({})),
+                _ => (404, json!({ "name": "SessionNotFoundError" })),
+            })
+        });
+        let service = std::fs::read_to_string(dir.join("service.json")).unwrap();
+        std::fs::write(dir.join("service.json"), service.replace("quokka-77", "wrong")).unwrap();
         assert!(sessions(&dir).is_empty(), "a refused list is no list");
-        let error = send(&dir, "ses_a", "hi").unwrap_err().to_string();
+        let error = send(&dir, "ses_a", "k", "hi").unwrap_err().to_string();
         assert!(error.contains("401") && !error.contains("wrong"), "{error}");
 
-        std::fs::write(dir.join("service.json"), service("quokka-77")).unwrap();
+        std::fs::write(dir.join("service.json"), service).unwrap();
         let mut got: Vec<_> = sessions(&dir).into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you)).collect();
         got.sort();
         assert_eq!(got, [
@@ -212,14 +241,65 @@ mod tests {
             ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
             ("ses_busy".into(), "/b".into(), Some(true), None),
         ]);
-        send(&dir, "ses_a", "do this next").unwrap();
-        assert!(send(&dir, "ses_gone", "hi").unwrap_err().to_string().contains("does not know this session"));
+        send(&dir, "ses_a", "k1", "do this next").unwrap();
+        assert!(send(&dir, "ses_gone", "k2", "hi").unwrap_err().to_string().contains("does not know this session"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let requests = requests.lock().unwrap();
         let sent = requests.iter().rfind(|r| r.starts_with("POST /api/session/ses_a/prompt")).unwrap();
         let body: Value = serde_json::from_str(sent.splitn(4, ' ').nth(3).unwrap()).unwrap();
-        assert_eq!(body, json!({ "text": "do this next", "delivery": "queue" }));
+        assert_eq!(body, json!({ "id": "msg_k1", "text": "do this next", "delivery": "queue" }));
         assert!(requests.iter().all(|r| !r.contains("quokka-77")), "the password is only in the header, never in a path");
+    }
+
+    #[test]
+    fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
+        let dir = serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
+        assert_eq!(sessions(&dir)[0].busy, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A helper runs, and whether it waits for its user is not known.
+        let dir = serve("asks", |line, _| match () {
+            _ if line.contains("/active") => Some((200, json!({ "data": { "ses_child": {} } }))),
+            _ if line.contains("ses_child") => None,
+            _ => Some((200, json!({ "data": [{ "id": "ses_a", "time": { "updated": now() } }, { "id": "ses_child", "parentID": "ses_a" }] }))),
+        });
+        assert_eq!(sessions(&dir)[0].busy, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_never_ends_is_given_up() {
+        let dir = serve("flood", |_, _| Some((200, "x".repeat(LARGEST as usize + 1).into())));
+        let error = server(&dir).unwrap().get("/").unwrap_err().to_string();
+        assert!(error.contains("too large"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_follow_up_whose_answer_was_lost_keeps_its_id_when_it_is_sent_again() {
+        let ids = Arc::new(Mutex::new(Vec::new()));
+        let log = ids.clone();
+        let dir = serve("lost", move |line, body| match () {
+            _ if line.contains("/active") => Some((200, json!({ "data": {} }))),
+            _ if line.starts_with("POST") => {
+                let mut ids = log.lock().unwrap();
+                ids.push(serde_json::from_str::<Value>(body).unwrap()["id"].clone());
+                (ids.len() > 1).then(|| (200, json!({}))) // It took the first, but nobody hears so.
+            }
+            _ => Some((200, one("ses_a"))),
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+        let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0);
+        let status = crate::queued(&store, "ses_a").unwrap()[0].status.clone();
+        assert!(status.starts_with("failed: OpenCode did not answer") && status.contains("does not arrive twice"), "{status}");
+        crate::send_again(&store, "ses_a", id).unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        let ids = ids.lock().unwrap();
+        assert!(ids[0].as_str().unwrap().starts_with("msg_") && ids[0] == ids[1] && ids[1] != ids[2], "{ids:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

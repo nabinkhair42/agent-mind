@@ -1,12 +1,14 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod local;
 mod opencode;
 mod vscode;
 
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -80,7 +82,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   text TEXT NOT NULL,
   sender TEXT, -- id of the computer it came from, NULL when this computer's user typed it here
   status TEXT NOT NULL DEFAULT 'waiting',
-  claimed_at INTEGER);
+  claimed_at INTEGER,
+  key TEXT); -- random, set when it is first sent, and the same when it is sent again
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -91,10 +94,20 @@ END;
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
 pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
-    let mut found = agents::live(&homes.data, &homes.codex);
-    found.extend(opencode::sessions(&homes.opencode));
-    found.extend(vscode::sessions(&homes.vscode));
-    found
+    ask(&[
+        &|| agents::claude_sessions(&homes.data),
+        &|| agents::codex_sessions(&homes.codex),
+        &|| opencode::sessions(&homes.opencode),
+        &|| vscode::sessions(&homes.vscode),
+    ])
+}
+
+/// Asks every agent at the same time, so one that is slow or fails keeps nobody else waiting.
+fn ask(agents: &[&(dyn Fn() -> Vec<LiveSession> + Sync)]) -> Vec<LiveSession> {
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = agents.iter().map(|agent| scope.spawn(agent)).collect();
+        asked.into_iter().flat_map(|answer| answer.join().unwrap_or_default()).collect()
+    })
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -113,7 +126,7 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str) -> 
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
-        let sql = "INSERT INTO follow_up(session, text, sender) SELECT session, text, sender FROM follow_up
+        let sql = "INSERT INTO follow_up(session, text, sender, key) SELECT session, text, sender, key FROM follow_up
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%'
                      AND (sender IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = sender AND NOT removed)) RETURNING id";
         db.query_row(sql, params![id, session], |r| r.get(0)).optional()
@@ -175,13 +188,15 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     if !waiting {
         return Ok(0);
     }
-    let mut live = agents::codex_sessions(&homes.codex);
-    live.extend(opencode::sessions(&homes.opencode));
-    live.extend(vscode::sessions(&homes.vscode));
-    deliver_to(store, &live, |session, text| match session.agent {
+    let live = ask(&[
+        &|| agents::codex_sessions(&homes.codex),
+        &|| opencode::sessions(&homes.opencode),
+        &|| vscode::sessions(&homes.vscode),
+    ]);
+    deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
-        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, text),
-        Agent::Copilot => vscode::send(&homes.vscode, &session.session, text),
+        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
+        Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
@@ -236,17 +251,20 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. A busy session
-/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it.
-fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &str) -> Res<()>) -> Res<usize> {
+/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it. So does one that
+/// needs its user, and one that may be busy. Only Codex never says, and it has a queue of its own.
+fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &Claimed) -> Res<()>) -> Res<usize> {
     let mut sent = 0;
-    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && s.busy != Some(true)) {
-        while let Some((id, text, _)) = claim(store, &session.session)? {
-            let result = send(session, &text);
+    let free = |s: &LiveSession| s.busy.map_or(s.agent == Agent::Codex, |busy| !busy) && s.needs_you.is_none();
+    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && free(s)) {
+        while let Some(followup) = claim(store, &session.session)? {
+            // A panic must not keep the follow-ups to other agents waiting.
+            let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
             let status = match &result {
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed: {e}"),
             };
-            set_status(store, &session.session, id, &status)?;
+            set_status(store, &session.session, followup.id, &status)?;
             sent += result.is_ok() as usize;
         }
     }
@@ -258,10 +276,10 @@ fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &
 pub fn claude_next(store: &Store, session: &str) -> Res<Option<String>> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| {
-        db.execute(&format!("UPDATE follow_up SET status = '{UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
+        db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
     })?;
     Ok(claim(store, session)?
-        .map(|(id, text, sender)| serde_json::json!({ "id": id, "text": text, "asUser": sender.is_none() }).to_string()))
+        .map(|c| serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() }).to_string()))
 }
 
 /// Records what Claude Code did with a message. Returns true when the plugin should wait for the user's next
@@ -281,7 +299,7 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
         "sent" => "sent".into(),
         "dropped" if later => "waiting".into(),
         "dropped" => format!("failed: Claude Code did not accept this follow-up: {reason}"),
-        _ => UNSURE.into(),
+        _ => format!("failed: {UNSURE}"),
     };
     set_status(store, &session, id, &status)?;
     Ok(later)
@@ -333,23 +351,32 @@ fn plugin_alive(data: &Path, session: &str) -> bool {
     written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
 }
 
+/// A follow-up that is being sent.
+struct Claimed {
+    id: i64,
+    text: String,
+    sender: Option<String>,
+    /// Tells an agent that it already has this message.
+    key: String,
+}
+
 /// Takes the session's oldest waiting row. One statement, so only one process can win it; a session
 /// with a send in progress is skipped, so a later message never overtakes an earlier one.
-fn claim(store: &Store, session: &str) -> Res<Option<(i64, String, Option<String>)>> {
+fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(store
         .conn
         .query_row(
-            "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch()
+            "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
              WHERE id = (SELECT min(id) FROM follow_up WHERE session = ?1 AND status = 'waiting')
                AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')
-             RETURNING id, text, sender",
+             RETURNING id, text, sender, key",
             [session],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)? }),
         )
         .optional()?)
 }
 
-const UNSURE: &str = "failed: Sending was interrupted, so this may have arrived. Check the session before you send it again.";
+const UNSURE: &str = "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
 
 /// A process that died mid-send may or may not have delivered its row. Sending it again could make an
 /// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the
@@ -361,7 +388,7 @@ fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
     let old: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for (id, session) in old {
         if !data.is_some_and(|data| plugin_alive(data, &session)) {
-            set_status(store, &session, id, UNSURE)?;
+            set_status(store, &session, id, &format!("failed: {UNSURE}"))?;
         }
     }
     Ok(())
@@ -405,8 +432,8 @@ mod tests {
                 scope.spawn(|| {
                     let store = Store::open(&path).unwrap();
                     while statuses(&store, "a").contains(&"waiting".to_string()) {
-                        deliver_to(&store, &[live("a", None)], |_, text| {
-                            got.lock().unwrap().push(text.to_string());
+                        deliver_to(&store, &[live("a", None)], |_, followup| {
+                            got.lock().unwrap().push(followup.text.clone());
                             Ok(())
                         })
                         .unwrap();
@@ -426,7 +453,7 @@ mod tests {
         enqueue(&store, "free", "now").unwrap();
         enqueue(&store, "closed", "when it is back").unwrap();
         let got = RefCell::new(Vec::new());
-        let send = |s: &LiveSession, _: &str| {
+        let send = |s: &LiveSession, _: &Claimed| {
             got.borrow_mut().push(s.session.clone());
             Ok(())
         };
@@ -436,6 +463,31 @@ mod tests {
         assert_eq!(statuses(&store, "closed"), ["waiting"]);
         assert_eq!(deliver_to(&store, &[live("busy", Some(false))], send).unwrap(), 1);
         assert_eq!(statuses(&store, "busy"), ["sent"]);
+    }
+
+    #[test]
+    fn a_session_that_waits_for_its_user_or_may_be_busy_gets_nothing() {
+        let store = memory();
+        let opencode = |session: &str, busy| LiveSession { agent: Agent::OpenCode, ..live(session, busy) };
+        let asks = LiveSession { needs_you: Some("It asked you a question.".into()), ..opencode("asks", Some(false)) };
+        for session in ["asks", "unknown", "free"] {
+            enqueue(&store, session, "hi").unwrap();
+        }
+        let sessions = [asks, opencode("unknown", None), opencode("free", Some(false))];
+        assert_eq!(deliver_to(&store, &sessions, |_, _| Ok(())).unwrap(), 1);
+        assert_eq!(["asks", "unknown", "free"].map(|s| statuses(&store, s).remove(0)), ["waiting", "waiting", "sent"]);
+    }
+
+    #[test]
+    fn one_agent_that_fails_stops_no_other() {
+        assert_eq!(ask(&[&|| panic!("made up"), &|| vec![live("b", None)]]), [live("b", None)]);
+        let store = memory();
+        enqueue(&store, "a", "one").unwrap();
+        enqueue(&store, "b", "two").unwrap();
+        let send = |s: &LiveSession, _: &Claimed| if s.session == "a" { panic!("made up") } else { Ok(()) };
+        assert_eq!(deliver_to(&store, &[live("a", None), live("b", None)], send).unwrap(), 1);
+        assert_eq!(statuses(&store, "a"), [format!("failed: {UNSURE}")]);
+        assert_eq!(statuses(&store, "b"), ["sent"]);
     }
 
     #[test]
@@ -459,7 +511,7 @@ mod tests {
         store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 121 WHERE status = 'sending'", []).unwrap();
         fail_abandoned(&store, None).unwrap();
         assert!(statuses(&store, "a")[0].starts_with("failed: Sending was interrupted"));
-        assert_eq!(claim(&store, "a").unwrap().unwrap().1, "two");
+        assert_eq!(claim(&store, "a").unwrap().unwrap().text, "two");
     }
 
     #[test]
@@ -479,6 +531,7 @@ mod tests {
         let store = Store::open(&dir.join("graph.db")).unwrap();
         let next = || claude_next(&store, "a").unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
         let waiting = || signal(&dir, "a", "waiting").exists();
+        let unsure = format!("failed: {UNSURE}");
         assert!(next().is_none() && !waiting());
         for text in ["one", "two", "three", "four"] {
             enqueue(&store, "a", text).unwrap();
@@ -502,7 +555,7 @@ mod tests {
         let got = statuses(&store, "a");
         assert_eq!(got[0], "sent");
         assert!(got[1].ends_with("a hook said no"));
-        assert_eq!(got[2], UNSURE, "a late answer does not send it again");
+        assert_eq!(got[2], unsure, "a late answer does not send it again");
         assert!(waiting(), "four is still on its way");
         store.conn.execute("UPDATE follow_up SET claimed_at = 0", []).unwrap();
         std::fs::write(signal(&dir, "a", "alive"), "").unwrap();
@@ -510,7 +563,7 @@ mod tests {
         assert_eq!(statuses(&store, "a")[3], "waiting", "a running plugin can wait for a long turn");
         std::fs::remove_file(signal(&dir, "a", "alive")).unwrap();
         fail_abandoned(&store, Some(&dir)).unwrap();
-        assert_eq!(statuses(&store, "a")[3], UNSURE);
+        assert_eq!(statuses(&store, "a")[3], unsure);
         assert!(!waiting());
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();

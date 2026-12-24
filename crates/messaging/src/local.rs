@@ -1,0 +1,114 @@
+//! Connections to agents on this computer, each with one time limit for everything that happens on it.
+
+use crate::Res;
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+/// For one whole exchange, however many questions it takes.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// A connection that fails when its time is over, also when the other side keeps sending a little.
+pub struct Timed<S> {
+    stream: S,
+    ends: Instant,
+}
+
+/// Limits how long the next read or write can take.
+pub trait Limited: Read + Write + Send {
+    fn limit(&self, left: Duration) -> Result<()>;
+}
+
+impl Limited for TcpStream {
+    fn limit(&self, left: Duration) -> Result<()> {
+        self.set_read_timeout(Some(left))?;
+        self.set_write_timeout(Some(left))
+    }
+}
+
+#[cfg(unix)]
+impl Limited for std::os::unix::net::UnixStream {
+    fn limit(&self, left: Duration) -> Result<()> {
+        self.set_read_timeout(Some(left))?;
+        self.set_write_timeout(Some(left))
+    }
+}
+
+// shortcut: a Windows pipe opened as a file has no limit for one read, so a program that accepts and then stays silent
+// holds up its caller. Open the pipe for overlapped reads if that happens on a Windows PC.
+#[cfg(windows)]
+impl Limited for std::fs::File {
+    fn limit(&self, _: Duration) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl<S: Limited> Timed<S> {
+    pub fn new(stream: S, ends: Instant) -> Result<Self> {
+        stream.limit(left(ends)?)?;
+        Ok(Self { stream, ends })
+    }
+
+    fn next(&mut self) -> Result<&mut S> {
+        // macOS refuses a new limit once the other side has closed. Nothing blocks then, and the last limit still holds.
+        let _ = self.stream.limit(left(self.ends)?);
+        Ok(&mut self.stream)
+    }
+}
+
+impl<S: Limited> Read for Timed<S> {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
+        self.next()?.read(buffer)
+    }
+}
+
+impl<S: Limited> Write for Timed<S> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        self.next()?.write(bytes)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn left(ends: Instant) -> Result<Duration> {
+    let left = ends.saturating_duration_since(Instant::now());
+    if left.is_zero() { Err(Error::new(ErrorKind::TimedOut, "no answer in time")) } else { Ok(left) }
+}
+
+/// Connects to `host:port`, but only on this computer: what is sent there holds a password.
+pub fn connect(address: &str, ends: Instant) -> Res<Timed<TcpStream>> {
+    let mut failed = "its address is not on this computer".into();
+    for socket in address.to_socket_addrs()?.filter(|s| s.ip().is_loopback() || s.ip().is_unspecified()) {
+        match TcpStream::connect_timeout(&socket, left(ends)?) {
+            Ok(stream) => return Ok(Timed::new(stream, ends)?),
+            Err(e) => failed = e.into(),
+        }
+    }
+    Err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_slow_answer_ends_in_time_and_other_computers_are_refused() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            while stream.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let began = Instant::now();
+        let mut stream = connect(&address, began + Duration::from_millis(300)).unwrap();
+        assert!(stream.read_to_end(&mut Vec::new()).is_err());
+        assert!(began.elapsed() >= Duration::from_millis(300), "it reads until then");
+        let refused = connect("192.0.2.1:80", Instant::now() + LIMIT).map(drop).unwrap_err().to_string();
+        assert!(refused.contains("not on this computer"), "{refused}");
+    }
+}
