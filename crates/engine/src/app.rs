@@ -100,7 +100,8 @@ pub struct Diff {
 impl App {
     /// Only one engine can have a data folder.
     pub fn open(folders: Folders) -> Reply<Self> {
-        let lock = File::create(folders.data.join("engine.lock")).map_err(text)?;
+        // Not emptied, in case Windows refuses that while another process holds the lock.
+        let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
         lock.try_lock().map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer.".into(),
             TryLockError::Error(e) => text(e),

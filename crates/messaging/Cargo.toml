@@ -11,3 +11,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 ruzstd.workspace = true
+
+[[test]]
+name = "fake_agents"
+harness = false # It also plays the agents.

@@ -1,60 +1,104 @@
-//! Runs the real delivery and start code against fake `claude` and `codex` programs.
-#![cfg(unix)]
+//! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
 use agentmind_messaging::{Agent, Blocked, deliver, enqueue, live_sessions, queued, start};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, exit};
 use std::time::Duration;
+use std::{env, fs};
 
-const CLAUDE: &str = r#"#!/bin/sh
-case "$1" in
-auth) [ ! -e "$FAKE/signed-out" ] ;;
-plugin) echo '[{"id":"agentmind@agentmind","enabled":true}]' ;;
-agents) echo '[{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}]' ;;
---bg) printf '%s|' "$PWD" "$@" > "$FAKE/claude-start"
-  sleep 5 & # Like the background service, this keeps the pipe open.
-  printf 'Starting background service…\nbackgrounded · 7c5dcf5d · name\n  claude agents\n' ;;
-esac
-"#;
+fn main() {
+    let me = env::current_exe().unwrap();
+    let args: Vec<String> = env::args().skip(1).collect();
+    match me.file_stem().unwrap().to_str().unwrap() {
+        "node" => agent(Path::new(&args[0]).file_stem().unwrap().to_str().unwrap(), &args[1..]), // As npm installs codex on Windows.
+        name @ ("claude" | "codex" | "shell" | "service") => agent(name, &args),
+        _ if args.iter().any(|a| a == "--list") => println!("fake_agents_receive_exactly_what_the_user_wrote: test"),
+        _ => fake_agents_receive_exactly_what_the_user_wrote(),
+    }
+}
 
-const CODEX: &str = r#"#!/bin/sh
-case "$1" in
-login) [ ! -e "$FAKE/signed-out" ] ;;
-queue) printf '%s|' "$@" >> "$FAKE/codex-queue" ;;
-exec) { printf '%s|' "$PWD" "$@"; cat; } > "$FAKE/codex-start"
-  [ ! -e "$FAKE/broken" ] || { echo "not a git repository" >&2; exit 1; }
-  echo '{"type":"thread.started","thread_id":"new-thread"}'
-  sleep 1; echo '{"type":"turn.completed"}' && touch "$FAKE/finished" ;;
-esac
-"#;
+fn agent(name: &str, args: &[String]) {
+    let root = env::var("FAKE").unwrap();
+    let file = |name: &str| Path::new(&root).join(name);
+    let got = args.iter().map(|a| format!("{a}|")).collect::<String>();
+    let here = env::current_dir().unwrap().canonicalize().unwrap().display().to_string();
+    if env::current_exe().unwrap().parent().unwrap().canonicalize().unwrap() != file("bin").canonicalize().unwrap() {
+        fs::write(file("planted"), "").unwrap();
+    }
+    match (name, args[0].as_str()) {
+        ("shell", _) => print!("welcome\n{}", file("bin").display()),
+        ("service", _) => std::thread::sleep(Duration::from_secs(2)),
+        ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
+        ("claude", "plugin") => println!(r#"[{{"id":"agentmind@agentmind","enabled":true}}]"#),
+        ("claude", "agents") => println!(
+            r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}}]"#
+        ),
+        ("claude", "--bg") => {
+            fs::write(file("claude-start"), format!("{here}|{got}")).unwrap();
+            // Like the background service, this keeps the pipe open.
+            let service = file("bin").join(format!("service{}", env::consts::EXE_SUFFIX));
+            #[expect(clippy::zombie_processes, reason = "it outlives this program")]
+            Command::new(service).arg("run").spawn().unwrap();
+            println!("Starting background service…\nbackgrounded · 7c5dcf5d · name\n  claude agents");
+        }
+        ("codex", "queue") => {
+            fs::File::options().append(true).create(true).open(file("codex-queue")).unwrap().write_all(got.as_bytes()).unwrap();
+        }
+        ("codex", "exec") => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text).unwrap();
+            fs::write(file("codex-start"), format!("{here}|{got}{text}")).unwrap();
+            if file("broken").exists() {
+                eprintln!("not a git repository");
+                exit(1);
+            }
+            println!(r#"{{"type":"thread.started","thread_id":"new-thread"}}"#);
+            std::thread::sleep(Duration::from_secs(1));
+            println!(r#"{{"type":"turn.completed"}}"#);
+            fs::write(file("finished"), "").unwrap();
+        }
+        other => panic!("{other:?}"),
+    }
+}
 
-// One test, because it changes this process's environment.
-#[test]
+// One test in a program of its own, because it changes this process's environment.
 fn fake_agents_receive_exactly_what_the_user_wrote() {
-    let root = std::env::temp_dir().join(format!("agentmind-fake-{}", std::process::id()));
+    let root = env::temp_dir().join(format!("agentmind-fake-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let (bin, project, codex_home) = (root.join("bin"), root.join("project"), root.join("codex"));
     for dir in [&bin, &project, &codex_home.join("thread-writer-locks"), &codex_home.join("sessions/2026/01/02")] {
         fs::create_dir_all(dir).unwrap();
     }
-    let project = project.canonicalize().unwrap();
-    let install = |name: &str, script: &str| {
-        fs::write(bin.join(name), script).unwrap();
-        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    let install = |folder: &Path, name: &str| {
+        fs::copy(env::current_exe().unwrap(), folder.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     };
-    // The fake shell stands in for the user's, so a missing program can never lead to a real agent.
-    install("shell", &format!("#!/bin/sh\nprintf 'welcome\\n%s' '{}:/usr/bin:/bin'\n", bin.display()));
-    install("claude", CLAUDE);
-    install("codex", CODEX);
+    for name in ["shell", "service", "claude"] {
+        install(&bin, name);
+    }
+    if cfg!(windows) {
+        let script = bin.join("node_modules/@openai/codex/bin/codex.js");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(script, "").unwrap();
+        fs::write(bin.join("codex.cmd"), r#"@"%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#).unwrap();
+        install(&bin, "node");
+        install(&project, "node"); // cmd.exe would run this one.
+    } else {
+        install(&bin, "codex");
+    }
     // SAFETY: this is the only test in this program and no thread is running yet.
     unsafe {
-        std::env::set_var("FAKE", &root);
-        std::env::set_var("SHELL", bin.join("shell"));
-        std::env::set_var("PATH", "/usr/bin:/bin"); // Without the agents, like an app opened from the Dock.
+        env::set_var("FAKE", &root);
+        // The stand-in shell stands for the user's, so a missing program can never lead to a real agent.
+        env::set_var("SHELL", bin.join("shell"));
+        // Without the agents, like an app opened from the Dock. Windows apps get the user's own PATH.
+        env::set_var("PATH", if cfg!(windows) { &bin } else { &project });
     }
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
-    let (cwd, text) = (project.to_str().unwrap(), "--resume \"$(id)\"\nsecond line");
+    let (cwd, text) = (project.to_str().unwrap(), "--resume \"$(id)\" %PATH% ^& \\\"\nsecond line");
+    let here = project.canonicalize().unwrap().display().to_string();
+    let long = "long \" ".repeat(1500);
 
     let store = Store::open(&root.join("graph.db")).unwrap();
     let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();
@@ -63,9 +107,9 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
     assert_eq!(start(&store, Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
-    assert_eq!(read("claude-start"), format!("{cwd}|--bg|--|{text}|"));
+    assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
     assert_eq!(start(&store, Agent::Codex, cwd, text).unwrap(), "new-thread");
-    assert_eq!(read("codex-start"), format!("{cwd}|exec|--json|-|{text}"));
+    assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
@@ -75,14 +119,14 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let lock = fs::File::create(codex_home.join(format!("thread-writer-locks/{id}.lock"))).unwrap();
     lock.lock().unwrap();
     enqueue(&store, id, text).unwrap();
-    enqueue(&store, id, "two").unwrap();
+    enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
     let blocked = || live_sessions(&root, &codex_home).iter().map(|s| s.blocked).collect::<Vec<_>>();
     assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
     assert_eq!(deliver(&store, &codex_home).unwrap(), 2);
-    assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message=two|"));
+    assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
 
@@ -91,7 +135,9 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("signed-out"), "").unwrap();
     assert!(error(Agent::Claude, cwd).contains("not signed in"));
     assert!(error(Agent::Codex, cwd).contains("not signed in"));
-    fs::remove_file(bin.join("claude")).unwrap();
+    fs::remove_file(bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
     assert!(error(Agent::Claude, cwd).contains("was not found"));
+    assert!(!root.join("planted").exists(), "a program in the project ran");
+    drop((store, lock)); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
 }
