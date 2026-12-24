@@ -1,6 +1,6 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
+use crate::app::{AgentState, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, ago, count};
@@ -158,17 +158,21 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere));
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
-    let follow_ups = match state {
+    let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
-        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity) => &FollowUps::Ready,
+        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity) => ("", &FollowUps::Ready),
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
             return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
         }
         AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
-        AgentState::Found { follow_ups, .. } => follow_ups,
+        AgentState::Found { version, follow_ups } => (version.as_str(), follow_ups),
     };
     match follow_ups {
+        FollowUps::UpdateNeeded => {
+            let line = format!("Follow-ups do not reach it, because version {version} is too old. They need version {CLAUDE_NEEDED} or later.");
+            step("Update needed", &line, "Run this command in a terminal to update it. Then restart its open sessions.", Some("claude update"))
+        }
         FollowUps::ModMissing => {
             let how = match install {
                 Some(_) => "Run this command in a terminal to install it. It changes your Claude Code settings.",
@@ -355,6 +359,8 @@ mod tests {
         assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
         assert_eq!(says(found(FollowUps::ModOff), &[]).2, "claude plugin enable agentmind@agentmind");
         assert_eq!(says(found(FollowUps::ModMissing), &[]).2, "", "without an installed app there is no command to show");
+        let old = "Follow-ups do not reach it, because version 2.1.0 is too old. They need version 2.1.333 or later.";
+        assert_eq!(says(found(FollowUps::UpdateNeeded), &[]), ("Update needed", old.into(), "claude update".into()));
         let missing = says(AgentState::NotFound, &[]);
         assert_eq!((missing.0, missing.2.as_str()), ("Not found", "claude --version"));
         assert_eq!(says(AgentState::Failed("made up".into()), &[]), ("Not working", "made up".into(), "".into()));

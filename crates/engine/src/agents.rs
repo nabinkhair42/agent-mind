@@ -283,7 +283,7 @@ enum Source<'a> {
 fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut new) = (Ingester::new(), HashSet::new());
-    let mut ask_opencode = Instant::now();
+    let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
     loop {
         let (mut updated, mut last) = (false, Instant::now());
         if held(&agents.reading).asked {
@@ -397,6 +397,9 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
         }
         if updated || first {
             changed();
+        }
+        let signs = messaging::signs(&folders.data);
+        if std::mem::replace(&mut seen, signs) != signs || updated || first {
             let _ = worked.send(());
         }
         if !more && !wait(woken, PAUSE) {
@@ -405,8 +408,8 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
     }
 }
 
-/// Asks the agents again when a session did something. Otherwise it rests a hundred times as long as they took to
-/// answer, because each question starts their whole program.
+/// Asks the agents again when a session did something, or when the mod in one says so. Otherwise it rests a hundred
+/// times as long as they took to answer, because each question starts their whole program.
 fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     loop {
         let asked = Instant::now();
@@ -570,6 +573,33 @@ mod tests {
         }
         drop((store, theirs)); // Windows does not delete an open file.
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
+        let root = std::env::temp_dir().join(format!("agentmind-signs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), ..Default::default() };
+        let sign = folders.data.join("claude/made-up.state");
+        std::fs::create_dir_all(sign.parent().unwrap()).unwrap();
+        std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
+        let ((wake, woken), (worked, asked)) = (channel(), channel());
+        let reading = spawn(move || read(&folders, &Agents::default(), &worked, &|| {}, &woken).is_ok());
+        let soon = || {
+            wake.send(()).unwrap();
+            asked.recv_timeout(PAUSE).is_ok()
+        };
+        asked.recv_timeout(4 * PAUSE).unwrap(); // Everything was read once.
+        assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
+        std::fs::write(&sign, "").unwrap();
+        assert!(soon(), "a session waits");
+        std::fs::write(&sign, "").unwrap();
+        assert!(soon(), "and goes on");
+        std::fs::remove_file(&sign).unwrap();
+        assert!(soon(), "and ends");
+        drop(wake);
+        assert!(reading.join().unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

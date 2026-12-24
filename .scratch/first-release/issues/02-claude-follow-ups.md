@@ -7,5 +7,5 @@
 **Status:** resolved
 
 - [x] Works through the Claude Code mod, tested with a stand-in agent
-- [x] Says plainly why a session cannot receive follow-ups
+- [x] Says plainly why a session cannot receive follow-ups, also when Claude Code is older than the mod needs (2.1.333)
 - [x] A session that waits for a person is shown as Needs you
