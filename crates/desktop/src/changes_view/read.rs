@@ -20,6 +20,8 @@ pub struct File {
     pub cut: bool,
     pub groups: Vec<Group>,
     pub covers: Vec<Cover>,
+    /// The highest line number.
+    last: usize,
     text: String,
 }
 
@@ -40,6 +42,8 @@ pub struct Shown {
     pub places: HashMap<SharedString, usize>,
     pub added: usize,
     pub removed: usize,
+    /// How many digits the longest line number has.
+    pub digits: usize,
 }
 
 impl Shown {
@@ -47,7 +51,8 @@ impl Shown {
         let sum = |count: fn(&Row) -> u32| files.iter().map(|f| count(&f.row) as usize).sum();
         let (added, removed) = (sum(|r| r.file.added), sum(|r| r.file.removed));
         let places = files.iter().enumerate().rev().map(|(ix, f)| (f.diff.path().clone(), ix)).collect();
-        Self { files, places, added, removed }
+        let digits = files.iter().map(|f| f.last.max(1).ilog10() as usize + 1).max().unwrap_or(1);
+        Self { files, places, added, removed, digits }
     }
 
     pub fn file(&self, path: &str) -> Option<&File> {
@@ -80,6 +85,7 @@ pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, session: &str, c
     for (ix, diff) in wanted.iter().zip(backend.diffs(session, compare, &changes)?) {
         read(&mut shown.files[*ix], diff);
     }
+    *shown = Shown::new(std::mem::take(&mut shown.files));
     Ok(())
 }
 
@@ -88,7 +94,7 @@ fn waiting(row: Row, closed: Option<&'static str>) -> File {
     let empty = |path: &str| DiffFile::parse(&format!("--- a/{path}\n+++ b/{path}\n")).ok()?.into_iter().next();
     let diff = empty(&path).or_else(|| empty(&name)).expect("a diff without lines is a diff");
     let body = row.no_lines().map_or(Body::Waiting, |why| Body::Nothing(why.into()));
-    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), covers: Vec::new(), text: String::new() }
+    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), covers: Vec::new(), last: 0, text: String::new() }
 }
 
 fn read(file: &mut File, diff: Result<Diff, String>) {
@@ -107,5 +113,6 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
         None => return file.body = Body::Failed("AgentMind does not understand what git said about this file.".into()),
     }
     (file.about, file.cut, file.groups) = (about.map(Into::into), diff.cut, words::groups(&text));
+    file.last = words::lines(&text).map(|(mark, _, old, new)| if mark == "-" { old } else if mark == "+" { new } else { old.max(new) }).max().unwrap_or(0);
     (file.covers, file.text) = (covers, text);
 }

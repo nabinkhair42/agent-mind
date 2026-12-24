@@ -669,6 +669,8 @@ impl Changes {
             .p(theme::TIGHT)
             .open(list.is_some())
             .on_open_change(move |open, window, cx| view.update(cx, |this, cx| this.find(*open, window, cx)))
+            // The popover takes the focus when it opens, and it belongs to the field in it.
+            .when_some(self.finder.as_ref(), |popover, (list, _)| popover.track_focus(&list.focus_handle(cx)))
             .trigger(button("files", Lucide::ListTree, "Go to a file", &FindFile))
             .content(move |_, _, _| {
                 let width = theme::MENU_WIDTH;
@@ -692,12 +694,12 @@ impl Changes {
                         back(this, window, cx);
                     })))
                 })
-                .child(button("wrap", Lucide::TextWrap, "Wrap long lines", &Wrap).selected(self.wrap).toggled(self.wrap).on_click(cx.listener(
+                .children((self.mode() == DiffMode::Unified).then(|| button("wrap", Lucide::TextWrap, "Wrap long lines", &Wrap).selected(self.wrap).toggled(self.wrap).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.arrange(this.side_by_side, !this.wrap, cx);
                         back(this, window, cx);
                     },
-                )))
+                ))))
                 .child(button("fold-all", fold, name, &FoldAll).on_click(cx.listener(move |this, _, window, cx| {
                     this.fold_all(window, cx);
                     back(this, window, cx);
@@ -711,20 +713,24 @@ impl Changes {
         self.heads.borrow_mut().clear();
         let state = self.diff.read(cx);
         let closed: HashSet<SharedString> = shown.files.iter().map(|f| f.diff.path()).filter(|path| state.is_file_collapsed(path)).cloned().collect();
-        // Bars need to know where the letters are, which is not so where lines wrap or have two sides.
-        let bars = !self.wrap && self.mode() == DiffMode::Unified;
+        // Side by side there is too little room for long lines, so they always wrap there.
+        let split = self.mode() == DiffMode::Split;
+        let wrap = self.wrap || split;
         let covers = shown.files.iter().flat_map(|f| &f.covers);
-        let spans: Vec<_> = covers.clone().flat_map(|cover| cover.spans(bars, cx)).collect();
-        let markers = covers.filter(|_| bars).enumerate().map(|(ix, cover)| DiffGutterMarker::new(("secret", ix), cover.at.clone()).with_label("Secret removed"));
+        let spans: Vec<_> = covers.clone().flat_map(|cover| cover.spans(cx)).collect();
+        let markers = covers.enumerate().map(|(ix, cover)| DiffGutterMarker::new(("secret", ix), cover.at.clone()).with_label("Secret removed"));
         let notes = shown.files.iter().enumerate().filter(|(_, f)| (f.about.is_some() || f.cut) && !closed.contains(f.diff.path()));
         let notes = notes.map(|(ix, f)| DiffAnnotation::file(("note", ix), f.diff.path().clone()));
-        let size = cx.theme().mono_font_size;
+        let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
+        // What the kit leaves for the text beside the numbers, the lane for the bars, the sign and the edges.
+        let (numbers, lane) = (size * 0.7 * shown.digits as f32 + rem, size * 1.6);
+        let room = if split { self.width / 2. - numbers } else { self.width - numbers * 2. } - lane - rem * 2.;
         let (heads, view) = (self.heads.clone(), cx.entity());
         let (for_head, for_note, for_notice, for_marker) = (shown.clone(), shown.clone(), shown.clone(), shown.clone());
         let (retry, width) = (cx.entity(), self.width);
         let diff = Diff::new(&self.diff)
             .hunk_separator(DiffHunkSeparator::Simple)
-            .soft_wrap(self.wrap)
+            .soft_wrap(wrap)
             .border_0()
             .bg(canvas)
             .text_size(size)
@@ -733,7 +739,9 @@ impl Changes {
             .render_gutter_marker(move |marker, window, cx| {
                 let at = marker.position();
                 let cover = for_marker.file(at.path()).and_then(|f| f.covers.iter().find(|cover| cover.at == *at));
-                let bars = cover.map(|cover| cover.bars(size, window, cx)).unwrap_or_default();
+                // The old side has a line at its end.
+                let room = if split && at.side() == DiffSide::Original { room - px(1.) } else { room };
+                let bars = cover.map(|cover| cover.bars(size, wrap.then_some(room), window, cx)).unwrap_or_default();
                 // The text starts after this lane and the sign, which is one letter size wide.
                 div().relative().size_full().child(div().absolute().top_0().left_full().h_full().ml(rems(1.)).children(bars))
             })
@@ -785,7 +793,7 @@ fn scope_line(title: &'static str, meaning: &'static str, reads: Reads, cx: &App
         Some(Err(why)) => row.child(name).child(line(why).whitespace_normal()),
         reads => {
             let count = reads.and_then(Result::ok);
-            let count = div().flex_none().pl(theme::NEAR).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).children(count.map(|n| n.to_string()));
+            let count = div().flex_none().pl(theme::NEAR).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).children(count.map(agentmind_desktop::words::number));
             row.child(h_flex().w_full().gap(theme::CLOSE).child(name).child(line(meaning.into()).flex_1().truncate()).child(count))
         }
     }
@@ -908,14 +916,14 @@ fn about(row: &Row, cx: &App) -> Div {
         .min_w_0()
         .gap(theme::CLOSE)
         .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(color))
-        .child(div().flex_none().max_w_full().child(secret::line("name", &row.name, cx)))
+        .child(div().min_w_0().child(secret::line("name", &row.name, cx)))
         // Cut at its start, because the nearest folder says the most.
         .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL).text_color(theme.muted_foreground).child(folder))
 }
 
 fn counts(added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();
-    let count = |sign: &str, n: usize, color| (n > 0).then(|| div().text_color(color).child(format!("{sign}{n}")));
+    let count = |sign: &str, n: usize, color| (n > 0).then(|| div().text_color(color).child(format!("{sign}{}", agentmind_desktop::words::number(n))));
     h_flex()
         .flex_none()
         .gap(theme::TIGHT)

@@ -156,6 +156,10 @@ impl SessionView {
             self.focus(window, cx);
         } else {
             self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            if !self.changes_seen(window) {
+                // The focus may have been in the panel.
+                self.focus(window, cx);
+            }
         }
         self.show_changes(window, cx);
         cx.notify();
@@ -230,14 +234,14 @@ impl SessionView {
                 .rounded(theme::RADIUS)
                 .role(Role::Tab)
                 .aria_selected(here)
-                .accessibility_label(if count > 0 { format!("{name}, {count}") } else { name.into() })
+                .accessibility_label(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() })
                 .when(here, |b| b.bg(theme.sidebar_accent))
                 .child(
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
                         .child(div().when(!here, |d| d.text_color(quiet)).child(name))
-                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(count.to_string()))),
+                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.tab == tab {
@@ -294,6 +298,10 @@ impl Render for SessionView {
         if seen && self.unread {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
+        }
+        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
+            // The window became too narrow for the panel. Without a focus on the page no key would work.
+            cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();

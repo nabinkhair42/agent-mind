@@ -202,7 +202,7 @@ impl Board {
                     .gap(theme::CLOSE)
                     .text_size(theme::BODY)
                     .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
-                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(count.to_string())),
+                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::number(count))),
             )
             .child(if count == 0 {
                 let text = match column {
