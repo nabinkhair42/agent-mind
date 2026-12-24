@@ -225,6 +225,7 @@ impl Team {
     async fn renew_key(&self) -> Res<()> {
         if let Some((endpoint, mut file)) = self.net.lock().await.take() {
             endpoint.close().await;
+            self.db(|s| Ok(s.note_new_key()?)).await?;
             write_key(&mut file, &SecretKey::generate())?;
             held(&self.invites).clear(); // They name the old key.
         }
@@ -233,8 +234,6 @@ impl Team {
 
     /// Lets a computer join that has an invite. The error is the reason to close with.
     pub(crate) async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
-        // Another process can remove a computer too, and that one may have seen the invite.
-        let (removed, teammates) = self.db(|s| Ok((s.removed()?, s.teammates("")?))).await.map_err(|_| REFUSED)?;
         // Old ones are kept for a day, only to say why they do not work.
         held(&self.invites).retain(|_, made| made.age() < 24 * 6 * INVITE_LIFE);
         if held(&self.invites).is_empty() {
@@ -247,8 +246,12 @@ impl Team {
                 Ok::<(_, Knock), Error>((tx, receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await?))
             };
             let (mut tx, knock) = timeout(KNOCK_WAIT, knock).await??;
+            // From here on nobody has to be waited for, so one computer at a time is counted and let in.
+            let one_at_a_time = self.admitting.lock().await;
+            // Another process can remove a computer too, and that one may have seen the invite.
+            let (removed, teammates) = self.db(|s| Ok((s.removed()?, s.teammates("")?))).await?;
             // A member that comes again may not have heard that it was let in. That takes no invite.
-            let known = self.peer(&id).await?.is_some();
+            let known = self.peer(&id).await?.is_some() && !self.is_former(&id).await?;
             if known {
                 if let Some(made) = held(&self.invites).get_mut(&knock.secret).filter(|made| made.check(removed.len()).is_ok()) {
                     made.member = true;
@@ -270,6 +273,7 @@ impl Team {
                 made.used = true;
             }
             self.add_peer(id, clean_name(&knock.name), knock.addr).await?;
+            drop(one_at_a_time);
             send(&mut tx, &(self.name().await?, known)).await?;
             Ok::<_, Error>(Ok(()))
         };
@@ -280,12 +284,13 @@ impl Team {
 
     pub(crate) async fn add_peer(&self, id: String, name: String, addr: EndpointAddr) -> Res<()> {
         let addr = possible(addr, &self.relays().await?, MAX_ADDRESSES);
-        self.db(move |s| {
+        let former = self.db(move |s| {
             s.admit(&id)?;
             keep_address(s, &id, &addr);
-            Ok(s.name_peer(&id, &name)?)
-        })
-        .await?;
+            s.name_peer(&id, &name)?;
+            Ok(s.former()?)
+        });
+        self.hang_up(&former.await?);
         self.wake.send_replace(());
         self.changed.send_replace(());
         Ok(())

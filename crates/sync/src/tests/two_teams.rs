@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::invites::Knock;
+use iroh::endpoint::Connection;
 
 const TWO: &str = "Both computers already have a team, and two teams cannot be connected. To join the other team, first remove";
 const ONCE: &str = "The computer that made this invite once removed this one. It can come back only without its present team. To join";
@@ -20,6 +21,128 @@ async fn size(team: &Team) -> usize {
 async fn met(a: &Team, b: &Team) {
     let has = async |team: &Team, id: String| team.peer(&id).await.unwrap().is_some_and(|peer| !peer.synced_at.is_empty());
     eventually("two computers to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
+}
+
+/// It was removed, and these told it so.
+async fn hears_of_it(gone: &Team, from: &[&Team]) {
+    eventually("a removed computer to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
+}
+
+/// As a changed AgentMind could do it: it forgets that it removed somebody.
+async fn takes_back_alone(team: &Team) {
+    sql(team, "UPDATE computer SET removed = 0".into()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_former_team_gets_nothing_from_the_new_one() {
+    let net = Net::new();
+    let ((ben, _), (ana, _), (eve, _)) = (net.start("ben").await, net.start("ana").await, net.start("eve").await);
+    ana.join(&invite(&ben)).await.unwrap();
+    met(&ana, &ben).await;
+    let key = ana.id();
+    ben.remove(&key).await.unwrap();
+    hears_of_it(&ana, &[&ben]).await;
+    eve.join(&invite(&ana)).await.unwrap();
+    met(&eve, &ana).await;
+    takes_back_alone(&ben).await;
+    write(&ana, "new", 1).await;
+    ana.tell();
+    eventually("eve to have it", async || messages(&eve, "new").await == 1).await;
+    // Ana would try ben again within ten seconds.
+    for _ in 0..12 {
+        assert!(ben.sync_with(&key).await.is_err() && ana.sync_with(&ben.id()).await.is_err());
+        sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!((messages(&ben, "new").await, link(&ana, &ben.id()).await), (0, Some(Link::Removed)));
+    assert!(!knows(&eve, &ben.id()).await && !knows(&ben, &eve.id()).await);
+    assert!(held(&ana.store).removed().unwrap().is_empty() && held(&eve.store).removed().unwrap().is_empty(), "nobody was removed for that");
+
+    // Nor does it get back in by itself while ana has an open invite.
+    let (_open, wrong) = (invite(&ana), write_invite(&addr(&ana), "wrong").unwrap());
+    assert_eq!(knock(&ben, &ana, &wrong, 0).await, Some(REFUSED));
+
+    // An invite of ben is a decision of two people, and works with the same key.
+    ana.remove(&eve.id()).await.unwrap();
+    ana.join(&invite(&ben)).await.unwrap();
+    eventually("ben to have it", async || messages(&ben, "new").await == 1).await;
+    assert_eq!(ana.id(), key);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_former_team_is_cut_off_also_on_an_open_line_and_when_its_refusal_comes_late() {
+    let net = Net::new();
+    let ((ben, running), ana, eve) = (net.start("ben").await, net.open("ana", ()).await, net.open("eve", ()).await);
+    ana.join(&invite(&ben)).await.unwrap();
+    ana.sync_with(&ben.id()).await.unwrap();
+    running.abort();
+    tokio::spawn(ana.clone().run());
+    let (line, _) = ben.connect(&ana.id(), ASK).await.unwrap();
+    // Ben refuses ana, and keeps this line.
+    ana.db({ let ben = ben.id(); move |s| Ok(s.note_refusal(&ben, true)?) }).await.unwrap();
+    eve.join(&invite(&ana)).await.unwrap();
+    timeout(Duration::from_secs(5), line.closed()).await.expect("the line is closed");
+
+    // Dan joins cy before cy heard that fay removed it.
+    let ((fay, _), cy, dan) = (net.start("fay").await, net.open("cy", ()).await, net.open("dan", ()).await);
+    cy.join(&invite(&fay)).await.unwrap();
+    cy.sync_with(&fay.id()).await.unwrap();
+    fay.remove(&cy.id()).await.unwrap();
+    cy.add_peer(dan.id(), "dan".into(), addr(&dan)).await.unwrap();
+    assert!(!held(&cy.store).refused_by(&fay.id()).unwrap());
+    tokio::spawn(cy.clone().run());
+    hears_of_it(&cy, &[&fay]).await;
+    takes_back_alone(&fay).await;
+    assert!(fay.sync_with(&cy.id()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_that_change_places_do_not_unite_their_teams() {
+    let net = Net::new();
+    let ((ben, _), (bob, _), (ana, _)) = (net.start("ben").await, net.start("bob").await, net.start("ana").await);
+    let ((cy, _), (dan, _), (zed, _)) = (net.start("cy").await, net.start("dan").await, net.start("zed").await);
+    for (first, others) in [(&ben, [&bob, &ana]), (&cy, [&dan, &zed])] {
+        for other in others {
+            other.join(&invite(first)).await.unwrap();
+            met(other, first).await;
+        }
+        met(others[0], others[1]).await;
+    }
+    ben.remove(&ana.id()).await.unwrap();
+    cy.remove(&zed.id()).await.unwrap();
+    hears_of_it(&ana, &[&ben, &bob]).await;
+    hears_of_it(&zed, &[&cy, &dan]).await;
+    ana.join(&invite(&cy)).await.unwrap();
+    zed.join(&invite(&ben)).await.unwrap();
+    met(&ana, &dan).await;
+    met(&zed, &bob).await;
+    sleep(Duration::from_secs(3)).await;
+    for (one, other) in [(&ben, &cy), (&ben, &dan), (&bob, &cy), (&bob, &dan)] {
+        assert!(!knows(one, &other.id()).await && !knows(other, &one.id()).await);
+    }
+    for one in [&ben, &bob, &zed, &cy, &dan, &ana] {
+        assert_eq!(size(one).await, 3);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_heard_of_the_old_team_before_the_refusal_does_not_count_it() {
+    let net = Net::new();
+    let (ben, ana, amy) = (net.open("ben", ()).await, net.open("ana", ()).await, net.open("amy", ()).await);
+    let tasks = [&ben, &ana].map(|team| tokio::spawn(team.clone().run()));
+    let bob = SecretKey::generate().public().to_string();
+    ben.db(move |s| Ok(s.update_team(&[bob], &[])?)).await.unwrap();
+    ana.join(&invite(&ben)).await.unwrap();
+    met(&ana, &ben).await;
+    // Amy is told about ben, as if ana had not heard anything.
+    amy.join(&invite(&ana)).await.unwrap();
+    amy.db({ let ben = ben.id(); move |s| Ok(s.update_team(&[ben], &[])?) }).await.unwrap();
+    ben.db({ let ana = ana.id(); move |s| Ok(s.update_team(&[], &[ana])?) }).await.unwrap();
+    assert_eq!(size(&amy).await, 3);
+    refused(&amy, &invite(&ben), TWO).await;
+    assert!(matches!(amy.follow(&ben.id(), &tokio::sync::Notify::new()).await, Ok(Link::Stopped(_))));
+    assert_eq!((size(&amy).await, held(&amy.store).refused_by(&ben.id()).unwrap()), (2, false), "she was never removed there");
+    refused(&amy, &invite(&ben), TWO).await;
+    tasks.iter().for_each(|task| task.abort());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -45,11 +168,10 @@ async fn a_removed_computer_keeps_the_team_that_it_has_now() {
     met(&ana, &ben).await;
     met(&ana, &bob).await;
     ben.remove(&ana.id()).await.unwrap();
+    hears_of_it(&ana, &[&ben, &bob]).await;
     amy.join(&invite(&ana)).await.unwrap();
     met(&amy, &ana).await;
-    eventually("amy to list computers that she never met", async || knows(&amy, &ben.id()).await && knows(&amy, &bob.id()).await).await;
-    eventually("both to tell her that they do not know her", async || size(&amy).await == 2).await;
-    assert!(!held(&amy.store).refused_by(&ben.id()).unwrap(), "she was never removed there");
+    assert!(!knows(&amy, &ben.id()).await && !knows(&amy, &bob.id()).await, "her old team is not passed on");
 
     let key = ana.id();
     // First as if she had not heard of it, then with what the first answer taught her.
@@ -62,10 +184,6 @@ async fn a_removed_computer_keeps_the_team_that_it_has_now() {
     assert!(!knows(&ben, &amy.id()).await && !knows(&bob, &amy.id()).await);
 
     refused(&amy, &invite(&ben), TWO).await;
-    // The same before ben answered her. He would answer again only minutes later, so that is put back.
-    amy.db({ let ben = ben.id(); move |s| Ok(s.note_refusal(&ben, false)?) }).await.unwrap();
-    refused(&amy, &invite(&ben), TWO).await;
-    amy.db({ let ben = ben.id(); move |s| Ok(s.note_unheard(&ben)?) }).await.unwrap();
 
     // The way out: ana leaves alone, and amy follows.
     ana.remove(&amy.id()).await.unwrap();
@@ -93,18 +211,66 @@ async fn a_removed_computer_without_a_team_comes_back_although_it_had_not_heard(
     assert!(!held(&ana.store).refused_by(&ben.id()).unwrap());
     ana.join(&invite(&ben)).await.unwrap();
     assert!(ana.id() != old && knows(&ben, &ana.id()).await);
+    assert!(!held(&ana.store).refused_by(&ben.id()).unwrap() && size(&ana).await == 2, "ben counts at once");
+}
+
+/// A computer that wants to join, and has not said so yet.
+async fn at_the_door(from: &Team, to: &Team) -> Connection {
+    from.endpoint().await.unwrap().connect(addr(to), JOIN).await.unwrap()
 }
 
 /// The code that a computer is turned away with, or None when it is let in.
 async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
+    knocks(at_the_door(from, to).await, from, invite, team).await
+}
+
+async fn knocks(conn: Connection, from: &Team, invite: &str, team: usize) -> Option<VarInt> {
     let (_, secret) = read_invite(invite).unwrap();
-    let conn = from.endpoint().await.unwrap().connect(addr(to), JOIN).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &Knock { secret, name: "x".into(), addr: addr(from), team }).await.unwrap();
     let answer = receive::<(String, bool)>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await;
+    if answer.is_err() {
+        conn.closed().await; // The reason can come a moment later.
+    }
     let code = [REFUSED, REMOVED, USED, RAN_OUT, TWO_TEAMS].into_iter().find(|code| crate::contact::closed_with(&conn, *code));
     assert!(answer.is_ok() != code.is_some());
     code
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_may_join_is_decided_after_the_knock_and_for_one_at_a_time() {
+    let net = Net::new();
+    let (ana, _) = net.start("ana").await;
+    let (ben, eve) = (net.open("ben", ()).await, net.open("eve", ()).await);
+    // Eve waits at the door while ana gets a team, and then says that she has one too.
+    let (open, door) = (invite(&ana), at_the_door(&eve, &ana).await);
+    sleep(Duration::from_millis(300)).await;
+    let begun = Instant::now();
+    ben.join(&invite(&ana)).await.unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(2), "a silent one holds up nobody");
+    assert_eq!(knocks(door, &eve, &open, 1).await, Some(TWO_TEAMS));
+    // The same with a removal, which ends the invite.
+    let door = at_the_door(&eve, &ana).await;
+    sleep(Duration::from_millis(300)).await;
+    ana.remove(&ben.id()).await.unwrap();
+    assert_eq!(knocks(door, &eve, &open, 0).await, Some(REFUSED));
+
+    // Several with a team at the very same moment: only one team comes in.
+    for round in 0..5 {
+        let (host, _) = net.start(&format!("host{round}")).await;
+        let mut doors = Vec::new();
+        for i in 0..4 {
+            let guest = net.open(&format!("guest{round}-{i}"), ()).await;
+            let open = invite(&host);
+            doors.push((at_the_door(&guest, &host).await, guest, open));
+        }
+        let mut all = JoinSet::new();
+        for (door, guest, open) in doors {
+            all.spawn(async move { knocks(door, &guest, &open, 1).await });
+        }
+        let codes = all.join_all().await;
+        assert_eq!(codes.iter().filter(|code| code.is_none()).count(), 1, "round {round}: {codes:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
