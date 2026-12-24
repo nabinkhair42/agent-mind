@@ -37,6 +37,10 @@ OpenCode:
 
 - The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
 - Version 2 has `session_v2`, `session_message` and `session_part`. Version 1 has `session`, `message` and `part`, and version 2 copies them when it first starts. AgentMind reads version 2 when its tables exist, otherwise version 1. Version 1 was checked against OpenCode's source, not by running it.
+- Version 1 can change a part without moving its session, so the reader looks at every part. With 3,000 sessions that takes a fifth of a second. The slower the answer, the longer the engine rests before it asks again, up to half a minute.
+- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished.
+- A message that changes twice in the same millisecond, or while the clock is set back, can be missed until it changes again.
+- Reading can leave `opencode.db-shm` and `opencode.db-wal` beside the database. SQLite needs them for a database of this kind, OpenCode uses the same two, and the database itself is not changed.
 - A message's parts can be in `session_part`, in the message itself, or in both.
 - A session's `time_updated` moves with every message, so a quiet session costs one comparison.
 - A sub-agent is a session with a `parent_id`, and can have some of its own. A copy of a session has `fork_session_id` instead, and is no sub-agent.
@@ -73,6 +77,8 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 
 **OpenCode's server:** `~/.local/state/opencode/service.json` holds its address and a password, which `XDG_STATE_HOME` moves. It speaks HTTP with basic login, user `opencode`. The password must not reach a log, the graph or an error.
 
+- The password is only sent to an address on this computer. A server that listens on another address does not show.
+- When `/api/session/active` or a question about a session fails, its state is unknown: it shows as open, and follow-ups wait.
 - `/api/permission/request` and `/api/form` answer for one folder only, by default OpenCode's own. Ask `/api/session/<id>/permission` and `/api/session/<id>/form` instead.
 
 **VS Code's agent host:** each running host leaves a file in `agent-host/local-endpoint/entries/` in VS Code's user data folder, with an address and a token. It speaks the Agent Host Protocol: JSON-RPC over a WebSocket. The token must stay as secret as the password above. A host that quit can leave its file behind.
@@ -99,9 +105,11 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 - `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
-**OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. Leave out the message `id`. Ids are shared by all sessions, and a used one is refused.
+**OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Changed words get a new id, because OpenCode would answer them with the old message. Ids are shared by all sessions, and one that another session used is refused with status 409, so they must not be numbered. After that refusal the next try gets a new id. After any other failure it keeps its id, because an earlier try may have arrived. Their order does not matter: tried with the lowest and the highest.
 
-**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first.
+**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The same message `id` only replaces a message that still waits. When the answer is lost, the follow-up says that it may have arrived.
+
+An exchange with OpenCode ends after ten seconds, however little or much the other side sends. All VS Code hosts are asked at once and share the same ten seconds. Nothing is sent to a session that waits for its user.
 
 **Copilot in the terminal:** read only for now. Both routes were tried in a real terminal session with a stand-in model:
 
@@ -130,7 +138,7 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 
-- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there.
+- OpenCode's folders on Windows are taken to be the same as on Linux, and VS Code's local connection to be a named pipe or a port. Neither was tried there. A single read from a pipe has no time limit yet: an editor that accepts a connection and then stays silent leaves a waiting thread behind each time it is asked.
 
 ## Rules for testing
 

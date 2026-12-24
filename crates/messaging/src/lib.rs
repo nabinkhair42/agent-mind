@@ -1,12 +1,16 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod local;
 mod opencode;
 mod vscode;
+
+pub use agents::RUNNING;
 
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -71,7 +75,21 @@ pub struct Queued {
     pub text: String,
     /// "waiting", "sent" or "failed: <why>". "sent" means the agent accepted it, not that it has answered.
     pub status: String,
+    /// It still counts as waiting, but an agent is taking it, so it can no longer be changed or removed.
+    pub sending: bool,
+    /// A teammate's, so its text begins with who sent it.
+    pub theirs: bool,
 }
+
+impl Queued {
+    /// The teammate who sent it, and what they wrote. None for a follow-up of this computer's user.
+    pub fn from(&self) -> Option<(&str, &str)> {
+        self.text.strip_prefix("Follow-up from ").filter(|_| self.theirs)?.split_once(SIGNED)
+    }
+}
+
+/// Follows the sender's name and comes before their words.
+const SIGNED: &str = ", sent through AgentMind and not typed by this computer's user:\n\n";
 
 /// Longest message in bytes: Windows allows about 32,000 characters in one command.
 pub const MAX_BYTES: usize = 30_000;
@@ -83,7 +101,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   text TEXT NOT NULL,
   sender TEXT, -- id of the computer it came from, NULL when this computer's user typed it here
   status TEXT NOT NULL DEFAULT 'waiting',
-  claimed_at INTEGER);
+  claimed_at INTEGER,
+  key TEXT); -- random, set when it is first sent, and the same when it is sent again
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -94,10 +113,21 @@ END;
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
 pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
-    let mut found = agents::live(&homes.data, &homes.codex);
-    found.extend(opencode::sessions(&homes.opencode));
-    found.extend(vscode::sessions(&homes.vscode));
-    found
+    ask(&[
+        &|| agents::claude_sessions(&homes.data),
+        &|| agents::codex_sessions(&homes.codex),
+        &|| opencode::sessions(&homes.opencode),
+        &|| vscode::sessions(&homes.vscode),
+    ])
+}
+
+/// Asks every agent at the same time. One that fails hides no other, and all of them together take as long as the
+/// slowest. That is at most ten seconds, or twenty for Claude Code, which can be asked two things.
+fn ask(agents: &[&(dyn Fn() -> Vec<LiveSession> + Sync)]) -> Vec<LiveSession> {
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = agents.iter().map(|agent| scope.spawn(agent)).collect();
+        asked.into_iter().flat_map(|answer| answer.join().unwrap_or_default()).collect()
+    })
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -116,7 +146,7 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str) -> 
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
-        let sql = "INSERT INTO follow_up(session, text, sender) SELECT session, text, sender FROM follow_up
+        let sql = "INSERT INTO follow_up(session, text, sender, key) SELECT session, text, sender, key FROM follow_up
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%'
                      AND (sender IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = sender AND NOT removed)) RETURNING id";
         db.query_row(sql, params![id, session], |r| r.get(0)).optional()
@@ -124,13 +154,48 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it left the team.".into())
 }
 
+/// Gives a waiting follow-up new words, and it keeps its place. `was` is the text the person saw: when that is not
+/// what is stored, as with a hidden secret, nothing changes. A teammate's words are theirs alone.
+pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str) -> Res<()> {
+    check(text)?;
+    store.conn.execute_batch(SCHEMA)?;
+    let changed = change(store, session, |db| {
+        // With its old key, OpenCode would answer new words with the old message.
+        let sql = "UPDATE follow_up SET text = ?4, key = iif(text = ?4, key, NULL)
+                   WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL";
+        let changed = db.execute(sql, params![id, session, was, text])?;
+        if changed > 0 {
+            db.execute(EARLIER_TRIES, params![id, session, was])?;
+        }
+        Ok(changed)
+    })?;
+    if changed == 0 { Err("It is being sent or was sent already.".into()) } else { Ok(()) }
+}
+
+/// Removes a follow-up that waits or failed, whoever wrote it.
+pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let removed = change(store, session, |db| {
+        let sql = "DELETE FROM follow_up WHERE id = ?1 AND session = ?2 AND (status = 'waiting' OR status LIKE 'failed%') RETURNING text";
+        let text: Option<String> = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
+        if let Some(text) = &text {
+            db.execute(EARLIER_TRIES, params![id, session, text])?;
+        }
+        Ok(text.is_some())
+    })?;
+    if removed { Ok(()) } else { Err("It is being sent or was sent already.".into()) }
+}
+
+/// `send_again` leaves the failed row behind the new one, so it has to go with it.
+const EARLIER_TRIES: &str = "DELETE FROM follow_up WHERE id < ?1 AND session = ?2 AND text = ?3 AND status LIKE 'failed%'";
+
 fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
     let name: String = sender.name.chars().filter(|c| !c.is_control()).take(60).collect();
     if name.trim().is_empty() {
         return Err("This does not say who sent it.".into());
     }
     check(text)?;
-    Ok(format!("{what} from {}, sent through AgentMind and not typed by this computer's user:\n\n{text}", name.trim()))
+    Ok(format!("{what} from {}{SIGNED}{text}", name.trim()))
 }
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
@@ -161,10 +226,11 @@ pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
-        "SELECT id, session, text, CASE status WHEN 'sending' THEN 'waiting' ELSE status END FROM follow_up {rest}"
+        "SELECT id, session, text, CASE status WHEN 'sending' THEN 'waiting' ELSE status END, status = 'sending', sender IS NOT NULL
+         FROM follow_up {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
-        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)? })
+        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)?, sending: r.get(4)?, theirs: r.get(5)? })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -178,13 +244,15 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     if !waiting {
         return Ok(0);
     }
-    let mut live = agents::codex_sessions(&homes.codex);
-    live.extend(opencode::sessions(&homes.opencode));
-    live.extend(vscode::sessions(&homes.vscode));
-    deliver_to(store, &live, |session, text| match session.agent {
+    let live = ask(&[
+        &|| agents::codex_sessions(&homes.codex),
+        &|| opencode::sessions(&homes.opencode),
+        &|| vscode::sessions(&homes.vscode),
+    ]);
+    deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
-        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, text),
-        Agent::Copilot => vscode::send(&homes.vscode, &session.session, text),
+        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
+        Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
@@ -239,17 +307,23 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. A busy session
-/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it.
-fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &str) -> Res<()>) -> Res<usize> {
+/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it. So does one that
+/// needs its user, and one that may be busy. Only Codex never says, and it has a queue of its own.
+fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &Claimed) -> Res<()>) -> Res<usize> {
     let mut sent = 0;
-    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && s.busy != Some(true)) {
-        while let Some((id, text, _)) = claim(store, &session.session)? {
-            let result = send(session, &text);
+    let free = |s: &LiveSession| s.busy.map_or(s.agent == Agent::Codex, |busy| !busy) && s.needs_you.is_none();
+    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && free(s)) {
+        while let Some(followup) = claim(store, &session.session)? {
+            // A panic must not keep the follow-ups to other agents waiting.
+            let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
             let status = match &result {
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed: {e}"),
             };
-            set_status(store, &session.session, id, &status)?;
+            if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
+                store.conn.execute("UPDATE follow_up SET key = NULL WHERE id = ?1", [followup.id])?;
+            }
+            set_status(store, &session.session, followup.id, &status)?;
             sent += result.is_ok() as usize;
         }
     }
@@ -261,10 +335,10 @@ fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &
 pub fn claude_next(store: &Store, session: &str) -> Res<Option<String>> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| {
-        db.execute(&format!("UPDATE follow_up SET status = '{UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
+        db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
     })?;
     Ok(claim(store, session)?
-        .map(|(id, text, sender)| serde_json::json!({ "id": id, "text": text, "asUser": sender.is_none() }).to_string()))
+        .map(|c| serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() }).to_string()))
 }
 
 /// Records what Claude Code did with a message. Returns true when the plugin should wait for the user's next
@@ -278,13 +352,15 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
         "--max-turns limit",
         "--max-budget-usd limit",
     ];
-    let session: String = store.conn.query_row("SELECT session FROM follow_up WHERE id = ?1", [id], |r| r.get(0))?;
+    let session = store.conn.query_row("SELECT session FROM follow_up WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional()?;
+    // It was given up on, and then the person removed it.
+    let Some(session) = session else { return Ok(false) };
     let later = outcome == "dropped" && LATER.iter().any(|known| reason.contains(known));
     let status = match outcome {
         "sent" => "sent".into(),
         "dropped" if later => "waiting".into(),
         "dropped" => format!("failed: Claude Code did not accept this follow-up: {reason}"),
-        _ => UNSURE.into(),
+        _ => format!("failed: {UNSURE}"),
     };
     set_status(store, &session, id, &status)?;
     Ok(later)
@@ -336,23 +412,32 @@ fn plugin_alive(data: &Path, session: &str) -> bool {
     written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
 }
 
+/// A follow-up that is being sent.
+struct Claimed {
+    id: i64,
+    text: String,
+    sender: Option<String>,
+    /// Tells an agent that it already has this message.
+    key: String,
+}
+
 /// Takes the session's oldest waiting row. One statement, so only one process can win it; a session
 /// with a send in progress is skipped, so a later message never overtakes an earlier one.
-fn claim(store: &Store, session: &str) -> Res<Option<(i64, String, Option<String>)>> {
+fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(store
         .conn
         .query_row(
-            "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch()
+            "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
              WHERE id = (SELECT min(id) FROM follow_up WHERE session = ?1 AND status = 'waiting')
                AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')
-             RETURNING id, text, sender",
+             RETURNING id, text, sender, key",
             [session],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)? }),
         )
         .optional()?)
 }
 
-const UNSURE: &str = "failed: Sending was interrupted, so this may have arrived. Check the session before you send it again.";
+const UNSURE: &str = "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
 
 /// A process that died mid-send may or may not have delivered its row. Sending it again could make an
 /// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the
@@ -364,7 +449,7 @@ fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
     let old: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for (id, session) in old {
         if !data.is_some_and(|data| plugin_alive(data, &session)) {
-            set_status(store, &session, id, UNSURE)?;
+            set_status(store, &session, id, &format!("failed: {UNSURE}"))?;
         }
     }
     Ok(())
@@ -408,8 +493,8 @@ mod tests {
                 scope.spawn(|| {
                     let store = Store::open(&path).unwrap();
                     while statuses(&store, "a").contains(&"waiting".to_string()) {
-                        deliver_to(&store, &[live("a", None)], |_, text| {
-                            got.lock().unwrap().push(text.to_string());
+                        deliver_to(&store, &[live("a", None)], |_, followup| {
+                            got.lock().unwrap().push(followup.text.clone());
                             Ok(())
                         })
                         .unwrap();
@@ -429,7 +514,7 @@ mod tests {
         enqueue(&store, "free", "now").unwrap();
         enqueue(&store, "closed", "when it is back").unwrap();
         let got = RefCell::new(Vec::new());
-        let send = |s: &LiveSession, _: &str| {
+        let send = |s: &LiveSession, _: &Claimed| {
             got.borrow_mut().push(s.session.clone());
             Ok(())
         };
@@ -439,6 +524,31 @@ mod tests {
         assert_eq!(statuses(&store, "closed"), ["waiting"]);
         assert_eq!(deliver_to(&store, &[live("busy", Some(false))], send).unwrap(), 1);
         assert_eq!(statuses(&store, "busy"), ["sent"]);
+    }
+
+    #[test]
+    fn a_session_that_waits_for_its_user_or_may_be_busy_gets_nothing() {
+        let store = memory();
+        let opencode = |session: &str, busy| LiveSession { agent: Agent::OpenCode, ..live(session, busy) };
+        let asks = LiveSession { needs_you: Some("It asked you a question.".into()), ..opencode("asks", Some(false)) };
+        for session in ["asks", "unknown", "free"] {
+            enqueue(&store, session, "hi").unwrap();
+        }
+        let sessions = [asks, opencode("unknown", None), opencode("free", Some(false))];
+        assert_eq!(deliver_to(&store, &sessions, |_, _| Ok(())).unwrap(), 1);
+        assert_eq!(["asks", "unknown", "free"].map(|s| statuses(&store, s).remove(0)), ["waiting", "waiting", "sent"]);
+    }
+
+    #[test]
+    fn one_agent_that_fails_stops_no_other() {
+        assert_eq!(ask(&[&|| panic!("made up"), &|| vec![live("b", None)]]), [live("b", None)]);
+        let store = memory();
+        enqueue(&store, "a", "one").unwrap();
+        enqueue(&store, "b", "two").unwrap();
+        let send = |s: &LiveSession, _: &Claimed| if s.session == "a" { panic!("made up") } else { Ok(()) };
+        assert_eq!(deliver_to(&store, &[live("a", None), live("b", None)], send).unwrap(), 1);
+        assert_eq!(statuses(&store, "a"), [format!("failed: {UNSURE}")]);
+        assert_eq!(statuses(&store, "b"), ["sent"]);
     }
 
     #[test]
@@ -462,7 +572,7 @@ mod tests {
         store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 121 WHERE status = 'sending'", []).unwrap();
         fail_abandoned(&store, None).unwrap();
         assert!(statuses(&store, "a")[0].starts_with("failed: Sending was interrupted"));
-        assert_eq!(claim(&store, "a").unwrap().unwrap().1, "two");
+        assert_eq!(claim(&store, "a").unwrap().unwrap().text, "two");
     }
 
     #[test]
@@ -482,6 +592,7 @@ mod tests {
         let store = Store::open(&dir.join("graph.db")).unwrap();
         let next = || claude_next(&store, "a").unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
         let waiting = || signal(&dir, "a", "waiting").exists();
+        let unsure = format!("failed: {UNSURE}");
         assert!(next().is_none() && !waiting());
         for text in ["one", "two", "three", "four"] {
             enqueue(&store, "a", text).unwrap();
@@ -505,7 +616,7 @@ mod tests {
         let got = statuses(&store, "a");
         assert_eq!(got[0], "sent");
         assert!(got[1].ends_with("a hook said no"));
-        assert_eq!(got[2], UNSURE, "a late answer does not send it again");
+        assert_eq!(got[2], unsure, "a late answer does not send it again");
         assert!(waiting(), "four is still on its way");
         store.conn.execute("UPDATE follow_up SET claimed_at = 0", []).unwrap();
         std::fs::write(signal(&dir, "a", "alive"), "").unwrap();
@@ -513,7 +624,7 @@ mod tests {
         assert_eq!(statuses(&store, "a")[3], "waiting", "a running plugin can wait for a long turn");
         std::fs::remove_file(signal(&dir, "a", "alive")).unwrap();
         fail_abandoned(&store, Some(&dir)).unwrap();
-        assert_eq!(statuses(&store, "a")[3], UNSURE);
+        assert_eq!(statuses(&store, "a")[3], unsure);
         assert!(!waiting());
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -546,6 +657,27 @@ mod tests {
     }
 
     #[test]
+    fn new_words_get_a_new_key_and_the_same_words_keep_theirs() {
+        let store = memory();
+        let mut id = enqueue(&store, "a", "one").unwrap();
+        let mut keys = Vec::new();
+        // First sent, then again as it was, again after saving it unchanged, and again with other words.
+        for text in ["one", "one", "one", "two"] {
+            if !keys.is_empty() {
+                id = send_again(&store, "a", id).unwrap();
+            }
+            if keys.len() > 1 {
+                reword(&store, "a", id, "one", text).unwrap();
+            }
+            let sending = claim(&store, "a").unwrap().unwrap();
+            assert_eq!((sending.id, sending.text.as_str()), (id, text));
+            keys.push(sending.key);
+            set_status(&store, "a", id, "failed: no answer").unwrap();
+        }
+        assert!(keys[0] == keys[1] && keys[1] == keys[2] && keys[2] != keys[3], "{keys:?}");
+    }
+
+    #[test]
     fn sending_again_keeps_the_sender() {
         let mut store = memory();
         store.update_team(&["sam".into()], &[]).unwrap();
@@ -561,6 +693,90 @@ mod tests {
         claude_done(&store, again, "dropped", "a hook said no").unwrap();
         store.update_team(&[], &["sam".into()]).unwrap();
         assert!(send_again(&store, "a", again).is_err(), "its sender was removed");
+    }
+
+    #[test]
+    fn a_waiting_follow_up_can_be_changed_and_removed_until_it_is_sent() {
+        let mut store = memory();
+        let texts = |store: &Store| queued(store, "a").unwrap().into_iter().map(|q| q.text).collect::<Vec<_>>();
+        let ids: Vec<i64> = ["one", "two", "three"].map(|text| enqueue(&store, "a", text).unwrap()).into();
+        reword(&store, "a", ids[1], "two", "2").unwrap();
+        assert_eq!(texts(&store), ["one", "2", "three"], "it keeps its place");
+        assert!(reword(&store, "a", ids[1], "two", "II").is_err(), "it is not the text the person saw");
+        assert!(reword(&store, "a", ids[1], "2", " /clear").is_err() && reword(&store, "b", ids[1], "2", "II").is_err());
+        assert!(remove(&store, "b", ids[1]).is_err());
+
+        claim(&store, "a").unwrap().unwrap();
+        assert!(queued(&store, "a").unwrap()[0].sending);
+        assert!(reword(&store, "a", ids[0], "one", "1").is_err() && remove(&store, "a", ids[0]).is_err(), "it is being sent");
+        claude_done(&store, ids[0], "sent", "").unwrap();
+        assert!(reword(&store, "a", ids[0], "one", "1").is_err() && remove(&store, "a", ids[0]).is_err(), "it was sent");
+        remove(&store, "a", ids[1]).unwrap();
+        remove(&store, "a", ids[2]).unwrap();
+        assert_eq!(texts(&store), ["one"]);
+
+        store.update_team(&["sam".into()], &[]).unwrap();
+        let theirs = enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap();
+        let shown = queued(&store, "a").unwrap().pop().unwrap();
+        assert_eq!(shown.from(), Some(("Sam", "tidy up")));
+        assert!(reword(&store, "a", theirs, &shown.text, "mine").is_err(), "their words are theirs");
+        remove(&store, "a", theirs).unwrap();
+    }
+
+    #[test]
+    fn a_removed_failure_takes_its_earlier_tries_along() {
+        let store = memory();
+        let fail = || deliver_to(&store, &[live("a", None)], |_, _| Err("no answer".into())).unwrap();
+        let first = enqueue(&store, "a", "one").unwrap();
+        fail();
+        let second = send_again(&store, "a", first).unwrap();
+        fail();
+        remove(&store, "a", second).unwrap();
+        assert!(statuses(&store, "a").is_empty());
+        assert!(!claude_done(&store, second, "sent", "").unwrap(), "a late answer for it does no harm");
+
+        let first = enqueue(&store, "a", "one").unwrap();
+        fail();
+        let second = send_again(&store, "a", first).unwrap();
+        reword(&store, "a", second, "one", "1").unwrap();
+        assert_eq!(statuses(&store, "a"), ["waiting"]);
+    }
+
+    #[test]
+    fn a_change_at_the_moment_of_sending_wins_completely_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("agentmind-reword-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.db");
+        let store = Store::open(&path).unwrap();
+        let ids: Vec<(i64, String)> = (0..60).map(|i| (enqueue(&store, "a", &format!("old {i}")).unwrap(), i.to_string())).collect();
+        let (got, mut expected) = (Mutex::new(Vec::new()), Vec::new());
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let store = Store::open(&path).unwrap();
+                together.wait();
+                while statuses(&store, "a").contains(&"waiting".to_string()) {
+                    deliver_to(&store, &[live("a", None)], |_, followup| {
+                        got.lock().unwrap().push(followup.text.clone());
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            });
+            together.wait();
+            for (ix, (id, name)) in ids.iter().enumerate() {
+                let old = format!("old {name}");
+                if ix % 2 == 0 {
+                    let changed = reword(&store, "a", *id, &old, &format!("new {name}")).is_ok();
+                    expected.push(if changed { format!("new {name}") } else { old });
+                } else if remove(&store, "a", *id).is_err() {
+                    expected.push(old);
+                }
+            }
+        });
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got.into_inner().unwrap(), expected);
     }
 
     #[test]

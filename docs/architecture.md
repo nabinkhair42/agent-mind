@@ -72,6 +72,7 @@ A follow-up is a row in the queue with the status waiting, sending, sent or fail
 
 - Only one process can claim a row, and a session never has two in progress, so order is kept.
 - If AgentMind stops in the middle of sending, the row becomes failed, not waiting. The message may have arrived, and sending it twice could make an agent do the work twice. The person decides.
+- A person can change or remove a row while it waits. That is one statement which also checks that the row still waits and still has the text the person saw, so it wins against a send at the same moment completely or not at all.
 - "Sent" means the agent accepted the message, not that it answered.
 - A follow-up from another computer names its sender, and never counts as the words of the person at this one.
 - A task can only start in a folder where an agent has already worked.

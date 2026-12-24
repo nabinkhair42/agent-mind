@@ -11,6 +11,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
+pub use agentmind_messaging::{MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Live, Network};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
@@ -39,8 +40,14 @@ pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.
     pub text: String,
+    /// The teammate who sent it.
+    pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
+    /// An agent is taking it, so it is too late to change or remove it.
+    pub sending: bool,
+    /// This person wrote it, it waits, and nothing in it is hidden.
+    pub editable: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -238,6 +245,16 @@ impl App {
         self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
     }
 
+    /// Gives a waiting follow-up new words. `was` is its text as it was shown.
+    pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        self.agents.reword(&self.graph()?.store(), session, id, was, message).map_err(text)
+    }
+
+    /// Removes a follow-up that waits or failed.
+    pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
+        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
+    }
+
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
         let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
@@ -288,7 +305,8 @@ impl App {
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.start_task(&store, agent, folder, task).map_err(text)
+        // The reason can repeat what the agent printed.
+        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
     }
 }
 

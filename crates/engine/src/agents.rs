@@ -5,6 +5,7 @@ use crate::app::Followup;
 use crate::graph::{Agent, LiveMap};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
@@ -151,6 +152,18 @@ impl Agents {
         Ok(())
     }
 
+    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str) -> Res<()> {
+        messaging::reword(store, bare(session), id, was, message)?;
+        self.wake();
+        Ok(())
+    }
+
+    pub fn remove_followup(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        messaging::remove(store, bare(session), id)?;
+        self.wake();
+        Ok(())
+    }
+
     /// Starts a task on this computer and returns its session's id.
     pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
         let id = messaging::start(store, agent, folder, task)?;
@@ -171,8 +184,14 @@ fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
 }
 
 fn followup(q: messaging::Queued) -> Option<Followup> {
-    let why = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
-    (q.status != "sent").then(|| Followup { id: q.id, text: secrets::clean(&q.text), failed: why })
+    if q.status == "sent" {
+        return None;
+    }
+    let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
+    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
+    let text = secrets::clean(words);
+    let editable = !q.theirs && !q.sending && failed.is_none() && text == q.text;
+    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -206,23 +225,47 @@ pub fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
     goes_on
 }
 
+/// One thing to read. Sessions are separate too, so that the engine can stop or let others write between them.
+enum Source<'a> {
+    File(Agent),
+    Session(&'a Database, &'a Session),
+}
+
 fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
+    let mut ask_opencode = Instant::now();
     loop {
         let (mut updated, mut last) = (false, Instant::now());
-        let db = folders.opencode.join("opencode.db");
-        let sources = folders.transcripts().into_iter().map(|(agent, path)| (Some(agent), path)).chain([(None, db)]);
-        for (agent, path) in sources {
+        let (mut opencode, db) = (None, folders.opencode.join("opencode.db"));
+        if ask_opencode <= last {
+            // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
+            let rest = match safely(|| Database::open(&db)) {
+                Ok(open) => {
+                    opencode = open;
+                    (last.elapsed() * 100).min(10 * PAUSE)
+                }
+                Err(e) => {
+                    eprintln!("agentmind: skipped OpenCode's database: {e}");
+                    RETRY
+                }
+            };
+            ask_opencode = Instant::now() + rest;
+        }
+        let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
+        for (path, source) in files.chain(sessions) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
             if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
                 continue;
             }
-            let done = safely(|| match agent {
-                Some(agent) => Ok(ingester.file(&mut store, agent, &path)),
-                None => Ok(agentmind::opencode::read(&mut ingester, &mut store, &path)),
+            let done = safely(|| {
+                Ok(match source {
+                    Source::File(agent) => ingester.file(&mut store, agent, &path),
+                    Source::Session(open, session) => open.read(&mut ingester, &mut store, session),
+                })
             });
             if done.is_err() {
                 ingester = Ingester::new(); // It may be left half changed by the panic.
@@ -303,16 +346,18 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let one = |status: &str| {
-            let (id, session, text) = (1, "a".into(), "hi".into());
-            followup(messaging::Queued { id, session, text, status: status.into() })
-        };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false };
+        let one = |status: &str| followup(queued(status, "hi"));
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
-        let text = "use ghp_abcdefghijklmnopqrstuvwxyz".into();
-        let shown = followup(messaging::Queued { id: 1, session: "a".into(), text, status: "waiting".into() }).unwrap().text;
-        assert_eq!(shown, "use [secret removed: GitHub token]");
+        let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
+        assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
+        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
+        assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
+        let text = "Follow-up from Sam, sent through AgentMind and not typed by this computer's user:\n\nhi";
+        let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
+        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
     }
 
     #[test]

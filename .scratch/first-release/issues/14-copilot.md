@@ -24,4 +24,6 @@ From the documentation of Copilot CLI 1.0.129 and the source of VS Code 1.151.1 
 
 ## Comments
 
+After a review: an editor that refuses its list no longer hides the next one, two editors cannot mix up their chats, an exchange ends after ten seconds, and a follow-up whose answer was lost says that it may have arrived. On Windows a silent editor leaves a waiting thread behind each time it is asked, because one read from a pipe has no limit.
+
 Tried with VS Code 1.151.1's agent host and Copilot CLI 1.0.129, both with a stand-in model and without an account. The host was started from the command line; the VS Code window itself was not tried. The state comes from the agent host too, not from `code agent ps`. For the terminal, an extension is the better route, because a hook cannot wake an idle session. It is not built while extensions are experimental, so terminal sessions are read only. No Rust packages were added: the part of the protocol that is needed is small.

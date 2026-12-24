@@ -34,7 +34,7 @@ People run several agents at once, on several computers. They lose track of whic
 
 | Feature | Status |
 |---|---|
-| The conversation, with the follow-up box over its end | Built on macOS |
+| The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, the branch, or one commit | Built on macOS |
@@ -49,14 +49,16 @@ The session view is for reading. It does not edit, stage or undo changes.
 |---|---|
 | A follow-up waits until the session is free, and never interrupts it | Built |
 | Follow-ups keep their order, and each is sent at most once | Built |
-| A follow-up that fails keeps its reason and is not sent again | Built |
+| A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
+| Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
+| Change the order of waiting follow-ups | Not planned yet |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
-| Start a new task on a chosen computer | Built in the engine; the window has a simple form, and its own page is planned |
+| Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
 

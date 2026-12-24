@@ -1,16 +1,18 @@
 //! GitHub Copilot sessions inside VS Code, through VS Code's own Agent Host Protocol: a JSON-RPC conversation over a
 //! WebSocket to the editor. The editor publishes where to connect and a token in its user data folder.
 
+use crate::local::{LIMIT, Limited, Timed, connect};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::mpsc::channel;
+use std::time::Instant;
 
-const LIMIT: Duration = Duration::from_secs(10);
+/// The largest message that is read. A chat comes in one piece and can be long.
+const LARGEST: usize = 64 << 20;
 /// The protocol versions this client speaks, most preferred first. The editor picks one or refuses.
 const VERSIONS: [&str; 3] = ["1.1.0", "1.0.0", "0.1.0"];
 /// Session status bits, from the protocol.
@@ -52,9 +54,8 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
 
 /// The Copilot sessions every running editor lists, with what they are doing.
 pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
-    let listed = |endpoint| Host::connect(endpoint)?.sessions();
-    let all = endpoints(user_data).iter().filter_map(|endpoint| listed(endpoint).ok()).flatten().collect::<Vec<_>>();
-    let live = all.into_iter().map(|(item, session, _)| {
+    let listed = ask(user_data, Instant::now() + LIMIT, |mut host| host.sessions().ok());
+    let live = listed.flatten().map(|(item, session, _)| {
         let status = item["status"].as_u64().unwrap_or(0);
         LiveSession {
             agent: Agent::Copilot,
@@ -70,23 +71,44 @@ pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
     live.collect()
 }
 
-/// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
-/// current one finishes, and at once when the session is idle.
-pub fn send(user_data: &Path, session: &str, text: &str) -> Res<()> {
-    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(); // A used id would replace that message.
+/// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
+/// uses up the time of another nor makes the round longer.
+fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Host) -> Option<T> + Clone + Send + 'static) -> impl Iterator<Item = T> {
+    let (tell, told) = channel();
     for endpoint in endpoints(user_data) {
-        let Ok(mut host) = Host::connect(&endpoint) else { continue };
-        let Some((_, _, chat)) = host.sessions()?.into_iter().find(|(_, found, _)| found == session) else { continue };
-        // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
-        host.call("subscribe", json!({ "channel": chat }))?;
-        let action = json!({
-            "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{id}"),
-            "message": { "text": text, "origin": { "kind": "user" } }
-        });
-        host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }))?;
-        return Ok(());
+        let (tell, question) = (tell.clone(), question.clone());
+        std::thread::spawn(move || tell.send(question(Host::connect(&endpoint, ends).ok()?)?).ok());
     }
-    Err("VS Code is not running this session now. Open it there to send a follow-up.".into())
+    std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
+}
+
+/// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
+/// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
+pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
+    let wanted = session.to_string();
+    let find = move |mut host: Host| {
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        Some((host, chat))
+    };
+    let found = ask(user_data, Instant::now() + LIMIT, find).next();
+    let (mut host, chat) = found.ok_or("VS Code is not running this session now. Open it there to send a follow-up.")?;
+    // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
+    host.call("subscribe", json!({ "channel": chat }))?;
+    let action = json!({
+        "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{key}"),
+        "message": { "text": text, "origin": { "kind": "user" } }
+    });
+    let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
+    let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
+    result("dispatchAction", answer).map(drop)
+}
+
+/// What a request gave, or why it was refused.
+fn result(method: &str, mut answer: Value) -> Res<Value> {
+    match answer.get("error") {
+        Some(error) => Err(format!("VS Code refused {method}: {}", error["message"].as_str().unwrap_or("no reason given")).into()),
+        None => Ok(answer["result"].take()),
+    }
 }
 
 /// The id Copilot files the transcript under. The editor gives a session an id of its own and names Copilot's only
@@ -113,6 +135,8 @@ fn file_path(uri: &str) -> String {
 
 /// One connection to an agent host, after the handshake.
 struct Host {
+    /// Its address or the path of its socket.
+    name: String,
     stream: BufReader<Box<dyn Stream>>,
     next_id: u64,
 }
@@ -121,18 +145,13 @@ trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
 impl Host {
-    fn connect(endpoint: &Endpoint) -> Res<Self> {
-        let stream: Box<dyn Stream> = match (&endpoint.address, &endpoint.path) {
-            (Some(address), _) => {
-                let address = std::net::ToSocketAddrs::to_socket_addrs(address.as_str())?.next().ok_or("the endpoint names no address")?;
-                let tcp = TcpStream::connect_timeout(&address, LIMIT)?;
-                tcp.set_read_timeout(Some(LIMIT))?;
-                Box::new(tcp)
-            }
-            (None, Some(path)) => socket(path)?,
+    fn connect(endpoint: &Endpoint, ends: Instant) -> Res<Self> {
+        let (name, stream): (_, Box<dyn Stream>) = match (&endpoint.address, &endpoint.path) {
+            (Some(address), _) => (address, Box::new(connect(address, ends)?)),
+            (None, Some(path)) => (path, Box::new(Timed::new(socket(path)?, ends)?)),
             (None, None) => return Err("the endpoint names no address".into()),
         };
-        let mut host = Self { stream: BufReader::new(stream), next_id: 0 };
+        let mut host = Self { name: name.clone(), stream: BufReader::new(stream), next_id: 0 };
         host.handshake(&endpoint.token)?;
         let params = json!({
             "channel": "ahp-root://", "protocolVersions": VERSIONS, "clientId": format!("agentmind-{}", std::process::id()),
@@ -150,13 +169,14 @@ impl Host {
         );
         self.stream.get_mut().write_all(request.as_bytes())?;
         let mut line = String::new();
-        self.stream.read_line(&mut line)?;
+        let mut head = self.stream.by_ref().take(1 << 16);
+        head.read_line(&mut line)?;
         if !line.contains(" 101 ") {
             return Err(format!("VS Code refused the connection: {}", line.trim()).into());
         }
         while line != "\r\n" {
             line.clear();
-            if self.stream.read_line(&mut line)? == 0 {
+            if head.read_line(&mut line)? == 0 {
                 return Err("VS Code closed the connection".into());
             }
         }
@@ -166,8 +186,8 @@ impl Host {
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
     /// every session it ever had, so an idle one counts as open for a day, like in OpenCode.
     fn sessions(&mut self) -> Res<Vec<(Value, String, String)>> {
-        /// Copilot's id for each chat. Reading a chat to find it is slow and the id stays, so it is done once.
-        static IDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+        /// Copilot's id for each chat of each host. Reading a chat to find it is slow and the id stays, so it is done once.
+        static IDS: Mutex<BTreeMap<[String; 2], String>> = Mutex::new(BTreeMap::new());
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 }))?;
         let clock = rusqlite::Connection::open_in_memory()?;
         let mut recent = clock.prepare("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)")?;
@@ -177,30 +197,31 @@ impl Host {
             let open = status & IN_PROGRESS != 0 || recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
             let chat = item["defaultChat"].as_str().or(item["chats"][0]["resource"].as_str());
             let Some(chat) = chat.filter(|_| open && status & ARCHIVED == 0) else { continue };
-            let known = IDS.lock().unwrap_or_else(|e| e.into_inner()).get(chat).cloned();
+            let key = [self.name.clone(), chat.into()];
+            let known = IDS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
             let id = known.or_else(|| copilot_id(&self.call("subscribe", json!({ "channel": chat })).ok()?));
             if let Some(id) = id {
-                IDS.lock().unwrap_or_else(|e| e.into_inner()).insert(chat.into(), id.clone());
+                IDS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, id.clone());
                 found.push((item.clone(), id, chat.into()));
             }
         }
         Ok(found)
     }
 
-    /// One JSON-RPC request and its answer. Notifications that arrive in between are left aside.
     fn call(&mut self, method: &str, params: Value) -> Res<Value> {
+        result(method, self.ask(method, params)?)
+    }
+
+    /// One JSON-RPC request and its answer. Notifications that arrive in between are left aside.
+    fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
         self.next_id += 1;
         let id = self.next_id;
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string())?;
         loop {
             let message = self.read()?;
-            if message["id"] != id {
-                continue;
+            if message["id"] == id {
+                return Ok(message);
             }
-            if let Some(error) = message.get("error") {
-                return Err(format!("VS Code refused {method}: {}", error["message"].as_str().unwrap_or("no reason given")).into());
-            }
-            return Ok(message["result"].clone());
         }
     }
 
@@ -238,7 +259,7 @@ impl Host {
                 }
                 n => n as usize,
             };
-            if length > 64 << 20 {
+            if length > LARGEST - text.len() {
                 return Err("VS Code sent more than fits in memory".into());
             }
             let mut mask = [0; 4];
@@ -270,22 +291,20 @@ impl Host {
 }
 
 #[cfg(unix)]
-fn socket(path: &str) -> Res<Box<dyn Stream>> {
-    let stream = std::os::unix::net::UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(LIMIT))?;
-    Ok(Box::new(stream))
+fn socket(path: &str) -> std::io::Result<impl Limited + use<>> {
+    std::os::unix::net::UnixStream::connect(path)
 }
 
 /// A named pipe, which Windows opens like a file.
 #[cfg(windows)]
-fn socket(path: &str) -> Res<Box<dyn Stream>> {
-    Ok(Box::new(std::fs::OpenOptions::new().read(true).write(true).open(path)?))
+fn socket(path: &str) -> std::io::Result<impl Limited + use<>> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::sync::Arc;
 
     #[test]
@@ -296,8 +315,9 @@ mod tests {
         assert_eq!(file_path("file:///a%é/100%"), "/a%é/100%");
     }
 
-    /// A stand-in agent host: it checks the token, lists made-up sessions and records every action.
-    fn host(calls: Arc<Mutex<Vec<Value>>>) -> u16 {
+    /// A stand-in agent host: it checks the token, lists made-up sessions and records every action. Copilot's ids start
+    /// with `name`. Without one, the host refuses its list.
+    fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let clock = rusqlite::Connection::open_in_memory().unwrap();
@@ -352,6 +372,7 @@ mod tests {
                     write(&mut stream, &json!({ "jsonrpc": "2.0", "method": "event", "params": {} }).to_string());
                     let answer = match request["method"].as_str().unwrap() {
                         "initialize" => json!({ "id": id, "result": { "protocolVersion": "1.1.0" } }),
+                        "listSessions" if name.is_empty() => json!({ "id": id, "error": { "message": "busy" } }),
                         "listSessions" => {
                             let row = |n: u8, provider: &str, status: u8, at: &str| {
                                 json!({ "resource": format!("ahp-session:/{n}"), "provider": provider, "status": status, "modifiedAt": at,
@@ -367,10 +388,11 @@ mod tests {
                         "subscribe" => {
                             let chat = request["params"]["channel"].as_str().unwrap();
                             // The fifth has no answer yet.
-                            let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("sdk-{}", &chat[10..]) } } } }, {}]);
+                            let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("{name}-{}", &chat[10..]) } } } }, {}]);
                             let turns = if chat == "ahp-chat:/5" { json!([]) } else { used };
                             json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns } } } })
                         }
+                        "dispatchAction" if request["params"]["action"]["message"]["text"] == "lost" => break,
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
                     write(&mut stream, &answer.to_string());
@@ -386,7 +408,7 @@ mod tests {
         let entries = dir.join("agent-host").join("local-endpoint").join("entries");
         std::fs::create_dir_all(&entries).unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let port = host(calls.clone());
+        let port = host("sdk", calls.clone());
         let entry = |port: u16| {
             json!({ "schemaVersion": 2, "type": "editor", "connectionToken": "quokka-77", "endpoint": { "type": "tcp", "host": "127.0.0.1", "port": port } })
         };
@@ -402,8 +424,8 @@ mod tests {
             ("sdk-2".into(), "/Users/me/my shop".into(), Some(true), true),
         ]);
 
-        send(&dir, "sdk-1", "hello").unwrap();
-        assert!(send(&dir, "nope", "hello").unwrap_err().to_string().contains("not running"));
+        send(&dir, "sdk-1", "k1", "hello").unwrap();
+        assert!(send(&dir, "nope", "k2", "hello").unwrap_err().to_string().contains("not running"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
@@ -413,9 +435,64 @@ mod tests {
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
         let action = &actions[0]["params"]["action"];
         assert_eq!((action["type"].as_str(), action["kind"].as_str()), (Some("chat/pendingMessageSet"), Some("queued")));
-        assert!(action["id"].as_str().unwrap().starts_with("agentmind-"));
+        assert_eq!(action["id"], "agentmind-k1");
         assert_eq!((action["message"]["text"].as_str(), action["message"]["origin"]["kind"].as_str()), (Some("hello"), Some("user")));
         let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());
+    }
+
+    #[test]
+    fn a_follow_up_finds_its_host_among_others() {
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-hosts-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        for name in ["a.json", "b.json", "c.json"] {
+            std::fs::write(entries.join(name), "").unwrap();
+        }
+        // In the order they are asked. The first refuses its list, and the others use the same names for their chats.
+        let logs = ["", "one", "two"].map(|name| (name, Arc::new(Mutex::new(Vec::new()))));
+        for ((name, calls), file) in logs.iter().zip(std::fs::read_dir(&entries).unwrap()) {
+            let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host(name, calls.clone()) });
+            std::fs::write(file.unwrap().path(), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        }
+        let mut found: Vec<_> = sessions(&dir).into_iter().map(|s| s.session).collect();
+        found.sort();
+        assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
+        send(&dir, "two-1", "k", "hello").unwrap();
+        let got = logs.map(|(_, calls)| calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").count());
+        assert_eq!(got, [0, 0, 1]);
+        let error = send(&dir, "two-1", "k", "lost").unwrap_err().to_string();
+        assert!(error.contains("may have arrived"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hosts_that_hang_share_one_limit_and_hide_no_other() {
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-hang-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        // They take a connection and say nothing.
+        let hanging: Vec<_> = (0..4).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+        let ports = hanging.iter().map(|h| h.local_addr().unwrap().port()).chain([host("sdk", Arc::default())]);
+        for (n, port) in ports.enumerate() {
+            let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": port });
+            std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        }
+        let began = Instant::now();
+        send(&dir, "sdk-1", "k", "hello").unwrap();
+        assert!(began.elapsed() < LIMIT, "the host that answers is enough");
+        let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
+        assert_eq!(ask(&dir, began + limit, |mut host| host.sessions().ok()).flatten().count(), 2);
+        let took = began.elapsed();
+        assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_in_pieces_has_a_limit_too() {
+        // One byte, and then a piece that is as large as one message can be.
+        let frames = [&[0x01, 1, b'x', 0x00, 127][..], &(LARGEST as u64).to_be_bytes()].concat();
+        let mut host = Host { name: String::new(), stream: BufReader::new(Box::new(std::io::Cursor::new(frames))), next_id: 0 };
+        assert!(host.read().unwrap_err().to_string().contains("more than fits"));
     }
 }
