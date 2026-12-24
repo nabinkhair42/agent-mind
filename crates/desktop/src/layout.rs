@@ -31,6 +31,8 @@ pub struct Layout {
     pub side_by_side: bool,
     /// Long lines of a diff go on below instead of to the right.
     pub wrap: bool,
+    /// The list of changed files beside their lines, where there is room for it.
+    pub file_list: bool,
 }
 
 impl Default for Layout {
@@ -42,6 +44,7 @@ impl Default for Layout {
             changes_width: 480.,
             side_by_side: false,
             wrap: false,
+            file_list: true,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, Prepared, agent as state_of, deliver, enqueue, live_sessions, prepared, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -105,17 +105,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
 
-    fs::write(root.join("plugins"), "not a list").unwrap();
-    assert!(prepared(Agent::Claude).is_err());
-    for (plugins, state) in [
-        ("[]", Prepared::ModMissing),
-        (r#"[{"id":"agentmind@agentmind","enabled":false}]"#, Prepared::ModOff),
-        (r#"[{"id":"agentmind@agentmind","enabled":true}]"#, Prepared::Ready),
-    ] {
-        fs::write(root.join("plugins"), plugins).unwrap();
-        assert_eq!(prepared(Agent::Claude).unwrap(), state);
-    }
-    assert_eq!(prepared(Agent::Codex).unwrap(), Prepared::Ready);
+    fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
     let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
     assert_eq!(state_of(Agent::Codex, false), found("0.178.0", FollowUps::Ready));
     assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));

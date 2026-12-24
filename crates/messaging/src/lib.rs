@@ -5,7 +5,7 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{RUNNING, agent, prepared};
+pub use agents::{RUNNING, agent};
 
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -40,6 +40,9 @@ pub struct LiveSession {
     pub cwd: String,
     /// None when the agent does not say.
     pub busy: Option<bool>,
+    /// When this run of the session began, in seconds since 1970, when the agent says. Closing and opening it again
+    /// begins a new one.
+    pub started_at: Option<i64>,
     /// What the session waits for the user to do, when the agent reports it.
     pub needs_you: Option<String>,
     pub can_send: bool,
@@ -53,15 +56,6 @@ pub enum Blocked {
     RestartSession,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
-}
-
-/// How far an agent on this computer is prepared for follow-ups.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Prepared {
-    Ready,
-    /// Claude Code has the AgentMind mod, switched off.
-    ModOff,
-    ModMissing,
 }
 
 /// What this computer has of an agent.
@@ -632,7 +626,7 @@ mod tests {
     }
 
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
-        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, needs_you: None, can_send: true, blocked: None }
+        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None }
     }
 
     fn statuses(store: &Store, session: &str) -> Vec<String> {

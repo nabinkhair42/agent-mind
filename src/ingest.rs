@@ -3,6 +3,7 @@
 
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
+use crate::subagents::Subagent;
 use crate::team::sent_by;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
@@ -170,6 +171,8 @@ pub(crate) struct Pass {
     /// The session everything is stored under. For a subagent, the one that started it.
     pub session: String,
     pub subagent: bool,
+    /// The sub-agent itself. None for a session, and for a helper of Claude Code that nobody started.
+    pub agent: Option<Subagent>,
     /// Set for a thread Codex imported from Claude Code: whether the original can still be read.
     imported: Option<bool>,
     /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
@@ -186,6 +189,14 @@ impl Pass {
             self.stale.remove(&[src, rel, dst].map(String::from));
         }
         put_edge(tx, src, rel, dst, at)
+    }
+
+    /// What a sub-agent did counts for its session too.
+    fn did(&mut self, tx: &Transaction, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
+        for who in [Some(self.session.clone()), self.agent.as_ref().map(|agent| agent.id.clone())].into_iter().flatten() {
+            self.link(tx, &who, rel, dst, at)?;
+        }
+        Ok(())
     }
 }
 
@@ -226,10 +237,17 @@ impl Ingester {
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
         let meta = path.metadata()?;
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
-        let (plain, state) = (plain(path), (meta.len(), modified));
+        let (plain, mut state) = (plain(path), (meta.len(), modified));
+        if agent == Agent::Claude && parent_session(path).is_some() {
+            // Claude Code writes in the file beside it that a sub-agent ended, after its last row. The 1 has a graph that
+            // knew no sub-agents read them again.
+            let about = path.with_extension("meta.json").metadata();
+            let changed = about.as_ref().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
+            state = (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
+        }
         let key = plain.to_string_lossy();
         let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, modified), |r| r.get(0))? {
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1), |r| r.get(0))? {
             return Ok(false);
         }
         let changed = self.read(store, agent, path, &plain, state);
@@ -257,7 +275,13 @@ impl Ingester {
         let from = src.offset.saturating_sub(TAIL as u64);
         let mut reader = open(path, from)?;
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
-        let rewritten = src.offset > 0 && fingerprint(&tail) != src.hash;
+        let parent = parent_session(path).filter(|_| agent == Agent::Claude);
+        let mut subagent = parent.as_ref().and_then(|session| Subagent::claude(plain, session));
+        let unknown = match &mut subagent {
+            Some(agent) => !agent.load(&tx)?,
+            None => false,
+        };
+        let rewritten = src.offset > 0 && (unknown || fingerprint(&tail) != src.hash);
         if rewritten {
             src = Source::default();
             tail.clear();
@@ -267,22 +291,17 @@ impl Ingester {
         if src.session.is_empty() {
             src.session = session_id(agent, plain);
         }
-        let parent = parent_session(path).filter(|_| agent == Agent::Claude);
-        let mut pass = Pass {
-            subagent: parent.is_some(),
-            session: format!("session:{}", parent.as_ref().unwrap_or(&src.session)),
-            imported: if agent == Agent::Codex { imported(path, &src.session) } else { None },
-            turn: None,
-            stale: HashSet::new(),
-            key: None,
-            src,
-        };
-        // A subagent's old edits stay, because its session cannot tell them from its own.
-        if rewritten && !pass.subagent {
+        let imported = if agent == Agent::Codex { imported(path, &src.session) } else { None };
+        let mut pass = Pass { imported, agent: subagent, ..Pass::new(src, parent.as_deref()) };
+        // The session keeps a subagent's old edits, because it cannot tell them from its own.
+        let owner = if pass.subagent { pass.agent.as_ref().map(|agent| &agent.id) } else { Some(&pass.session) };
+        if let Some(owner) = owner.filter(|_| rewritten) {
             pass.stale = tx
                 .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
-                .query_map([&pass.session], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
+                .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
                 .collect::<Result<_, _>>()?;
+        }
+        if rewritten && !pass.subagent {
             // Forgetting the subagents' files has them read again, so their edits come back.
             let below = format!("{}{}", plain.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
@@ -301,11 +320,15 @@ impl Ingester {
             if tail.len() > 2 * TAIL {
                 tail.drain(..tail.len() - TAIL);
             }
-            if !wanted(agent, &pass, &line) {
+            if !wanted(agent, &line) {
                 continue;
             }
             let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
             pass.key = None;
+            if let Some(agent) = &mut pass.agent {
+                agent.running = claude_running(&row, agent.running);
+                agent.seen(row["timestamp"].as_str().unwrap_or_default());
+            }
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
                 Agent::Codex => codex_events(&row, &mut pass),
@@ -351,6 +374,7 @@ impl Ingester {
                         let cwd = if cwd.is_empty() { pass.src.cwd.clone() } else { cwd };
                         self.commits_of(&tx, &mut pass, Run { command: &command, cwd: &cwd, from: seconds(&tx, &at)?, output: &output }, &at)?
                     }
+                    Event::Said(..) if pass.subagent && pass.agent.is_none() => {}
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
                         said_in(&tx, &mut pass, who, &text, &at, &key)?
@@ -371,8 +395,11 @@ impl Ingester {
                 tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
             }
         }
+        if let Some(agent) = &pass.agent {
+            agent.save(&tx, &pass.src.title)?;
+        }
         forget(&tx, &pass)?;
-        let changed = pass.src.offset != start || rewritten;
+        let changed = pass.src.offset != start || rewritten || pass.agent.is_some();
         pass.src.hash = fingerprint(&tail);
         self.tail = tail;
         (pass.src.size, pass.src.modified) = state;
@@ -399,8 +426,7 @@ impl Ingester {
         let name = clean(name); // The id is made from it.
         let id = format!("file:{project}:{name}");
         put_node(tx, &id, "file", &name, "", at)?;
-        let session = pass.session.clone();
-        Ok(pass.link(tx, &session, "edited", &id, at)?)
+        Ok(pass.did(tx, "edited", &id, at)?)
     }
 
     /// Stores the commits one command made. Agents often commit with -q, which prints nothing, so git is asked too.
@@ -454,8 +480,7 @@ impl Ingester {
         for (root, hash, subject) in found {
             let id = format!("commit:{}:{hash}", self.project(tx, &root)?.id);
             put_node(tx, &id, "commit", &format!("{} {subject}", &hash[..7]), "", at)?;
-            let session = pass.session.clone();
-            pass.link(tx, &session, "committed", &id, at)?;
+            pass.did(tx, "committed", &id, at)?;
         }
         Ok(())
     }
@@ -531,7 +556,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), session, imported: None, turn: None, stale: HashSet::new(), key: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, src }
     }
 }
 
@@ -666,25 +691,24 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
         pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
     }
-    let id = format!("message:{}:{n}", pass.src.session);
-    put_node(tx, &id, "message", who, text, at)?;
-    let session = pass.session.clone();
-    pass.link(tx, &id, "said_in", &session, at)
+    let (id, kind, whose) = match &pass.agent {
+        Some(agent) => (format!("{}:{n}", agent.id.replacen("subagent", "submessage", 1)), "submessage", agent.id.clone()),
+        None => (format!("message:{}:{n}", pass.src.session), "message", pass.session.clone()),
+    };
+    put_node(tx, &id, kind, who, text, at)?;
+    pass.link(tx, &id, "said_in", &whose, at)
 }
 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
-fn wanted(agent: Agent, pass: &Pass, line: &[u8]) -> bool {
+fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
-    static SUBAGENT: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""name":"(?:Edit|MultiEdit|Write|NotebookEdit)"|commit|cherry-pick|revert|merge"#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started)""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
     });
     match agent {
-        Agent::Claude if pass.subagent => !pass.src.calls.is_empty() || SUBAGENT.is_match(line),
         Agent::Claude => CLAUDE.is_match(line),
         Agent::Codex => CODEX.is_match(line),
         Agent::Copilot => COPILOT.is_match(line),
@@ -778,7 +802,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         Some("attachment") => {
             let queued = &row["attachment"];
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
-            if prompt && human(queued) && queued["isMeta"] != true && !pass.subagent {
+            if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
                 out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", text, true)));
             }
         }
@@ -791,8 +815,9 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
             let who = if who == "user" { "user" } else { "assistant" };
             let content = &row["message"]["content"];
-            if human(row) && !pass.subagent {
-                let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string();
+            // Nobody types to a subagent: its prompts come from the agent that leads it.
+            if human(row) || pass.subagent {
+                let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
                 out.extend(texts(content).filter_map(|text| said(who, text, typed)));
             }
             for part in content.as_array().into_iter().flatten() {
@@ -811,6 +836,25 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// How many tools a sub-agent waits for after this row, or None once it ended.
+fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
+    let content = &row["message"]["content"];
+    let count = |kind: &str| content.as_array().into_iter().flatten().filter(|p| p["type"] == kind).count() as u32;
+    match row["type"].as_str() {
+        Some("assistant") => match row["message"]["stop_reason"].as_str() {
+            Some("end_turn" | "stop_sequence" | "refusal") => None,
+            _ => Some(before.unwrap_or(0) + count("tool_use")),
+        },
+        Some("user") => {
+            // This tool gives back the result of a workflow's agent and ends it.
+            let mut results = content.as_array().into_iter().flatten().flat_map(|p| texts(&p["content"]));
+            let over = texts(content).any(|t| t.starts_with("[Request interrupted")) || results.any(|t| t == "Structured output provided successfully");
+            (!over).then(|| before.unwrap_or(0).saturating_sub(count("tool_result")))
+        }
+        _ => before,
+    }
 }
 
 fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
@@ -1455,13 +1499,149 @@ mod tests {
                 ingester.file(store, agent, &path).unwrap();
             }
         };
-        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited'";
+        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session'";
         scan(&mut store);
         assert_eq!(messages(&store), ["Build it"]);
         assert_eq!(column(&store, edited), ["Build it cart.rs"]);
         write(&main, &[user(&at, "Build it well")]);
         scan(&mut store);
         assert_eq!(column(&store, edited), ["Build it well cart.rs"], "a rewritten session keeps its subagents' edits");
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Every sub-agent: its task, its state and what it was started as, when it started, and which one started it.
+    fn agents(store: &Store) -> Vec<String> {
+        column(
+            store,
+            "SELECT n.label || '|' || replace(n.body, char(10), '|') || '|' || substr(e.at, 12, 5) || '|' || coalesce((SELECT p.label FROM edge s
+               JOIN node p ON p.id = s.dst WHERE s.src = n.id AND s.rel = 'started_by'), '')
+             FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'part_of' WHERE n.kind = 'subagent' ORDER BY n.label",
+        )
+    }
+
+    fn said_by_agents(store: &Store) -> Vec<String> {
+        column(store, "SELECT n.label || ': ' || n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.kind = 'submessage' ORDER BY n.rowid")
+    }
+
+    #[test]
+    fn subagents_are_kept_with_their_task_state_and_words() {
+        let (dir, mut store) = setup("agents");
+        let folder = dir.join(format!("projects/p/{A}/subagents"));
+        let at = |minute: u8| format!("2026-01-01T10:{minute:02}:00.000Z");
+        let (lead, helper) = (folder.join("agent-a11.jsonl"), folder.join("agent-acompact-0123456789abcdef.jsonl"));
+        let about = |path: &Path, about: Value| std::fs::write(path.with_extension("meta.json"), about.to_string()).unwrap();
+        write(&dir.join(format!("projects/p/{A}.jsonl")), &[user(&at(0), "Build it")]);
+        let mut prompt = user(&at(1), "<task>Look at the cart</task>");
+        prompt["origin"] = json!({"kind": "coordinator"});
+        write(&lead, &[prompt, edit(&at(2), "/none/shop/cart.rs")]);
+        about(&lead, json!({"description": "Find\nthe cart, token=quokka77", "agentType": "Explore", "spawnDepth": 1}));
+        // Started by the other one, in a workflow that wants an answer in a fixed form.
+        let below = folder.join("workflows/w/agent-aname-b22.jsonl");
+        let form = json!({"type":"tool_use","id":"s","name":"StructuredOutput","input":{}});
+        write(&below, &[user(&at(3), "Check it"), assistant(&at(4), form), result(&at(5), "s", "Structured output provided successfully")]);
+        about(&below, json!({"description": "Check", "parentAgentId": "a11", "stoppedByUser": "maybe"}));
+        write(&below.with_file_name("journal.jsonl"), &[user(&at(6), "not an agent")]);
+        // Nobody started this one, and the last one is from before Claude Code wrote anything beside it.
+        write(&helper, &[user(&at(6), "Shorten the session"), edit(&at(6), "/none/shop/notes.md")]);
+        write(&folder.join("agent-0a1b2c3d.jsonl"), &[user(&at(7), "Old\nprompt"), assistant(&at(8), json!({"type":"text","text":"Maybe done"}))]);
+
+        let mut ingester = Ingester::new();
+        let mut scan = |store: &mut Store| {
+            let found = transcripts(&[(Agent::Claude, &dir)]);
+            found.into_iter().filter(|(agent, path)| ingester.file(store, *agent, path).unwrap()).count()
+        };
+        assert_eq!(scan(&mut store), 6);
+        assert_eq!(scan(&mut store), 0, "nothing new");
+        let task = "Find the cart, token=[secret removed: token]";
+        assert_eq!(agents(&store), [&format!("Check|ended||10:03|{task}"), &format!("{task}|1|Explore|10:01|"), "Old|0||10:07|"]);
+        assert_eq!(said_by_agents(&store), ["user: Old\nprompt", "assistant: Maybe done", "user: <task>Look at the cart</task>", "user: Check it"]);
+        let edits = |store: &Store| column(store, "SELECT src || ' ' || dst FROM edge WHERE rel = 'edited' ORDER BY 1").into_iter().map(|e| e.replace(A, "S").split(':').take(2).collect::<Vec<_>>().join(":")).collect::<Vec<_>>();
+        assert_eq!(edits(&store).iter().filter(|e| e.starts_with("session:S ")).count(), 2, "both count for the session");
+        assert_eq!(edits(&store).iter().filter(|e| e.starts_with("subagent:S/agent-a11 ")).count(), 1);
+
+        // Nothing about sessions changes.
+        assert_eq!((messages(&store).len(), column(&store, "SELECT id FROM node WHERE kind = 'session'").len()), (1, 1));
+        assert!(["cart", "Explore"].iter().all(|word| !store.search(word, "").unwrap().contains("Look at")));
+        let recent = store.recent("", 1_000_000).unwrap();
+        assert!(recent.matches("## ").count() == 1 && !recent.contains("Maybe done"), "{recent}");
+
+        // It goes on, and ends without another row. Only the file beside it says so.
+        append(&lead, format!("{}\n", result(&at(9), "e", "ok")).as_bytes());
+        assert_eq!(scan(&mut store), 1);
+        assert_eq!(agents(&store)[1], format!("{task}|0|Explore|10:01|"));
+        about(&lead, json!({"description": "Find the cart", "agentType": "Explore", "finished": true}));
+        assert_eq!(scan(&mut store), 1);
+        assert_eq!(agents(&store)[1], "Find the cart|ended|Explore|10:01|");
+        // Then its lead asks for more.
+        about(&lead, json!({"description": "Find the cart", "agentType": "Explore", "revivedAt": 1}));
+        append(&lead, format!("{}\n", user(&at(20), "And the tests")).as_bytes());
+        assert_eq!(scan(&mut store), 1);
+        assert_eq!(agents(&store)[1], "Find the cart|0|Explore|10:01|");
+
+        // A transcript written anew replaces what this agent said and edited, but not what the session edited.
+        write(&lead, &[user(&at(1), "Look again")]);
+        scan(&mut store);
+        assert!(said_by_agents(&store).contains(&"user: Look again".into()) && !said_by_agents(&store).iter().any(|s| s.contains("tests")));
+        assert_eq!(edits(&store).len(), 2, "{:?}", edits(&store));
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_subagent_ended_or_waits_for_its_tools() {
+        let tool = |id: &str| json!({"type":"tool_use","id":id,"name":"Bash","input":{}});
+        let done = |id: &str| result("", id, "ok");
+        let mut last = assistant("", json!({"type":"text","text":"All done"}));
+        last["message"]["stop_reason"] = json!("end_turn");
+        let stopped = json!({"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}});
+        let mut running = Some(0);
+        let mut states = Vec::new();
+        for row in [user("", "Go"), assistant("", tool("a")), assistant("", tool("b")), done("a"), json!({"type":"progress"}), done("b"), last, user("", "More"), assistant("", tool("c")), stopped] {
+            running = claude_running(&row, running);
+            states.push(running);
+        }
+        assert_eq!(states, [Some(0), Some(1), Some(2), Some(1), Some(1), Some(0), None, Some(0), Some(1), None]);
+    }
+
+    #[test]
+    fn a_graph_from_before_subagents_reads_only_them_again() {
+        let (dir, mut store) = setup("before-agents");
+        let at = now(&store);
+        let sub = dir.join(format!("projects/p/{A}/subagents/agent-a11.jsonl"));
+        write(&dir.join(format!("projects/p/{A}.jsonl")), &[user(&at, "Build it")]);
+        write(&sub, &[user(&at, "Find the cart"), edit(&at, "/none/shop/cart.rs")]);
+        let mut ingester = Ingester::new();
+        let mut scan = |store: &mut Store| {
+            let found = transcripts(&[(Agent::Claude, &dir)]);
+            found.into_iter().map(|(agent, path)| ingester.file(store, agent, &path).unwrap()).collect::<Vec<_>>()
+        };
+        scan(&mut store);
+        // As that version left it.
+        store
+            .conn
+            .execute_batch(
+                "DELETE FROM edge WHERE src GLOB 'sub*'; DELETE FROM node WHERE kind GLOB 'sub*'; UPDATE source SET size = size - 1 WHERE path LIKE '%agent-a11%';
+                 DELETE FROM meta WHERE key = 'knows_subagents'; INSERT INTO computer(id, cursor) VALUES ('ben', 7);
+                 DROP TRIGGER search_ai; DROP TRIGGER search_ad; DROP TRIGGER search_au; DROP TRIGGER change_agents_node_ai;
+                 CREATE TRIGGER node_ai AFTER INSERT ON node BEGIN INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body); END;",
+            )
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        assert_eq!(store.cursor("ben").unwrap(), 0, "teammates are asked for theirs");
+        assert_eq!(scan(&mut store), [false, true]);
+        assert_eq!(scan(&mut store), [false, false], "only once");
+        assert_eq!(agents(&store).len(), 1);
+        assert_eq!(said_by_agents(&store), ["user: Find the cart"]);
+        let hits = |word: &str| -> i64 { store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH ?1", [word], |r| r.get(0)).unwrap() };
+        assert_eq!((hits("build"), hits("find")), (2, 0), "a title and a message, and nothing of the sub-agent");
+        assert!(column(&store, "SELECT id FROM change").iter().any(|id| id.starts_with("subagent:")), "teammates get it");
+        store.conn.execute("UPDATE meta SET value = '0' WHERE key = 'secret_rules'", []).unwrap();
+        drop(store);
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        let found: i64 = store.conn.query_row("SELECT count(*) FROM node_fts WHERE node_fts MATCH 'find OR build'", [], |r| r.get(0)).unwrap();
+        assert_eq!(found, 2, "also after the index was made again");
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

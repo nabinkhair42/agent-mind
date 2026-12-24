@@ -36,6 +36,14 @@ impl Page {
         }
     }
 
+    fn about(self) -> &'static str {
+        match self {
+            Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
+            Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
+            Self::General => "How AgentMind looks and behaves on this computer.",
+        }
+    }
+
     pub fn icon(self) -> Icon {
         match self {
             Self::Computers => Icon::new(assets::IconName::Laptop),
@@ -105,7 +113,7 @@ impl Settings {
     /// The way around Settings when the sidebar is not there to show it.
     fn ways(&self, cx: &mut Context<Self>) -> Div {
         let way = |button: Button, go: Go, cx: &mut Context<Self>| button.ghost().small().on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
-        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back").tooltip("Back");
+        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back to app").tooltip("Back to app");
         let pages = Page::ALL.map(|page| way(Button::new(page.name()).label(page.name()).selected(page == self.page), Go::Settings(page), cx));
         h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
     }
@@ -134,10 +142,11 @@ impl Render for Settings {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
-/// The name of a page, and the one thing to do there when there is one.
-fn heading(page: Page, action: Option<Button>) -> Div {
-    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::PAGE_NAME).font_weight(FontWeight::MEDIUM).child(page.name());
-    h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
+/// The name of a page, and what it is for.
+fn heading(page: Page, cx: &App) -> Div {
+    let name = div().id("title").role(Role::Heading).text_size(theme::HEADING).line_height(theme::SETTING_TITLE).child(page.name());
+    let about = div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(page.about());
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).child(about)
 }
 
 /// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
@@ -154,7 +163,7 @@ fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterat
 
 /// What it is and its present state, and one control. In a narrow window the control goes below.
 fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
-    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(name).child(say(id, note, cx));
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(say(id, note, cx));
     h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
 }
 
@@ -162,7 +171,7 @@ fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: im
 fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
-    div().id(about).role(role).text_size(theme::SMALL).text_color(color).child(note.unwrap_or_else(|why| why))
+    div().id(about).role(role).text_color(color).child(note.unwrap_or_else(|why| why))
 }
 
 /// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.

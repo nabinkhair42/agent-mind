@@ -11,11 +11,12 @@ use std::borrow::Cow;
 #[derive(rust_embed::RustEmbed)]
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
+#[include = "agentmind.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
 gpui_kit::assets::icon_assets!(More, [
-    Columns2, CornerDownLeft, CornerDownRight, File, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, SquareArrowRight, SquareDot, SquareKanban,
+    Bot, CircleDashed, Columns2, CornerDownLeft, CornerDownRight, File, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, SquareArrowRight, SquareDot, SquareKanban,
     SquareMinus, SquarePlus, TextWrap, Trash, UnfoldVertical,
 ]);
 
@@ -32,6 +33,11 @@ impl AssetSource for Icons {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Assets.list(path)
     }
+}
+
+/// The mark of AgentMind itself, in the color of the text around it.
+pub fn agentmind() -> Icon {
+    Icon::empty().path("agentmind.svg")
 }
 
 pub fn agent(agent: Option<Agent>) -> Icon {

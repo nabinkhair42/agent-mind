@@ -23,20 +23,22 @@ pub fn name_problem(name: &str) -> Option<String> {
     }
 }
 
-/// Whether a teammate's computer can be reached, and how old its sessions here are.
-pub fn status(computer: &Computer, link: &Link, now: i64) -> String {
+/// Whether a teammate's computer can be reached, in a word, and how old its sessions here are or what is wrong.
+pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, String) {
     let synced = match seconds(&computer.synced_at).map(|at| ago(at, now)) {
-        None => "never synced".into(),
-        Some(ago) if ago == "Now" => "synced just now".into(),
-        Some(ago) => format!("synced {ago} ago"),
+        None => "Never synced".into(),
+        Some(ago) if ago == "Now" => "Synced just now".into(),
+        Some(ago) => format!("Synced {ago} ago"),
     };
+    let wrong = || link.problem(&computer.name).unwrap_or_default();
     match link {
-        Link::Connecting => format!("Connecting · {synced}"),
-        Link::FirstSync(0) => "Online · getting its sessions".into(),
-        Link::FirstSync(percent) => format!("Online · getting its sessions, {percent}%"),
-        Link::Online => format!("Online · {synced}"),
-        Link::Offline => format!("Offline · {synced}"),
-        Link::Removed | Link::Stopped(_) => link.problem(&computer.name).unwrap_or_default(),
+        Link::Connecting => ("Connecting", synced),
+        Link::FirstSync(0) => ("Online", "Getting its sessions".into()),
+        Link::FirstSync(percent) => ("Online", format!("Getting its sessions, {percent}%")),
+        Link::Online => ("Online", synced),
+        Link::Offline => ("Offline", synced),
+        Link::Removed => ("Removed", wrong()),
+        Link::Stopped(_) => ("Not syncing", wrong()),
     }
 }
 
@@ -174,7 +176,6 @@ mod tests {
             name: name.into(),
             synced_at: synced_at.into(),
             online: false,
-            problem: None,
         };
         let now = 1_772_323_500; // 2026-03-01T00:05:00Z
         let all = [
@@ -185,14 +186,16 @@ mod tests {
         ];
         assert_eq!(
             [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (3, Link::Removed)]
-                .map(|(ix, link)| status(&all[ix], &link, now)),
+                .map(|(ix, link)| status(&all[ix], &link, now))
+                .each_ref()
+                .map(|(word, note)| (*word, note.as_str())),
             [
-                "Online · synced just now",
-                "Connecting · never synced",
-                "Online · getting its sessions",
-                "Online · getting its sessions, 40%",
-                "Offline · synced 3 h ago",
-                "Studio Mac no longer knows this computer. Ask for a new invite.",
+                ("Online", "Synced just now"),
+                ("Connecting", "Never synced"),
+                ("Online", "Getting its sessions"),
+                ("Online", "Getting its sessions, 40%"),
+                ("Offline", "Synced 3 h ago"),
+                ("Removed", "Studio Mac no longer knows this computer. Ask for a new invite."),
             ]
         );
         assert_eq!([seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")], [Some(1), Some(1_709_208_000), None]);
@@ -222,6 +225,7 @@ mod tests {
                 blocked: blocked.then(|| "made up".into()),
                 folder: None,
                 latest: Default::default(),
+                agents_working: 0,
                 queued: 0,
                 failed: false,
                 followup: None,
@@ -233,8 +237,8 @@ mod tests {
             (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
         };
         let (free, stuck) = (session(false), session(true));
-        assert!(absent(Agent::OpenCode, &AgentState::NotFound, &[free.clone()]), "only another agent was used here");
-        assert!(!absent(Agent::Claude, &AgentState::NotFound, &[free.clone()]) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
+        assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
+        assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
         let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");

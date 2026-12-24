@@ -152,6 +152,16 @@ pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
     repo.diff(&base, target.as_deref(), file)
 }
 
+/// The branch that is checked out, and the one that "since it left" means. Without a branch the first is a commit's id.
+pub fn branches(folder: &Path) -> Res<(String, String)> {
+    let repo = Repo::open(folder)?;
+    let (_, base) = repo.branch_start()?;
+    let base = ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| base.strip_prefix(kind)).unwrap_or(&base).to_string();
+    let current = line(&repo.git(&["symbolic-ref", "--quiet", "--short", "HEAD"], LIST_BYTES)?.out);
+    let current = if current.is_empty() { line(&repo.need(&["rev-parse", "--short", "HEAD"], LIST_BYTES)?.out) } else { current };
+    Ok((current, base))
+}
+
 /// The same for many files, in their order, and much faster than one after the other. Where it is not too much, a diff
 /// has the whole file and not only the lines near a change.
 pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Result<Diff, String>>> {
@@ -424,7 +434,7 @@ impl Repo {
         let empty = || Res::Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out));
         match scope {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(empty, Ok)?, None)),
-            Scope::Session | Scope::Branch => Ok((self.branch_start()?, None)),
+            Scope::Session | Scope::Branch => Ok((self.branch_start()?.0, None)),
             // Git reads much more than ids here, such as searches through every commit message.
             Scope::Commit(name) if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) => {
                 Err(format!("\"{}\" is not a commit id.", visible(name)).into())
@@ -438,7 +448,8 @@ impl Repo {
         }
     }
 
-    fn branch_start(&self) -> Res<String> {
+    /// The commit where this branch left the default branch, and the full name of that branch.
+    fn branch_start(&self) -> Res<(String, String)> {
         if self.commit("HEAD")?.is_none() {
             return Err("This repository has no commits yet, so there is no branch to compare.".into());
         }
@@ -468,7 +479,7 @@ impl Repo {
         args.extend(starts.iter().map(String::as_str));
         let out = self.git(&args, LIST_BYTES)?;
         match out.code {
-            Some(0) => Ok(line(&out.out)),
+            Some(0) => Ok((line(&out.out), starts.swap_remove(0))),
             Some(1) => Err(format!("This branch shares no history with {}.", visible(&starts[0])).into()),
             _ => Err(explain(&out.err)),
         }

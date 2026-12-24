@@ -26,6 +26,13 @@ impl Row {
         if self.folder.is_empty() { self.name.clone() } else { format!("{}/{}", self.folder, self.name) }
     }
 
+    /// Where the ending of the name starts, which stays when the rest is cut: ".test.ts" says what kind of file it is.
+    pub fn ending(&self) -> usize {
+        const LONGEST: usize = 12;
+        let dots = self.name.char_indices().skip(1).filter(|(_, c)| *c == '.').map(|(ix, _)| ix);
+        dots.into_iter().find(|ix| self.name.len() - ix <= LONGEST).unwrap_or(self.name.len())
+    }
+
     /// The whole row as a sentence, for screen readers and the tooltip.
     pub fn label(&self) -> String {
         let mut label = format!("{}, {}", self.path(), kind(self.file.kind));
@@ -160,6 +167,24 @@ pub fn lines(diff: &str) -> impl Iterator<Item = (&str, &str, usize, usize)> {
     })
 }
 
+/// A line that was added or removed, the numbers it has or would have on both sides, and where its text is in the diff.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Changed {
+    pub added: bool,
+    pub old: usize,
+    pub new: usize,
+    pub text: std::ops::Range<usize>,
+}
+
+pub fn changed(diff: &str) -> Vec<Changed> {
+    let place = |line: &str| {
+        let start = line.as_ptr() as usize - diff.as_ptr() as usize;
+        start..start + line.len()
+    };
+    let changed = lines(diff).filter(|(mark, ..)| *mark != " ");
+    changed.map(|(mark, line, old, new)| Changed { added: mark == "+", old, new, text: place(line) }).collect()
+}
+
 pub fn groups(diff: &str) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     let mut inside = false;
@@ -220,6 +245,16 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_is_cut_keeps_its_ending() {
+        let ending = |name| {
+            let row = row(name, Kind::Added);
+            row.name[row.ending()..].to_string()
+        };
+        let found = ["card.test.ts", "cart.rs", ".env", "Makefile", "a.very-long-word-that-is-no-ending.rs", "notes."].map(ending);
+        assert_eq!(found, [".test.ts", ".rs", "", "", ".rs", "."]);
+    }
+
+    #[test]
     fn notes_about_the_file_are_not_those_about_its_lines() {
         let notes = "\\ File mode changed.\n\\ Now a link.\n";
         assert_eq!(about_file(&format!("--- a/x\n+++ b/x\n{notes}")), Some("File mode changed. Now a link.".into()));
@@ -245,6 +280,8 @@ mod tests {
         let diff = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n\\ No newline at end of file\n+c\n+d\n e\n@@ -9 +10,2 @@ f\n g\n+h\n";
         let group = |old, new, removed, added| Group { old, new, removed, added };
         assert_eq!(groups(diff), [group(2, 2, 1, 2), group(10, 11, 0, 1)]);
+        let changed: Vec<_> = changed(diff).into_iter().map(|c| (c.added, c.old, c.new, &diff[c.text])).collect();
+        assert_eq!(changed, [(false, 2, 2, "b"), (true, 3, 2, "c"), (true, 3, 3, "d"), (true, 10, 11, "h")]);
     }
 
     #[test]

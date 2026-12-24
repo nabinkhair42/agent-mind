@@ -2,7 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session, State};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
@@ -11,9 +11,9 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, Prepared, RUNNING};
+pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
-pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, OFFLINE, Reach};
+pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -76,6 +76,17 @@ pub struct Detail {
     pub queue: Vec<Followup>,
 }
 
+/// The agents a session started.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct SubAgents {
+    /// Working ones first, then the latest.
+    pub agents: Vec<SubAgent>,
+    /// The local date, to leave it out of today's times.
+    pub today: String,
+    /// False while this computer still reads old transcripts, so there may be more.
+    pub complete: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
     pub files: usize,
@@ -92,8 +103,6 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
-    /// Why it did not answer. Ends with `OFFLINE` when it could not be reached; none until it was asked.
-    pub problem: Option<String>,
 }
 
 /// The id of this computer among `computers`.
@@ -157,7 +166,8 @@ impl App {
         Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
-    pub fn overview(&self) -> Reply<Overview> {
+    /// The open sessions of the whole team, and what each computer that is online said.
+    fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
         let near: Vec<Near> = self.team.near().into_iter().filter(|near| near.link.online()).collect();
@@ -166,11 +176,19 @@ impl App {
             let store = graph.store();
             live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
         }
+        Ok((live, near))
+    }
+
+    pub fn overview(&self) -> Reply<Overview> {
+        let graph = self.graph()?;
+        let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
+        let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
         for session in &mut sessions {
+            session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
                 if session.state == State::Elsewhere && near.iter().any(|near| near.peer.id == *computer) {
                     session.state = State::Finished;
@@ -185,6 +203,18 @@ impl App {
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
         Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
+    }
+
+    /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
+    pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
+        let (live, _) = self.live()?;
+        let store = self.graph()?.store();
+        Ok(SubAgents {
+            today: graph::today(&store.conn).map_err(text)?,
+            // Asked before the list, which would else miss what was read between the two.
+            complete: from_computer(session).is_some() || self.agents.caught_up(),
+            agents: graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?,
+        })
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {
@@ -211,6 +241,15 @@ impl App {
         }
     }
 
+    /// The session's branch and the one it is compared with. None for a teammate, whose computer does not say it.
+    pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
+        if self.elsewhere(session)?.is_some() {
+            return Ok(None);
+        }
+        let (current, base) = changes::branches(&folder(&self.graph()?.main, session)?).map_err(text)?;
+        Ok(Some((shown_path(&current), shown_path(&base))))
+    }
+
     /// The diffs of some changed files, in their order. Each can fail on its own.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
@@ -232,6 +271,11 @@ impl App {
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
     }
 
+    /// What the person asked in a session, or only from one question on.
+    pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
+        graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
+    }
+
     pub fn search(&self, query: &str) -> Reply<Vec<Hit>> {
         self.graph()?.search(query).map_err(text)
     }
@@ -242,9 +286,7 @@ impl App {
             return graph::folders(&self.graph()?.store().conn).map_err(text);
         }
         let live = self.team.ask(computer, async |team| team.live(computer).await)?;
-        // shortcut: a teammate sends no project names, so the folder's own name stands for it.
-        let name = |path: &str| path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path).to_string();
-        Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
+        Ok(their_folders(live))
     }
 
     /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
@@ -279,10 +321,9 @@ impl App {
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, problem: None };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
         let team = self.team.near().into_iter();
         let team = team.map(|Near { peer, link, .. }| Computer {
-            problem: link.problem(&peer.name),
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
@@ -330,11 +371,6 @@ impl App {
         self.team.change(async |team| team.remove(computer).await)
     }
 
-    /// Whether an agent can be started on this computer, and what is missing for follow-ups. Asks the agent's program.
-    pub fn prepared(&self, agent: Agent) -> Reply<Prepared> {
-        agentmind_messaging::prepared(agent).map_err(|e| hide(&e.to_string()))
-    }
-
     /// What this computer has of an agent. Can take 10 seconds, but asks the agent's program at most every 5 seconds.
     pub fn agent(&self, agent: Agent) -> AgentState {
         let restart = self.agents.live().values().any(|s| s.agent == agent.name() && !s.can_send);
@@ -374,6 +410,18 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The names of the projects come from the other computer, so they are only shown, and never long.
+fn their_folders(live: sync::Live) -> Vec<Folder> {
+    let known = live.projects.len() == live.folders.len();
+    let names = live.projects.into_iter().filter(|_| known).map(Some).chain(std::iter::repeat(None));
+    let folder = |(path, name): (String, Option<String>)| {
+        let name: String = name.map(|name| shown_path(name.trim())).unwrap_or_default().chars().take(100).collect();
+        let last = path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&path);
+        Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
+    };
+    live.folders.into_iter().zip(names).map(folder).collect()
 }
 
 /// The folder of a session on this computer.
@@ -465,6 +513,18 @@ mod tests {
         let diff = changes::Diff { hunks: vec![Hunk { heading: "@@ -4,2 +4,3 @@ impl Cart".into(), lines }], cut: false };
         let want = "--- a/a.rs\n+++ b/a.rs\n@@ -4,2 +4,3 @@ impl Cart\n fn total() {\n-    0.0\n+    let cents = 0;\n+    token = \"[secret removed: token]\"\n\\ No newline at end of file\n";
         assert_eq!(as_text("a.rs", &diff), want);
+    }
+
+    #[test]
+    fn a_project_there_has_its_name_and_one_that_cannot_pass_for_more() {
+        let names = |projects: &[&str]| {
+            let folders = vec!["/work/api".to_string(), r"C:\work\shop\".into()];
+            let live = sync::Live { folders, projects: projects.iter().map(|name| name.to_string()).collect(), ..Default::default() };
+            their_folders(live).into_iter().map(|folder| folder.project).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["acme/api", "acme/shop"]), ["acme/api", "acme/shop"]);
+        assert_eq!(names(&["only one"]), ["api", "shop"], "an older AgentMind, or lists that do not match");
+        assert_eq!(names(&["\n", &format!("a\n{}", "b".repeat(200))]), ["api".to_string(), format!("a␊{}", "b".repeat(98))]);
     }
 
     #[test]
