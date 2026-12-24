@@ -30,4 +30,4 @@ Each step prints `ok` or `FAULT`, and the script ends with 1 after a fault. The 
 
 ## Known fault
 
-`SERVERS=relay run.sh relay 5`, with a relay but no address server, fails: some computers cannot join. The cause is not known yet.
+`SERVERS=relay run.sh relay 5`, with a relay but no address server, fails: some computers cannot join. The app stops waiting for the relay just before it is there, so the first invite of a computer often leaves it out. The case prints which invites name the relay. Issue 05 has the numbers.

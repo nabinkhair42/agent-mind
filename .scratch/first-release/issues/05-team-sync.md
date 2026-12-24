@@ -43,6 +43,18 @@ Speed, measured on 24 December 2026 with `crates/engine/examples/team_cost.rs`: 
 - **A quiet team of ten**, measured for five minutes, costs each computer about 0.6 % of one processor core, 13 wake-ups and 2 kB sent a second, and 41 MB. An engine without a team needs 0.4 to 0.5 %. Nearly all of that is looking every 1.5 seconds whether a transcript changed, so it grows with the number of transcripts. In another run, while the Mac's screen was off, the same work took 1.1 %. The likely reason is that the processor ran slower: at low priority the same work takes 1.15 %.
 - Not measured: a real laptop on battery, and a quiet computer with many thousand transcripts.
 
+**The first invite of a computer often leaves out its relay**, found on 24 December 2026 at commit 4cde838 with `crates/engine/tests/many`. Two networks had only a relay between them. Two computers joined from the other network, and each run was done ten times:
+
+| Invite used from the other network | Invites | Joined | Failed |
+|---|---|---|---|
+| Names the relay | 4 | 4 | 0 |
+| Names no relay | 16 | 0 | 16 |
+
+- Within one network, 20 of 20 joined, with or without a relay in the invite.
+- `Team::invite` waits 3 seconds for the relay, and then writes the invite without it and says nothing. Ten new engines all had their relay within 7 to 18 ms after that wait ended. An invite from an engine that has run for a minute names the relay and is there in 0.05 s.
+- It also happens with iroh's public relay: the real program in a container with internet left the relay out in 5 of 5 invites.
+- Probable reason: iroh 1.7.0 gives its first look at the network 3 seconds too, and picks the relay after that. This was read in its source, not traced. It was not measured on a Mac or on Windows without a container.
+
 Known limits of what a stranger or a wrong clock can do:
 
 - Someone who knows a computer's address can take the 32 places for unknown connections with handshakes that never end, each for up to 10 seconds, which delays teammates. Those who finish the handshake and then say nothing only take the 8 places for joining, which delays new computers.
