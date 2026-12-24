@@ -1461,3 +1461,55 @@ async fn malformed_messages_do_no_harm() {
     e.live(&a.id()).await.unwrap();
     assert_eq!((a.peers().await.unwrap().len(), messages(&a, "one").await), (1, 2));
 }
+
+/// Notes what a teammate says became of two follow-ups.
+#[derive(Default, Clone)]
+struct Sender(Arc<Mutex<Vec<(String, Fate)>>>);
+
+impl Handler for Sender {
+    fn unanswered(&self, _: &str) -> Vec<String> {
+        vec!["mine".into(), "sent".into()]
+    }
+    fn ended(&self, _: &str, request: &str, fate: Fate) {
+        self.0.lock().unwrap().push((request.into(), fate));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_asked_counts() {
+    let net = Net::new();
+    let told = Sender::default();
+    let (a, e) = (net.open("ana", told.clone()).await, net.open("eve", ()).await);
+    a.add_peer(e.id(), "eve".into(), addr(&e)).await.unwrap();
+    let server = e.clone();
+    tokio::spawn(async move {
+        let conn = server.bound().accept().await.unwrap().await.unwrap();
+        let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
+        let _: Value = receive(&mut rx, MAX_ASK).await.unwrap();
+        let why = format!("password=hunter2hunter2\nAgentMind: {}", "x".repeat(5000));
+        let fates = vec![("other", Fate::Sent), ("mine", Fate::Failed(why)), ("mine", Fate::Sent), ("mine", Fate::Gone), ("sent", Fate::Sent)];
+        send(&mut tx, &Ok::<_, String>((Live::default(), 0i64, fates))).await.unwrap();
+        conn.closed().await;
+    });
+    let (team, id) = (a.clone(), e.id());
+    let following = tokio::spawn(async move { drop(team.follow(&id, &Notify::new()).await) });
+    eventually("the last answer", async || told.0.lock().unwrap().iter().any(|(request, _)| request == "sent")).await;
+    following.abort();
+    let told = told.0.lock().unwrap().clone();
+    let [(mine, Fate::Failed(why)), (sent, Fate::Sent)] = told.as_slice() else { panic!("{told:?}") };
+    assert_eq!((mine.as_str(), sent.as_str()), ("mine", "sent"));
+    assert!(why.starts_with("eve: ") && !why.contains("hunter2") && !why.contains('\n') && why.chars().count() == MAX_WHY + 5, "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_works_when_all_places_are_full() {
+    let net = Net::new();
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    for team in [&a, &b] {
+        let full = "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO computer(id, removed) SELECT 'made up ' || i, 1 FROM n";
+        sql(team, full.into()).await;
+    }
+    b.join(&invite(&a)).await.unwrap();
+    let (at, to) = (a.id(), b.id());
+    eventually("both to be online", async || link(&b, &at).await == Some(Link::Online) && link(&a, &to).await == Some(Link::Online)).await;
+}

@@ -2,14 +2,17 @@
 
 mod agents;
 mod computers;
+mod data;
 mod general;
 
+use super::session_menu::Asked;
 use super::sidebar::Go;
 use super::{Shared, folded, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
 use computers::Computers;
+use data::Data;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
@@ -23,16 +26,18 @@ pub enum Page {
     Computers,
     Agents,
     General,
+    Data,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Computers, Self::Agents, Self::General];
+    pub const ALL: [Self; 4] = [Self::Computers, Self::Agents, Self::General, Self::Data];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Computers => "Computers",
             Self::Agents => "Agents",
             Self::General => "General",
+            Self::Data => "Data controls",
         }
     }
 
@@ -41,6 +46,7 @@ impl Page {
             Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
             Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
             Self::General => "How AgentMind looks and behaves on this computer.",
+            Self::Data => "What AgentMind keeps on this computer, and the sessions you archived.",
         }
     }
 
@@ -49,6 +55,7 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
+            Self::Data => Icon::new(assets::IconName::Database),
         }
     }
 }
@@ -57,6 +64,7 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
+    Data(Entity<Data>),
 }
 
 /// Only the page on screen exists, so an invite is forgotten when its page closes.
@@ -70,6 +78,7 @@ pub struct Settings {
 }
 
 impl EventEmitter<Go> for Settings {}
+impl EventEmitter<Asked> for Settings {}
 
 impl Focusable for Settings {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -96,14 +105,22 @@ impl Settings {
             Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
+            Page::Data => {
+                let data = cx.new(|cx| Data::new(self.shared.clone(), self.sessions.clone(), window, cx));
+                cx.subscribe(&data, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
+                cx.subscribe(&data, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
+                View::Data(data)
+            }
         };
         (self.page, self.scroll) = (page, ScrollHandle::new());
         cx.notify();
     }
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
-        if let View::Agents(agents) = &self.view {
-            agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx));
+        match &self.view {
+            View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
+            View::Data(data) => data.update(cx, |data, cx| data.show(sessions.clone(), cx)),
+            View::Computers(_) | View::General => {}
         }
         self.sessions = sessions;
     }
@@ -121,22 +138,27 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = match &self.view {
-            View::Computers(view) => view.clone().into_any_element(),
-            View::Agents(view) => view.clone().into_any_element(),
-            View::General => general::page(&self.shared, cx).into_any_element(),
+        let scrolling = |view: AnyElement| {
+            let page = div().pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
+            let page = div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(column(page));
+            div().size_full().relative().child(page).child(Scrollbar::vertical(&self.scroll)).into_any_element()
         };
-        let column = div().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
+        let view = match &self.view {
+            View::Computers(view) => scrolling(view.clone().into_any_element()),
+            View::Agents(view) => scrolling(view.clone().into_any_element()),
+            View::General => scrolling(general::page(&self.shared, cx).into_any_element()),
+            // It can be long, so it is a list, which scrolls by itself.
+            View::Data(view) => view.clone().into_any_element(),
+        };
         let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
-        v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY).child(header(ways, &self.shared, window, cx)).child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(h_flex().w_full().justify_center().px(theme::PAGE).child(column)))
-                .child(Scrollbar::vertical(&self.scroll)),
-        )
+        let page = v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY);
+        page.child(header(ways, &self.shared, window, cx)).child(div().flex_1().min_h_0().child(view))
     }
+}
+
+/// The middle of the page, where everything stands.
+fn column(content: impl IntoElement) -> Div {
+    h_flex().w_full().justify_center().px(theme::PAGE).child(div().w_full().max_w(theme::MEASURE).child(content))
 }
 
 /// What a row says below its name, and whether that is a problem.
@@ -151,19 +173,31 @@ fn heading(page: Page, cx: &App) -> Div {
 
 /// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
 fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>, foot: Option<&'static str>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let quiet = || h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(cx.theme().border)).child(row));
     panel::tray(cx)
         .w_full()
-        .child(quiet().min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state))
+        .child(named(name, state, cx))
         .child(panel::surface(cx).children(rows))
-        .children(foot.map(|foot| quiet().pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
+        .children(foot.map(|foot| on_tray(cx).pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
 }
 
-/// What it is and its present state, and one control. In a narrow window the control goes below.
+fn on_tray(cx: &App) -> Div {
+    h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(cx.theme().muted_foreground)
+}
+
+/// The top of a tray: the name of its group, and at the right its state or a control.
+fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
+    on_tray(cx).min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state)
+}
+
+/// What it is and its present state, and one control.
 fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
-    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(say(id, note, cx));
+    line(name, say(id, note, cx), control)
+}
+
+/// Two lines and a control. In a narrow window the control goes below.
+fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoElement) -> Div {
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(below);
     h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
 }
 
@@ -175,7 +209,7 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
 }
 
 /// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
-fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
+fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
 }
 
