@@ -4,7 +4,13 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 ## In work
 
-Since 25 December, on the owner's word: source code only, no builds. So nothing below gets merged until one round of builds, tests and pictures has run.
+Since 25 December, on the owner's word: finish the source of every branch first, and build when the Mac has power. Nothing gets into `main` before one round of builds, tests and pictures has run.
+
+Finished source is joined in the branch `next` (`../new-feature-next`), so that one round is enough for all. State:
+
+| Joined in `next` | Being finished | Joins last |
+|---|---|---|
+| `window-polish`, `session-menu`, `large-changes` | `prompt-window` (holds `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live`, `kiro`, `search`, `linux-buttons` | `reconnect` (holds `many-check`), after its security review |
 
 | What | Branch | Next step |
 |---|---|---|
@@ -35,7 +41,7 @@ Since 25 December, on the owner's word: source code only, no builds. So nothing 
 | What the same session showed better in Codex: changes after a push, empty projects in the sidebar, time of a message (issue 38) | `large-changes`, `session-menu`, `prompt-window`, `thinking` | Found on two pictures of the owner. The changes after a push (`6e5cfb9`) and the row "14 more projects" (`ee6cfdb`) are written, not compiled. The time of a message is being written |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | `follow-up-errors` | Found by reading, not seen yet. Being written |
 
-**Why so much is written and not tested:** on 25 December the Mac was short of memory and power. Builds wait in one line, two at a time, the prompt box first, and none starts below 26 % battery. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
+**Why so much is written and not tested:** on 25 December the Mac was short of memory and power. All builds are on hold; the next one is a single round on `next`. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
 
 **A branch goes into `main` when its work is finished:** all tests and the lint pass, and somebody has looked at the window. The owner asked for exactly that on 25 December.
 
