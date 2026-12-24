@@ -7,6 +7,7 @@ use agentmind_changes::{Hunk, Kind, Line, LineKind};
 use iroh::RelayMode;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
@@ -74,6 +75,10 @@ impl Net {
 
     /// Not on the network yet.
     fn quiet(&self, name: &str, handler: impl Handler) -> Arc<Team> {
+        self.quiet_at("127.0.0.1:0", name, handler)
+    }
+
+    fn quiet_at(&self, at: &'static str, name: &str, handler: impl Handler) -> Arc<Team> {
         let (lookup, dir) = (self.lookup.clone(), self.dir(name));
         let store = Store::open(&dir.join("graph.db")).unwrap();
         let network = move || {
@@ -82,7 +87,7 @@ impl Net {
                 .portmapper_config(PortmapperConfig::Disabled)
                 .address_lookup(lookup.clone())
                 .clear_ip_transports()
-                .bind_addr("127.0.0.1:0")
+                .bind_addr(at)
                 .unwrap()
         };
         Team::open(&dir, Arc::new(Mutex::new(store)), handler, Arc::new(network))
@@ -151,9 +156,9 @@ fn invite(team: &Team) -> String {
     write_invite(&addr(team), &secret).unwrap()
 }
 
-fn hello(name: &str, members: &[String], removed: &[String]) -> Hello {
+fn hello(members: &[String], removed: &[String]) -> Hello {
     let addr = SecretKey::generate().public().into();
-    Hello { cursor: 0, name: name.into(), addr, members: members.into(), removed: removed.into() }
+    Hello { cursor: 0, addr, members: members.into(), removed: removed.into() }
 }
 
 async fn stop(team: Arc<Team>, running: JoinHandle<()>) {
@@ -256,7 +261,8 @@ async fn a_cut_connection_resumes_after_a_restart() {
     // Read one batch by hand, then hang up in the middle.
     let (conn, _) = b.connect(&id, SYNC).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
-    send(&mut tx, &hello("ben", &[], &[])).await.unwrap();
+    send(&mut tx, &hello(&[], &[])).await.unwrap();
+    assert_eq!(receive::<String>(&mut rx, MAX_SHORT).await.unwrap(), "ana");
     let (rows, cursor, left): (_, i64, u32) = receive(&mut rx, MAX_BATCH).await.unwrap();
     assert!(left > 0, "the graph must not arrive in one batch");
     let (batch, from) = (Batch { rows, cursor, more: true }, id.clone());
@@ -292,7 +298,11 @@ async fn a_member_introduces_a_new_computer_to_the_others() {
     c.sync_with(&b.id()).await.unwrap();
     assert_eq!(messages(&c, "one").await, 0, "only its own computer sends a session");
     let (_a, _ra) = net.start("ana").await;
-    eventually("c to have a's session", async || messages(&c, "one").await == 3 && owners(&c, "one").await == ["ana"]).await;
+    while messages(&c, "one").await == 0 {
+        sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(owners(&c, "one").await, ["ana"], "the name is there before the first row");
+    eventually("c to have a's session", async || messages(&c, "one").await == 3).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -308,14 +318,14 @@ async fn an_uninvited_computer_gets_nothing() {
     stranger.add_peer(a.id(), "ana".into(), addr(&a)).await.unwrap();
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
-    assert!(error.contains("no longer knows this computer"), "{error}");
+    assert!(error.contains("has not heard of this computer yet"), "{error}");
     for error in [
         stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await.unwrap_err(),
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this").await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
     ] {
-        assert!(error.to_string().contains("no longer knows this computer"), "{error}");
+        assert!(error.to_string().contains("has not heard of this computer yet"), "{error}");
     }
     assert_eq!((messages(&stranger, "secret").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty() && a.peers().await.unwrap().is_empty());
@@ -335,12 +345,10 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     b.join(&used).await.unwrap();
     assert_eq!(a.invited(&used).await.unwrap(), Invited::Used);
     refused(&c, &used, "already used").await;
-    a.cancel(&used);
-    assert_eq!(a.invited(&used).await.unwrap(), Invited::Used, "too late to cancel");
+    assert_eq!(a.cancel(&used).await.unwrap(), Invited::Used, "too late to cancel");
 
     let (cancelled, other) = (invite(&a), invite(&a));
-    a.cancel(&cancelled);
-    assert_eq!(a.invited(&cancelled).await.unwrap(), Invited::Ended);
+    assert_eq!(a.cancel(&cancelled).await.unwrap(), Invited::Ended);
     refused(&c, &cancelled, "was cancelled, or").await;
     refused(&b, &other, "ana is already in your team").await;
     assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
@@ -389,7 +397,7 @@ fn an_invite_is_found_in_what_a_person_pastes() {
         for at in [0, 40, 150, invite.len() - 11] {
             let mut wrong = invite.clone();
             wrong.replace_range(10 + at..11 + at, if &invite[10 + at..11 + at] == "x" { "y" } else { "x" });
-            assert!(read_invite(&wrong).unwrap_err().to_string().contains("not complete, or was changed"), "{at}");
+            assert!(read_invite(&wrong).unwrap_err().to_string().contains("not complete, or it comes from another version"), "{at}");
         }
         assert!(read_invite(&invite[..invite.len() - 20]).unwrap_err().to_string().contains("not complete"));
     }
@@ -397,6 +405,105 @@ fn an_invite_is_found_in_what_a_person_pastes() {
         assert!(read_invite(text).unwrap_err().to_string().contains("no invite in this text"));
     }
     assert!(read_invite(&INVITE_PREFIX.repeat(100_000)).is_err());
+}
+
+#[test]
+fn a_name_can_be_seen() {
+    for nothing in ["", " \t", "\u{200b}", "\u{202e}\u{feff}", "\u{200d}\u{200c} ", "\u{3164}"] {
+        assert_eq!(clean_name(nothing), "Unnamed computer", "{nothing:?}");
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        assert!(set_name(&store, nothing).is_err() && store.my_name().unwrap().is_none());
+    }
+    assert_eq!(clean_name(" An\u{200b}a's \u{202e}Mac\n"), "Ana's Mac");
+    assert_eq!(clean_name("نامه\u{200c}ها"), "نامه\u{200c}ها");
+}
+
+/// Two computers that reach each other only through this: slow, and one packet in five is lost.
+async fn slow_way(to: std::net::SocketAddr) -> std::net::SocketAddr {
+    let front = Arc::new(tokio::net::UdpSocket::bind("[::1]:0").await.unwrap());
+    let at = front.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut backs, mut count) = (HashMap::new(), 0u32);
+        let mut lost = move || {
+            count = count.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (count >> 16).is_multiple_of(5)
+        };
+        let mut packet = vec![0; 65536];
+        loop {
+            let Ok((size, from)) = front.recv_from(&mut packet).await else { continue };
+            if let Entry::Vacant(place) = backs.entry(from) {
+                let back = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+                place.insert(back.clone());
+                let (front, mut n) = (front.clone(), from.port() as u32);
+                tokio::spawn(async move {
+                    let mut packet = vec![0; 65536];
+                    while let Ok((size, _)) = back.recv_from(&mut packet).await {
+                        n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                        if !(n >> 16).is_multiple_of(5) {
+                            let (front, packet) = (front.clone(), packet[..size].to_vec());
+                            tokio::spawn(async move { sleep(Duration::from_millis(150)).await; front.send_to(&packet, from).await });
+                        }
+                    }
+                });
+            }
+            if !lost() {
+                let (back, packet) = (backs[&from].clone(), packet[..size].to_vec());
+                tokio::spawn(async move { sleep(Duration::from_millis(150)).await; back.send_to(&packet, to).await });
+            }
+        }
+    });
+    at
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_good_invite_works_on_a_bad_connection() {
+    let net = Net::new();
+    let (a, _ra) = net.start("ana").await;
+    let way = slow_way(a.bound().bound_sockets()[0]).await;
+    let mut joining = JoinSet::new();
+    for n in 0..8 {
+        let (addr, secret) = read_invite(&invite(&a)).unwrap();
+        let invite = write_invite(&EndpointAddr::from_parts(addr.id, [iroh::TransportAddr::Ip(way)]), &secret).unwrap();
+        let team = net.quiet_at("[::1]:0", &format!("far {n}"), ());
+        joining.spawn(async move {
+            let begun = Instant::now();
+            (team.join(&invite).await.map_err(|e| e.to_string()), begun.elapsed())
+        });
+    }
+    let done = joining.join_all().await;
+    println!("{done:?}");
+    // About one in 400 does not even get through the first handshake in time. The person tries that one again.
+    let joined = done.iter().filter(|(name, _)| name.as_deref() == Ok("ana")).count();
+    assert!(joined >= 7 && a.peers().await.unwrap().len() >= joined, "{done:?}");
+    let blames = |(name, _): &(Result<String, String>, _)| name.as_ref().is_err_and(|e| !e.contains("did not answer"));
+    assert!(!done.iter().any(blames), "the invite is good: {done:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_strangers_do_not_keep_a_teammate_out() {
+    let net = Net::new();
+    let (a, _ra) = net.start("ana").await;
+    let (b, eve) = (net.open("ben", ()).await, net.open("eve", ()).await);
+    b.join(&invite(&a)).await.unwrap(); // From here on, ana listens to whoever wants to join.
+    let _open = invite(&a);
+    let mut silent = JoinSet::new();
+    for _ in 0..40 {
+        let (eve, to) = (eve.bound(), addr(&a));
+        silent.spawn(async move {
+            loop {
+                if let Ok(conn) = eve.connect(to.clone(), JOIN).await {
+                    conn.closed().await;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        });
+    }
+    sleep(Duration::from_secs(2)).await;
+    for _ in 0..10 {
+        let begun = Instant::now();
+        b.live(&a.id()).await.unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+    }
 }
 
 async fn link(team: &Team, id: &str) -> Option<Link> {
@@ -420,7 +527,7 @@ async fn a_computer_comes_back_at_another_address_by_itself() {
     eventually("ana to notice", async || link(&a, &to).await == Some(Link::Offline)).await;
     write(&a, "meanwhile", 2).await;
     b.tell();
-    let begun = std::time::Instant::now();
+    let begun = Instant::now();
     eventually("both to be online again", online).await;
     println!("back after {:?}", begun.elapsed());
     assert_ne!(addr(&b), old);
@@ -583,6 +690,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     x.join(&invite(&b)).await.unwrap();
     eventually("b to be in sync", async || !b.peers().await.unwrap()[0].synced_at.is_empty()).await;
     let (id, b_id) = (x.id(), b.id());
+    x.sync_with(&b_id).await.unwrap();
     stop(b, rb).await;
     a.remove(&id).await.unwrap();
 
@@ -684,7 +792,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     x.sync_with(&b.id()).await.unwrap();
     let (conn, _) = x.connect(&b.id(), SYNC).await.unwrap();
     let (mut tx, _rx) = conn.open_bi().await.unwrap();
-    send(&mut tx, &hello("lost", &[], &[a.id()])).await.unwrap();
+    send(&mut tx, &hello(&[], &[a.id()])).await.unwrap();
     eventually("ben to drop ana", async || !knows(&b, &a.id()).await).await;
     a.remove(&x.id()).await.unwrap();
     eventually("ana to be told what to do", async || link(&a, &b.id()).await == Some(Link::Removed)).await;
@@ -696,7 +804,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     assert!(knows(&b, &a.id()).await && knows(&a, &b.id()).await);
     // It cannot come back through what it says about others, nor through a member who has not heard yet.
     let gone = x.id();
-    b.learn(&a.id(), hello("ana", std::slice::from_ref(&gone), &[])).await.unwrap();
+    b.learn(&a.id(), hello(std::slice::from_ref(&gone), &[])).await.unwrap();
     assert!(!knows(&b, &gone).await && x.sync_with(&b.id()).await.is_err());
 }
 
@@ -787,6 +895,7 @@ async fn a_member_cannot_fill_the_disk() {
         let conn = server.bound().accept().await.unwrap().await.unwrap();
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
         let _: Hello = receive(&mut rx, MAX_HELLO).await.unwrap();
+        send(&mut tx, &"eve").await.unwrap();
         for i in 0u64.. {
             let row = |j| (format!("message:{i}.{j}"), Some(["user".into(), format!("{i}{j} ").repeat(3000), "2026-01-01".into()]), vec![]);
             let rows: Vec<Row> = (0..100).map(row).collect();
@@ -842,7 +951,7 @@ async fn a_member_cannot_keep_a_computer_busy() {
     .unwrap();
     let mut worst = Duration::ZERO;
     for _ in 0..20 {
-        let began = std::time::Instant::now();
+        let began = Instant::now();
         a.peers().await.unwrap();
         worst = worst.max(began.elapsed());
         sleep(Duration::from_millis(100)).await;
@@ -884,7 +993,7 @@ async fn a_slow_task_holds_up_no_follow_up() {
     b.join(&invite(&a)).await.unwrap();
     c.join(&invite(&a)).await.unwrap();
     let id = a.id();
-    let begun = std::time::Instant::now();
+    let begun = Instant::now();
     let task = async {
         b.new_task(&id, "r1", "claude", "/work/shop", "add tests").await.unwrap();
         begun.elapsed()

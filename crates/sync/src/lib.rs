@@ -17,7 +17,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
@@ -26,9 +26,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
-const JOIN: &[u8] = b"agentmind/join/2";
-const SYNC: &[u8] = b"agentmind/sync/2";
-const ASK: &[u8] = b"agentmind/ask/2";
+const JOIN: &[u8] = b"agentmind/join/3";
+const SYNC: &[u8] = b"agentmind/sync/3";
+const ASK: &[u8] = b"agentmind/ask/3";
 
 const INVITE_PREFIX: &str = "agentmind-";
 /// How long an invite works.
@@ -44,6 +44,8 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(15);
 /// For the first contact with a relay, without which an invite works on the same network only.
 const RELAY_WAIT: Duration = Duration::from_secs(3);
+/// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
+const KNOCK_WAIT: Duration = Duration::from_secs(3);
 /// For someone we do not know yet.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
@@ -66,8 +68,10 @@ pub const RETRY: &str = "It is safe to try again.";
 pub const OFFLINE: &str = "is offline. Try again when AgentMind is open there.";
 const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind on both computers.";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
-/// Connections that have not shown yet that they belong to the team, and connections of one teammate.
+/// Connections that have not shown yet that they belong to the team, those of them that want to join, and connections
+/// of one teammate.
 const MAX_STRANGERS: usize = 32;
+const MAX_JOINING: usize = 8;
 const MAX_OPEN: usize = 16;
 /// Follow-ups and tasks from one teammate in a week.
 const MAX_REQUESTS: i64 = 1000;
@@ -151,7 +155,6 @@ struct Knock {
 struct Hello {
     /// How far it has read the other side's changes.
     cursor: i64,
-    name: String,
     /// Where it is, for when no server can be asked.
     addr: EndpointAddr,
     members: Vec<String>,
@@ -301,6 +304,7 @@ pub struct Team {
     requests: Mutex<HashMap<(String, bool), Turn>>,
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
+    joining: Semaphore,
     /// Everyone should be called now.
     wake: watch::Sender<()>,
     /// `computers` has something new to say.
@@ -323,6 +327,7 @@ impl Team {
             pulls: Mutex::default(),
             requests: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
+            joining: Semaphore::new(MAX_JOINING),
             wake: watch::Sender::new(()),
             changed: watch::Sender::new(()),
             closed: watch::Sender::new(false),
@@ -337,7 +342,11 @@ impl Team {
         if let Some((endpoint, _)) = &*net {
             return Ok(endpoint.clone());
         }
-        let (key, file) = machine_key(&self.data.join("machine.key"))?;
+        let path = self.data.join("machine.key");
+        let (key, file) = tokio::task::spawn_blocking(move || machine_key(&path)).await??;
+        // Kept from now on, because the graph compares it with the names of teammates.
+        let me = self.name().await?;
+        self.db(move |s| if s.my_name()?.is_none() { Ok(s.set_my_name(&me)?) } else { Ok(()) }).await?;
         // One stream is all we ever need from the other side. The window grows once we know who it is.
         let limits = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(VarInt::from_u32(1))
@@ -359,7 +368,8 @@ impl Team {
     }
 
     pub async fn name(&self) -> Res<String> {
-        self.db(|s| name(s)).await
+        let first = tokio::task::spawn_blocking(first_name).await?;
+        self.db(move |s| name(s, first)).await
     }
 
     pub async fn peers(&self) -> Res<Vec<Peer>> {
@@ -458,11 +468,11 @@ impl Team {
         })
     }
 
-    /// Ends an invite made here that nobody used yet.
-    pub fn cancel(&self, invite: &str) {
-        if let Ok((_, secret)) = read_invite(invite) {
-            held(&self.invites).retain(|made, invite| *made != secret || invite.used);
-        }
+    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    pub async fn cancel(&self, invite: &str) -> Res<Invited> {
+        let (_, secret) = read_invite(invite)?;
+        held(&self.invites).retain(|made, invite| *made != secret || invite.used);
+        self.invited(invite).await
     }
 
     /// Joins the computer that made the invite, and with it its team. Returns its name.
@@ -675,10 +685,10 @@ impl Team {
         };
         let mut failed = false;
         loop {
-            let (live, last): (Live, i64) = match question(&conn, &peer.name, &Ask::Live).await {
+            let (live, last): (Live, i64) = match question(&conn, &peer, &Ask::Live).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
-                Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer.name)),
+                Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer)),
                 // One slow answer says nothing about the computer.
                 Err(_) if !std::mem::replace(&mut failed, true) => continue,
                 Err(_) => {
@@ -702,7 +712,7 @@ impl Team {
                 self.changed.send_replace(());
             }
             tokio::select! {
-                _ = conn.closed() => return Ok(why_closed(&conn, &peer.name)),
+                _ = conn.closed() => return Ok(why_closed(&conn, &peer)),
                 _ = sleep(LIVE) => {}
             }
         }
@@ -732,7 +742,7 @@ impl Team {
         let (conn, peer) = self.connect(id, SYNC).await?;
         let done = self.exchange(&conn, id).await;
         if done.is_err() && closed_with(&conn, REFUSED) {
-            return Err(cut(Link::Removed, &peer.name));
+            return Err(cut(why_closed(&conn, &peer), &peer.name));
         }
         conn.close(VarInt::from_u32(0), b"");
         done.map_err(|e| format!("sync with {} stopped and will resume: {e}", peer.name).into())
@@ -788,10 +798,12 @@ impl Team {
     async fn answer(self: Arc<Self>, incoming: Incoming, place: OwnedSemaphorePermit) {
         let Ok(Ok(conn)) = timeout(HELLO_WAIT, incoming).await else { return };
         if conn.alpn() == JOIN {
+            // They wait on their own, so that teammates still get in when many of them say nothing.
+            drop(place);
+            let Ok(_place) = self.joining.try_acquire() else { return };
             if let Err(code) = self.admit(&conn).await {
                 return conn.close(code, b"");
             }
-            drop(place);
         } else {
             let id = conn.remote_id().to_string();
             let peer = match self.admitted(&conn).await {
@@ -821,8 +833,11 @@ impl Team {
         }
         let id = conn.remote_id().to_string();
         let join = async {
-            let (mut tx, mut rx) = conn.accept_bi().await?;
-            let knock: Knock = receive(&mut rx, MAX_SHORT).await?;
+            let knock = async {
+                let (tx, mut rx) = conn.accept_bi().await?;
+                Ok::<(_, Knock), Error>((tx, receive(&mut rx, MAX_SHORT).await?))
+            };
+            let (mut tx, knock) = timeout(KNOCK_WAIT, knock).await??;
             // A member that comes again may not have heard that it was let in. That takes no invite.
             let known = self.peer(&id).await?.is_some();
             if !known {
@@ -841,7 +856,9 @@ impl Team {
             send(&mut tx, &(self.name().await?, known)).await?;
             Ok::<_, Error>(Ok(()))
         };
-        timeout(HELLO_WAIT, join).await.map_err(|_| REFUSED)?.map_err(|_| REFUSED)?
+        // Too slow, or cut off. That says nothing about the invite, so the computer can try again.
+        let unclear = VarInt::from_u32(0);
+        timeout(HELLO_WAIT, join).await.map_err(|_| unclear)?.map_err(|_| unclear)?
     }
 
     async fn add_peer(&self, id: String, name: String, addr: EndpointAddr) -> Res<()> {
@@ -868,6 +885,8 @@ impl Team {
         let hello: Hello = receive(&mut rx, MAX_HELLO).await?;
         let mut after = hello.cursor;
         self.learn(id, hello).await?;
+        // First, so that no session is ever shown without the name of its computer.
+        send(&mut tx, &self.name().await?).await?;
         loop {
             let peer = id.to_string();
             let batch = self.db(move |s| {
@@ -900,10 +919,10 @@ impl Team {
             ids.retain(|id| *id != me && id.parse::<EndpointId>().is_ok_and(|key| key.to_string() == *id));
             ids
         };
-        let (id, name, members, removed) = (id.to_string(), clean_name(&hello.name), others(hello.members), others(hello.removed));
+        let (id, members, removed) = (id.to_string(), others(hello.members), others(hello.removed));
         let (dropped, grew) = self
             .db(move |s| {
-                s.name_peer(&id, &name)?;
+                s.cursor(&id)?; // Fails once the computer is removed.
                 keep_address(s, &id, &addr);
                 let before = s.peers()?.len();
                 let dropped = s.update_team(&members, &removed)?;
@@ -911,9 +930,9 @@ impl Team {
             })
             .await?;
         self.shut_out(&dropped);
-        self.changed.send_replace(()); // Its name can be new. The rest may take a while to arrive.
         if grew {
             self.wake.send_replace(());
+            self.changed.send_replace(());
         }
         Ok(())
     }
@@ -925,10 +944,13 @@ impl Team {
         let addr = address(&self.endpoint().await?);
         let hello = self.db(move |s| {
             let members = s.peers()?.into_iter().map(|p| p.id).collect();
-            Ok(Hello { cursor: s.cursor(&peer)?, name: name(s)?, addr, members, removed: s.removed()? })
+            Ok(Hello { cursor: s.resume(&peer)?, addr, members, removed: s.removed()? })
         });
         let (mut tx, mut rx) = conn.open_bi().await?;
         send(&mut tx, &hello.await?).await?;
+        let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT).await?));
+        self.db(move |s| Ok(s.name_peer(&peer, &name)?)).await?;
+        self.changed.send_replace(()); // The name can be new. The rest may take a while to arrive.
         let mut got = 0;
         loop {
             let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH).await?;
@@ -953,7 +975,7 @@ impl Team {
     async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
         check(ask)?;
         let (conn, peer) = self.connect(computer, ASK).await?;
-        let reply = question(&conn, &peer.name, ask).await;
+        let reply = question(&conn, &peer, ask).await;
         conn.close(VarInt::from_u32(0), b"");
         reply
     }
@@ -1132,7 +1154,7 @@ fn read_invite(text: &str) -> Res<(EndpointAddr, String)> {
         (checksum(&addr, &secret).ok()? == sum).then_some((addr, secret))
     };
     let found = text.match_indices(INVITE_PREFIX).take(10).find_map(read);
-    found.ok_or("This invite is not complete, or was changed. Copy the whole invite and try again.".into())
+    found.ok_or("This invite is not complete, or it comes from another version of AgentMind. Copy the whole invite, and check that both computers have the newest version.".into())
 }
 
 /// Finds a wrong character. It protects against nothing else.
@@ -1141,21 +1163,30 @@ fn checksum(addr: &EndpointAddr, secret: &str) -> Res<u32> {
     Ok(bytes.iter().fold(7, |sum: u32, byte| sum.wrapping_mul(31).wrapping_add(u32::from(*byte))))
 }
 
-/// The name teammates see for this computer.
-pub fn name(store: &Store) -> Res<String> {
-    static FIRST: OnceLock<String> = OnceLock::new();
-    Ok(clean_name(&store.my_name()?.unwrap_or_else(|| FIRST.get_or_init(first_name).clone())))
+/// The name teammates see for this computer. `first` is `first_name()`, asked before the graph is held.
+pub fn name(store: &Store, first: &str) -> Res<String> {
+    Ok(clean_name(&store.my_name()?.unwrap_or_else(|| first.into())))
 }
 
 pub fn set_name(store: &Store, name: &str) -> Res<()> {
-    Ok(store.set_my_name(&clean_name(name))?)
+    let name = visible(name);
+    if name.is_empty() {
+        return Err("Write a name that can be seen, so that your team can tell the computers apart.".into());
+    }
+    Ok(store.set_my_name(&name)?)
 }
 
-/// Until the person picks one. The account alone would name all computers of one person the same.
-fn first_name() -> String {
+/// The name until the person picks one. The first call asks a program, for two seconds at most.
+pub fn first_name() -> &'static str {
+    static FIRST: OnceLock<String> = OnceLock::new();
+    FIRST.get_or_init(find_name)
+}
+
+/// The account alone would name all computers of one person the same.
+fn find_name() -> String {
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
     let computer = if cfg!(target_os = "macos") {
-        let said = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output();
+        let said = agentmind::ingest::output(std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]), Duration::from_secs(2));
         // Already names the person, as in "Ana's MacBook Pro".
         match said.map(|said| String::from_utf8_lossy(&said.stdout).trim().to_string()) {
             Ok(name) if !name.is_empty() => return name,
@@ -1218,8 +1249,12 @@ fn cut(link: Link, name: &str) -> Error {
 }
 
 /// Why a connection to a teammate ended.
-fn why_closed(conn: &Connection, name: &str) -> Link {
+fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer) -> Link {
     match () {
+        // This computer heard of it from another member, who had no chance yet to tell it.
+        _ if closed_with(conn, REFUSED) && synced_at.is_empty() => {
+            Link::Stopped(format!("{name} has not heard of this computer yet. It connects by itself when another computer of the team is online."))
+        }
         _ if closed_with(conn, REFUSED) => Link::Removed,
         _ if closed_with(conn, NOT_READY) => Link::Stopped(format!("{name} is still cleaning its history. It connects by itself when that is done.")),
         _ => Link::Offline,
@@ -1236,14 +1271,15 @@ fn other_version(e: &ConnectError) -> bool {
     matches!(source, ConnectionError::ConnectionClosed(close) if u64::from(close.error_code) == 0x178)
 }
 
-async fn question<T: DeserializeOwned>(conn: &Connection, name: &str, ask: &Ask) -> Res<T> {
+async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask) -> Res<T> {
     let reply: Res<Result<T, String>> = async {
         let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
         send(&mut tx, &clean(ask)?).await?;
         receive(&mut rx, MAX_ANSWER).await
     }
     .await;
-    match (reply, why_closed(conn, name)) {
+    let name = &peer.name;
+    match (reply, why_closed(conn, peer)) {
         (Ok(reply), _) => reply.map_err(|e| format!("{name}: {e}").into()),
         (Err(_), Link::Offline) => Err(format!("The connection to {name} dropped before it answered. {RETRY}").into()),
         (Err(_), link) => Err(cut(link, name)),
@@ -1268,11 +1304,20 @@ fn keep_address(store: &Store, id: &str, addr: &EndpointAddr) {
 }
 
 fn clean_name(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
-    match name.trim() {
-        "" => "Unnamed computer".into(),
-        name => name.into(),
-    }
+    Some(visible(name)).filter(|name| !name.is_empty()).unwrap_or("Unnamed computer".into())
+}
+
+/// A name without what nobody can see, and nothing when that is all there is.
+fn visible(name: &str) -> String {
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'
+            | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let name: String = name.chars().filter(|c| !c.is_control() && !hidden(*c)).take(MAX_NAME).collect();
+    // These two join letters in some languages, and are nothing alone.
+    let joiner = |c: char| c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}');
+    name.trim_matches(joiner).into()
 }
 
 async fn send(tx: &mut SendStream, message: &impl Serialize) -> Res<()> {
@@ -1301,6 +1346,18 @@ async fn receive<T: DeserializeOwned>(rx: &mut RecvStream, max: usize) -> Res<T>
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Locks a file that only one AgentMind can have. A program that is just being started holds a copy of every open file
+/// for a moment, so the lock can outlast the AgentMind that had it.
+pub fn lock(file: &File) -> Result<(), TryLockError> {
+    let begun = Instant::now();
+    loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if begun.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(20)),
+            done => return done,
+        }
+    }
+}
+
 /// Reads this computer's key, or makes one the first time.
 fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
     let mut options = OpenOptions::new();
@@ -1312,7 +1369,7 @@ fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     // Some network drives have no file locks; sync still works there.
-    if let Err(TryLockError::WouldBlock) = file.try_lock() {
+    if let Err(TryLockError::WouldBlock) = lock(&file) {
         return Err("AgentMind is already running on this computer.".into());
     }
     let mut bytes = Vec::new();
