@@ -47,18 +47,18 @@ pub const SMALLEST_WINDOW: Size<Pixels> = Size { width: px(560.), height: px(420
 pub const HEADER: Pixels = px(52.);
 /// The space at the sides of a page.
 pub const PAGE: Pixels = px(20.);
-/// What the Mac's window buttons take from the left edge of the window.
+/// What the Mac's window buttons take from the left edge of the window. The sidebar's button stands after them.
 pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
 pub const SIDEBAR: Pixels = px(257.);
-pub const STRIP: Pixels = px(49.);
-/// From this width up the sidebar can be open.
+pub const TOGGLE: Pixels = px(32.);
+/// From this width up the sidebar stands beside the page. Below it, it lies over the page.
 pub const ROOMY: Pixels = px(1000.);
 pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.
 pub const INDENT: Pixels = px(31.);
+/// How long the end of a title that is too long takes to fade away.
+pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
-/// The menu of the user control, as wide as its row.
-pub const MENU: Pixels = px(240.);
 pub const ICON: Pixels = px(16.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
@@ -75,7 +75,7 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(58.);
+pub const FINISHED_ROW: Pixels = px(48.);
 
 /// The most the list of queued follow-ups takes before it scrolls.
 pub const QUEUE: Pixels = px(168.);
@@ -92,15 +92,18 @@ pub const ROW_RADIUS: Pixels = px(7.);
 pub const MEASURE: Pixels = px(700.);
 /// The least space beside it.
 pub const BESIDE: Pixels = px(28.);
-/// The space above what the person said, and below it.
+/// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
-pub const AFTER_YOU: Pixels = px(40.);
+pub const AFTER_YOU: Pixels = px(20.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
 /// How far the follow-up box lies over the end of the conversation, so that text goes on behind its round corners.
 pub const OVERLAP: Pixels = BUBBLE_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(220.);
+pub const SETTING_ROW: Pixels = px(60.);
 pub const FIELD: Pixels = px(240.);
+/// The button that makes an invite and then copies it, wide enough for each of its labels.
+pub const INVITE: Pixels = px(124.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
@@ -179,7 +182,7 @@ const DARK: Colors = Colors {
     canvas: "#181818",
     side: "#1f2225",
     tray: "#242424",
-    raised: "#2c2c2c",
+    raised: "#2e2e2e",
     composer: "#343434",
     hover: "#ffffff0d",
     selected: "#ffffff14",
@@ -216,6 +219,43 @@ pub fn apply(cx: &mut App) {
         theme.light_theme = Rc::new(config(&LIGHT, ThemeMode::Light));
         theme.dark_theme = Rc::new(config(&DARK, ThemeMode::Dark));
     });
+}
+
+/// Switches off what a Mac does to light text on dark: it thickens every letter by about a tenth. Dark text on
+/// light, Windows and Linux do not have this. Whoever has set it for the whole computer keeps their choice.
+#[cfg(target_os = "macos")]
+pub fn thin_letters() {
+    use std::ffi::{CStr, c_char, c_void};
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFPreferencesCurrentApplication: Ref;
+        fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
+        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFPreferencesCopyAppValue(key: Ref, app: Ref) -> Ref;
+        fn CFPreferencesSetAppValue(key: Ref, value: Ref, app: Ref);
+        fn CFRelease(object: Ref);
+    }
+    const NAME: &CStr = c"AppleFontSmoothing";
+    const UTF8: u32 = 0x0800_0100;
+    const INT32: isize = 3;
+    static OFF: i32 = 0;
+    // SAFETY: each object is checked for null and released once, and the number is read before the call returns.
+    unsafe {
+        let key = CFStringCreateWithCString(std::ptr::null(), NAME.as_ptr(), UTF8);
+        if key.is_null() {
+            return;
+        }
+        let mut value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+        if value.is_null() {
+            value = CFNumberCreate(std::ptr::null(), INT32, (&raw const OFF).cast());
+            CFPreferencesSetAppValue(key, value, kCFPreferencesCurrentApplication);
+        }
+        if !value.is_null() {
+            CFRelease(value);
+        }
+        CFRelease(key);
+    }
 }
 
 /// Without a window this uses what the computer said at launch. Linux says light then, and the truth a moment later.
@@ -381,7 +421,7 @@ mod tests {
                 pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
             }
             for state in [clear, c.hover, c.selected] {
-                pairs.push((c.title, c.side, state));
+                pairs.extend([(c.title, c.side, state), (c.title, c.canvas, state)]);
                 pairs.extend([c.canvas, c.tray].iter().flat_map(|below| [c.ink, c.quiet, c.danger, c.added].map(|text| (text, *below, state))));
             }
             pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));

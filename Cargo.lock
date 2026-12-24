@@ -264,6 +264,7 @@ dependencies = [
  "agentmind-sync",
  "iroh",
  "rusqlite",
+ "serde_json",
  "tokio",
 ]
 

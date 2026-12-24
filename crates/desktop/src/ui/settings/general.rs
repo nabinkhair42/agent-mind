@@ -1,10 +1,11 @@
 //! The look, and what closing the window does.
 
 use super::super::Shared;
-use super::{row, section};
+use super::{Page, card, heading, row};
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::settings::CLOSING;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 pub fn page(shared: &Shared, cx: &App) -> Div {
@@ -20,7 +21,7 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
                 shared.look(Look::ALL[ix].1, window, cx);
             }
         });
-    let look = row("Look", Ok("System follows this computer, also while AgentMind is open.".into()), looks, cx);
-    let closing = row("Closing the window", Ok(CLOSING.into()), div(), cx);
-    section(None, [look.into_any_element(), closing.into_any_element()], cx)
+    let look = row("look-note", "Look", Ok("System follows this computer, also while AgentMind is open.".into()), looks, cx);
+    let closing = row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx);
+    v_flex().child(heading(Page::General, None)).child(card([look.into_any_element(), closing.into_any_element()], cx))
 }
