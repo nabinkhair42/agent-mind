@@ -23,7 +23,9 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 - **Settings:** pages of their own. The sidebar changes to the list of settings with "Back to app" at the top, as in Tallwatch. A page is a column of panels, each with one setting in a row: what it is, its present state, and one control. Show only what AgentMind really knows.
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
 - **One project:** a click on a project's name in the sidebar shows the board for that project alone. A click on Board shows all again.
-- **Session page:** the conversation in a column of at most 620 px, the follow-up box below it, and the changes beside it. The person's messages are grey bubbles on the right; the agent's text has no box. The follow-up box names the agent and the computer that will receive the text.
+- **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is a column of at most 620 px on the plain page, with the follow-up box at its foot. The person's messages are blue bubbles on the right; the agent's text has no box. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits. The follow-up box names the agent, and the computer when it is another one.
+- **Side panel:** to the right of the conversation, full height, with a thin line instead of a tray. It has two tabs, Changes and Commits, and one button hides it.
+- **New task:** a page, not a dialog. One box in the middle, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
 - **Narrow window:** the sidebar folds to its strip first, then the changes take turns with the conversation.
 
 ## The panel
