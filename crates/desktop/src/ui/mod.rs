@@ -3,6 +3,7 @@
 mod board;
 mod commits;
 mod composer;
+pub mod folder;
 mod icons;
 mod new_task;
 pub mod panel;
@@ -18,13 +19,14 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, StopEditing, Quit]);
@@ -64,9 +66,20 @@ pub struct Shared {
     pub layout: Rc<Cell<Layout>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
+    /// Pins, own names and the archive.
+    pub kept: Arc<Mutex<Kept>>,
 }
 
 impl Shared {
+    pub fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn save_kept(&self, cx: &App) {
+        let kept = self.kept.clone();
+        cx.background_spawn(async move { Kept::save(&kept) }).detach();
+    }
+
     pub fn keep_layout(&self, change: impl FnOnce(&mut Layout), cx: &App) {
         let mut layout = self.layout.get();
         change(&mut layout);

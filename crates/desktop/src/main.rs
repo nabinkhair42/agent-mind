@@ -6,13 +6,14 @@ mod theme;
 mod ui;
 
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout};
 use agentmind_engine::Folders;
 use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 fn main() {
     let engine = Folders::find().map_err(|e| e.to_string()).and_then(Backend::open).map(Arc::new);
@@ -27,7 +28,9 @@ fn main() {
     let layout = Layout::load();
     // Outside the window, so what was typed is still there when it opens again.
     let last = Rc::new(RefCell::new(LastTask::load()));
-    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), last });
+    let kept = Arc::new(Mutex::new(Kept::load()));
+    std::thread::spawn(ui::folder::find_code);
+    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), last, kept });
     let running = shared.as_ref().ok().map(|shared| shared.backend.clone());
     let show = Rc::new(move |cx: &mut App| match shared.clone() {
         Ok(shared) => {
