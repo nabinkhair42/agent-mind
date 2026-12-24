@@ -3,5 +3,6 @@ Type=Application
 Name=AgentMind
 Comment=Every coding agent session on one screen
 Exec=agentmind-desktop
+Icon=agentmind
 Terminal=false
 Categories=Development;
