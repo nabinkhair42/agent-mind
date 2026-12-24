@@ -273,7 +273,7 @@ remove-syncing() {
 remove-sending() {
     local n
     begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
-    (say "c$team was told: $(c "$team" computer ask flood "c$team" 200 12)") & local sending=$!
+    (say "c$team was told: $(c "$team" computer ask flood "c$team" 450 12)") & local sending=$!
     sleep 2; since=$(now); put_out; step "c$team was removed while it sends, the others" "$limit" $(but "$team")
     local then; then=$(eye arrived "c$team" $(names $(but "$team"))); wait $sending
     sleep 3; say "follow-ups of c$team that arrived: $then when all knew, $(eye arrived "c$team" $(names $(but "$team"))) at the end"
