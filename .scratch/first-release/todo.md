@@ -25,6 +25,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
 | Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Found and corrected a fault: a computer that was removed during its first sync could stay out. Continues |
 | Out of credit (issue 23), Kiro (16) and Antigravity (15) | none | The facts are there. Building starts when the queue work of `prompt-engine` is merged |
+| Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none | The owner stumbled over it in the installed app. Being looked up again; then it follows `prompt-window` |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none | Found by reading, not seen yet. Comes right after `prompt-engine` |
 
 **Why so much is written and not tested:** on 25 December the Mac was short of memory and power. Builds wait in one line, two at a time, the prompt box first, and none starts below 26 % battery. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
