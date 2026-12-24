@@ -1,7 +1,7 @@
 //! Which agents this computer has, and whether follow-ups reach them.
 
 use super::super::{Shared, icons::mark};
-use super::{Page, card, heading, row};
+use super::{Page, card, heading};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
@@ -97,19 +97,17 @@ impl Agents {
                 .pr(theme::TIGHT)
                 .py(theme::TIGHT)
                 .rounded(theme::RADIUS)
-                .bg(theme.background)
+                .bg(theme.muted)
                 .child(div().flex_1().min_w_0().font_family(theme.mono_font_family.clone()).text_size(theme::SMALL).child(command.clone()))
                 .child(Clipboard::new(("copy", ix)).small().accessibility_label("Copy the command").tooltip("Copy").value(command))
         });
         let broken = matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
-        let again = Button::new(("again", ix)).ghost().small().label("Check again").loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)));
-        let control = h_flex().gap(theme::NEAR).children(broken.then_some(again)).children(needs);
-        let mut agent = v_flex().child(row(("agent", ix), name, Ok(line.into()), control, cx));
-        if step.is_some() || command.is_some() {
-            let step = step.map(|step| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(step));
-            agent = agent.child(v_flex().pb(theme::APART).gap(theme::CLOSE).children(step).children(command));
-        }
-        card([agent.into_any_element()], cx)
+        let again = Button::new(("again", ix)).ghost().xsmall().label("Check again").loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)));
+        let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then_some(again)).children(needs);
+        let line = div().id(("agent", ix)).role(Role::Status).child(line);
+        let step = step.map(|step| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(step));
+        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(line).children(step).children(command);
+        card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
 }
 

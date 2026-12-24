@@ -38,7 +38,7 @@ pub fn status(computer: &Computer, link: &Link, all: &[Computer], now: i64) -> S
         Link::Offline => format!("Offline · {synced}"),
         Link::Removed | Link::Stopped(_) => link.problem(&computer.name).unwrap_or_default(),
     };
-    // A person's computers often share a name, because it starts as the name of their account.
+    // Two computers can share a name.
     if all.iter().filter(|c| c.name == computer.name).count() > 1 {
         status += &format!(" · ID {}", computer.id.get(..8).unwrap_or(&computer.id));
     }
@@ -91,7 +91,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
     let follow_ups = match state {
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
-            return step("Not found", &line, &format!("Install {name}, until this command works in a terminal."), Some(&format!("{program} --version")))
+            return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
         }
         AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
         AgentState::Found { follow_ups, .. } => follow_ups,
