@@ -31,6 +31,8 @@ The screens, the messages, the attacks and the tests are in [the design](../near
 
 Seen on 24 December 2026: two programs on one Mac, and two Linux containers on a Docker network, found each other after 0.6 to 0.8 seconds and were in one team within one second. The first start of a new program on the Mac needed 4 to 6 seconds for its first call, later ones 0.05.
 
+The tests with many computers (`crates/engine/tests/many`) let every computer invite others before it had joined itself. With the rule that two teams never become one, that failed in 4 of 4 runs with ten computers, so the script now joins one row of the tree of invites after the other. With that, these cases passed on 24 December 2026: `at-once`, `messages` and `rough` with ten computers, and `one-by-one`, `relay` and the three `remove` cases with five. The other cases were not run again. A person who sends invites before joining the team sees the same refusal.
+
 Where it differs from the design:
 
 - `cancel()` was added to the handle, for the Cancel buttons and to put away how an attempt ended.
