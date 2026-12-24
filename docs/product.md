@@ -28,7 +28,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | Show the agents a session started: their task, state, conversation and edited files | Planned |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
-| Settings: the team's computers, the agents, and the look | Built |
+| Settings: the team's computers, the agents, the look, and where the data is | Built |
 
 ### Session view
 

@@ -2,6 +2,7 @@
 
 mod agents;
 mod computers;
+mod data;
 mod general;
 
 use super::sidebar::Go;
@@ -10,6 +11,7 @@ use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
 use computers::Computers;
+use data::Data;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
@@ -23,16 +25,18 @@ pub enum Page {
     Computers,
     Agents,
     General,
+    Data,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Computers, Self::Agents, Self::General];
+    pub const ALL: [Self; 4] = [Self::Computers, Self::Agents, Self::General, Self::Data];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Computers => "Computers",
             Self::Agents => "Agents",
             Self::General => "General",
+            Self::Data => "Data controls",
         }
     }
 
@@ -41,6 +45,7 @@ impl Page {
             Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
             Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
             Self::General => "How AgentMind looks and behaves on this computer.",
+            Self::Data => "What AgentMind keeps on this computer.",
         }
     }
 
@@ -49,6 +54,7 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
+            Self::Data => Icon::new(assets::IconName::Database),
         }
     }
 }
@@ -57,6 +63,7 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
+    Data(Entity<Data>),
 }
 
 /// Only the page on screen exists, so an invite is forgotten when its page closes.
@@ -96,6 +103,7 @@ impl Settings {
             Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
+            Page::Data => View::Data(cx.new(Data::new)),
         };
         (self.page, self.scroll) = (page, ScrollHandle::new());
         cx.notify();
@@ -125,6 +133,7 @@ impl Render for Settings {
             View::Computers(view) => view.clone().into_any_element(),
             View::Agents(view) => view.clone().into_any_element(),
             View::General => general::page(&self.shared, cx).into_any_element(),
+            View::Data(view) => view.clone().into_any_element(),
         };
         let column = div().w_full().max_w(theme::MEASURE).pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
         let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
@@ -161,9 +170,14 @@ fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterat
         .children(foot.map(|foot| quiet().pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
 }
 
-/// What it is and its present state, and one control. In a narrow window the control goes below.
+/// What it is and its present state, and one control.
 fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
-    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(say(id, note, cx));
+    line(name, say(id, note, cx), control)
+}
+
+/// Two lines and a control. In a narrow window the control goes below.
+fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoElement) -> Div {
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(below);
     h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
 }
 

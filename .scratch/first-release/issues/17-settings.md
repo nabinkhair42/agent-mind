@@ -6,7 +6,7 @@
 
 **Status:** resolved
 
-- [x] Pages: Computers, Agents and General. No page for something that does not work yet
+- [x] Pages: Computers, Agents, General and Data controls. No page for something that does not work yet
 - [x] Each page shows the real state, also when something is off, missing or failed
 - [x] Nothing here changes another program's settings. For the Claude Code mod it shows the command, and says that it changes the settings of Claude Code
 - [x] Works by keyboard, in both looks, and in a narrow window
@@ -23,6 +23,7 @@ The owner cares most about **Computers**, because it is where they connect their
 - **Computers:** this one on top, with a name that can be changed. Below it the team: name, online or not, last synced in words. "Connect a computer" offers both ways: make an invite, with Copy and the time that is left, or paste one. Remove asks first.
 - **Agents:** whether Claude Code and Codex were found, and whether follow-ups can reach them. For the Claude Code mod, show its state and what to do; do not install it.
 - **General:** the look, and what closing the window does on this system.
+- **Data controls:** where AgentMind keeps its data, how much room it takes, and a button that opens the folder. Nothing that deletes data: that needs the owner's decision first.
 
 The engine has all of it in `crates/engine/src/app.rs`. `computers`, `link` and `reach` only look at what is in memory. `invite`, `invited`, `cancel_invite`, `join`, `remove`, `name`, `set_name` and `agent` can wait for the network, the disk or a program, so never call them on the window's thread.
 

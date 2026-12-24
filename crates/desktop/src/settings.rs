@@ -3,6 +3,7 @@
 use crate::app::{AgentState, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
 use crate::graph::{Agent, Session, State};
 use crate::words::{self, ago, count};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,34 @@ pub const CLOSING: &str = if cfg!(target_os = "macos") {
 } else {
     "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again."
 };
+
+pub const OPEN_FOLDER: &str = if cfg!(target_os = "macos") {
+    "Open in Finder"
+} else if cfg!(windows) {
+    "Open in File Explorer"
+} else {
+    "Open in Files"
+};
+
+/// How many bytes the files in a folder have. It reads the disk.
+pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
+    let sizes = fs::read_dir(folder)?.map(|entry| {
+        let entry = entry?;
+        let about = entry.metadata()?;
+        if about.is_dir() { folder_size(&entry.path()) } else { Ok(about.len()) }
+    });
+    // A file can be gone since its folder was read.
+    Ok(sizes.flatten().sum())
+}
+
+/// "312 MB", "1.2 GB".
+pub fn room(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => "Less than 1 MB".into(),
+        1_000_000..1_000_000_000 => format!("{} MB", bytes / 1_000_000),
+        _ => format!("{:.1} GB", bytes as f64 / 1e9),
+    }
+}
 
 /// Why this cannot be the name of a computer.
 pub fn name_problem(name: &str) -> Option<String> {
@@ -200,6 +229,18 @@ mod tests {
             ]
         );
         assert_eq!([seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")], [Some(1), Some(1_709_208_000), None]);
+    }
+
+    #[test]
+    fn a_folder_says_how_much_room_it_takes() {
+        assert_eq!([0, 999_999, 1_000_000, 312_900_000, 1_240_000_000].map(room), ["Less than 1 MB", "Less than 1 MB", "1 MB", "312 MB", "1.2 GB"]);
+        let folder = std::env::temp_dir().join(format!("agentmind-room-{}", std::process::id()));
+        fs::create_dir_all(folder.join("inner")).unwrap();
+        fs::write(folder.join("a"), [0; 10]).unwrap();
+        fs::write(folder.join("inner/b"), [0; 5]).unwrap();
+        assert_eq!(folder_size(&folder).unwrap(), 15);
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(folder_size(&folder).is_err());
     }
 
     #[test]
