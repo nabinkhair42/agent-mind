@@ -85,6 +85,7 @@ mod tests {
             project: project.into(),
             at: NOW - minutes_ago * 60,
             agent: Some(Agent::Claude),
+            computer: None,
             state,
             needs_you: None,
             blocked: None,

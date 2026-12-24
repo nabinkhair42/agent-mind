@@ -1,11 +1,14 @@
-//! The background work, in parts that fail separately: reading transcripts, watching agents and delivering follow-ups.
+//! The background work, in parts that fail separately: reading transcripts, watching agents, delivering follow-ups and
+//! keeping in touch with the team.
 
 use crate::app::Followup;
 use crate::graph::{Agent, LiveMap};
+use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind::secrets;
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
+use agentmind_sync::LiveSession;
 use std::collections::HashMap;
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -15,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
 
-type Res<T> = Result<T, Box<dyn Error>>;
+pub type Res<T> = Result<T, Box<dyn Error>>;
 
-const PAUSE: Duration = Duration::from_secs(3);
+pub const PAUSE: Duration = Duration::from_secs(3);
 /// Until a transcript that could not be read is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
@@ -54,18 +57,20 @@ pub struct Agents {
 }
 
 impl Agents {
-    pub fn start(&self, folders: &Folders, changed: impl Fn() + Clone + Send + 'static) {
+    pub fn start(self: &Arc<Self>, folders: &Folders, team: &Arc<Others>, changed: impl Fn() + Clone + Send + 'static) {
         let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
         let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
-        let f = folders.clone();
-        let sending = keep("sending follow-ups", move |woken| deliver(&f, &changed, woken));
-        self.parts.lock().unwrap().extend([watching, reading, sending]);
+        let (f, tell) = (folders.clone(), changed.clone());
+        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
+        let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
+        let syncing = keep("team sync", move |woken| team.run(&f, &agents, &changed, woken));
+        held(&self.parts).extend([watching, reading, sending, syncing]);
     }
 
     pub fn stop(&self) {
-        let parts = std::mem::take(&mut *self.parts.lock().unwrap());
+        let parts = std::mem::take(&mut *held(&self.parts));
         // Not for the first part: asking agents what they do can be left halfway, and one may not answer.
         let threads: Vec<_> = parts.into_iter().map(|(_, thread)| thread).skip(1).collect();
         let begun = Instant::now();
@@ -74,14 +79,14 @@ impl Agents {
         }
     }
 
-    fn wake(&self) {
-        for (part, _) in self.parts.lock().unwrap().iter() {
+    pub fn wake(&self) {
+        for (part, _) in held(&self.parts).iter() {
             let _ = part.send(());
         }
     }
 
     pub fn live(&self) -> LiveMap {
-        self.live.lock().unwrap().clone()
+        held(&self.live).clone()
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
@@ -147,7 +152,7 @@ fn safely<T>(work: impl FnOnce() -> Res<T>) -> Res<T> {
 }
 
 /// Returns early when woken, and false when the engine stops.
-fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
+pub fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
     let goes_on = woken.recv_timeout(pause) != Err(RecvTimeoutError::Disconnected);
     woken.try_iter().for_each(drop);
     goes_on
@@ -198,15 +203,21 @@ fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &
     loop {
         let asked = Instant::now();
         let sessions = messaging::live_sessions(&folders.data, &folders.codex);
-        let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), s)).collect();
+        let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect();
         let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
-        if std::mem::replace(&mut *live.lock().unwrap(), now.clone()) != now {
+        if std::mem::replace(&mut *held(live), now.clone()) != now {
             changed();
         }
         if !wait(woken, rest) {
             return Ok(());
         }
     }
+}
+
+/// In the form that also travels between computers.
+fn shared(s: messaging::LiveSession) -> LiveSession {
+    let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
+    LiveSession { agent, session: s.session, busy: s.busy, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
 fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {

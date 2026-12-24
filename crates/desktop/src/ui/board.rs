@@ -357,7 +357,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
 
 /// Named only when it is not this one.
 fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
-    let name = words::computer(session)?;
+    let name = words::computer(session)?.to_string();
     let icon = Icon::new(assets::IconName::Monitor).with_size(px(13.)).text_color(cx.theme().muted_foreground);
     Some(h_flex().flex_none().gap(theme::TIGHT).child("·").child(icon).child(name))
 }

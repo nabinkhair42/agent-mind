@@ -9,4 +9,9 @@ description = "Everything AgentMind does, without a window"
 agentmind = { path = "../.." }
 agentmind-changes = { path = "../changes" }
 agentmind-messaging = { path = "../messaging" }
+agentmind-sync = { path = "../sync" }
 rusqlite.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+iroh = "1.7.0"

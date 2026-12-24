@@ -16,6 +16,8 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scope {
+    /// The same as `Branch` in this crate. Whoever knows the session's edits passes the list on to `session_files`.
+    Session,
     /// Everything not committed yet, including new files.
     Uncommitted,
     /// Everything on this branch since it left the default branch, committed or not.
@@ -322,7 +324,7 @@ impl Repo {
         let empty = || Res::Ok(line(&self.need(&["hash-object", "-t", "tree", "--stdin"], LIST_BYTES)?.out));
         match scope {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(empty, Ok)?, None)),
-            Scope::Branch => Ok((self.branch_start()?, None)),
+            Scope::Session | Scope::Branch => Ok((self.branch_start()?, None)),
             // Git reads much more than ids here, such as searches through every commit message.
             Scope::Commit(name) if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) => {
                 Err(format!("\"{}\" is not a commit id.", visible(name)).into())

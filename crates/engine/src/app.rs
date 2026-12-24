@@ -2,21 +2,26 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session, State};
 use agentmind::secrets::clean as hide;
-use agentmind::store::Store;
+use crate::team::Others;
+use agentmind::store::{Store, held};
 use agentmind_changes as changes;
+/// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
+pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
+use agentmind_sync::{self as sync, Live, Network};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
 
 pub struct App {
     folders: Folders,
     graph: OnceLock<Graph>,
-    agents: Agents,
+    agents: Arc<Agents>,
+    team: Arc<Others>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -52,14 +57,19 @@ pub struct Size {
     pub removed: usize,
 }
 
-/// A computer that can run a task.
+/// A computer of the team, or this one.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Computer {
     pub id: String,
     pub name: String,
+    /// When everything it had was last received, as `2026-01-31T14:05:00.000Z`. Empty if never, and for this one.
+    pub synced_at: String,
+    /// It answered just now, so a task can start there.
+    pub online: bool,
 }
 
-const HERE: &str = "here";
+/// The id of this computer among `computers`.
+pub const HERE: &str = "here";
 
 pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "This Mac"
@@ -68,26 +78,6 @@ pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
 } else {
     "This computer"
 };
-
-/// Which changes to show.
-#[derive(Clone, PartialEq, Debug)]
-pub enum Compare {
-    /// The files this session edited, since the branch began.
-    Session,
-    Uncommitted,
-    Branch,
-    Commit(String),
-}
-
-impl Compare {
-    fn scope(&self) -> changes::Scope {
-        match self {
-            Self::Session | Self::Branch => changes::Scope::Branch,
-            Self::Uncommitted => changes::Scope::Uncommitted,
-            Self::Commit(hash) => changes::Scope::Commit(hash.clone()),
-        }
-    }
-}
 
 /// One file's changes as text the diff view can read.
 #[derive(Clone, PartialEq, Debug)]
@@ -100,17 +90,23 @@ pub struct Diff {
 impl App {
     /// Only one engine can have a data folder.
     pub fn open(folders: Folders) -> Reply<Self> {
+        Self::open_on(folders, sync::internet())
+    }
+
+    /// `network` is how to reach the team. Nothing is connected without one.
+    pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         let lock = File::create(folders.data.join("engine.lock")).map_err(text)?;
         lock.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => "AgentMind is already running on this computer.".into(),
+            TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),
         })?;
-        Ok(Self { folders, graph: OnceLock::new(), agents: Agents::default(), _lock: lock })
+        let team = Arc::new(Others::new(network));
+        Ok(Self { folders, graph: OnceLock::new(), agents: Arc::default(), team, _lock: lock })
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
     pub fn start(&self, changed: impl Fn() + Clone + Send + 'static) {
-        self.agents.start(&self.folders, changed);
+        self.agents.start(&self.folders, &self.team, changed);
     }
 
     /// Finishes what is being read or sent, and starts nothing new.
@@ -126,18 +122,31 @@ impl App {
         Ok(self.graph.get().unwrap())
     }
 
-    /// The folder of a session on this computer. Every question about a session's files comes through here.
-    fn folder(&self, session: &str) -> Reply<PathBuf> {
-        let folder = graph::folder(&self.graph()?.store().conn, session).map_err(text)?;
-        folder.ok_or("The folder of this session is not known on this computer.".into())
+    /// The teammate's computer that has a session, with the id it has there. None for this computer.
+    fn elsewhere(&self, session: &str) -> Reply<Option<(String, String)>> {
+        let owner = self.graph()?.store().owner(session).map_err(text)?;
+        Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
-        let mut sessions = graph.sessions(&self.agents.live()).map_err(text)?;
+        let mut live = self.agents.live();
+        let near: Vec<(String, Live)> = self.team.near().into_iter().filter_map(|(peer, answer)| Some((peer.id, answer?.ok()?))).collect();
+        for (computer, open) in &near {
+            // Without an id here, it was removed from the team a moment ago.
+            let store = graph.store();
+            live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(computer, &s.session).ok()?, s.clone()))));
+        }
+        let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
         // shortcut: one small query per session, ask messaging for all of them at once past a few thousand sessions.
         for session in &mut sessions {
+            if let Some((computer, name, _)) = store.owner(&session.id).map_err(text)? {
+                if session.state == State::Elsewhere && near.iter().any(|(id, _)| *id == computer) {
+                    session.state = State::Finished;
+                }
+                session.computer = Some(name);
+            }
             let queue = self.agents.queue(&store, &session.id).map_err(text)?;
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
             session.failed = queue.last().is_some_and(|q| q.failed.is_some());
@@ -165,17 +174,17 @@ impl App {
     }
 
     pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
-        let folder = self.folder(session)?;
-        let files = changes::changed_files(&folder, &compare.scope()).map_err(text)?;
-        if *compare != Compare::Session {
-            return Ok(files);
+        match self.elsewhere(session)? {
+            Some((computer, there)) => self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await),
+            None => changed_files(&self.graph()?.main, session, compare),
         }
-        let edited = graph::files(&self.graph()?.store().conn, session).map_err(text)?;
-        changes::session_files(&folder, files, &edited).map_err(text)
     }
 
     pub fn diff(&self, session: &str, compare: &Compare, file: &FileChange) -> Reply<Diff> {
-        let diff = changes::diff(&self.folder(session)?, &compare.scope(), file).map_err(text)?;
+        let diff = match self.elsewhere(session)? {
+            Some((computer, there)) => self.team.ask(&computer, async |team| team.diff(&computer, &there, compare.clone(), &file.path).await)?,
+            None => changes::diff(&folder(&self.graph()?.main, session)?, compare, file).map_err(text)?,
+        };
         Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
     }
 
@@ -187,11 +196,23 @@ impl App {
         self.graph()?.search(query).map_err(text)
     }
 
-    pub fn folders(&self) -> Reply<Vec<Folder>> {
-        graph::folders(&self.graph()?.store().conn).map_err(text)
+    /// Where a new task can run on a computer.
+    pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
+        if computer == HERE {
+            return graph::folders(&self.graph()?.store().conn).map_err(text);
+        }
+        let live = self.team.ask(computer, async |team| team.live(computer).await)?;
+        // shortcut: a teammate sends no project names, so the folder's own name stands for it.
+        let name = |path: &str| path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path).to_string();
+        Ok(live.folders.into_iter().map(|path| Folder { project: name(&path), path }).collect())
     }
 
+    /// For a teammate's session this returns once that computer has it. A follow-up that fails there later shows up there.
     pub fn send(&self, session: &str, message: &str) -> Reply<()> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            let send = async |team: &sync::Team, id: &str| team.follow_up(&computer, id, &there, message).await;
+            return self.team.send([&computer, &there, message], send).map(drop);
+        }
         self.agents.send(&self.graph()?.store(), session, message).map_err(text)
     }
 
@@ -199,19 +220,80 @@ impl App {
         self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
     }
 
-    pub fn computers() -> Vec<Computer> {
-        vec![Computer { id: HERE.into(), name: THIS_COMPUTER.into() }]
+    /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
+    pub fn computers(&self) -> Vec<Computer> {
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
+        let team = self.team.near().into_iter();
+        let team = team.map(|(peer, answer)| Computer { id: peer.id, name: peer.name, synced_at: peer.synced_at, online: matches!(answer, Some(Ok(_))) });
+        std::iter::once(here).chain(team).collect()
+    }
+
+    /// Makes an invite that lets one computer join within ten minutes, while this engine runs.
+    pub fn invite(&self) -> Reply<String> {
+        self.team.with(async |team| team.invite().await)
+    }
+
+    /// Joins the team of the computer that made the invite, and returns that computer's name.
+    pub fn join(&self, invite: &str) -> Reply<String> {
+        let name = self.team.with(async |team| team.join(invite).await)?;
+        self.know_team()?;
+        Ok(name)
+    }
+
+    /// Removes a computer from the whole team for good. What it already has cannot be taken back.
+    pub fn remove(&self, computer: &str) -> Reply<()> {
+        self.team.with(async |team| team.remove(computer).await)?;
+        self.know_team()
+    }
+
+    fn know_team(&self) -> Reply<()> {
+        self.team.know(self.graph()?.store().peers().map_err(text)?);
+        self.agents.wake();
+        Ok(())
+    }
+
+    /// The name teammates see for this computer.
+    pub fn name(&self) -> Reply<String> {
+        self.team.with(async |team| team.name().await)
+    }
+
+    pub fn set_name(&self, name: &str) -> Reply<()> {
+        self.team.with(async |team| team.set_name(name).await)
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str) -> Reply<String> {
         if computer != HERE {
-            return Err("Tasks can only be started on this computer for now.".into());
+            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task).await;
+            let session = self.team.send([computer, folder, task], start)?;
+            return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         self.agents.start_task(&store, agent, folder, task).map_err(text)
     }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The folder of a session on this computer.
+pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
+    let folder = graph::folder(&held(store).conn, session).map_err(text)?;
+    folder.ok_or("The folder of this session is not known on this computer.".into())
+}
+
+pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+    let folder = folder(store, session)?;
+    let files = changes::changed_files(&folder, compare).map_err(text)?;
+    if *compare != Compare::Session {
+        return Ok(files);
+    }
+    let edited = graph::files(&held(store).conn, session).map_err(text)?;
+    changes::session_files(&folder, files, &edited).map_err(text)
 }
 
 /// A file's name as it may be drawn.
@@ -265,7 +347,7 @@ fn hide_lines(lines: &[&str]) -> Vec<String> {
     (0..lines.len()).map(|ix| covered(ix).to_string()).collect()
 }
 
-fn text(e: impl std::fmt::Display) -> String {
+pub(crate) fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 

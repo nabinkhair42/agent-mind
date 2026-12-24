@@ -3,19 +3,18 @@
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 pub use agentmind_messaging::Agent;
-use agentmind_messaging::LiveSession;
+use agentmind_sync::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 const PAGE: usize = 60;
 
 /// Two connections, so a slow search never holds up opening a session.
 pub struct Graph {
-    /// Team sync will use this one too, so never keep it locked while an agent, git or the network has to answer.
-    main: Arc<Mutex<Store>>,
+    pub main: Mutex<Store>,
     finder: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
@@ -30,7 +29,7 @@ pub enum State {
     /// Open, but the agent does not say whether it is busy.
     Open,
     Finished,
-    /// The session is on another computer, so this one cannot tell.
+    /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
 }
 
@@ -44,7 +43,10 @@ pub struct Session {
     pub project: String,
     /// Last activity, in seconds since 1970.
     pub at: i64,
+    /// Not known for a teammate's session that is not open.
     pub agent: Option<Agent>,
+    /// The name of the teammate's computer it is on. None for this one.
+    pub computer: Option<String>,
     pub state: State,
     pub needs_you: Option<String>,
     pub blocked: Option<String>,
@@ -77,7 +79,7 @@ pub struct Commit {
     pub message: String,
 }
 
-/// A project's folder on this computer, where a new task can run.
+/// A project's folder, where a new task can run.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Folder {
     pub project: String,
@@ -129,7 +131,7 @@ impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
         let (main, finder) = (Store::open(path)?, Store::open(path)?);
         Ok(Self {
-            main: Arc::new(Mutex::new(main)),
+            main: Mutex::new(main),
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
             latest_search: AtomicU64::new(0),
@@ -168,7 +170,8 @@ impl Graph {
                 title: row.get(1)?,
                 project: row.get(2)?,
                 at,
-                agent: open.map(|o| o.agent).or(source.map(|s| s.0)),
+                computer: None,
+                agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)),
                 state: match open.map(|o| o.busy) {
                     Some(Some(true)) => State::Working,
                     Some(Some(false)) => State::Ready,
@@ -178,7 +181,8 @@ impl Graph {
                 },
                 needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
                 blocked: open.filter(|o| !o.can_send).map(|o| {
-                    o.blocked.map_or_else(|| "This session cannot take follow-ups. Type your message in the session itself.".into(), |b| b.to_string())
+                    let why = "This session cannot take follow-ups. Type your message in the session itself.";
+                    o.blocked.clone().unwrap_or_else(|| why.into())
                 }),
                 folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
                 latest,
@@ -212,7 +216,7 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
 
 /// The agent and folder of every session whose transcript is on this computer.
 /// The graph does not name the agent, but Codex names its transcripts `rollout-…`.
-fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
+pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
     conn.prepare_cached("SELECT session, path, cwd FROM source")?
         .query_map([], |r| {
             let (session, path, cwd): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
@@ -463,9 +467,8 @@ mod tests {
         let live = LiveMap::from([(
             "session:b".into(),
             LiveSession {
-                agent: Agent::Claude,
+                agent: "claude".into(),
                 session: "b".into(),
-                cwd: String::new(),
                 busy: Some(true),
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,

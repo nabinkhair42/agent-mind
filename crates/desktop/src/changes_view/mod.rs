@@ -608,7 +608,7 @@ impl Changes {
     /// What to show when there is no list.
     fn no_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Place::Elsewhere(computer) = &self.source.as_ref()?.place {
-            return Some(note(None, format!("Changes can only be shown on {} for now.", shown_path(computer)), cx).into_any_element());
+            return Some(note(None, format!("The changes are on {}, which cannot be reached now.", shown_path(computer)), cx).into_any_element());
         }
         match &self.files {
             _ if self.reading && self.late() => Some(loading(cx).into_any_element()),

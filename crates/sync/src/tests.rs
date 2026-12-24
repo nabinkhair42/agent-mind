@@ -76,7 +76,7 @@ impl Net {
     fn quiet(&self, name: &str, handler: impl Handler) -> Arc<Team> {
         let (lookup, dir) = (self.lookup.clone(), self.dir(name));
         let store = Store::open(&dir.join("graph.db")).unwrap();
-        Team::open_with(&dir, Arc::new(Mutex::new(store)), handler, move || {
+        let network = move || {
             Endpoint::builder(presets::Minimal)
                 .relay_mode(RelayMode::Disabled)
                 .portmapper_config(PortmapperConfig::Disabled)
@@ -84,7 +84,8 @@ impl Net {
                 .clear_ip_transports()
                 .bind_addr("127.0.0.1:0")
                 .unwrap()
-        })
+        };
+        Team::open(&dir, Arc::new(Mutex::new(store)), handler, Arc::new(network))
     }
 
     async fn open(&self, name: &str, handler: impl Handler) -> Arc<Team> {
@@ -145,7 +146,8 @@ fn addr(team: &Team) -> EndpointAddr {
 /// `invite` waits for a relay that these tests do not have.
 fn invite(team: &Team) -> String {
     let secret = random_id();
-    team.invites.lock().unwrap().insert(secret.clone(), SystemTime::now());
+    let removed = held(&team.store).removed().unwrap().len();
+    held(&team.invites).insert(secret.clone(), (SystemTime::now(), removed));
     let code = serde_json::to_vec(&(addr(team), secret)).unwrap();
     format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&code))
 }
@@ -327,7 +329,7 @@ async fn an_invite_works_once_and_expires() {
 
     let old = invite(&a);
     for made in a.invites.lock().unwrap().values_mut() {
-        *made -= INVITE_LIFE;
+        made.0 -= INVITE_LIFE;
     }
     assert!(c.join(&old).await.is_err());
     assert!(c.join("agentmind-nonsense").await.is_err());
@@ -723,6 +725,20 @@ async fn a_member_cannot_keep_a_computer_busy() {
     let ask = Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into() };
     assert!(a.carry_out(ask, peer).await.unwrap().unwrap_err().contains("too many requests"));
     assert!(e.id() != id);
+}
+
+/// The command line can do this beside a running engine.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_by_another_process_ends_open_invites() {
+    let net = Net::new();
+    let ((a, _ra), (b, _rb), (c, _rc)) = (net.start("ana").await, net.start("ben").await, net.start("cat").await);
+    b.join(&invite(&a)).await.unwrap();
+    let open = invite(&a);
+    let mut beside = Store::open(&net.dir("ana").join("graph.db")).unwrap();
+    beside.update_team(&[], &[b.id()]).unwrap();
+    assert!(b.live(&a.id()).await.is_err());
+    assert!(b.join(&open).await.is_err() && c.join(&open).await.is_err());
+    c.join(&invite(&a)).await.unwrap();
 }
 
 #[test]
