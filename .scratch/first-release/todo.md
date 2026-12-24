@@ -10,27 +10,31 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
-| Test between a Mac and a Windows PC | `windows-team` | Both programs are built from `c7790a1` with the corrected invites, and every step but sleep passed in Wine on the Mac. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC |
+| Test between a Mac and a Windows PC | `windows-team` | The programs are being built again, because joining changed and the old pair does not fit the new app. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
-| Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. Drawing A or B comes after the owner's choice |
+| Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. The next step has its own row |
+| Prompt box: `@` files, `/` commands, `+`, order of the queue, as in drawing A | `prompt-engine`, `prompt-window` | Started on 25 December. Drawing A, because it is closest to Codex and the owner asked to go ahead with everything |
+| Search: each session once, a limit of lines for each, close to Tallwatch's command component | `search` | Started. The owner sees it in the next window |
+| Session menu: mark as unread, fork, and Open in with real programs | `session-menu` | Started |
+| A teammate's large changes load faster | `large-changes` | Started |
+| Every page and state looked at again and corrected, also in a narrow window | `window-polish` | Started |
+| Window buttons at the left on Linux | `linux-buttons` | Started. With a recommendation for what closing the window does on Windows and Linux |
+| Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Started. A security review follows |
+| Out of credit (issue 23), Kiro (16) and Antigravity (15): facts first | none | Started, research only |
 
 ## Waits for the owner
 
-- Prompt box: drawing A or B, and what comes first (`@` files, order of the queue, `/` commands, pictures)
-- The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). The new programs are ready in `.local/first-team-test/`
+- The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). New programs are being built
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
 - When a session gets credit again: send waiting follow-ups by themselves, or after a click (issue 23)
-- Search: each session once with its provider's icon, and what was found below it. A trial with pictures is ready
 - The interface as a whole. Packages wait for that.
 
 ## Later
 
-- A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
 - Windows and Linux with real screens (issue 09)
-- From the Codex menu on a session: mark as unread, and fork, which needs a function of each agent
 - Kiro (issue 16), and Antigravity with a real conversation (issue 15)
 - The AgentMind icon in the taskbar when the program runs on Windows and Linux, checked on real screens
 
