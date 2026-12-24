@@ -4,7 +4,7 @@
 
 **Blocked by:** none. Built in `session-menu`, which changes the same rows
 
-**Status:** claimed
+**Status:** claimed. Written in `2485eca` on `session-menu`; not compiled, no picture yet
 
 The owner found this in Codex on 25 December 2026 and wants it. Pin, Archive and the title that fades out are there already. The card is new, and takes the place of the tooltip with the whole title.
 

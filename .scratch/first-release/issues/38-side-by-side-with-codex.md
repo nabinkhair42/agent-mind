@@ -8,8 +8,8 @@
 
 On 25 December 2026 the owner opened one finished Claude Code session in both apps, Codex having imported it, and sent a picture of each.
 
-- [ ] **Changes of finished work.** The panel says "This session has not changed any files." beside "Commits 5". Its work was pushed, and `This session` compares only with the remote branch. It shows what the session changed, also after a push or a merge. If that cannot be found, it says so and leads to the commits, and never claims that nothing changed
-- [ ] **Projects without open sessions.** Fourteen closed folders fill more than half of the sidebar. They go behind one quiet row at the end, "14 more projects", which opens and closes them. A project with an open session, a pin or the page on screen always stands above it
+- [ ] **Changes of finished work.** The panel says "This session has not changed any files." beside "Commits 5". Its work was pushed, and `This session` compares only with the remote branch. It shows what the session changed, also after a push or a merge. If that cannot be found, it says so and leads to the commits, and never claims that nothing changed. Written in `6e5cfb9` on `large-changes`, not compiled. After a push it includes later work of others in the same files, and the menu says so
+- [ ] **Projects without open sessions.** Fourteen closed folders fill more than half of the sidebar. They go behind one quiet row at the end, "14 more projects", which opens and closes them. A project with an open session, a pin or the page on screen always stands above it. Written in `ee6cfdb` on `session-menu`, not compiled
 - [ ] **Writing to a finished session** is [issue 37](37-write-to-a-finished-session.md)
 - [ ] **"Finished" stands twice,** in the header and in the prompt box. The header keeps it; the box shows the agent, and the model and effort where they are known
 - [ ] **Time of a message.** Codex shows it below a message of the person. Ours shows it on hover and focus
