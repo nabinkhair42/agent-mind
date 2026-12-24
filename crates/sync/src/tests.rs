@@ -155,7 +155,7 @@ async fn knows(team: &Team, id: &str) -> bool {
 
 fn addr(team: &Team) -> EndpointAddr {
     let endpoint = team.bound();
-    let addrs = endpoint.bound_sockets().into_iter().map(iroh::TransportAddr::Ip);
+    let addrs = endpoint.bound_sockets().into_iter().map(TransportAddr::Ip);
     EndpointAddr::from_parts(endpoint.id(), addrs)
 }
 
@@ -319,7 +319,7 @@ async fn a_member_introduces_a_new_computer_to_the_others() {
 
 /// Stands for another program at the port of a computer that was just closed.
 async fn take_port(addr: &EndpointAddr) -> std::net::UdpSocket {
-    let Some(iroh::TransportAddr::Ip(at)) = addr.addrs.first() else { panic!("{addr:?}") };
+    let Some(TransportAddr::Ip(at)) = addr.addrs.first() else { panic!("{addr:?}") };
     loop {
         match std::net::UdpSocket::bind(at) {
             Ok(socket) => return socket,
@@ -403,6 +403,67 @@ async fn both_find_each_other_after_both_were_closed_without_servers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_member_cannot_choose_whom_others_call_nor_cut_them_off() {
+    let net = Net::without_servers();
+    let ((a, ra), b) = (net.start("ana").await, net.open("ben", ()).await);
+    b.join(&invite(&a)).await.unwrap();
+    ra.abort();
+    let id = b.id();
+    let says = |addrs: &[&str]| {
+        let addr = |text: &&str| text.parse().map(TransportAddr::Ip).unwrap_or_else(|_| TransportAddr::Relay(text.parse().unwrap()));
+        Hello { addr: EndpointAddr::from_parts(id.parse().unwrap(), addrs.iter().map(addr)), ..hello(&[], &[]) }
+    };
+    let relay = iroh::defaults::prod::default_relay_map().urls::<Vec<_>>().remove(0).to_string();
+    let long = format!("http://127.0.0.1:9/{}", "x".repeat(900_000));
+    let all = ["127.0.0.1:53", "192.168.1.1:80", "224.0.0.1:5353", "192.168.1.9:7777", "203.0.113.9:7777", "http://127.0.0.1:8080/any/path", &long, &relay];
+    a.learn(&id, says(&all)).await.unwrap();
+    let kept = a.address_of(&id).await.unwrap();
+    let want = EndpointAddr::from_parts(kept.id, [TransportAddr::Relay(relay.parse().unwrap()), TransportAddr::Ip("192.168.1.9:7777".parse().unwrap()), TransportAddr::Ip("203.0.113.9:7777".parse().unwrap())]);
+    assert_eq!(kept, want);
+    // The same from a row that an older AgentMind kept.
+    keep_address(&held(&a.store), &id, &says(&all).addr);
+    assert_eq!(a.address_of(&id).await.unwrap(), want);
+
+    // With few places, the relay and the address that the internet sees come first.
+    let many: Vec<String> = (1..9).map(|n| format!("10.0.0.{n}:7777")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).chain(["203.0.113.9:7777", &relay]).collect();
+    let few = possible(says(&many).addr, &a.relays().await.unwrap(), MAX_HINTS);
+    assert!(few.addrs.len() == MAX_HINTS && few.relay_urls().count() == 1 && few.ip_addrs().any(|at| at.to_string() == "203.0.113.9:7777"), "{few:?}");
+
+    // The largest team there can be, with the longest names, still fits. Whatever is larger loses its hints.
+    let member = |name: String| {
+        let id = SecretKey::generate().public();
+        Member { id: id.to_string(), name: Some(name), addr: Some(EndpointAddr::from_parts(id, few.addrs.clone())) }
+    };
+    let team = |name: &str| Hello { members: (0..1000).map(|_| member(name.into())).collect(), ..hello(&[], &[]) };
+    let hinted = |hello: Hello| fitting(hello).unwrap().members.iter().filter(|m| m.name.is_some() || m.addr.is_some()).count();
+    assert_eq!(hinted(team(&"\u{1f5a5}".repeat(MAX_NAME))), 1000);
+    assert_eq!(hinted(team(&"x".repeat(2000))), 0);
+}
+
+/// Many that cannot be reached, for example because a member made them up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_is_seen_at_once_beside_many_that_cannot_be_reached() {
+    let net = Net::without_servers();
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addrs = [TransportAddr::Ip(silent.local_addr().unwrap())];
+    let made_up: Vec<Member> = (0..60)
+        .map(|_| SecretKey::generate().public())
+        .map(|id| Member { id: id.to_string(), name: None, addr: Some(EndpointAddr::from_parts(id, addrs.clone())) })
+        .collect();
+    let hinter = SecretKey::generate().public();
+    a.add_peer(hinter.to_string(), "eve".into(), hinter.into()).await.unwrap();
+    a.learn(&hinter.to_string(), Hello { members: made_up, ..hello(&[], &[]) }).await.unwrap();
+    sleep(Duration::from_secs(2)).await; // All places to meet somebody are taken.
+    b.join(&invite(&a)).await.unwrap();
+    let begun = Instant::now();
+    let id = b.id();
+    eventually("ana to see ben", async || link(&a, &id).await.is_some_and(|link| link.online())).await;
+    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_third_member_helps_two_that_both_moved_without_servers() {
     let net = Net::without_servers();
     let ((a, ra), (b, rb), (c, _rc)) = (net.start("ana").await, net.start("ben").await, net.start("cy").await);
@@ -430,7 +491,7 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     ra.abort(); // Nobody is called from here on.
     let (made_up, victim) = (SecretKey::generate().public(), "192.0.2.7");
     let says = |id: &str, name: &str, ports: std::ops::Range<u16>| {
-        let addrs = ports.map(|port| iroh::TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
+        let addrs = ports.map(|port| TransportAddr::Ip(format!("{victim}:{port}").parse().unwrap()));
         let members = vec![Member { id: id.into(), name: Some(name.into()), addr: Some(EndpointAddr::from_parts(id.parse().unwrap(), addrs)) }];
         Hello { members, ..hello(&[], &[]) }
     };
@@ -449,7 +510,7 @@ async fn what_a_member_says_about_others_is_only_a_hint() {
     assert!(shown(&a, &b.id()).await.starts_with("ben ("));
     assert!(mine.addrs.is_subset(&a.address_of(&b.id()).await.unwrap().addrs));
     // And what was only heard is not passed on.
-    let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id)))).await.unwrap();
+    let heard = a.db(move |s| Ok((s.given_name(&id)?, address_at(s, ADDRESS, &id, &HashSet::new())))).await.unwrap();
     assert_eq!(heard, (None, None));
 }
 
@@ -534,7 +595,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
 
 #[test]
 fn an_invite_is_found_in_what_a_person_pastes() {
-    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [iroh::TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
+    let addr = EndpointAddr::from_parts(SecretKey::generate().public(), [TransportAddr::Ip("192.0.2.1:7777".parse().unwrap())]);
     // Every length, because base64 ends differently for each.
     for extra in ["", "a", "ab"] {
         let secret = random_id() + extra;
@@ -620,7 +681,7 @@ async fn a_good_invite_works_on_a_bad_connection() {
     let mut joining = JoinSet::new();
     for n in 0..8 {
         let (addr, secret) = read_invite(&invite(&a)).unwrap();
-        let invite = write_invite(&EndpointAddr::from_parts(addr.id, [iroh::TransportAddr::Ip(way)]), &secret).unwrap();
+        let invite = write_invite(&EndpointAddr::from_parts(addr.id, [TransportAddr::Ip(way)]), &secret).unwrap();
         let team = net.quiet_at("::1", &format!("far {n}"), ());
         joining.spawn(async move {
             let begun = Instant::now();
@@ -1227,6 +1288,15 @@ async fn a_removal_by_another_process_ends_open_invites() {
     assert_eq!(a.invited(&open).await.unwrap(), Invited::Ended);
     assert!(b.live(&a.id()).await.is_err());
     assert!(b.join(&open).await.is_err() && c.join(&open).await.is_err());
+    // One made after the removal goes on, also when this program notices only now that somebody was removed.
+    let (after, x) = (invite(&a), SecretKey::generate().public().to_string());
+    beside.update_team(std::slice::from_ref(&x), &[]).unwrap();
+    a.remove(&x).await.unwrap();
+    assert_eq!(a.invited(&after).await.unwrap(), Invited::Ended);
+    let after = invite(&a);
+    beside.set_meta("made up", "x").unwrap();
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!(a.invited(&after).await.unwrap(), Invited::Waiting);
     c.join(&invite(&a)).await.unwrap();
 }
 

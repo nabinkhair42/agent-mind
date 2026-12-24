@@ -136,6 +136,9 @@ fn computers_connect_and_come_back_by_themselves() {
     unsafe {
         // No agent can be found.
         std::env::set_var("PATH", &root);
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+            std::env::set_var(var, root.join("home"));
+        }
         std::env::set_var("SHELL", root.join("none"));
     }
     on_the_same_network(&root.join("direct"));

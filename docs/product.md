@@ -104,7 +104,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 
 - **The graph can miss files that an agent changed through shell commands**, and commits whose message is not in the command.
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
-- **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
+- **Everyone in a team sees everything the team shares.** There are no roles or private sessions. Members also learn the last network addresses of each other's computers, also while a computer is closed.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
