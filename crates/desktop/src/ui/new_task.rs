@@ -349,7 +349,9 @@ impl Render for NewTask {
         let empty = match &self.folders {
             None => "Looking for projects",
             Some(Ok(folders)) if folders.is_empty() => "No project yet",
-            Some(_) => "Choose a project",
+            Some(Ok(_)) => "Choose a project",
+            // The line below says why there is none to choose.
+            Some(Err(_)) => "Project",
         };
         let path = self.folder(cx).map(|f| SharedString::from(f.path.clone()));
         let project = self
