@@ -832,8 +832,9 @@ async fn a_computer_comes_back_at_another_address_by_itself() {
     set_name(&held(&b.store), "Studio Mac").unwrap();
     b.tell();
     eventually("the new name", async || a.peers().await.unwrap()[0].name == "Studio Mac").await;
-    a.remove(&to).await.unwrap();
+    // Before the removal, because ben hears of it at once.
     assert!(!held(&b.store).refused_by(&at).unwrap());
+    a.remove(&to).await.unwrap();
     eventually("ben to see that it was removed", async || link(&b, &at).await == Some(Link::Removed)).await;
     assert!(held(&b.store).refused_by(&at).unwrap(), "the command line can say it too");
     b.join(&invite(&a)).await.unwrap();
