@@ -1,4 +1,4 @@
-//! What the changes panel says, and which line it stays at. No window code.
+//! What the changes panel says, which files it opens at first, and which line it stays at. No window code.
 
 use agentmind_desktop::app::{Compare, FileChange, Kind, shown_path};
 
@@ -28,7 +28,7 @@ impl Row {
 
     /// The whole row as a sentence, for screen readers and the tooltip.
     pub fn label(&self) -> String {
-        let mut label = format!("{}, {}", self.path(), kind(self.file.kind).1);
+        let mut label = format!("{}, {}", self.path(), kind(self.file.kind));
         if let Some(from) = &self.from {
             label += &format!(" from {from}");
         }
@@ -45,7 +45,7 @@ impl Row {
         if self.file.path.ends_with('/') {
             Some("This is another git project inside this one. Its own changes are not shown here.")
         } else if self.file.binary {
-            Some("This is a binary file, or a very large one, so it has no lines to show.")
+            Some("This file is binary or too large, so it has no lines to show.")
         } else {
             None
         }
@@ -68,14 +68,114 @@ pub fn about_file(diff: &str) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 
-/// The letter git uses, and the word it stands for.
-pub fn kind(kind: Kind) -> (&'static str, &'static str) {
+pub fn kind(kind: Kind) -> &'static str {
     match kind {
-        Kind::Added => ("A", "added"),
-        Kind::Modified => ("M", "modified"),
-        Kind::Deleted => ("D", "deleted"),
-        Kind::Renamed => ("R", "renamed"),
+        Kind::Added => "added",
+        Kind::Modified => "modified",
+        Kind::Deleted => "deleted",
+        Kind::Renamed => "renamed",
     }
+}
+
+/// The choices of the menu: what is compared, its name, and what it holds.
+pub fn scopes() -> [(Compare, &'static str, &'static str); 3] {
+    [
+        (Compare::Session, "This session", "files it edited"),
+        (Compare::Uncommitted, "Uncommitted", "all since the last commit"),
+        (Compare::Branch, "Whole branch", "since the default branch"),
+    ]
+}
+
+/// A file with more changed lines than this is closed at first.
+const LARGE: u32 = 2_000;
+/// So are the files after this many lines, or this many files.
+const MOST_LINES: u32 = 20_000;
+const MOST_FILES: usize = 1_000;
+
+/// Whether each file is closed at first, and the word that says why. Empty when there is only too much before it.
+pub fn closed(rows: &[Row]) -> Vec<Option<&'static str>> {
+    let (mut files, mut lines) = (0, 0);
+    let closed = |row: &Row| {
+        let size = row.file.added.saturating_add(row.file.removed);
+        if generated(&row.file.path) {
+            return Some("Generated");
+        }
+        if size > LARGE {
+            return Some("Large");
+        }
+        if files >= MOST_FILES || lines + size > MOST_LINES {
+            return Some("");
+        }
+        (files, lines) = (files + 1, lines + size);
+        None
+    };
+    rows.iter().map(closed).collect()
+}
+
+/// Written by a program, going by its name, so few people read it line by line.
+fn generated(path: &str) -> bool {
+    const NAMES: [&str; 12] = [
+        "Cargo.lock", "Gemfile.lock", "Pipfile.lock", "Podfile.lock", "bun.lock", "composer.lock", "flake.lock", "go.sum", "package-lock.json",
+        "pnpm-lock.yaml", "poetry.lock", "yarn.lock",
+    ];
+    const ENDS: [&str; 9] = [".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", "_pb2.py", ".g.dart", ".freezed.dart", ".snap"];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    NAMES.contains(&name) || name == "uv.lock" || name.contains(".generated.") || ENDS.iter().any(|end| name.ends_with(end))
+}
+
+/// Lines next to each other that changed: where they start on each side, and how many there are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Group {
+    pub old: usize,
+    pub new: usize,
+    pub removed: usize,
+    pub added: usize,
+}
+
+/// Whether a line, of the old file or the new one, stands so close to a change that it is always shown.
+pub fn near(group: &Group, (old, line): (bool, usize)) -> bool {
+    let (start, count) = if old { (group.old, group.removed) } else { (group.new, group.added) };
+    line + 3 >= start && line < start + count + 3
+}
+
+/// The lines of a diff: "+", "-" or " ", the text, and the number it has or would have in the old and the new file.
+pub fn lines(diff: &str) -> impl Iterator<Item = (&str, &str, usize, usize)> {
+    let (mut old, mut new) = (0, 0);
+    diff.lines().skip(2).filter_map(move |line| {
+        if let Some(numbers) = line.strip_prefix("@@ -") {
+            let mut starts = numbers.split(['-', '+', ' ', ',']).filter_map(|n| n.parse::<usize>().ok());
+            // "-3,2 +3,4" or, for one line, "-3 +3".
+            old = starts.next().unwrap_or(1);
+            new = numbers.split_once('+').and_then(|(_, new)| new.split([',', ' ']).next()?.parse().ok()).unwrap_or(1);
+            return None;
+        }
+        let mark = line.get(..1).unwrap_or(" ");
+        if mark == "\\" {
+            return None;
+        }
+        let at = (old, new);
+        old += (mark != "+") as usize;
+        new += (mark != "-") as usize;
+        Some((mark, line.get(1..).unwrap_or_default(), at.0, at.1))
+    })
+}
+
+pub fn groups(diff: &str) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    let mut inside = false;
+    for (mark, _, old, new) in lines(diff) {
+        if mark != " " {
+            if !inside {
+                groups.push(Group { old, new, removed: 0, added: 0 });
+            }
+            if let Some(group) = groups.last_mut() {
+                group.removed += (mark == "-") as usize;
+                group.added += (mark == "+") as usize;
+            }
+        }
+        inside = mark != " ";
+    }
+    groups
 }
 
 pub fn no_files(compare: &Compare) -> &'static str {
@@ -88,12 +188,12 @@ pub fn no_files(compare: &Compare) -> &'static str {
 }
 
 /// The row of a file the agent edited. The graph has its path from the project, from the session's folder, or in full.
-pub fn row_of(rows: &[Row], path: &str) -> Option<usize> {
+pub fn row_of<'a>(rows: impl Iterator<Item = &'a Row>, path: &str) -> Option<usize> {
     let path = &path.replace('\\', "/");
     let inside = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
     let same = |row: &Row| [Some(&row.file.path), row.file.old_path.as_ref()].into_iter().flatten().any(|p| inside(p, path) || inside(path, p));
     let near = |(_, row): &(usize, &Row)| row.file.path.len().abs_diff(path.len());
-    rows.iter().enumerate().filter(|(_, row)| same(row)).min_by_key(near).map(|(ix, _)| ix)
+    rows.enumerate().filter(|(_, row)| same(row)).min_by_key(near).map(|(ix, _)| ix)
 }
 
 /// The line to keep at the top after a file changed: the closest one with the same text, or else the same number.
@@ -127,6 +227,27 @@ mod tests {
     }
 
     #[test]
+    fn long_and_generated_files_are_closed_at_first() {
+        let row = |path: &str, added| {
+            let mut row = row(path, Kind::Modified);
+            row.file.added = added;
+            row
+        };
+        let rows = [("src/a.rs", 5), ("web/yarn.lock", 5), ("src/api.generated.ts", 5), ("src/big.rs", 2_001)].map(|(path, n)| row(path, n));
+        assert_eq!(closed(&rows), [None, Some("Generated"), Some("Generated"), Some("Large")]);
+        let many: Vec<_> = (0..12).map(|n| row(&format!("{n}.rs"), 1_900)).collect();
+        assert_eq!(closed(&many).iter().filter(|c| c.is_none()).count(), 10);
+        assert_eq!(closed(&many)[11], Some(""));
+    }
+
+    #[test]
+    fn changed_lines_next_to_each_other_are_one_change() {
+        let diff = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n\\ No newline at end of file\n+c\n+d\n e\n@@ -9 +10,2 @@ f\n g\n+h\n";
+        let group = |old, new, removed, added| Group { old, new, removed, added };
+        assert_eq!(groups(diff), [group(2, 2, 1, 2), group(10, 11, 0, 1)]);
+    }
+
+    #[test]
     fn a_row_reads_as_a_sentence() {
         assert_eq!(row("src/a.rs", Kind::Added).label(), "src/a.rs, added, 2 added");
         let mut renamed = row("b.rs", Kind::Renamed).file;
@@ -145,7 +266,7 @@ mod tests {
     #[test]
     fn an_edited_file_finds_its_row_however_its_path_is_written() {
         let rows = ["cart.rs", "src/cart.rs", "tests/cart.rs", "src/smart.rs"].map(|path| row(path, Kind::Modified));
-        let found = ["src/cart.rs", "/work/shop/tests/cart.rs", "src\\cart.rs", "cart.rs", "art.rs", "README.md"].map(|path| row_of(&rows, path));
+        let found = ["src/cart.rs", "/work/shop/tests/cart.rs", "src\\cart.rs", "cart.rs", "art.rs", "README.md"].map(|path| row_of(rows.iter(), path));
         assert_eq!(found, [Some(1), Some(2), Some(1), Some(0), None, None]);
     }
 }

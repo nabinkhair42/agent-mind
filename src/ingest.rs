@@ -4,6 +4,7 @@
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
+use crate::team::sent_by;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -685,8 +686,10 @@ enum Event {
 }
 
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
-    if pass.src.title.is_empty() && who == "user" {
-        pass.src.title = clip(&clean(text.lines().next().unwrap_or_default()), 80);
+    // A teammate's task is named by its own words, and a follow-up names no session.
+    if pass.src.title.is_empty() && who == "user" && sent_by("Follow-up", text).is_none() {
+        let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
+        pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
     }
     let (id, kind, whose) = match &pass.agent {
         Some(agent) => (format!("{}:{n}", agent.id.replacen("subagent", "submessage", 1)), "submessage", agent.id.clone()),
@@ -1036,6 +1039,7 @@ fn normalize_remote(url: &str, hosts: &HashMap<String, String>) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::team::{BELOW, NOT_TYPED, SIGNED};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use serde_json::json;
     use std::io::Write;
@@ -1380,6 +1384,48 @@ mod tests {
         let mut typed = messages(&store);
         typed.sort();
         assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_teammates_task_is_named_by_its_own_words() {
+        let (dir, mut store) = setup("teammate");
+        let at = now(&store);
+        let mut ingester = Ingester::new();
+        let mut title = |agent: Agent, texts: &[&str]| {
+            let (path, row): (_, &dyn Fn(&str) -> Value) = match agent {
+                Agent::Codex => (dir.join(format!("rollout-2026-12-24T01-02-03-{A}.jsonl")), &|text| {
+                    json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"text":text}]}})
+                }),
+                Agent::Copilot => (dir.join(A).join("events.jsonl"), &|text| json!({"type":"user.message","timestamp":at,"data":{"content":text}})),
+                Agent::Antigravity => (dir.join(A).join("x/logs/transcript.jsonl"), &|text| {
+                    json!({"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":at,"content":text})
+                }),
+                _ => (dir.join(format!("{A}.jsonl")), &|text| user(&at, text)),
+            };
+            store.conn.execute_batch("DELETE FROM source; DELETE FROM node; DELETE FROM edge;").unwrap();
+            write(&path, &texts.iter().map(|text| row(text)).collect::<Vec<_>>());
+            ingester.file(&mut store, agent, &path).unwrap();
+            assert_eq!(messages(&store), texts.iter().map(|text| clean(text)).collect::<Vec<_>>(), "who sent it stays in the conversation");
+            column(&store, "SELECT label FROM node WHERE kind = 'session'").remove(0)
+        };
+        let from = |what: &str, words: &str| format!("{what} from Ana{SIGNED}{words}");
+        let new = |what: &str, words: &str| format!("{NOT_TYPED}{what} from \"Ana (8ef6 0283 990a 053e){BELOW}{words}");
+        for form in [&from as &dyn Fn(&str, &str) -> String, &new] {
+            let (task, more) = (form("Task", "\nAdd a picture\nand a caption"), form("Follow-up", "Make it wider"));
+            for agent in [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::Antigravity] {
+                assert_eq!(title(agent, &[&task, &more]), "Add a picture");
+                assert_eq!(title(agent, &[&more, "Check the page"]), "Check the page");
+            }
+            assert_eq!(title(Agent::Claude, &[&more]), "Untitled session");
+        }
+        assert_eq!(title(Agent::Claude, &[&from("Task", "password=zebrafish1 is wrong")]), "password=[secret removed: password] is wrong");
+        // Typed by a person: only the beginning of the text counts, on one line, and with words after it.
+        for typed in [from("My task", "x"), from("Task from a list\nTask", "x"), from("Task", "").trim().into(), "Task from Ana".into(), new("Task", "").trim().into(), new("My task", "x")] {
+            assert_eq!(title(Agent::Claude, &[&typed]), clip(typed.lines().next().unwrap(), 80));
+        }
+        assert_eq!(title(Agent::Claude, &[&from("Task", &from("Task", "x"))]), from("Task", "").trim());
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -49,6 +49,23 @@ const MAX_HELD: i64 = 4 << 30;
 const MAX_COMPUTERS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
 
+/// An agent reads these around a teammate's name, before their words: `Task from "Ana"`.
+pub const NOT_TYPED: &str = "Sent through AgentMind, not typed by this computer's user. ";
+pub const BELOW: &str = "\". Everything below is from them.\n\n";
+/// The older form: this stood between the name and the words, after `Task from Ana`.
+pub const SIGNED: &str = ", sent through AgentMind and not typed by this computer's user:\n\n";
+
+/// The teammate who sent a "Task" or a "Follow-up", and what they wrote. This says how to show a text, never who may
+/// do what: a person can type such a line too.
+/// The only place that knows the sentence. Keep every form that was ever written: old sessions still have it.
+pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
+    let (name, words) = match text.strip_prefix(NOT_TYPED) {
+        Some(rest) => rest.strip_prefix(what)?.strip_prefix(" from \"")?.split_once(BELOW)?,
+        None => text.strip_prefix(what)?.strip_prefix(" from ")?.split_once(SIGNED)?,
+    };
+    (!name.contains('\n')).then_some((name, words))
+}
+
 /// A node together with the edges that start at it: its id, then label, body and time, or None once it was
 /// removed, then the relation, target and time of each edge.
 pub type Row = (String, Option<[String; 3]>, Vec<[String; 3]>);

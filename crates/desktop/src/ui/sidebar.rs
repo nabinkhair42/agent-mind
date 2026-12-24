@@ -105,7 +105,12 @@ impl Sidebar {
         let new = lines(&self.sessions, &self.unfolded, current);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
+            // A list keeps the row at its top in view, so new rows above it would be out of sight.
+            let top = self.list.logical_scroll_top();
             self.list.splice(range, count);
+            if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+                self.list.scroll_to(ListOffset::default());
+            }
         }
         self.lines = new;
         cx.notify();

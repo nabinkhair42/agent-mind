@@ -24,8 +24,9 @@ pub struct Layout {
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
     pub changes_width: f32,
-    pub files_height: f32,
     pub side_by_side: bool,
+    /// Long lines of a diff go on below instead of to the right.
+    pub wrap: bool,
 }
 
 impl Default for Layout {
@@ -35,8 +36,8 @@ impl Default for Layout {
             sidebar_open: true,
             panel_open: false,
             changes_width: 480.,
-            files_height: 180.,
             side_by_side: false,
+            wrap: false,
         }
     }
 }

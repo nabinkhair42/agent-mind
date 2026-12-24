@@ -511,6 +511,11 @@ mod tests {
         assert!(read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'").len(), 5);
         assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_four", "ses_one", "ses_three", "ses_two"]);
+
+        session("ses_five", None, "", 1798091600000);
+        message("msg_u5", "ses_five", "user", 1, 1798091600000, json!({"text":format!("Task from Ana{}Add a picture", crate::team::SIGNED)}));
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, "SELECT label FROM node WHERE id = 'session:ses_five'"), ["Add a picture"]);
         drop(theirs);
         std::fs::remove_dir_all(&dir).unwrap();
     }

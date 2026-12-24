@@ -36,8 +36,9 @@ People run several agents at once, on several computers. They lose track of whic
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
-| The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | Built on macOS |
-| A choice of changes: this session's files, everything uncommitted, the branch, or one commit | Built on macOS |
+| All changed files with their lines in one scroll, in a side panel; a jump to a file, side by side, and wrapped lines | Built on macOS |
+| A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
+| The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 

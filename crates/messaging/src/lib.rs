@@ -8,7 +8,7 @@ mod vscode;
 pub use agents::RUNNING;
 
 use agentmind::store::Store;
-use agentmind::team::Peer;
+use agentmind::team::{Peer, SIGNED, sent_by};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -84,12 +84,9 @@ pub struct Queued {
 impl Queued {
     /// The teammate who sent it, and what they wrote. None for a follow-up of this computer's user.
     pub fn from(&self) -> Option<(&str, &str)> {
-        self.text.strip_prefix("Follow-up from ").filter(|_| self.theirs)?.split_once(SIGNED)
+        sent_by("Follow-up", &self.text).filter(|_| self.theirs)
     }
 }
-
-/// Follows the sender's name and comes before their words.
-const SIGNED: &str = ", sent through AgentMind and not typed by this computer's user:\n\n";
 
 /// Longest message in bytes: Windows allows about 32,000 characters in one command.
 pub const MAX_BYTES: usize = 30_000;
