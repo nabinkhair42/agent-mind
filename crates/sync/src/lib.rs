@@ -7,9 +7,11 @@
 mod contact;
 mod exchange;
 mod invites;
+mod nearby;
 mod questions;
 
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
+pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Delivery, Fate, Handler, Live, LiveSession, RETRY};
 
 use agentmind::store::{Store, held};
