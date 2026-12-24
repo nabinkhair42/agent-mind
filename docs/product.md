@@ -26,6 +26,9 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
+| Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
+| Give a session a name of its own, on this computer only | Built on macOS |
+| One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
 | Show the agents a session started: their task, state, conversation and edited files | Planned |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |

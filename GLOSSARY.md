@@ -59,6 +59,16 @@ _Avoid_: Idle, waiting
 The session is no longer open.
 _Avoid_: Done, closed, archived
 
+### What a person does with a session
+
+**Pinned**:
+Kept in a group at the top of the sidebar, on this computer, also after it has finished.
+_Avoid_: Favorite, starred
+
+**Archived**:
+Taken out of the sidebar and the board by a person, on this computer. Nothing is deleted, and it comes back when something happens in it. A finished session is not archived by itself.
+_Avoid_: Deleted, hidden, closed
+
 ### Screens
 
 **Board**:

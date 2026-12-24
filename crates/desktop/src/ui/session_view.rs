@@ -229,7 +229,7 @@ impl SessionView {
             .px(theme::NEAR)
             .border_0()
             .bg(cx.theme().sidebar_accent)
-            .rounded_full()
+            .rounded(theme::ROW_RADIUS)
             .accessibility_label(format!("{title}, session menu"))
             .tooltip(title)
             .child(name);
