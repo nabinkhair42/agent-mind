@@ -35,6 +35,9 @@ fn main() {
         }
         Err(why) => open(cx, |_, cx| cx.new(|_| Refused(why))),
     });
+    // Before the first letter is drawn, because it is read only once.
+    #[cfg(target_os = "macos")]
+    theme::thin_letters();
     let app = gpui_kit::application().with_assets(ui::Icons);
     let again = show.clone();
     app.on_reopen(move |cx| again(cx));

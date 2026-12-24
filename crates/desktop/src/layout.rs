@@ -22,7 +22,6 @@ impl Look {
 #[serde(default)]
 pub struct Layout {
     pub look: Look,
-    /// The sidebar in full, and not as a strip of icons.
     pub sidebar_open: bool,
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,

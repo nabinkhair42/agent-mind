@@ -7,6 +7,7 @@
 
 use crate::store::{LATEST_TIME, Store, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "
@@ -104,6 +105,14 @@ impl Store {
             .prepare_cached("SELECT c.id, coalesce(t.label, ?2) FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n WHERE c.n = ?1")?
             .query_row([n, UNNAMED], |r| Ok((r.get(0)?, r.get(1)?, there.into())))
             .optional()
+    }
+
+    /// Every computer that is or was in the team, by its number: its id and its name.
+    pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {
+        self.conn
+            .prepare_cached("SELECT c.n, c.id, coalesce(t.label, ?1) FROM computer c LEFT JOIN node t ON t.id = 'teammate:@' || c.n")?
+            .query_map([UNNAMED], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+            .collect()
     }
 
     /// The other way round: the id a teammate's session has here.
@@ -237,6 +246,11 @@ impl Store {
     pub fn requests(&self, peer: &str) -> Result<i64> {
         self.conn.query_row("SELECT count(*) FROM request WHERE peer = ?1", [peer], |r| r.get(0))
     }
+}
+
+/// The number of the computer a session came from, for `Store::computers`. None for a session of this computer.
+pub fn from_computer(session: &str) -> Option<i64> {
+    session.strip_prefix("session:@")?.split_once('/')?.0.parse().ok()
 }
 
 /// The number of a computer that is in the team.
@@ -426,6 +440,19 @@ mod tests {
         assert_eq!(all(&b, EVERYTHING).len(), mine.len());
         assert_eq!(all(&b, "SELECT held || '' FROM computer WHERE id = 'a'"), ["0"]);
         b.conn.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+    }
+
+    #[test]
+    fn all_computers_at_once_are_the_same_as_one_by_one() {
+        let mut b = store();
+        b.name_peer("a", "Desk").unwrap();
+        b.update_team(&[], &["eve".into()]).unwrap();
+        let all = b.computers().unwrap();
+        for session in ["session:s", "session:@1/s", "session:@2/s", "session:@3/s", "session:@9/s", "session:@x/s", "session:@1"] {
+            let one = b.owner(session).unwrap().map(|(id, name, _)| (id, name));
+            assert_eq!(from_computer(session).and_then(|n| all.get(&n)).cloned(), one, "{session}");
+        }
+        assert_eq!(all[&1], ("a".into(), "Desk".into()));
     }
 
     #[test]

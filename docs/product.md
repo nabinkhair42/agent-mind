@@ -27,14 +27,14 @@ People run several agents at once, on several computers. They lose track of whic
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | Show the agents a session started: their task, state, conversation and edited files | Planned |
-| A calmer look, with Codex as the reference | Planned, next |
-| Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |
+| A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
+| Settings: the team's computers, the agents, and the look | Built |
 
 ### Session view
 
 | Feature | Status |
 |---|---|
-| The conversation, with the follow-up box below it | Built on macOS |
+| The conversation, with the follow-up box over its end | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, the branch, or one commit | Built on macOS |
@@ -79,9 +79,9 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them | Built, tried only between two engines on one computer |
-| A computer joins with an invite that works once | Built for the command line, planned for Settings |
-| List the computers of the team, and remove one | Built for the command line, planned for Settings |
+| Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
+| A computer joins with an invite that works once | Built, in Settings and for the command line |
+| List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Planned: today it shows only there |
@@ -98,6 +98,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
+- **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
@@ -109,7 +110,17 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 | Opening another session | Under 100 ms |
 | Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
 
-These are targets. The window has not been measured against them. Measuring with a very large history is in progress.
+These are targets. The window has not been measured against them.
+
+The engine meets these targets with 9,000 sessions and 900,000 messages from five computers, measured on one Mac:
+
+| Measure | Target |
+|---|---|
+| Reading the whole board again | Under 50 ms |
+| Reading a session's page, or its commits and files | Under 30 ms |
+| Looking for new transcript text when there is none | Under 100 ms |
+
+Search does not meet a target yet. A rare word takes about 20 ms, and a word that is in most messages up to a second. To measure again, run the example `big_history` in `crates/engine`.
 
 ## Out of scope
 

@@ -23,6 +23,9 @@ The engine's test joins two engines over local connections: a session of the sec
 Known limits of the connected engine:
 
 - A follow-up that a teammate accepted and could not deliver later is shown only on that computer.
-- What a teammate's sessions do is up to 10 seconds old, and a computer that comes back is noticed after up to 20 seconds.
+- What a teammate's sessions do is up to 5 seconds old. A computer that falls asleep shows as offline after 15 to 30 seconds.
+- When no lookup server can be reached, two computers find each other by their last addresses. If both restarted since they last met, they need a new invite.
+
+`crates/engine/tests/connect.rs` runs whole engines on made-up data: joining, a first sync of 20,000 messages, a restart at another port, a new name, a removal, two computers that reach each other only through a relay inside the test, one of them moving to another relay, and a program that is stopped for half a minute like a computer that sleeps. Real networks, iroh's public relays, Windows and Linux were not tried.
 
 Known limit: someone who knows a computer's address can take the 32 places for unknown connections for up to 10 seconds at a time, which delays teammates.

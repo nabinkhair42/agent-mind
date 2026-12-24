@@ -211,10 +211,8 @@ impl Board {
                 };
                 div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
             } else if ix == FINISHED {
-                // As high as its rows, until the column ends.
-                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2.;
-                let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
-                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
+                // No box: these want nothing from the person. The rows are wider, so that their icons stand below the name.
+                div().flex_1().min_h_0().mx(theme::TIGHT - theme::CLOSE - px(1.)).child(scrolled).into_any_element()
             } else {
                 div().flex_1().min_h_0().child(scrolled).into_any_element()
             })
@@ -314,11 +312,13 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     };
 
     let title = SharedString::from(session.title.clone());
-    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false };
+    // Inside the card, because the column cuts off what is beside it.
+    let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
     pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
         panel::tray(cx)
-            .map(|d| if selected { d.shadow(vec![ring]) } else { d.group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover))) })
+            .relative()
+            .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
             .child(
                 small()
                     .pt(px(5.))
@@ -336,6 +336,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
             )
             .child(
                 panel::surface(cx)
+                    .group_hover("card", |d| d.bg(theme.popover.blend(theme.list_hover)))
                     .p(theme::NEAR)
                     .text_size(theme::BODY)
                     .line_height(px(20.))
@@ -349,7 +350,8 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                     )
                     .child(body),
             )
-            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT))),
+            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
+            .when(selected, |d| d.child(ring())),
     )
 }
 
@@ -375,13 +377,13 @@ fn finished(session: &Session, place: String, selected: bool, cx: &App) -> State
     };
     pressable(session, &[&commits])
         .h(theme::FINISHED_ROW)
-        .px(theme::NEAR)
+        .px(theme::CLOSE)
         .flex()
-        .pt(px(10.))
+        .pt(px(5.))
         .gap(px(9.))
         .border_1()
         .border_color(transparent_black())
-        .rounded(theme::SURFACE_RADIUS)
+        .rounded(theme::RADIUS)
         .when(selected, |d| d.border_color(theme.ring))
         .hover(|d| d.bg(theme.list_hover))
         .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
@@ -394,6 +396,7 @@ fn finished(session: &Session, place: String, selected: bool, cx: &App) -> State
                         .gap(theme::CLOSE)
                         .text_size(theme::BODY)
                         .line_height(px(20.))
+                        .text_color(theme.sidebar_foreground)
                         .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
                         .child(quiet(words::ago(session.at, now()), cx)),
                 )

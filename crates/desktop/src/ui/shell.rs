@@ -6,16 +6,18 @@ use super::results::Results;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::{Back, NewTask, NextSession, OpenSession, OpenSettings, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still};
+use super::{Back, NewTask, NextSession, OpenSession, OpenSettings, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still, toggle_at};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::time::Duration;
@@ -32,6 +34,10 @@ pub struct Shell {
     /// The project whose board is shown; none for all of them.
     project: Option<String>,
     sidebar: Entity<Sidebar>,
+    /// The sidebar lies over the page, because the window is too narrow for both.
+    over: bool,
+    /// The focus of the button that shows and hides the sidebar.
+    toggle: FocusHandle,
     board: Entity<Board>,
     results: Entity<Results>,
     /// The session that is open, in place of the board.
@@ -92,6 +98,10 @@ impl Shell {
                 InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, cx)),
                 _ => {}
             }),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.over &= window.viewport_size().width < theme::ROOMY;
+                this.leave_sidebar(window, cx);
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 let look = this.shared.layout.get().look;
                 if look == Look::System {
@@ -112,7 +122,7 @@ impl Shell {
         })
         .detach();
         let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
-        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, stale: None, task, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -186,6 +196,8 @@ impl Shell {
     }
 
     fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        self.over = false;
+        self.leave_sidebar(window, cx);
         match go {
             Go::NewTask => self.new_task(window, cx),
             Go::Search => self.search(window, cx),
@@ -228,17 +240,25 @@ impl Shell {
             Some(settings) => settings.update(cx, |settings, cx| settings.turn_to(page, window, cx)),
             None => {
                 let sessions = self.overview.as_ref().and_then(|o| o.as_ref().ok()).map(|o| o.sessions.clone()).unwrap_or_default();
-                self.settings = Some(cx.new(|cx| Settings::new(self.shared.clone(), sessions, page, window, cx)));
+                let settings = cx.new(|cx| Settings::new(self.shared.clone(), sessions, page, window, cx));
+                cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
+                self.settings = Some(settings);
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Settings(page), cx));
-        self.sidebar.focus_handle(cx).focus(window, cx);
+        match &self.settings {
+            Some(settings) if folded(&self.shared, window) => settings.focus_handle(cx).focus(window, cx),
+            _ => self.sidebar.focus_handle(cx).focus(window, cx),
+        }
         cx.notify();
     }
 
     /// From Settings to where the person was, from a session to the board it was opened from, and from one project's
     /// board to all of them.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over {
+            return self.fold(window, cx);
+        }
         if self.settings.take().is_some()
             && let Some(session) = self.session.clone()
         {
@@ -263,14 +283,40 @@ impl Shell {
         }
     }
 
-    fn fold(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // A narrow window has folded it already, and must not change what the person chose.
+    fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What the person chose is about the sidebar beside the page, not about a narrow window.
         if window.viewport_size().width < theme::ROOMY {
+            self.over ^= true;
+            if self.over {
+                self.sidebar.focus_handle(cx).focus(window, cx);
+            }
+        } else {
+            self.shared.keep_layout(|layout| layout.sidebar_open ^= true, cx);
+        }
+        self.leave_sidebar(window, cx);
+        cx.notify();
+    }
+
+    /// How many sessions need the person that the page on screen does not show.
+    fn waiting_elsewhere(&self, cx: &App) -> usize {
+        let Some(Ok(overview)) = &self.overview else { return 0 };
+        let here = |s: &Session| match (&self.session, &self.project) {
+            (Some(open), _) => open.read(cx).session().id == s.id,
+            (None, Some(project)) => *project == s.project,
+            (None, None) => true,
+        };
+        overview.sessions.iter().filter(|s| Column::of(s) == Column::NeedsYou && !here(s)).count()
+    }
+
+    /// The keyboard would be lost with the sidebar, so its button takes over.
+    fn leave_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over || !folded(&self.shared, window) {
             return;
         }
-        self.shared.keep_layout(|layout| layout.sidebar_open ^= true, cx);
-        self.sidebar.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.sidebar.update(cx, |sidebar, cx| sidebar.hidden(cx));
+        if self.sidebar.focus_handle(cx).contains_focused(window, cx) {
+            self.toggle.focus(window, cx);
+        }
     }
 
     /// The board's name and how many sessions are open.
@@ -343,7 +389,28 @@ impl Render for Shell {
                 .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
                 .child(Button::new("again").outline().small().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh())))
         });
-        let sidebar = if folded(&self.shared, window) { theme::STRIP } else { theme::SIDEBAR };
+        let (beside, over) = (!folded(&self.shared, window), self.over);
+        let sidebar = div().flex_none().w(theme::SIDEBAR).h_full().child(still(&self.sidebar, window));
+        let words = if beside || over { "Hide the sidebar" } else { "Show the sidebar" };
+        let waiting = if beside || over { 0 } else { self.waiting_elsewhere(cx) };
+        let label = match waiting {
+            0 => words.to_string(),
+            1 => format!("{words}. 1 other session needs you"),
+            n => format!("{words}. {n} other sessions need you"),
+        };
+        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).size(theme::DOT).rounded_full().bg(cx.theme().link));
+        // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
+        let toggle = Button::new("sidebar-toggle")
+            .ghost()
+            .size(theme::TOGGLE)
+            .icon(Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())))
+            .track_focus(&self.toggle)
+            .tab_index(-1)
+            .accessibility_label(label)
+            .aria_expanded(beside || over)
+            .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
+            .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
+        let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
         div()
             .id("shell")
             .key_context("Shell")
@@ -359,11 +426,22 @@ impl Render for Shell {
                     session.update(cx, |session, cx| session.toggle_changes(window, cx));
                 }
             }))
+            .relative()
             .flex()
             .size_full()
             .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
-            .child(div().flex_none().w(sidebar).h_full().child(still(&self.sidebar, window)))
-            .child(v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale))
+            .map(|d| {
+                let page = v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale);
+                match (beside, over) {
+                    (true, _) => d.child(sidebar).child(page),
+                    (false, true) => d
+                        .child(page)
+                        .child(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close))
+                        .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
+                    (false, false) => d.child(page),
+                }
+            })
+            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window)).occlude().child(toggle).children(dot))
     }
 }

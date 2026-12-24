@@ -1,8 +1,8 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{Computer, INVITE_LIFE, MAX_NAME, OFFLINE};
+use crate::app::{AgentState, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME};
 use crate::graph::{Agent, Session, State};
-use crate::words::{ago, count};
+use crate::words::{self, ago, count};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,17 +24,19 @@ pub fn name_problem(name: &str) -> Option<String> {
 }
 
 /// Whether a teammate's computer can be reached, and how old its sessions here are.
-pub fn status(computer: &Computer, all: &[Computer], now: i64) -> String {
+pub fn status(computer: &Computer, link: &Link, all: &[Computer], now: i64) -> String {
     let synced = match seconds(&computer.synced_at).map(|at| ago(at, now)) {
         None => "never synced".into(),
         Some(ago) if ago == "Now" => "synced just now".into(),
         Some(ago) => format!("synced {ago} ago"),
     };
-    let mut status = match &computer.problem {
-        _ if computer.online => format!("Online · {synced}"),
-        None => format!("Connecting · {synced}"),
-        Some(why) if why.ends_with(OFFLINE) => format!("Offline · {synced}"),
-        Some(why) => why.clone(),
+    let mut status = match link {
+        Link::Connecting => format!("Connecting · {synced}"),
+        Link::FirstSync(0) => "Online · getting its sessions".into(),
+        Link::FirstSync(percent) => format!("Online · getting its sessions, {percent}%"),
+        Link::Online => format!("Online · {synced}"),
+        Link::Offline => format!("Offline · {synced}"),
+        Link::Removed | Link::Stopped(_) => link.problem(&computer.name).unwrap_or_default(),
     };
     // A person's computers often share a name, because it starts as the name of their account.
     if all.iter().filter(|c| c.name == computer.name).count() > 1 {
@@ -68,16 +70,61 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// How many of an agent's open sessions on this computer take follow-ups.
-pub fn sessions(sessions: &[Arc<Session>], agent: Agent) -> String {
+/// What a page says about one agent.
+#[derive(PartialEq, Debug, Default)]
+pub struct Standing {
+    /// What needs the person, in a word or two. None while all is well.
+    pub needs: Option<&'static str>,
+    pub line: String,
+    /// What to do about it, and the command for that.
+    pub step: Option<String>,
+    pub command: Option<String>,
+}
+
+/// Whether an agent is on this computer and follow-ups reach it. `install` is the command that installs the mod, when
+/// there is one.
+pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], install: Option<&str>) -> Standing {
+    let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
     let open = || sessions.iter().filter(|s| s.agent == Some(agent) && s.computer.is_none() && !matches!(s.state, State::Finished | State::Elsewhere));
-    match (open().count(), open().filter(|s| s.blocked.is_none()).count()) {
-        (0, _) => "No session is open.".into(),
-        (1, 1) => "1 session is open and can receive follow-ups.".into(),
-        (1, _) => "1 session is open and cannot receive follow-ups.".into(),
-        (n, can) if can == n => format!("{n} sessions are open and can receive follow-ups."),
-        (n, 0) => format!("{n} sessions are open. None can receive follow-ups."),
-        (n, can) => format!("{n} sessions are open. {can} can receive follow-ups."),
+    let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
+    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
+    let follow_ups = match state {
+        AgentState::NotFound => {
+            let line = format!("The {program} command was not found on this computer.");
+            return step("Not found", &line, &format!("Install {name}, until this command works in a terminal."), Some(&format!("{program} --version")))
+        }
+        AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
+        AgentState::Found { follow_ups, .. } => follow_ups,
+    };
+    match follow_ups {
+        FollowUps::ModMissing => {
+            let how = match install {
+                Some(_) => "Run this command in a terminal to install it. It changes your Claude Code settings.",
+                None => "To install it, follow crates/messaging/claude-mod/README.md in the source code of AgentMind. That changes your Claude Code settings.",
+            };
+            step("Mod missing", "Follow-ups do not reach it, because the AgentMind mod is not installed in it.", how, install)
+        }
+        FollowUps::ModOff => {
+            let how = "Run this command in a terminal to switch it on. It changes your Claude Code settings.";
+            step("Mod off", "Follow-ups do not reach it, because the AgentMind mod is switched off in it.", how, Some("claude plugin enable agentmind@agentmind"))
+        }
+        // The sessions tell sooner than the agent's program when one was restarted.
+        FollowUps::Ready | FollowUps::RestartNeeded => {
+            let line = match (all, can) {
+                (0, _) => "Follow-ups reach it. No session is open.".into(),
+                (1, 1) => "Follow-ups reach its open session.".into(),
+                (1, _) => "Follow-ups do not reach its open session.".into(),
+                _ if all == can => format!("Follow-ups reach all {all} open sessions."),
+                (_, 0) => format!("Follow-ups do not reach its {all} open sessions."),
+                _ => format!("Follow-ups reach {can} of {all} open sessions."),
+            };
+            match agent {
+                _ if all == can => Standing { line, ..Standing::default() },
+                Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
+                // Nothing the person must do: such a session cannot take any.
+                _ => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
+            }
+        }
     }
 }
 
@@ -112,26 +159,28 @@ mod tests {
 
     #[test]
     fn a_computer_says_whether_it_can_be_reached() {
-        let one = |id: &str, name: &str, synced_at: &str, online, problem: Option<&str>| Computer {
+        let one = |id: &str, name: &str, synced_at: &str| Computer {
             id: id.into(),
             name: name.into(),
             synced_at: synced_at.into(),
-            online,
-            problem: problem.map(String::from),
+            online: false,
+            problem: None,
         };
         let now = 1_772_323_500; // 2026-03-01T00:05:00Z
-        let offline = format!("Studio Mac {OFFLINE}");
         let all = [
-            one("a", "Laptop", "2026-03-01T00:04:30.000Z", true, None),
-            one("b", "Office PC", "", false, None),
-            one("cccccccc-c", "Studio Mac", "2026-02-28T21:05:00.000Z", false, Some(&offline)),
-            one("dddddddd-d", "Studio Mac", "", false, Some("Studio Mac no longer knows this computer. Ask for a new invite.")),
+            one("a", "Laptop", "2026-03-01T00:04:30.000Z"),
+            one("b", "Office PC", ""),
+            one("cccccccc-c", "Studio Mac", "2026-02-28T21:05:00.000Z"),
+            one("dddddddd-d", "Studio Mac", ""),
         ];
         assert_eq!(
-            [0, 1, 2, 3].map(|ix| status(&all[ix], &all, now)),
+            [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (3, Link::Removed)]
+                .map(|(ix, link)| status(&all[ix], &link, &all, now)),
             [
                 "Online · synced just now",
                 "Connecting · never synced",
+                "Online · getting its sessions",
+                "Online · getting its sessions, 40%",
                 "Offline · synced 3 h ago · ID cccccccc",
                 "Studio Mac no longer knows this computer. Ask for a new invite. · ID dddddddd",
             ]
@@ -146,5 +195,41 @@ mod tests {
         assert_eq!((left(540).unwrap().as_str(), left(600), left(900)), ("1 minute left", None, None));
         assert_eq!(beginning(&format!("agentmind-{}", "x".repeat(300))).chars().count(), 25);
         assert_eq!(beginning("short"), "…");
+    }
+
+    #[test]
+    fn an_agent_says_what_it_needs() {
+        let session = |blocked: bool| {
+            Arc::new(Session {
+                id: "a".into(),
+                title: "a".into(),
+                project: "shop".into(),
+                at: 0,
+                agent: Some(Agent::Claude),
+                computer: None,
+                state: State::Ready,
+                needs_you: None,
+                blocked: blocked.then(|| "made up".into()),
+                folder: None,
+                latest: Default::default(),
+                queued: 0,
+                failed: false,
+                followup: None,
+            })
+        };
+        let found = |follow_ups| AgentState::Found { version: "2.1.0".into(), follow_ups };
+        let says = |state: AgentState, sessions: &[Arc<Session>]| {
+            let all = standing(Agent::Claude, &state, sessions, None);
+            (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
+        };
+        let (free, stuck) = (session(false), session(true));
+        assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
+        assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
+        assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
+        assert_eq!(says(found(FollowUps::ModOff), &[]).2, "claude plugin enable agentmind@agentmind");
+        assert_eq!(says(found(FollowUps::ModMissing), &[]).2, "", "without an installed app there is no command to show");
+        let missing = says(AgentState::NotFound, &[]);
+        assert_eq!((missing.0, missing.2.as_str()), ("Not found", "claude --version"));
+        assert_eq!(says(AgentState::Failed("made up".into()), &[]), ("Not working", "made up".into(), "".into()));
     }
 }
