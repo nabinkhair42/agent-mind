@@ -4,6 +4,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 ## In work
 
+Since 25 December, on the owner's word: source code only, no builds. So nothing below gets merged until one round of builds, tests and pictures has run.
+
 | What | Branch | Next step |
 |---|---|---|
 | Connecting computers nearby (issue 30) | none, merged | Built: "Look for computers" on Settings > Computers, tried between windows on one Mac. A security review found five points, and all are fixed. Next: the test on the real PC with its firewall, and the cases with many computers once more |
@@ -25,10 +27,12 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Every page and state looked at again and corrected | `window-polish` | Five faults corrected, not compiled. Pictures of all pages are missing |
 | Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
 | Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Found and corrected a fault: a computer that was removed during its first sync could stay out. Continues |
-| Out of credit (issue 23), Kiro (16) and Antigravity (15) | none | The facts are there. Building starts when the queue work of `prompt-engine` is merged |
+| Out of credit (23) and Kiro (16) | `follow-up-errors`, `kiro` | Being written. Nothing is compiled |
+| Antigravity: new tasks and follow-ups (15) | none | Read only for now |
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none | The owner stumbled over it in the installed app. Being looked up again; then it follows `prompt-window` |
-| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn (issue 35) | none | The first real follow-ups, to Copilot in VS Code, worked but did not feel smooth. Six helpers do the research for every agent; then a plan for the owner |
-| Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none | Found by reading, not seen yet. Comes right after `prompt-engine` |
+| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn (issue 35) | `thinking` | The first real follow-ups, to Copilot in VS Code, worked but did not feel smooth. Six helpers do the research for every agent; then a plan for the owner |
+| Write to a finished session, and it goes on (issue 37) | none | The owner met the refusal in the installed app. The rule is our own. Comes first in the research |
+| Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | `follow-up-errors` | Found by reading, not seen yet. Being written |
 
 **Why so much is written and not tested:** on 25 December the Mac was short of memory and power. Builds wait in one line, two at a time, the prompt box first, and none starts below 26 % battery. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
 
