@@ -392,12 +392,15 @@ fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
 fn finished(session: &Session, place: String, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
+        // Nobody else says that it waits for a session that is closed or offline.
+        _ if session.queued > 0 => format!("{} waiting", words::number(session.queued)),
         // Another computer's commits may simply not be known here.
         0 if session.state == State::Elsewhere => String::new(),
         0 => "No commits".into(),
         n => words::count(n, "commit"),
     };
-    pressable(session, &[&commits])
+    let waiting = if session.queued > 0 { "Follow-ups" } else { "" };
+    pressable(session, &[waiting, &commits])
         .h(theme::FINISHED_ROW)
         .relative()
         .px(theme::NEAR)

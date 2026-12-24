@@ -257,15 +257,18 @@ fn follow_ups_wait(root: &Path) {
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    let there = format!("session:@1/{}", session(2));
+    let blocked = |ana: &Computer| ana.app.overview().unwrap().sessions.iter().find(|s| s.id == there).unwrap().blocked.clone().unwrap_or_default();
+    assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
     timed("four are written", || ["one", "two", "three", "four"].iter().for_each(|text| ana.send(2, text)));
     std::thread::sleep(Duration::from_secs(4)); // Nothing happens to them.
-    let there = format!("session:@1/{}", session(2));
     let queue = ana.app.detail(&there).unwrap().queue;
     assert!(queue.iter().all(|f| f.editable && f.to == Some(("Ben".into(), Way::Here)) && f.at.is_some()), "{queue:?}");
     ana.app.reword(&there, queue[1].id, "two", "2").unwrap();
     ana.app.remove_followup(&there, queue[2].id).unwrap();
     drop(ana);
     let ana = open(root, "ana", &network); // They outlast a restart here.
+    assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
     assert_eq!(ana.queue(2, true), ["one", "2", "four"].map(|text| row(text, Some(Way::Here))));
 
     let ben = open(root, "ben", &network);
@@ -285,6 +288,7 @@ fn follow_ups_wait(root: &Path) {
     agentmind::store::Store::open(&folders.graph()).unwrap().update_team(&[other], &[id]).unwrap();
     let ben = open(root, "ben", &network);
     until("ana hears that she was removed", 10, || ana.link() == Some(Link::Removed));
+    assert!(blocked(&ana).contains("no longer knows this computer"), "{}", blocked(&ana));
     until("nothing waits for ben any more", 10, || ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.queue(2, true).last().unwrap().2.as_deref().unwrap().contains("needs a new invite"));
     // Taken back, she sends it again at once. What she knows of ben can still be from before.

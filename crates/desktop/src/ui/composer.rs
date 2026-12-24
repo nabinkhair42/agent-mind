@@ -111,6 +111,7 @@ impl Composer {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
         let hint = match session.state {
             _ if session.needs_you.is_some() => "Write a follow-up for later".into(),
+            State::Elsewhere => format!("Write a follow-up. It waits until {} is online", words::computer(&session).unwrap_or("its computer")),
             State::Working => format!("Write a follow-up for when {} finishes", words::speaker(session.agent)),
             _ => "Write a follow-up".to_string(),
         };
@@ -302,12 +303,12 @@ impl Composer {
     fn followup(&self, followup: &Followup, row: &FocusHandle, place: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
         let (open, edited) = (self.unfolded.contains(&id), self.edit().is_some_and(|edit| edit.followup == id));
-        let online = self.session.as_ref().is_some_and(|s| s.state != State::Elsewhere);
-        let waits = words::waits(followup, online, &self.today);
+        let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
+        let waits = words::waits(followup, state, &self.today);
         let (says, icon) = match &followup.failed {
             Some(why) => (if words::unsure(why) { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
             // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (online || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
+            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
             None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
         };
         let icon = div().id("state").flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).tooltip(hint(says.clone().into()));

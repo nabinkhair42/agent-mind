@@ -17,14 +17,17 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - [x] The New task page uses the same composer
 - [x] Works by keyboard, in both looks and in a narrow window
 - [x] A follow-up that waits for an offline computer says so and until when. It can be changed and removed until it may have left, and then says why not
-- [ ] The box takes a new follow-up while the computer is offline. The engine can, the box still refuses, because nobody knows whether that session is still open
+- [x] The box takes a new follow-up while the computer is offline, unless the last known state says that nobody can take it
+- [x] When the session was closed before the computer came back, the queue, the quiet line and the board say that the follow-up waits until it is open again
 
 ## Facts
 
 - A row turns to `sending` when an agent takes it, so changing and removing happen only while it is `waiting`, in one step.
 - The parts that the New task page shares are `shelf`, `field`, `writing`, `problem`, `known` and `send_button` in `crates/desktop/src/ui/composer.rs`, and `tray` and `OVERLAP` in `theme.rs`.
 - When a computer took this one back, a follow-up that was sent again at once could show as failed although it had arrived. Now only what was there before is marked, once.
-- A reason that leaves open whether a follow-up arrived must contain "may have arrived" or "can still arrive" (`words::unsure`), or the queue says "Not delivered". The board says "Follow-up not delivered" in both cases.
+- A reason that leaves open whether a follow-up arrived must contain "may have arrived" or "can still arrive" (`words::unsure`), or the queue says "Not delivered". The board uses the same test.
+- What was open on a computer when it was last online is known only after it was online once with this version. Until then its sessions take follow-ups, because nothing speaks against it.
+- A closed session with waiting follow-ups stays in Finished, not in Needs you: at every start all sessions look finished for a moment.
 - Codex also lets a person drag queued messages into another order. That was left out.
 - AgentMind never interrupts a session, so there is no "send now" for a busy one.
 

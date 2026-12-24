@@ -57,8 +57,8 @@ pub struct Session {
     pub agents_working: usize,
     /// Follow-ups that wait for delivery.
     pub queued: usize,
-    /// Its latest follow-up was not delivered.
-    pub failed: bool,
+    /// Why its latest follow-up was not delivered, when it was not.
+    pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
 }
@@ -243,15 +243,12 @@ impl Graph {
                         None => State::Elsewhere,
                     },
                     needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
-                    blocked: open.filter(|o| !o.can_send).map(|o| {
-                        let why = "This session cannot take follow-ups. Type your message in the session itself.";
-                        o.blocked.clone().unwrap_or_else(|| why.into())
-                    }),
+                    blocked: open.and_then(refusal),
                     folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
                     latest: latest.clone(),
                     agents_working: 0,
                     queued: 0,
-                    failed: false,
+                    failed: None,
                     followup: None,
                 });
             }
@@ -269,6 +266,12 @@ impl Graph {
         }
         search(&finder.conn, query)
     }
+}
+
+/// Why an open session takes no follow-ups. None when it does.
+pub fn refusal(open: &LiveSession) -> Option<String> {
+    let why = || "This session cannot take follow-ups. Type your message in the session itself.".into();
+    (!open.can_send).then(|| open.blocked.clone().unwrap_or_else(why))
 }
 
 /// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
