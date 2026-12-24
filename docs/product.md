@@ -52,10 +52,13 @@ The session view is for reading. It does not edit, stage or undo changes.
 | A follow-up that fails keeps its reason and is not sent again | Built |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
+| Send to an OpenCode session while its background server runs | Built |
+| Send to a GitHub Copilot session that is open in VS Code | Built |
+| Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Start a new task on a chosen computer | Built in the engine; the window has a simple form, and its own page is planned |
 
-Sending was tested with stand-in agents, and with the real Claude Code program connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
+Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
 
 ### Knowledge graph
 
@@ -71,8 +74,9 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, not tried on Windows and Linux |
 | Keeps working when the window is closed | Built on macOS; on Windows and Linux, closing the window quits |
-| Reads and sends to OpenCode and GitHub Copilot sessions | In progress |
-| Reads Antigravity sessions | In progress |
+| Reads OpenCode sessions, versions 1 and 2 | Built |
+| Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
+| Reads Antigravity sessions | Built, not tried on a real conversation |
 | Reads Kiro sessions | Planned |
 
 ### Team
@@ -99,6 +103,9 @@ The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follo
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
+- **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
+- **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
+- **New tasks start in Claude Code or Codex only.**
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
 ## Quality targets
