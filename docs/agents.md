@@ -55,7 +55,7 @@ GitHub Copilot:
 Antigravity:
 
 - The row format is not documented. A step can be written again or out of order, so `step_index` is the key.
-- `transcript_full.jsonl` has the same rows uncut, and is read when it exists.
+- `transcript_full.jsonl` has the same rows with more of the text, and is read when it exists. One user reports that it still cuts tool output at about 10 KB, without a mark.
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
@@ -122,7 +122,7 @@ An exchange with OpenCode ends after ten seconds, however little or much the oth
 
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
-**Antigravity:** read only. Its app has `agentapi send-message`, but nothing says whether that waits for a busy agent, and it could not be tried without signing in.
+**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn. The links are in [the research](../.scratch/first-release/follow-ups-research/antigravity-kiro-replit-protocols.md).
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 

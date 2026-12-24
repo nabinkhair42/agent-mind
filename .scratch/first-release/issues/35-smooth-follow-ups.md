@@ -8,8 +8,9 @@
 
 The owner sent two follow-ups to GitHub Copilot in VS Code from the installed app on 25 December 2026. Both arrived and were answered: the first real follow-ups. But it did not feel smooth. VS Code showed the thinking with a title and its time, let the words come one after another, and showed the time and duration of the turn. AgentMind showed only the finished answer.
 
-- [ ] Research for each agent: the best way in for every kind of session, and whether its thinking and words can be followed live
-- [ ] Research: how the best other products do it, and what they show between Enter and the first word
+- [ ] Research for Claude Code, Codex, OpenCode and Copilot: the best way in for every kind of session, and whether its thinking and words can be followed live
+- [x] Research: how the best other products do it, and what they show between Enter and the first word: [the report](../follow-ups-research/other-products.md)
+- [x] Research for Antigravity, Kiro and Replit, and for protocols that several agents share: [the report](../follow-ups-research/antigravity-kiro-replit-protocols.md)
 - [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured
 - [ ] A plan from it, which the owner sees before it is built
 - [ ] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
@@ -31,5 +32,11 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - AgentMind already connects to VS Code's agent host to send a follow-up, but does not stay to listen.
 - The page of a sub-agent is read again only when its last message or its state changes, compared by the second (`take` in `crates/desktop/src/ui/agents.rs`). Sub-agents mostly run tools and seldom write, and tools are not shown, so the page seems to stand still.
 - The live part is kept in memory for the page on screen only. It never reaches the graph, the search, agents over MCP or other computers' stores.
+- VS Code's agent host lets a second program follow a chat live, with thinking, words, tools and times, also from the middle of a turn. It does so for Copilot, Claude and Codex inside VS Code. No protocol does it for a session in a terminal.
+- Of the products looked at, none writes to a terminal session that is open already without one step before.
 
 Related: [33](33-follow-ups-after-an-error.md), [34](34-follow-ups-to-claude-without-effort.md), and [32](32-what-the-agent-did.md) for how steps look.
+
+## For the owner
+
+- Today a follow-up always waits until the agent is done. Nearly every other product also offers "Send now" for one message: the agent reads it after its present step, and nothing is cut off. Recommended: waiting stays the default, and a waiting message gets "Send now" where the agent supports it. That changes a part of [decision 0003](../../../docs/adr/0003-queued-follow-ups.md).
