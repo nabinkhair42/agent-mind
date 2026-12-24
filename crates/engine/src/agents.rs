@@ -38,11 +38,16 @@ impl Folders {
     /// This person's own. Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-        let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
-        let data = folder("AGENTMIND_HOME", ".agentmind");
+        let folder = |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
+            None => Ok(home.join(default)),
+            Some(path) if path.is_absolute() => Ok(path),
+            // It would become a folder inside the one AgentMind was started from.
+            Some(path) => Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display())),
+        };
+        let (data, claude, codex) = (folder("AGENTMIND_HOME", ".agentmind")?, folder("CLAUDE_CONFIG_DIR", ".claude")?, folder("CODEX_HOME", ".codex")?);
         create_private(&data)?;
         std::fs::create_dir_all(data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
-        Ok(Self { data, claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex") })
+        Ok(Self { data, claude, codex })
     }
 
     pub fn graph(&self) -> PathBuf {
