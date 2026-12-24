@@ -7,9 +7,9 @@ use super::session_view::SessionView;
 use super::sidebar::{Go, Sidebar};
 use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Overview};
+use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
-use agentmind_desktop::layout::{Layout, Look};
+use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -17,8 +17,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::cell::Cell;
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// "2 min" on a card must not stay "2 min".
@@ -40,22 +38,21 @@ pub struct Shell {
     search: Entity<InputState>,
     task: Entity<TaskForm>,
     changed: async_channel::Sender<()>,
+    /// Ends with the window, so it takes no message from the next one.
+    _reading: Task<()>,
     _watch: Vec<Subscription>,
 }
 
 impl Shell {
-    pub fn new(layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (changed, changes) = async_channel::bounded(1);
-        // A full channel means the window already knows it is out of date.
-        let backend = Arc::new(Backend::start({
-            let changed = changed.clone();
-            move || {
-                let _ = changed.try_send(());
-            }
-        }));
-        let shared = Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)) };
-
-        cx.spawn_in(window, async move |this, cx| {
+    /// `changes` says when what the window shows is out of date, and `changed` says so to it.
+    pub fn new(
+        shared: Shared,
+        (changed, changes): (async_channel::Sender<()>, async_channel::Receiver<()>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let layout = shared.layout.get();
+        let reading = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
                 let overview = cx.background_spawn(async move { backend.overview() }).await;
@@ -64,8 +61,7 @@ impl Shell {
                 }
                 let _ = changes.recv().await;
             }
-        })
-        .detach();
+        });
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CLOCK).await;
@@ -104,7 +100,7 @@ impl Shell {
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
         let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
-        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, search, changed, _watch: watch }
+        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {

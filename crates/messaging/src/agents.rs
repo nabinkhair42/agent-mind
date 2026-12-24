@@ -5,7 +5,7 @@ use agentmind::ingest;
 use serde_json::Value;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
@@ -14,21 +14,17 @@ use std::time::{Duration, Instant, SystemTime};
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 
-pub fn live() -> Vec<LiveSession> {
+pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
-    let data = crate::data_folder().unwrap_or_default();
     for session in &mut found {
-        session.can_send = crate::plugin_alive(&data, &session.session);
+        session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
             true => None,
             false if plugin_installed() => Some(Blocked::RestartSession),
             false => Some(Blocked::InstallPlugin),
         };
     }
-    let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from);
-    if let Some(home) = codex.or_else(|| Some(std::env::home_dir()?.join(".codex"))) {
-        found.extend(codex_sessions(&home));
-    }
+    found.extend(codex_sessions(codex));
     found
 }
 
@@ -102,9 +98,6 @@ fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String
     let mut child = launch("codex", &|command| {
         command.args(["exec", "--json", "-"]).current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
-        // Its own group, so stopping AgentMind from a terminal does not stop the task.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
         Ok(())
     })?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -179,7 +172,7 @@ fn needs_you(row: &Value) -> Option<String> {
 
 /// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open.
 // shortcut: that folder is not documented, use a session list command when Codex has one.
-fn codex_sessions(home: &Path) -> Vec<LiveSession> {
+pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     let locks = home.join("thread-writer-locks");
     let open: Vec<String> = std::fs::read_dir(&locks)
         .into_iter()
@@ -299,6 +292,8 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     static SHELL_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let mut command = Command::new(program);
     setup(&mut command)?;
+    // Its own group, so stopping AgentMind from a terminal stops neither a task nor a message on its way.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     match command.spawn() {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,

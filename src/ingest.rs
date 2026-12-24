@@ -377,7 +377,13 @@ fn fingerprint(file: &mut File, offset: u64) -> std::io::Result<i64> {
 
 /// Runs git in a folder that may belong to anyone: nothing it is configured to start may run.
 fn git(folder: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    // Ctrl+C must not stop git halfway: its commits would then be missing for good.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // No console, and no window for one.
+    let out = command
         .args(["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(["-c", "log.showSignature=false", "-C", folder])
         .args(args)

@@ -50,24 +50,21 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     // SAFETY: this is the only test in this program and no thread is running yet.
     unsafe {
         std::env::set_var("FAKE", &root);
-        std::env::set_var("AGENTMIND_HOME", &root);
-        std::env::set_var("CODEX_HOME", &codex_home);
         std::env::set_var("SHELL", bin.join("shell"));
         std::env::set_var("PATH", "/usr/bin:/bin"); // Without the agents, like an app opened from the Dock.
     }
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
     let (cwd, text) = (project.to_str().unwrap(), "--resume \"$(id)\"\nsecond line");
 
-    let error = |agent, cwd: &str| start(agent, cwd, text).unwrap_err().to_string();
-    assert!(error(Agent::Claude, cwd).contains("not found any projects"));
     let store = Store::open(&root.join("graph.db")).unwrap();
+    let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
-    assert_eq!(start(Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
+    assert_eq!(start(&store, Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{cwd}|--bg|--|{text}|"));
-    assert_eq!(start(Agent::Codex, cwd, text).unwrap(), "new-thread");
+    assert_eq!(start(&store, Agent::Codex, cwd, text).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{cwd}|exec|--json|-|{text}"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
@@ -80,11 +77,11 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, "two").unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    let blocked = || live_sessions().iter().map(|s| s.blocked).collect::<Vec<_>>();
+    let blocked = || live_sessions(&root, &codex_home).iter().map(|s| s.blocked).collect::<Vec<_>>();
     assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
-    assert_eq!(deliver(&store).unwrap(), 2);
+    assert_eq!(deliver(&store, &codex_home).unwrap(), 2);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message=two|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");

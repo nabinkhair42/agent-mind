@@ -37,7 +37,7 @@ impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
-        let changes = cx.new(|cx| Changes::new(shared.layout.get(), window, cx));
+        let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
             cx.subscribe(&changes, |this, _, arranged: &Arranged, cx| {
@@ -118,11 +118,11 @@ impl SessionView {
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.unread = !self.changes_seen(window);
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
-        let place = match (&self.session.state, &self.session.folder) {
-            (State::Elsewhere, _) => Place::Elsewhere("the computer it ran on".into()),
-            (_, folder) => Place::Here(folder.clone().unwrap_or_default()),
+        let place = match self.session.state {
+            State::Elsewhere => Place::Elsewhere("the computer it ran on".into()),
+            _ => Place::Here,
         };
-        let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone(), edited: detail.files.clone() };
+        let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone() };
         self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
     }
 

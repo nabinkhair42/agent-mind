@@ -1,18 +1,24 @@
-//! Everything the window can ask for. These calls touch the disk, so never make them on the window's thread.
+//! Everything the engine can be asked for. All calls but `open` and `start` touch the disk or wait for a program,
+//! so never make them on the window's thread.
 
-use crate::agents::{self, Agents};
+use crate::agents::{Agents, Folders};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Session};
-use crate::secrets::hide;
+use agentmind::secrets::clean as hide;
+use agentmind::store::Store;
 use agentmind_changes as changes;
 pub use agentmind_changes::{FileChange, Kind};
-use std::path::Path;
+use std::fs::{File, TryLockError};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
 
 pub struct App {
-    graph: OnceLock<Reply<Graph>>,
+    folders: Folders,
+    graph: OnceLock<Graph>,
     agents: Agents,
+    /// The system frees it when the program ends, also after a crash.
+    _lock: File,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -92,15 +98,38 @@ pub struct Diff {
 }
 
 impl App {
-    /// Starts the background work. `changed` is called from its thread whenever the window is out of date.
-    pub fn start(changed: impl Fn() + Send + 'static) -> Self {
-        Self { graph: OnceLock::new(), agents: Agents::start(changed) }
+    /// Only one engine can have a data folder.
+    pub fn open(folders: Folders) -> Reply<Self> {
+        let lock = File::create(folders.data.join("engine.lock")).map_err(text)?;
+        lock.try_lock().map_err(|e| match e {
+            TryLockError::WouldBlock => "AgentMind is already running on this computer.".into(),
+            TryLockError::Error(e) => text(e),
+        })?;
+        Ok(Self { folders, graph: OnceLock::new(), agents: Agents::default(), _lock: lock })
     }
 
-    /// Opened by the first call rather than at launch, so a locked file cannot freeze the window.
+    /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
+    pub fn start(&self, changed: impl Fn() + Clone + Send + 'static) {
+        self.agents.start(&self.folders, changed);
+    }
+
+    /// Finishes what is being read or sent, and starts nothing new.
+    pub fn stop(&self) {
+        self.agents.stop();
+    }
+
+    /// Opened by the first call that works rather than at launch, so a locked file cannot freeze the window.
     fn graph(&self) -> Reply<&Graph> {
-        let open = || Graph::open(&agents::graph_path().map_err(text)?).map_err(text);
-        self.graph.get_or_init(open).as_ref().map_err(String::clone)
+        if self.graph.get().is_none() {
+            let _ = self.graph.set(Graph::open(&self.folders.graph()).map_err(text)?);
+        }
+        Ok(self.graph.get().unwrap())
+    }
+
+    /// The folder of a session on this computer. Every question about a session's files comes through here.
+    fn folder(&self, session: &str) -> Reply<PathBuf> {
+        let folder = graph::folder(&self.graph()?.store().conn, session).map_err(text)?;
+        folder.ok_or("The folder of this session is not known on this computer.".into())
     }
 
     pub fn overview(&self) -> Reply<Overview> {
@@ -128,12 +157,26 @@ impl App {
         })
     }
 
-    /// How much a session on this computer changed. None when its folder has nothing to compare.
-    pub fn size(&self, session: &str, folder: &Path) -> Option<Size> {
-        let edited = graph::files(&self.graph().ok()?.store().conn, session).ok()?;
-        let files = changed_files(folder, &Compare::Session, &edited).ok().filter(|f| !f.is_empty())?;
+    /// How much a session changed. None when its folder has nothing to compare.
+    pub fn size(&self, session: &str) -> Option<Size> {
+        let files = self.changed_files(session, &Compare::Session).ok().filter(|f| !f.is_empty())?;
         let sum = |count: fn(&FileChange) -> u32| files.iter().map(|f| count(f) as usize).sum();
         Some(Size { files: files.len(), added: sum(|f| f.added), removed: sum(|f| f.removed) })
+    }
+
+    pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+        let folder = self.folder(session)?;
+        let files = changes::changed_files(&folder, &compare.scope()).map_err(text)?;
+        if *compare != Compare::Session {
+            return Ok(files);
+        }
+        let edited = graph::files(&self.graph()?.store().conn, session).map_err(text)?;
+        changes::session_files(&folder, files, &edited).map_err(text)
+    }
+
+    pub fn diff(&self, session: &str, compare: &Compare, file: &FileChange) -> Reply<Diff> {
+        let diff = changes::diff(&self.folder(session)?, &compare.scope(), file).map_err(text)?;
+        Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
@@ -165,23 +208,15 @@ impl App {
         if computer != HERE {
             return Err("Tasks can only be started on this computer for now.".into());
         }
-        self.agents.start_task(agent, folder, task).map_err(text)
+        // Its own connection, because the agent can take half a minute.
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        self.agents.start_task(&store, agent, folder, task).map_err(text)
     }
-}
-
-pub fn changed_files(folder: &Path, compare: &Compare, edited: &[String]) -> Reply<Vec<FileChange>> {
-    let files = changes::changed_files(folder, &compare.scope()).map_err(text)?;
-    if *compare == Compare::Session { changes::session_files(folder, files, edited).map_err(text) } else { Ok(files) }
 }
 
 /// A file's name as it may be drawn.
 pub fn shown_path(path: &str) -> String {
-    changes::visible(path)
-}
-
-pub fn diff(folder: &Path, compare: &Compare, file: &FileChange) -> Reply<Diff> {
-    let diff = changes::diff(folder, &compare.scope(), file).map_err(text)?;
-    Ok(Diff { text: as_text(&file.path, &diff), cut: diff.cut })
+    hide(&changes::visible(path))
 }
 
 fn as_text(path: &str, diff: &changes::Diff) -> String {

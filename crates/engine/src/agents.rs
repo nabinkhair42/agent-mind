@@ -1,0 +1,266 @@
+//! The background work, in parts that fail separately: reading transcripts, watching agents and delivering follow-ups.
+
+use crate::app::Followup;
+use crate::graph::{Agent, LiveMap};
+use agentmind::ingest::{Ingester, transcripts};
+use agentmind::secrets;
+use agentmind::store::Store;
+use agentmind_messaging as messaging;
+use std::collections::HashMap;
+use std::error::Error;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::{JoinHandle, sleep, spawn};
+use std::time::{Duration, Instant};
+
+type Res<T> = Result<T, Box<dyn Error>>;
+
+const PAUSE: Duration = Duration::from_secs(3);
+/// Until a transcript that could not be read is tried again.
+const RETRY: Duration = Duration::from_secs(60);
+/// Longer than an agent may take to accept a follow-up.
+const LONGEST_STOP: Duration = Duration::from_secs(35);
+
+/// Where AgentMind keeps its data, and where the agents keep theirs.
+#[derive(Clone)]
+pub struct Folders {
+    pub data: PathBuf,
+    pub claude: PathBuf,
+    pub codex: PathBuf,
+}
+
+impl Folders {
+    /// This person's own. Creates the data folder.
+    pub fn find() -> Res<Self> {
+        let home = std::env::home_dir().ok_or("cannot find your home folder")?;
+        let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
+        let data = folder("AGENTMIND_HOME", ".agentmind");
+        create_private(&data)?;
+        Ok(Self { data, claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex") })
+    }
+
+    pub fn graph(&self) -> PathBuf {
+        self.data.join("graph.db")
+    }
+}
+
+#[derive(Default)]
+pub struct Agents {
+    live: Arc<Mutex<LiveMap>>,
+    /// A message wakes a part. Dropping the sender ends it.
+    parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
+}
+
+impl Agents {
+    pub fn start(&self, folders: &Folders, changed: impl Fn() + Clone + Send + 'static) {
+        let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
+        let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
+        let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
+        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
+        let f = folders.clone();
+        let sending = keep("sending follow-ups", move |woken| deliver(&f, &changed, woken));
+        self.parts.lock().unwrap().extend([watching, reading, sending]);
+    }
+
+    pub fn stop(&self) {
+        let parts = std::mem::take(&mut *self.parts.lock().unwrap());
+        // Not for the first part: asking agents what they do can be left halfway, and one may not answer.
+        let threads: Vec<_> = parts.into_iter().map(|(_, thread)| thread).skip(1).collect();
+        let begun = Instant::now();
+        while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
+            sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wake(&self) {
+        for (part, _) in self.parts.lock().unwrap().iter() {
+            let _ = part.send(());
+        }
+    }
+
+    pub fn live(&self) -> LiveMap {
+        self.live.lock().unwrap().clone()
+    }
+
+    /// Follow-ups still to be delivered, and those that failed and were not sent again since.
+    pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
+        let mut all = messaging::queued(store, bare(session))?;
+        let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
+        let mut ix = 0;
+        all.retain(|q| {
+            ix += 1;
+            !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
+        });
+        Ok(all.into_iter().filter_map(followup).collect())
+    }
+
+    pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
+        messaging::enqueue(store, bare(session), message)?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
+    pub fn send_again(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        let queued = messaging::queued(store, bare(session))?;
+        let failed = queued.iter().find(|q| q.id == id).ok_or("That follow-up no longer exists.")?;
+        self.send(store, session, &failed.text)
+    }
+
+    /// Starts a task on this computer and returns its session's id.
+    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
+        let id = messaging::start(store, agent, folder, task)?;
+        self.wake();
+        Ok(format!("session:{id}"))
+    }
+}
+
+fn followup(q: messaging::Queued) -> Option<Followup> {
+    let why = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
+    (q.status != "sent").then(|| Followup { id: q.id, text: secrets::clean(&q.text), failed: why })
+}
+
+/// The graph's id for a session, without its prefix, is the agent's own id.
+fn bare(session: &str) -> &str {
+    session.strip_prefix("session:").unwrap_or(session)
+}
+
+/// Runs one part of the work until its sender is dropped, and starts it again when it fails.
+fn keep(name: &'static str, work: impl Fn(&Receiver<()>) -> Res<()> + Send + 'static) -> (Sender<()>, JoinHandle<()>) {
+    let (wake, woken) = channel();
+    let thread = spawn(move || {
+        while let Err(e) = safely(|| work(&woken)) {
+            eprintln!("agentmind: {name} stopped, trying again: {e}");
+            if !wait(&woken, PAUSE) {
+                return;
+            }
+        }
+    });
+    (wake, thread)
+}
+
+/// Turns a panic into an error, so it ends only what caused it.
+fn safely<T>(work: impl FnOnce() -> Res<T>) -> Res<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()))
+}
+
+/// Returns early when woken, and false when the engine stops.
+fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
+    let goes_on = woken.recv_timeout(pause) != Err(RecvTimeoutError::Disconnected);
+    woken.try_iter().for_each(drop);
+    goes_on
+}
+
+fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+    let mut store = Store::open(&folders.graph())?;
+    let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
+    loop {
+        let (mut updated, mut last) = (false, Instant::now());
+        for (agent, path) in transcripts(&folders.claude, &folders.codex) {
+            if woken.try_recv() == Err(TryRecvError::Disconnected) {
+                return Ok(());
+            }
+            if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
+                continue;
+            }
+            match safely(|| ingester.file(&mut store, agent, &path)) {
+                Ok(new) => updated |= new,
+                Err(e) => {
+                    eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
+                    ingester = Ingester::new();
+                    failed.insert(path, Instant::now());
+                }
+            }
+            // The first scan can take minutes. SQLite looks every 100 ms whether it can write, so this lets others in.
+            if last.elapsed() > Duration::from_secs(1) {
+                sleep(Duration::from_millis(110));
+                last = Instant::now();
+            }
+        }
+        if updated {
+            changed();
+            let _ = worked.send(());
+        }
+        if !wait(woken, PAUSE) {
+            return Ok(());
+        }
+    }
+}
+
+/// Asks the agents again when a session did something. Otherwise it rests a hundred times as long as they took to
+/// answer, because each question starts their whole program.
+fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+    loop {
+        let asked = Instant::now();
+        let sessions = messaging::live_sessions(&folders.data, &folders.codex);
+        let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), s)).collect();
+        let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
+        if std::mem::replace(&mut *live.lock().unwrap(), now.clone()) != now {
+            changed();
+        }
+        if !wait(woken, rest) {
+            return Ok(());
+        }
+    }
+}
+
+fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+    let store = Store::open(&folders.graph())?;
+    let mut seen = (0, 0);
+    loop {
+        messaging::deliver(&store, &folders.codex)?;
+        // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
+        let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
+        if std::mem::replace(&mut seen, now) != now {
+            changed();
+        }
+        if !wait(woken, PAUSE) {
+            return Ok(());
+        }
+    }
+}
+
+/// The graph holds conversations, so only this user may open the folder.
+fn create_private(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivered_follow_ups_are_hidden_and_failures_say_why() {
+        let one = |status: &str| {
+            let (id, session, text) = (1, "a".into(), "hi".into());
+            followup(messaging::Queued { id, session, text, status: status.into() })
+        };
+        assert_eq!(one("sent"), None);
+        assert_eq!(one("waiting").unwrap().failed, None);
+        assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
+        let text = "use ghp_abcdefghijklmnopqrstuvwxyz".into();
+        let shown = followup(messaging::Queued { id: 1, session: "a".into(), text, status: "waiting".into() }).unwrap().text;
+        assert_eq!(shown, "use [secret removed: GitHub token]");
+    }
+
+    #[test]
+    fn a_panic_ends_only_the_work_that_caused_it() {
+        let (told, tell) = channel();
+        let tried = std::sync::atomic::AtomicBool::new(false);
+        let (wake, thread) = keep("a test", move |woken| {
+            assert!(tried.swap(true, std::sync::atomic::Ordering::SeqCst), "made up");
+            told.send(())?;
+            while wait(woken, PAUSE) {}
+            Ok(())
+        });
+        wake.send(()).unwrap();
+        tell.recv_timeout(2 * PAUSE).unwrap();
+        drop(wake);
+        thread.join().unwrap();
+    }
+}

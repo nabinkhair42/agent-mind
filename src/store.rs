@@ -61,6 +61,9 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        // One at a time: SQLite does not wait when two connections set up a new file.
+        static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _alone = ALONE.lock();
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(30))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -399,6 +402,18 @@ pub fn clip(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_graph_can_be_opened_several_times_at_once() {
+        for n in 0..20 {
+            let path = std::env::temp_dir().join(format!("agentmind-new-{}-{n}.db", std::process::id()));
+            std::thread::scope(|all| {
+                let threads: Vec<_> = (0..4).map(|_| all.spawn(|| Store::open(&path).map(drop))).collect();
+                threads.into_iter().for_each(|t| t.join().unwrap().unwrap());
+            });
+            std::fs::remove_file(path).unwrap();
+        }
+    }
 
     #[test]
     fn a_graph_cleaned_by_older_rules_is_cleaned_again() {

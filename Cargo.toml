@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/messaging", "crates/sync", "crates/desktop", "crates/cli", "crates/changes"]
+members = [".", "crates/messaging", "crates/sync", "crates/engine", "crates/desktop", "crates/cli", "crates/changes"]
 
 [workspace.dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }

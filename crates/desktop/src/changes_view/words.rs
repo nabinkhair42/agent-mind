@@ -1,7 +1,6 @@
 //! What the changes panel says, and which line it stays at. No window code.
 
 use agentmind_desktop::app::{Compare, FileChange, Kind, shown_path};
-use agentmind_desktop::secrets::hide;
 
 /// A changed file with its names as they may be drawn.
 #[derive(Clone, PartialEq, Debug)]
@@ -16,10 +15,10 @@ pub struct Row {
 
 impl Row {
     pub fn new(file: FileChange) -> Self {
-        let path = hide(&shown_path(&file.path));
+        let path = shown_path(&file.path);
         // An untracked project inside this one ends with a slash, which belongs to its name.
         let split = path.trim_end_matches('/').rfind('/').map_or(0, |ix| ix + 1);
-        let from = file.old_path.as_deref().map(|p| hide(&shown_path(p)));
+        let from = file.old_path.as_deref().map(shown_path);
         Self { name: path[split..].into(), folder: path[..split].trim_end_matches('/').into(), from, file }
     }
 

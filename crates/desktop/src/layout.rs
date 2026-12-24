@@ -1,6 +1,6 @@
 //! The look and the sizes the user chose, kept between launches.
 
-use crate::agents::data_folder;
+use agentmind_engine::Folders;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -42,12 +42,12 @@ impl Default for Layout {
 impl Layout {
     /// A missing or damaged file gives the default layout: losing these sizes costs nothing.
     pub fn load() -> Self {
-        let read = || serde_json::from_slice(&std::fs::read(data_folder().ok()?.join("desktop.json")).ok()?).ok();
+        let read = || serde_json::from_slice(&std::fs::read(Folders::find().ok()?.data.join("desktop.json")).ok()?).ok();
         read().unwrap_or_default()
     }
 
     pub fn save(&self) {
-        let write = || Ok::<_, Box<dyn std::error::Error>>(std::fs::write(data_folder()?.join("desktop.json"), serde_json::to_vec(self)?)?);
+        let write = || Ok::<_, Box<dyn std::error::Error>>(std::fs::write(Folders::find()?.data.join("desktop.json"), serde_json::to_vec(self)?)?);
         if let Err(e) = write() {
             eprintln!("agentmind: could not save the window layout: {e}");
         }

@@ -1,28 +1,26 @@
 //! What the window shows, read from the graph.
 
+use agentmind::secrets::clean;
 use agentmind::store::{Store, clip};
+pub use agentmind_messaging::Agent;
+use agentmind_messaging::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const PAGE: usize = 60;
 
 /// Two connections, so a slow search never holds up opening a session.
 pub struct Graph {
-    main: Mutex<Store>,
+    /// Team sync will use this one too, so never keep it locked while an agent, git or the network has to answer.
+    main: Arc<Mutex<Store>>,
     finder: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
     /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
     latest: Mutex<HashMap<String, (i64, Latest)>>,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Agent {
-    Claude,
-    Codex,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,19 +34,8 @@ pub enum State {
     Elsewhere,
 }
 
-/// What an agent on this computer is doing right now.
-#[derive(Clone, PartialEq)]
-pub struct Live {
-    pub agent: Agent,
-    pub state: State,
-    /// What the session waits for, in the agent's words.
-    pub needs_you: Option<String>,
-    /// Why it cannot take a follow-up; none when it can.
-    pub blocked: Option<String>,
-}
-
 /// Open sessions by node id.
-pub type LiveMap = HashMap<String, Live>;
+pub type LiveMap = HashMap<String, LiveSession>;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Session {
@@ -142,7 +129,7 @@ impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
         let (main, finder) = (Store::open(path)?, Store::open(path)?);
         Ok(Self {
-            main: Mutex::new(main),
+            main: Arc::new(Mutex::new(main)),
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
             latest_search: AtomicU64::new(0),
@@ -182,9 +169,17 @@ impl Graph {
                 project: row.get(2)?,
                 at,
                 agent: open.map(|o| o.agent).or(source.map(|s| s.0)),
-                state: open.map_or(if source.is_some() { State::Finished } else { State::Elsewhere }, |o| o.state),
-                needs_you: open.and_then(|o| o.needs_you.clone()),
-                blocked: open.and_then(|o| o.blocked.clone()),
+                state: match open.map(|o| o.busy) {
+                    Some(Some(true)) => State::Working,
+                    Some(Some(false)) => State::Ready,
+                    Some(None) => State::Open,
+                    None if source.is_some() => State::Finished,
+                    None => State::Elsewhere,
+                },
+                needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
+                blocked: open.filter(|o| !o.can_send).map(|o| {
+                    o.blocked.map_or_else(|| "This session cannot take follow-ups. Type your message in the session itself.".into(), |b| b.to_string())
+                }),
                 folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
                 latest,
                 queued: 0,
@@ -300,6 +295,13 @@ pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
             Commit { hash: hash.into(), message: message.into() }
         })
         .collect())
+}
+
+/// Where a session on this computer runs. None when its transcript is not here.
+pub fn folder(conn: &Connection, session: &str) -> Result<Option<PathBuf>> {
+    conn.prepare_cached("SELECT cwd FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
+        .query_row([session], |r| Ok(r.get::<_, String>(0)?.into()))
+        .optional()
 }
 
 pub fn files(conn: &Connection, session: &str) -> Result<Vec<String>> {
@@ -423,7 +425,7 @@ mod tests {
     use agentmind::store::{put_edge, put_node};
 
     fn graph(name: &str) -> Graph {
-        let path = std::env::temp_dir().join(format!("agentmind-desktop-{name}-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("agentmind-graph-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let graph = Graph::open(&path).unwrap();
         let mut store = graph.store();
@@ -460,7 +462,15 @@ mod tests {
         let graph = graph("sessions");
         let live = LiveMap::from([(
             "session:b".into(),
-            Live { agent: Agent::Claude, state: State::Working, needs_you: None, blocked: None },
+            LiveSession {
+                agent: Agent::Claude,
+                session: "b".into(),
+                cwd: String::new(),
+                busy: Some(true),
+                needs_you: Some("Use password=zebrafish1?".into()),
+                can_send: true,
+                blocked: None,
+            },
         )]);
         let sessions = graph.sessions(&live).unwrap();
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
@@ -472,6 +482,7 @@ mod tests {
                 ("session:c", "me/old", State::Elsewhere, None),
             ]
         );
+        assert_eq!(sessions[0].needs_you.as_deref(), Some("Use password=[secret removed: password]"));
         assert_eq!(sessions[1].latest.line, "note 149 about coupons");
         assert_eq!(projects(&graph.store().conn).unwrap(), ["me/new", "me/old", "me/empty"]);
 

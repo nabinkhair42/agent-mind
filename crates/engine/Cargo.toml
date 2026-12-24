@@ -1,0 +1,12 @@
+[package]
+name = "agentmind-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Everything AgentMind does, without a window"
+
+[dependencies]
+agentmind = { path = "../.." }
+agentmind-changes = { path = "../changes" }
+agentmind-messaging = { path = "../messaging" }
+rusqlite.workspace = true

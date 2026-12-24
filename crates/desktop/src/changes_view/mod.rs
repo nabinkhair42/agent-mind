@@ -16,8 +16,8 @@ use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectGrou
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 use words::Row;
 
@@ -48,7 +48,7 @@ pub fn bind_keys(cx: &mut App) {
 
 #[derive(Clone, PartialEq)]
 pub enum Place {
-    Here(PathBuf),
+    Here,
     /// The name of the computer that has the project.
     Elsewhere(String),
 }
@@ -59,8 +59,6 @@ pub struct Source {
     pub session: String,
     pub place: Place,
     pub commits: Vec<Commit>,
-    /// As in `Detail::files`.
-    pub edited: Vec<String>,
 }
 
 /// The person changed the panel's own sizes. Keep them in the layout.
@@ -130,6 +128,7 @@ struct Lines {
 }
 
 pub struct Changes {
+    backend: Arc<app::App>,
     source: Option<Source>,
     compare: Compare,
     choice: Entity<SelectState<Choices>>,
@@ -182,7 +181,7 @@ impl Render for Divider {
 }
 
 impl Changes {
-    pub fn new(layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<app::App>, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let choice = cx.new(|cx| SelectState::new(choices(&[]), Some(IndexPath::new(0)), window, cx));
         let watch = vec![
             cx.subscribe_in(&choice, window, |this, _, event: &SelectEvent<Choices>, window, cx| {
@@ -201,6 +200,7 @@ impl Changes {
             }),
         ];
         Self {
+            backend,
             source: None,
             compare: Compare::Session,
             choice,
@@ -255,21 +255,19 @@ impl Changes {
         if self.reading { self.again = true } else { self.read(window, cx) }
     }
 
-    fn folder(&self) -> Option<PathBuf> {
-        match &self.source.as_ref()?.place {
-            Place::Here(folder) => Some(folder.clone()),
-            Place::Elsewhere(_) => None,
-        }
+    /// None when its changes cannot be read.
+    fn session(&self) -> Option<String> {
+        self.source.as_ref().filter(|s| s.place == Place::Here).map(|s| s.session.clone())
     }
 
     /// A new task replaces the one before, so a late answer to an old question is never shown.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(folder), Some(source)) = (self.folder(), &self.source) else { return cx.notify() };
-        let (compare, edited) = (self.compare.clone(), source.edited.clone());
+        let Some(session) = self.session() else { return cx.notify() };
+        let (backend, compare) = (self.backend.clone(), self.compare.clone());
         (self.reading, self.again) = (true, false);
         self.wait(cx);
         self.list_task = cx.spawn_in(window, async move |this, cx| {
-            let read = move || Ok(app::changed_files(&folder, &compare, &edited)?.into_iter().map(Row::new).collect());
+            let read = move || Ok(backend.changed_files(&session, &compare)?.into_iter().map(Row::new).collect());
             let files: Result<Vec<Row>, String> = cx.background_spawn(async move { read() }).await;
             let _ = this.update_in(cx, |this, window, cx| this.list(files, window, cx));
         });
@@ -325,7 +323,7 @@ impl Changes {
     }
 
     fn read_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(row), Some(folder)) = (self.row().cloned(), self.folder()) else {
+        let (Some(row), Some(session)) = (self.row().cloned(), self.session()) else {
             (self.shown, self.next, self.failed, self.outdated, self.diff_task) = (None, None, None, false, Task::ready(()));
             return cx.notify();
         };
@@ -335,11 +333,11 @@ impl Changes {
         }
         // It may belong to a file that is no longer the selected one.
         self.next = None;
-        let compare = self.compare.clone();
+        let (backend, compare) = (self.backend.clone(), self.compare.clone());
         self.diff_task = cx.spawn_in(window, async move |this, cx| {
             let (row, compare, lines) = cx
                 .background_spawn(async move {
-                    let lines = lines(&folder, &compare, &row);
+                    let lines = lines(&backend, &session, &compare, &row);
                     (row, compare, lines)
                 })
                 .await;
@@ -623,8 +621,8 @@ impl Changes {
 }
 
 /// Runs in the background.
-fn lines(folder: &std::path::Path, compare: &Compare, row: &Row) -> Result<Lines, Missing> {
-    let diff = app::diff(folder, compare, &row.file).map_err(|why| Missing::Failed(why.into()))?;
+fn lines(backend: &app::App, session: &str, compare: &Compare, row: &Row) -> Result<Lines, Missing> {
+    let diff = backend.diff(session, compare, &row.file).map_err(|why| Missing::Failed(why.into()))?;
     let about = words::about_file(&diff.text);
     if !diff.text.contains("\n@@") {
         return Err(Missing::Nothing(about.unwrap_or(row.no_changed_lines().into()).into()));

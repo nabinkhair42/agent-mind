@@ -1,10 +1,7 @@
-//! AgentMind without its window: what it shows and what it can do.
+//! What the window decides, without its drawing code.
 
-mod agents;
-pub mod app;
+pub use agentmind_engine::{app, graph};
 pub mod board;
-pub mod graph;
 pub mod layout;
-pub mod secrets;
 pub mod sidebar;
 pub mod words;

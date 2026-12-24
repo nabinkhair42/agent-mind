@@ -16,19 +16,28 @@ mod ui {
     pub(crate) use crate::{panel, secret};
 }
 
+use agentmind::store::{Store, put_edge, put_node};
+use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::graph::Commit;
 use agentmind_desktop::layout::{Layout, Look};
+use agentmind_engine::Folders;
 use changes_view::{Changes, Place, Source};
 use gpui_kit::*;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 fn main() {
     let case = std::env::args().nth(1).unwrap_or("project".into());
     let root = std::env::temp_dir().join(format!("agentmind-changes-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     println!("{}", root.display());
-    let source = make(&case, &root);
+    let (project, data) = (root.join("project"), root.join("data"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let source = make(&case, &project, &data);
+    // It is not started, so it reads no sessions and asks no agents.
+    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone() }).unwrap());
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
@@ -46,7 +55,7 @@ fn main() {
         let options = WindowOptions { window_bounds: Some(bounds), ..Default::default() };
         let open = |window: &mut Window, cx: &mut App| {
             let panel = cx.new(|cx| {
-                let mut panel = Changes::new(Layout::default(), window, cx);
+                let mut panel = Changes::new(backend, Layout::default(), window, cx);
                 panel.show(source, window, cx);
                 panel
             });
@@ -102,10 +111,11 @@ fn since_start() -> f64 {
     START.elapsed().as_secs_f64() * 1000.
 }
 
-fn make(case: &str, root: &Path) -> Source {
-    let mut source = Source { session: "made-up".into(), place: Place::Here(root.into()), commits: vec![], edited: vec![] };
+fn make(case: &str, root: &Path, data: &Path) -> Source {
+    let (mut folder, mut edited) = (root.to_path_buf(), Vec::new());
+    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commits: vec![] };
     match case {
-        "gone" => source.place = Place::Here(root.join("gone")),
+        "gone" => folder = root.join("gone"),
         "elsewhere" => source.place = Place::Elsewhere("Studio Mac".into()),
         "no-git" => {}
         _ => {
@@ -123,11 +133,25 @@ fn make(case: &str, root: &Path) -> Source {
                     Commit { hash: second, message: why.into() },
                     Commit { hash: first, message: "Count money in cents".into() },
                 ];
-                source.edited = after(root);
+                edited = after(root);
             }
         }
     }
+    remember(data, &folder, &edited);
     source
+}
+
+/// What the engine knows of the session.
+fn remember(data: &Path, folder: &Path, edited: &[String]) {
+    let mut store = Store::open(&data.join("graph.db")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    let row = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('', 0, 'made-up', ?1, '', 0)";
+    tx.execute(row, [folder.to_str().unwrap()]).unwrap();
+    for file in edited {
+        put_node(&tx, file, "file", file, "", "").unwrap();
+        put_edge(&tx, "session:made-up", "edited", file, "").unwrap();
+    }
+    tx.commit().unwrap();
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -160,7 +184,7 @@ const LONG: &str = "packages/storefront/src/components/checkout/payment/methods/
 /// Every third line differs between two versions.
 fn many_lines(version: u32) -> String {
     let line = |n: u32| {
-        let value = if n % 3 == 0 { n * version } else { n };
+        let value = if n.is_multiple_of(3) { n * version } else { n };
         format!("    pub fn step_{n}(&self, input: &str) -> Option<u32> {{ self.steps.get(input).map(|s| s + {value}) }}\n")
     };
     (0..7_500).map(line).collect()

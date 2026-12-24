@@ -16,7 +16,7 @@ pub enum Agent {
 }
 
 /// An agent session that is running on this machine right now.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveSession {
     pub agent: Agent,
     /// Matches the graph's node id without its `session:` prefix.
@@ -74,8 +74,9 @@ CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 ";
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
-pub fn live_sessions() -> Vec<LiveSession> {
-    agents::live()
+/// `data` is AgentMind's folder, and `codex` the one Codex keeps its sessions in.
+pub fn live_sessions(data: &Path, codex: &Path) -> Vec<LiveSession> {
+    agents::live(data, codex)
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -122,35 +123,31 @@ pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
 }
 
 /// Delivers what can be delivered now and returns how many were sent. Safe to call from several processes.
-pub fn deliver(store: &Store) -> Res<usize> {
+pub fn deliver(store: &Store, codex: &Path) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
-    fail_abandoned(store, data_folder().as_deref())?;
+    fail_abandoned(store, data_folder(store))?;
     let waiting: bool =
         store.conn.query_row("SELECT EXISTS(SELECT 1 FROM follow_up WHERE status = 'waiting')", [], |r| r.get(0))?;
     if !waiting {
         return Ok(0);
     }
-    deliver_to(store, &agents::live(), agents::send)
+    deliver_to(store, &agents::codex_sessions(codex), agents::send)
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this.
-pub fn start(agent: Agent, cwd: &str, text: &str) -> Res<String> {
+pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> {
     check(text)?;
-    let graph = data_folder().ok_or("cannot find your home folder")?.join("graph.db");
-    if !graph.exists() {
-        return Err("AgentMind has not found any projects on this computer yet.".into());
-    }
-    let folder = known_project(&Store::open(&graph)?, cwd)?;
+    let folder = known_project(store, cwd)?;
     match agent {
         Agent::Claude => agents::start_claude(&folder, text),
         Agent::Codex => agents::start_codex(&folder, text),
     }
 }
 
-fn data_folder() -> Option<PathBuf> {
-    let set = std::env::var_os("AGENTMIND_HOME").map(PathBuf::from);
-    set.or_else(|| Some(std::env::home_dir()?.join(".agentmind")))
+/// The folder the graph is in. None for a graph in memory.
+fn data_folder(store: &Store) -> Option<&Path> {
+    store.conn.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty())
 }
 
 fn check(text: &str) -> Res<()> {
@@ -248,7 +245,7 @@ fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
 fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Res<T> {
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
     let result = apply(&tx)?;
-    if let Some(folder) = store.conn.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(folder) = data_folder(store) {
         let open: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending'))",
             [session],

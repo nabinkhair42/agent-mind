@@ -171,7 +171,7 @@ impl Board {
         self.measuring = Some(cx.spawn(async move |this, cx| {
             while let Ok(Some(session)) = this.update(cx, |this, _| this.unmeasured.pop()) {
                 let (backend, asked) = (backend.clone(), session.clone());
-                let size = cx.background_spawn(async move { backend.size(&asked.id, asked.folder.as_ref()?) }).await;
+                let size = cx.background_spawn(async move { backend.size(&asked.id) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.sizes.insert(session.id.clone(), (session.at, size));
                     cx.notify();

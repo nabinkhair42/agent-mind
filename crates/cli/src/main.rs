@@ -1,13 +1,12 @@
 use agentmind::{ingest, mcp, store};
+use agentmind_engine::{Folders, app::App};
 use agentmind_messaging as messaging;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
 
-  agentmind watch                     keep the graph up to date in the background
+  agentmind run                       do all the work of the app without its window
   agentmind scan                      update the graph once
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
@@ -25,37 +24,35 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["watch", "scan", "recent", "search", "mcp", "claude-next", "claude-done"].contains(&command) {
+    if !["run", "scan", "recent", "search", "mcp", "claude-next", "claude-done"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
-    let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-    let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
-    let data = folder("AGENTMIND_HOME", ".agentmind");
-    create_private(&data)?;
-    let mut store = store::Store::open(&data.join("graph.db"))?;
+    let folders = Folders::find()?;
+    if command == "run" {
+        let (stop, stopped) = std::sync::mpsc::channel();
+        ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
+        let engine = App::open(folders)?;
+        engine.start(|| {});
+        eprintln!("agentmind: running. Press Ctrl+C to stop.");
+        stopped.recv()?;
+        eprintln!("agentmind: stopping");
+        engine.stop();
+        return Ok(());
+    }
+    let mut store = store::Store::open(&folders.graph())?;
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
 
     match command {
-        "watch" | "scan" => {
-            let (claude, codex) = (folder("CLAUDE_CONFIG_DIR", ".claude"), folder("CODEX_HOME", ".codex"));
-            let mut ingester = ingest::Ingester::new();
-            loop {
-                let mut updated = 0;
-                for (agent, path) in ingest::transcripts(&claude, &codex) {
-                    match ingester.file(&mut store, agent, &path) {
-                        Ok(changed) => updated += changed as u32,
-                        Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),
-                    }
+        "scan" => {
+            let (mut ingester, mut updated) = (ingest::Ingester::new(), 0);
+            for (agent, path) in ingest::transcripts(&folders.claude, &folders.codex) {
+                match ingester.file(&mut store, agent, &path) {
+                    Ok(changed) => updated += changed as u32,
+                    Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),
                 }
-                if updated > 0 || command == "scan" {
-                    eprintln!("agentmind: updated {updated} sessions");
-                }
-                if command == "scan" {
-                    return Ok(());
-                }
-                std::thread::sleep(Duration::from_secs(5));
             }
+            eprintln!("agentmind: updated {updated} sessions");
         }
         "recent" => {
             let hours = if arg(2).is_empty() { 24 } else { arg(2).parse().map_err(|_| "hours must be a number")? };
@@ -70,13 +67,5 @@ fn run() -> Res<()> {
         }
         _ => mcp::serve(&store, std::io::stdin().lock(), std::io::stdout().lock())?,
     }
-    Ok(())
-}
-
-/// The graph holds conversations, so only this user may open the folder.
-fn create_private(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     Ok(())
 }
