@@ -18,6 +18,8 @@
 #   clock            one clock is an hour ahead and one an hour behind; one is set back after an invite was made
 #   asleep [team] [minutes]   a computer is paused, 1 minute unless you say 20
 #   messages [team] [count]   follow-ups from every computer to every other at once
+#   away [team] [count]       follow-ups for a computer that is closed, while the senders are closed and killed too
+#   rough 10 [count]          a team in two networks, with some killed and some cut off at the same moment
 #   remove-offline, remove-syncing, remove-sending
 #   mac              this computer joins the team too (macOS only)
 #   clean            removes what a case left behind; `clean all` also the image and the build
@@ -241,12 +243,50 @@ asleep() {
     sleep $((minutes * 60)); more $(all); docker unpause "$p-c2" >/dev/null
     since=$(now); step "c2 is awake" "$limit" $(all)
 }
+# write <first> <last> <numbers...>: each writes follow-ups with these numbers to both sessions of every other computer.
+write() { local first=$1 last=$2 n; shift 2; for n in "$@"; do c "$n" computer ask flood "c$n" "$first" "$last" 60 >/dev/null || { say "FAULT  c$n wrote nothing"; failed=1; } & done; wait; }
+# got <count> <numbers...>: these have follow-ups 1 to count from each other, once and in order.
+got() {
+    local count=$1 said; shift
+    if said=$(eye received "$count" "$limit" $(names "$@") 2>&1); then say "ok     $said"; else say "FAULT  $said"; failed=1; fi
+}
+away() {
+    local count=${1:-20} n
+    begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
+    stop 2; say "c2 is closed, and each other computer writes $count follow-ups to both sessions of every other one"
+    write 1 "$count" $(but 2); got "$count" $(but 2); say "follow-ups of c1: $(eye queued c1)"
+    stop 1; start 1 run; up 1; [ "$team" = 2 ] || { kill_hard 3; start 3 run; up 3; }
+    say "c1 was closed and opened, c3 was killed and opened; $count more each"
+    write $((count + 1)) $((2 * count)) $(but 2); got $((2 * count)) $(but 2); say "follow-ups of c1: $(eye queued c1)"
+    [ "$(eye arrived c1 c2)" = 0 ] || { say "FAULT  c2 is closed but got some"; failed=1; }
+    since=$(now); start 2 run; until [ "$(eye arrived c1 c2)" -gt 0 ]; do [ "$(($(date +%s) - begun))" -lt 900 ] || break; done
+    kill_hard 1; say "c2 is open, and c1 was killed while it hands over: $(eye queued c1)"; start 1 run
+    up 2; write 1 $((2 * count)) 2; got $((2 * count)) $(all)
+    say "follow-ups of c1: $(eye queued c1)"
+    step "and all in step, since c2 is open" "$limit" $(all)
+}
+# Odd and even numbers are in two networks with only a relay between them. c3 and c4 are killed, c5 and c6 are cut off.
+rough() {
+    [ "$team" -gt 6 ] || { echo "this takes 7 computers"; exit 1; }
+    local count=${1:-5} n; local rest="1 2 $(seq -s ' ' 7 "$team")"
+    begin; docker network create --internal "$p-b" >/dev/null; docker network connect --alias servers "$p-b" "$p-relay"
+    for n in $(all); do computer "$n" "$([ $((n % 2)) = 1 ] && echo a || echo b)" & done; wait
+    c 1 ping -c1 -W1 "$(c 2 hostname -i)" >/dev/null 2>&1 && { say "FAULT  the two networks can reach each other, so this proves nothing"; failed=1; }
+    gather_at_once; step "the team of $team is together, half of it through a relay" "$limit" $(all)
+    kill_hard 3 & kill_hard 4 & c 5 ip link set eth0 down & c 6 ip link set eth0 down & wait
+    say "c3 and c4 are killed, c5 and c6 are cut off; all others and the cut off ones write"
+    since=$(now); more $(all); write 1 "$count" $rest 5 6
+    step "the others go on" "$limit" $rest "~3" "~4" "~5" "~6"; got "$count" $rest; sleep 20
+    c 5 ip link set eth0 up; c 6 ip link set eth0 up; start 3 run; start 4 run; since=$(now); say "c3 to c6 are back"
+    up 3; up 4; write 1 "$count" 3 4
+    step "all are back" "$limit" $(all); got "$count" $(all); sound 3 4
+}
 messages() {
     local count=${1:-5} n said
     begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
     say "each sends $count follow-ups to both sessions of every other computer"
-    since=$(now); for n in $(all); do (said=$(c "$n" computer ask flood "c$n" "$count" 60); say "c$n: $said") & done; wait
-    if said=$(eye received "$count" 40 $(names $(all)) 2>&1); then say "ok     $said"; else say "FAULT  $said"; failed=1; fi
+    since=$(now); for n in $(all); do (said=$(c "$n" computer ask flood "c$n" 1 "$count" 60); say "c$n: $said") & done; wait
+    got "$count" $(all)
     c 1 computer ask send "$(printf '%08d' 2)-0000-4000-9000-000000000000" "please refuse this" >/dev/null; sleep 5
     say "a follow-up that c2's agent refused. c2 shows: $(c 2 computer ask queue 00000002-0000-4000-9000-000000000000)"
     said=$(c 1 computer ask queue 00000002-0000-4000-9000-000000000000)
@@ -273,7 +313,7 @@ remove-syncing() {
 remove-sending() {
     local n
     begin; computers 1 "$team" a; gather_at_once; step "the team of $team is together" "$limit" $(all)
-    (say "c$team was told: $(c "$team" computer ask flood "c$team" 450 12)") & local sending=$!
+    (say "c$team was told: $(c "$team" computer ask flood "c$team" 1 450 12)") & local sending=$!
     sleep 2; since=$(now); put_out; step "c$team was removed while it sends, the others" "$limit" $(but "$team")
     local then; then=$(eye arrived "c$team" $(names $(but "$team"))); wait $sending
     sleep 3; say "follow-ups of c$team that arrived: $then when all knew, $(eye arrived "c$team" $(names $(but "$team"))) at the end"
@@ -319,7 +359,7 @@ mac() {
 begun=$(date +%s)
 case $case in
     clean) clean "${2:-}"; exit ;;
-    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
+    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | away | rough | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
     *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
 say "what the programs said:"

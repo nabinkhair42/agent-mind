@@ -15,6 +15,7 @@ use std::fs::{self, File, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener};
+use std::ops::RangeInclusive;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
@@ -298,7 +299,7 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             app.send(&graph_id(app, session)?, text)?;
             "accepted".into()
         }
-        ["flood", me, count, limit] => flood(app, me, number(count), Duration::from_secs(number(limit)))?,
+        ["flood", me, first, last, limit] => flood(app, me, number(first)..=number(last), Duration::from_secs(number(limit)))?,
         _ => return Err("unknown order".into()),
     })
 }
@@ -310,7 +311,7 @@ fn graph_id(app: &App, session: &str) -> Res<String> {
 
 /// Sends numbered follow-ups to every open session of every other computer at once, and each again until it is accepted,
 /// as a person would who reads the error. Says how often it was told what.
-fn flood(app: &Arc<App>, me: &str, count: u64, limit: Duration) -> Res<String> {
+fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration) -> Res<String> {
     let open = |id: &str| id.contains('@') && (id.ends_with("-8000-000000000000") || id.ends_with("-9000-000000000000"));
     let sessions: Vec<String> = app.overview()?.sessions.iter().filter(|s| open(&s.id)).map(|s| s.id.clone()).collect();
     let told: Arc<Mutex<BTreeMap<String, u64>>> = Arc::default();
@@ -318,9 +319,9 @@ fn flood(app: &Arc<App>, me: &str, count: u64, limit: Duration) -> Res<String> {
     let senders: Vec<_> = sessions
         .iter()
         .map(|session| {
-            let (app, told, me, session) = (app.clone(), told.clone(), me.to_string(), session.clone());
+            let (app, told, me, session, numbers) = (app.clone(), told.clone(), me.to_string(), session.clone(), numbers.clone());
             spawn(move || {
-                for i in 1..=count {
+                for i in numbers {
                     loop {
                         let told_now = match app.send(&session, &format!("{me} number {i}")) {
                             Ok(()) => "accepted".to_string(),
@@ -496,7 +497,7 @@ fn until_received(count: u64, limit: u64, names: &[&str]) -> Res<()> {
     let begun = Instant::now();
     loop {
         match received(count, names) {
-            Ok(total) => return Ok(println!("all {total} follow-ups arrived once and in order, the last {:.1} s after it was accepted", begun.elapsed().as_secs_f32())),
+            Ok(total) => return Ok(println!("all {total} follow-ups arrived once and in order, the last {:.1} s after all were written", begun.elapsed().as_secs_f32())),
             Err(e) if begun.elapsed().as_secs() > limit => return Err(e),
             Err(_) => sleep(BLINK),
         }
