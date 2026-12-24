@@ -27,14 +27,14 @@ People run several agents at once, on several computers. They lose track of whic
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | Show the agents a session started: their task, state, conversation and edited files | Planned |
-| A calmer look, with Codex as the reference | Planned, next |
+| A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |
 
 ### Session view
 
 | Feature | Status |
 |---|---|
-| The conversation, with the follow-up box below it | Built on macOS |
+| The conversation, with the follow-up box over its end | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | The changed files with the diff of the selected file, and the commits, in a side panel with two tabs | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, the branch, or one commit | Built on macOS |

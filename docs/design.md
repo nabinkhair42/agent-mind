@@ -2,7 +2,7 @@
 
 Calm and almost without color, with Codex as the reference: soft greys, small text, few lines and much space. Blue is the only accent.
 
-This page says how the window should be. The window does not follow all of it yet: issues 21, 17 and 22 in `.scratch/first-release/issues/` list what is missing.
+This page says how the window should be. Settings and New task do not follow it yet: issues 17 and 22 in `.scratch/first-release/issues/` list what is missing.
 
 All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere else.
 
@@ -11,7 +11,7 @@ All values live in `crates/desktop/src/theme.rs`. Change them there and nowhere 
 - Offer three looks on macOS, Windows and Linux: System, Light and Dark. System is the default and follows the computer while the app is open. Design and check every screen in both light and dark.
 - Use blue for the main action, focus, links and the marker of the current selection. Hovered and selected rows are grey.
 - Use red and green only for errors and diffs. Never let color be the only sign of something.
-- Separate things with space first, then with a slightly different grey. Lines are hardly visible, and only between the sidebar, the page and the side panel. The composer, code blocks and selected rows have no border.
+- Separate things with space first, then with a slightly different grey. Lines are hardly visible, and only between the sidebar, the page and the side panel, below the header of a session, where its text scrolls away, and between the rows of a table. The composer, code blocks and selected rows have no border.
 - Keep text small and light, as in the table below. Position and grey show what matters most, not weight.
 - Text needs a contrast of at least 4.5 to 1, in light and in dark, also on hovered and selected rows and in placeholders.
 - Nothing jumps: a secret's bar, a count or a loading state never changes the height of its row.
@@ -33,26 +33,30 @@ Measured in the owner's Codex screenshots. The light look uses matching light gr
 | Role | Color |
 |---|---|
 | Page, side panel and changes | `#181818` |
-| Sidebar | about `#1f2225` |
-| Selected row | about `#313538` |
+| Sidebar | `#1f2225` |
+| Hovered and selected rows | white at 5% and 8%, so they work on every grey |
 | Composer | `#343434` |
-| Cards and chips | `#252525` to `#303030` |
-| Lines | `#252525` to `#2e2e2e` |
-| The person's bubble | about `#183e76` |
-| Titles in the sidebar | `#d2d6d7` |
-| Labels | `#909497` |
+| Cards, code and chips | `#242424`, and `#2e2e2e` for the surface of a card |
+| Lines | `#282828` |
+| The person's bubble | `#183e76` |
+| Text | `#ededed` |
+| Titles in the sidebar and in Finished | `#d2d6d7` |
+| Labels in the sidebar | `#909497` |
+| Quiet text everywhere else | `#a3a6a8` |
+| Blue for text, marks and focus | `#629fff` |
+| Blue behind white text | `#2a64c8` |
 
 ## The window
 
 A sidebar on the left, and one page beside it. The board is the first page. Choosing a session, on the board or in the sidebar, opens it as a page of its own, as in Codex.
 
-- **Sidebar:** the same on every page, 256 px wide, with rows of 30 px. From the top: New task, Search, Board; then each project as a folder with its open sessions indented below it; at the bottom the user control. A session shows only its title, and a mark at the right when it is working (a ring), needs the person (a blue dot) or has failed (a red dot). Finished sessions are one quiet row that opens. Shortcuts show on hover.
-- **Sidebar button:** at the top left, after the Mac's window buttons, and first of all on Windows and Linux. It shows and hides the sidebar, and it never moves: open, it lies over the top row of the sidebar; closed, the sidebar is gone completely and the title of the page follows the button on the same line. The choice is remembered.
+- **Sidebar:** the same on every page, 256 px wide, with rows of 30 px. From the top: New task, Search, Board; then each project as a folder with its open sessions indented below it; at the bottom the user control. A session shows only its title, and a mark at the right when it is working (a ring), needs the person (a blue dot) or has failed (a red dot). Finished sessions are one quiet row that opens. Shortcuts show on hover. A title that is too long fades out at its end, and only then has a tooltip, beside the row and never over the next one.
+- **Sidebar button:** at the top left, after the Mac's window buttons, and first of all on Windows and Linux. It shows and hides the sidebar, and it never moves: open, it lies over the top row of the sidebar; closed, the sidebar is gone completely and the title of the page follows the button on the same line. The choice is remembered. While the sidebar is closed, a small blue dot on the button says that a session which the page does not show needs the person.
 - **User control:** the row at the bottom of the sidebar, with the name of this computer. It opens a menu with Settings and the look. AgentMind has no accounts, so it names a computer, not a user.
 - **Settings:** three pages of their own: Computers, Agents and General. The sidebar changes to their list, with a way back at the top, and Escape goes back too. A page is one calm column with a setting in each row: what it is, its present state, and one control. Computers is the most important: people connect, name and remove their computers there. Show only what AgentMind really knows, and no page for something that does not work yet.
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
 - **One project:** a click on a project's name in the sidebar shows the board for that project alone. A click on Board shows all again.
-- **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is one column in the middle, at most about 700 px wide, with about 64 px above a person's message and 40 px below it. The person's messages are blue bubbles on the right; the agent's text has no box. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits.
+- **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is one column in the middle, at most about 700 px wide, with 64 px above a person's message and 20 px below it, so that an answer stands closer to its question than to the next one. The person's messages are blue bubbles on the right; the agent's text has no box. The language of a code block and its Copy button lie over its corner while the pointer is on the message or the keyboard is in use, and take no line of their own. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits.
 - **Composer:** one box, as wide as the conversation, that floats over its end. It names the agent, and the computer when it is another one. What the person should know, such as that the agent waits for them, is one short quiet line inside it. Nothing stands above or below it.
 - **Side panel:** to the right of the conversation, full height. It has two tabs, Changes and Commits. It is closed when a session is first opened, one button opens it, and the person's choice is remembered. A file under "Worked for" opens it at that file. Added and removed lines have soft fills, and changed words only a weak tint.
 - **New task:** a page, not a dialog, with the heading "What needs doing?". It has one composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
@@ -62,7 +66,7 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 
 The panel holds one session on the board, and one section elsewhere. It follows the Panel component of Tallwatch, another product of the owner: a grey tray around one raised surface.
 
-- The tray and the surface are told apart by their greys, not by two borders.
+- The tray and the surface are told apart by their greys, not by two borders. Their corners share one center: the outer radius is the inner one plus the space between them.
 - The header, on the tray, says where: agent, project, another computer's name, and time.
 - The raised surface says what: the title, and the one thing that matters now.
 - The footer, on the tray, says what is next: a question, a waiting follow-up, or the size of the change. Leave it out when there is nothing to say.
@@ -74,7 +78,7 @@ Each column shows something else, because each needs something else from the per
 | Needs you | What the agent asks | The kind of request, in blue |
 | Working | What it is doing now | The next follow-up |
 | Ready | Its last message | Files and lines changed |
-| Finished | One panel with a plain row for each session | Nothing |
+| Finished | No panel: a plain row for each session, close together, because nothing here waits for the person | Nothing |
 
 Show only what is known. Never fill a gap with invented text.
 
@@ -109,4 +113,4 @@ GPUI names its styles much like Tailwind, so most of a component reads the same.
 
 ## Contrast
 
-Quiet text and the bright blue of the dark look are the ones to watch, because cards put them on a lighter grey. Measure them again whenever a grey changes. In the dark look, blue text on a tray is `#5b9bff`, because the usual `#2b7fff` is too dark there. In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
+Quiet text and the bright blue of the dark look are the ones to watch, because cards and the composer put them on a lighter grey. The test `text_can_be_read_wherever_it_stands` in `theme.rs` computes every pair, also on hovered and selected rows and on the fills of a diff, so add new pairs there. Two colors differ from Codex because of it: quiet text outside the sidebar is `#a3a6a8`, and placeholders are as light as that. In shadcn and Tallwatch, "accent" means the grey behind a hovered item. In AgentMind it means blue.
