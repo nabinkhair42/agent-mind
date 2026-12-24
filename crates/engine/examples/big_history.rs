@@ -328,7 +328,7 @@ fn main() {
         history.add_teammates(&mut store);
     }
 
-    let mut store = Store::open(&folders.graph()).unwrap();
+    let mut store = timed("open the graph, which upgrades an older one", 1, || Store::open(&folders.graph()).unwrap());
     timed("scan without changes, new reader", 3, || assert_eq!(history.scan(&mut Ingester::new(), &mut store), 0));
     let mut ingester = Ingester::new();
     timed("scan without changes, same reader", 3, || assert_eq!(history.scan(&mut ingester, &mut store), 0));
@@ -363,7 +363,8 @@ fn main() {
     };
     std::thread::scope(|s| {
         s.spawn(read);
-        for _ in 0..20 {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(4) {
             app.search("ka").unwrap();
         }
         done.store(true, Ordering::Relaxed);
@@ -390,7 +391,7 @@ fn main() {
     app.start(|| {});
     std::thread::sleep(Duration::from_secs(2));
     println!("memory just after the engine started: {} kB", memory_kb());
-    std::thread::sleep(Duration::from_secs(28));
+    std::thread::sleep(Duration::from_secs(13));
     let used = cpu_seconds() - cpu;
     println!("idle for {:.0?}: {used:.2} s of processor time, {:.1}%", begun.elapsed(), 100.0 * used / begun.elapsed().as_secs_f64());
     app.stop();

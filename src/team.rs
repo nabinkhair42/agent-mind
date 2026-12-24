@@ -444,6 +444,19 @@ mod tests {
     }
 
     #[test]
+    fn all_computers_at_once_are_the_same_as_one_by_one() {
+        let mut b = store();
+        b.name_peer("a", "Desk").unwrap();
+        b.update_team(&[], &["eve".into()]).unwrap();
+        let all = b.computers().unwrap();
+        for session in ["session:s", "session:@1/s", "session:@2/s", "session:@3/s", "session:@9/s", "session:@x/s", "session:@1"] {
+            let one = b.owner(session).unwrap().map(|(id, name, _)| (id, name));
+            assert_eq!(from_computer(session).and_then(|n| all.get(&n)).cloned(), one, "{session}");
+        }
+        assert_eq!(all[&1], ("a".into(), "Desk".into()));
+    }
+
+    #[test]
     fn a_graph_that_was_lost_counts_on() {
         let (mut a, mut b) = (store(), store());
         write(&mut a, "first", AT);

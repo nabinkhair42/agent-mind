@@ -276,6 +276,23 @@ mod tests {
     }
 
     #[test]
+    fn all_queues_at_once_are_the_same_as_one_by_one() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let agents = Agents::default();
+        assert!(agents.queues(&store).unwrap().is_empty());
+        for (session, text) in [("a", "one"), ("b", "two"), ("a", "three"), ("a", "one"), ("c", "four")] {
+            messaging::enqueue(&store, session, text).unwrap();
+        }
+        // The first was sent again since, and the last was delivered.
+        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
+        let mut all = agents.queues(&store).unwrap();
+        assert_eq!(all["session:a"].iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);
+        for session in ["session:a", "session:b", "session:c", "session:none"] {
+            assert_eq!(all.remove(session).unwrap_or_default(), agents.queue(&store, session).unwrap(), "{session}");
+        }
+    }
+
+    #[test]
     fn a_panic_ends_only_the_work_that_caused_it() {
         let (told, tell) = channel();
         let tried = std::sync::atomic::AtomicBool::new(false);

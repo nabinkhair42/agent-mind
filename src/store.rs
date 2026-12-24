@@ -429,6 +429,34 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_from_before_the_faster_indexes_gets_them() {
+        let path = std::env::temp_dir().join(format!("agentmind-indexes-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let indexes = |store: &Store| -> String {
+            let sql = "SELECT group_concat(name, ' ') FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name)";
+            store.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        let store = Store::open(&path).unwrap();
+        let new = indexes(&store);
+        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_scan");
+        store
+            .conn
+            .execute_batch(
+                "DROP INDEX edge_dst_at; DROP INDEX node_commit_scan; DROP INDEX node_file_scan; DROP INDEX node_session_scan;
+                 CREATE INDEX edge_dst ON edge(dst, rel, src);
+                 INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', 'Title', '', '2026');",
+            )
+            .unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(indexes(&store), new);
+        let title = "SELECT label FROM node INDEXED BY node_session_scan WHERE kind = 'session'";
+        assert_eq!(store.conn.query_row(title, [], |r| r.get::<_, String>(0)).unwrap(), "Title");
+        drop(store);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn a_graph_cleaned_by_older_rules_is_cleaned_again() {
         let dir = std::env::temp_dir().join(format!("agentmind-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
