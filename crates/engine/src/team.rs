@@ -7,26 +7,22 @@ use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
-use agentmind_sync::{self as sync, Handler, Live, Network, Team, random_id};
+use agentmind_sync::{self as sync, Handler, Link, Live, Near, Network, Reach, Team, random_id};
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
-/// Between two questions to a teammate about what its sessions do.
-const ASK: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(5);
-
-/// What a teammate answered last. None until it was asked.
-type Answer = Option<Result<Live, String>>;
 
 pub struct Others {
     network: Network,
     running: Mutex<Option<(Arc<Runtime>, Arc<Team>)>>,
     started: Condvar,
-    near: Mutex<Vec<(Peer, Answer)>>,
+    /// As team sync knew them a moment ago, so that nobody has to wait for it.
+    near: Mutex<(Vec<Near>, Reach)>,
     /// The ids of requests that may have arrived although the answer was lost. With the same id they are not done twice.
     unsure: Mutex<HashMap<[String; 3], String>>,
 }
@@ -49,26 +45,17 @@ impl Others {
         let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone() };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());
+        let news = team.changes();
+        runtime.block_on(self.look(&team)).map_err(text)?;
         let syncing = runtime.spawn(team.clone().run());
         *held(&self.running) = Some((runtime.clone(), team.clone()));
         self.started.notify_all();
-        let mut asking = HashMap::new();
+        let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
         let end = loop {
-            let peers = match held(&store).peers() {
-                Ok(peers) => peers,
-                Err(e) => break Err(e.into()),
-            };
-            self.know(peers.clone());
-            // One task for each, so a computer that is offline holds up no other.
-            asking.retain(|_, task: &mut tokio::task::JoinHandle<()>| !task.is_finished());
-            for Peer { id, .. } in peers {
-                let ask = || runtime.spawn(self.clone().listen(team.clone(), id.clone(), changed.clone()));
-                asking.entry(id.clone()).or_insert_with(ask);
-            }
             if !wait(woken, PAUSE) {
                 break Ok(());
             }
-            if syncing.is_finished() {
+            if syncing.is_finished() || watching.is_finished() {
                 break Err("the connection to the team ended".into());
             }
         };
@@ -77,31 +64,42 @@ impl Others {
         end
     }
 
-    async fn listen(self: Arc<Self>, team: Arc<Team>, id: String, changed: impl Fn()) {
-        let answer = Some(team.live(&id).await.map_err(text));
-        let new = held(&self.near).iter_mut().find(|(peer, _)| peer.id == id).is_some_and(|(_, known)| {
-            let new = *known != answer;
-            *known = answer;
-            new
-        });
-        if new {
-            changed();
+    async fn watch(self: Arc<Self>, team: Arc<Team>, mut news: tokio::sync::watch::Receiver<()>, changed: impl Fn()) {
+        loop {
+            // Another process can change the team too, so look now and then without news.
+            let _ = timeout(PAUSE, news.changed()).await;
+            match self.look(&team).await {
+                Ok(true) => changed(),
+                Ok(false) => {}
+                Err(e) => eprintln!("agentmind: the team cannot be read: {e}"),
+            }
         }
-        sleep(ASK).await;
     }
 
-    /// Takes over who is in the team, and keeps what each one answered.
-    pub fn know(&self, peers: Vec<Peer>) {
-        let mut near = held(&self.near);
-        let answers: HashMap<_, _> = near.drain(..).map(|(peer, answer)| (peer.id, answer)).collect();
-        near.extend(peers.into_iter().map(|peer| {
-            let answer = answers.get(&peer.id).cloned().flatten();
-            (peer, answer)
-        }));
+    /// Takes over how the team is now. Returns whether the board has to show something else.
+    async fn look(&self, team: &Team) -> sync::Res<bool> {
+        let now = (team.computers().await?, team.reach().await);
+        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.live.clone())).collect::<Vec<_>>();
+        let new = shown(&now.0);
+        let old = std::mem::replace(&mut *held(&self.near), now);
+        Ok(shown(&old.0) != new)
     }
 
-    pub fn near(&self) -> Vec<(Peer, Answer)> {
-        held(&self.near).clone()
+    pub fn near(&self) -> Vec<Near> {
+        held(&self.near).0.clone()
+    }
+
+    pub fn reach(&self) -> Reach {
+        held(&self.near).1
+    }
+
+    /// Changes something about the team, and shows it at once.
+    pub fn change<T>(&self, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
+        self.with(async |team| {
+            let done = ask(team).await;
+            self.look(team).await?;
+            done
+        })
     }
 
     pub fn with<T>(&self, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
@@ -120,8 +118,8 @@ impl Others {
 
     /// Asks one computer, but not when it is known to be offline, because finding that out again takes long.
     pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Team) -> sync::Res<T>) -> Reply<T> {
-        if let Some((_, Some(Err(why)))) = self.near().iter().find(|(peer, _)| peer.id == computer) {
-            return Err(why.clone());
+        if let Some(near) = self.near().iter().find(|near| near.peer.id == computer && near.link == Link::Offline) {
+            return Err(near.link.problem(&near.peer.name).unwrap_or_default());
         }
         self.with(ask)
     }
