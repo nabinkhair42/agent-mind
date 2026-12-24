@@ -6,21 +6,19 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Engine that connects computers | `settings-engine` | The security fixes are done (7d085ee). In the last check, then merge together with Settings |
-| Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
-| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Being built. Finished sessions leave the sidebar, the board keeps them |
-| Settings, page "Data controls": the archived sessions with Unarchive, and where the data is, as in ChatGPT | `settings` | Starts as soon as `pin-archive` can be joined with it |
-| Full names of projects on another computer | `settings-engine` | With the next change of the engine |
-| Agents that a session starts (issue 20) | `session-agents` | Engine part done, drawings shown. The tab "Agents" is being built |
-| Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | Built. Checked and merged with the engine; then the prompt box shows them |
-| Test with many separate computers | `many-computers` | Passed with five. Running again on the fixed engine, then ten computers, then merge the script |
-| Connecting computers nearby: they show up by name, both show six digits, the person confirms | research | How others do it, what is safe, and the design. Then built on the merged engine |
-| The Claude Code mod needs version 2.1.333, not 2.1.292. AgentMind must say so when Claude Code is older | `mod-version` | Found by reading the code. Being fixed |
-| Speed of a team of ten | `team-speed` | Built. A quiet team stays quiet: the bad number came from a sleeping Mac. Final numbers after the engine is merged |
-| Test between a Mac and a Windows PC | `windows-team` | Build both programs from the approved engine |
+| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Built, pictures are good. Last tests, then merge. Finished sessions leave the sidebar, the board keeps them |
+| Smaller points from the last safety check of the engine (issue 24) | `settings-engine` | Being built. Then the large file of the connection is split |
+| Settings, page "Data controls": Import from every agent, the archived sessions with Unarchive, and where the data is | `settings` | The archive and the data folder are built. Import is being built |
+| Test with many separate computers | `many-computers` | Ten computers, lost messages, cut lines and restarts all pass. Left: a computer that sleeps, and the Mac beside the others |
+| Connecting computers nearby (issue 30) | none yet | The design is ready. Waits for two decisions of the owner and a safety check |
+| The Claude Code mod needs version 2.1.333, not 2.1.292. AgentMind must say so when Claude Code is older | `mod-version` | Checked. To be joined with the new engine, then merge |
+| Speed of a team of ten | `team-speed` | A quiet team stays quiet. Final numbers on the merged engine |
+| Test between a Mac and a Windows PC | `windows-team` | The engine is merged, so both programs can be built |
+| Prompt box: show follow-ups that wait for an offline computer | none yet | The engine has them. Comes with drawing A or B |
 
 ## Waits for the owner
 
+- Connecting nearby: is a computer visible as soon as the card is shown, or after one more button? May two teams become one this way?
 - Prompt box: drawing A or B, and what comes first (`@` files, order of the queue, `/` commands, pictures)
 - The first test between the Mac and the Windows PC, when both programs are ready
 - A private GitHub repository (issue 08)
@@ -30,7 +28,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 ## Later
 
-- "Needs you" within about 2 seconds instead of up to 30: planned, comes after the engine is merged
+- "Needs you" within about 2 seconds instead of up to 30: planned, comes after `mod-version`
 - A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
 - Follow-ups from the window to a real session, tried with the owner
