@@ -1,0 +1,230 @@
+//! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
+//! holds login tokens in `account`, `credential` and `control_account`, which are never read.
+
+use crate::ingest::{Ingester, Pass, can_commit, iso, patched, said_in};
+use crate::secrets::clean;
+use crate::store::{Store, clip, load_source, put_node, save_source};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
+use serde_json::Value;
+use std::path::Path;
+use std::time::Duration;
+
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// One row of `session_v2`.
+struct Session {
+    id: String,
+    parent: Option<String>,
+    directory: String,
+    title: String,
+    updated: i64,
+}
+
+/// Reads every session that changed since last time. Returns whether any did. OpenCode bumps a session's
+/// `time_updated` for each message it adds, so that is all that is compared on a quiet pass.
+pub fn read(ingester: &mut Ingester, store: &mut Store, db: &Path) -> Res<bool> {
+    if !db.exists() {
+        return Ok(false);
+    }
+    let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    theirs.busy_timeout(Duration::from_secs(5))?;
+    let sessions: Vec<Session> = theirs
+        .prepare("SELECT id, parent_id, directory, coalesce(title, ''), time_updated FROM session_v2 ORDER BY parent_id IS NOT NULL, time_created")?
+        .query_map([], |r| Ok(Session { id: r.get(0)?, parent: r.get(1)?, directory: r.get(2)?, title: r.get(3)?, updated: r.get(4)? }))?
+        .collect::<Result<_, _>>()?;
+    let key = |id: &str| format!("{}#{id}", db.to_string_lossy());
+    let mut changed = false;
+    for session in sessions {
+        let known: Option<i64> = store
+            .conn
+            .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
+            .query_row([key(&session.id)], |r| r.get(0))
+            .optional()?;
+        if known == Some(session.updated) {
+            continue;
+        }
+        let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut src = load_source(&tx, &key(&session.id))?;
+        (src.session, src.cwd) = (session.id.clone(), session.directory.clone());
+        if !session.title.is_empty() {
+            src.title = clip(&clean(&session.title), 80);
+        }
+        let mut pass = Pass::new(src, session.parent.as_deref());
+        // A message that was still being written last time has a newer `time_updated` now and is read again.
+        let mut rows = theirs.prepare_cached(
+            "SELECT * FROM (
+               SELECT m.id, m.type, m.time_created, m.data, m.seq,
+                 max(m.time_updated, coalesce((SELECT max(p.time_updated) FROM session_part p WHERE p.message_id = m.id), 0)) AS changed
+               FROM session_message m WHERE m.session_id = ?1)
+             WHERE changed > ?2 ORDER BY seq",
+        )?;
+        let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
+        let mut last_at = String::new();
+        while let Some(row) = rows.next()? {
+            let (id, kind, created, data, updated): (String, String, i64, String, i64) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?);
+            let data: Value = serde_json::from_str(&data).unwrap_or_default();
+            let at = iso(&tx, &Value::from(created))?;
+            match kind.as_str() {
+                "user" if !pass.subagent => {
+                    if let Some(text) = data["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                        said_in(&tx, &mut pass, "user", text.trim(), &at, &id)?;
+                    }
+                }
+                "assistant" => {
+                    // Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
+                    let mut parts = tx_parts(&theirs, &id)?;
+                    parts.extend(data["content"].as_array().cloned().unwrap_or_default());
+                    let mut text = Vec::new();
+                    for part in &parts {
+                        match part["type"].as_str() {
+                            Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
+                            Some("tool") => tool(ingester, &tx, &mut pass, part, &at)?,
+                            _ => {}
+                        }
+                    }
+                    if !text.is_empty() && !pass.subagent {
+                        said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
+                    }
+                }
+                _ => {}
+            }
+            pass.src.offset = pass.src.offset.max(updated as u64);
+            last_at = last_at.max(at);
+        }
+        drop(rows);
+        if !pass.subagent && (!last_at.is_empty() || pass.src.modified == 0) {
+            let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at };
+            let project = ingester.project(&tx, &pass.src.cwd)?;
+            let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
+            let project_id = format!("project:{}", project.id);
+            put_node(&tx, &project_id, "project", &project.label, "", &at)?;
+            put_node(&tx, &pass.session, "session", title, "", &at)?;
+            let session_node = pass.session.clone();
+            pass.link(&tx, &session_node, "in", &project_id, &at)?;
+        }
+        pass.src.modified = session.updated;
+        save_source(&tx, &key(&session.id), &pass.src)?;
+        tx.commit()?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// The parts of one assistant message, in order. Their `type` is a column, not part of the data.
+fn tx_parts(theirs: &Connection, message: &str) -> rusqlite::Result<Vec<Value>> {
+    theirs
+        .prepare_cached("SELECT type, data FROM session_part WHERE message_id = ?1 ORDER BY ordinal")?
+        .query_map([message], |r| {
+            let (kind, data): (String, String) = (r.get(0)?, r.get(1)?);
+            let mut part: Value = serde_json::from_str(&data).unwrap_or_default();
+            part["type"] = Value::from(kind);
+            Ok(part)
+        })?
+        .collect()
+}
+
+/// A tool call that edited a file, applied a patch or ran a command.
+fn tool(ingester: &mut Ingester, tx: &Transaction, pass: &mut Pass, part: &Value, at: &str) -> Res<()> {
+    let (input, state) = (&part["state"]["input"], &part["state"]);
+    match part["name"].as_str() {
+        Some("edit" | "write") => {
+            if let Some(path) = input["path"].as_str().or(input["filePath"].as_str()) {
+                ingester.edited(tx, pass, path, at)?;
+            }
+        }
+        Some("patch" | "apply_patch") => {
+            for file in patched(input["patchText"].as_str().unwrap_or_default()).collect::<Vec<_>>() {
+                ingester.edited(tx, pass, &file, at)?;
+            }
+        }
+        Some("shell" | "bash") if state["status"] == "completed" => {
+            let Some(command) = input["command"].as_str().filter(|c| can_commit(c)) else { return Ok(()) };
+            let cwd = input["workdir"].as_str().unwrap_or(&pass.src.cwd).to_string();
+            let output: Vec<&str> = state["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+            let output = state["output"].as_str().map_or_else(|| output.join("\n"), str::to_string);
+            let from = part["time"]["created"].as_f64().map_or(0, |ms| (ms / 1000.) as i64);
+            ingester.commits_of(tx, pass, command, &cwd, from, &output, at)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn made_up(dir: &Path) -> std::path::PathBuf {
+        let db = dir.join("opencode.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE credential(id TEXT, token TEXT);
+             INSERT INTO credential VALUES ('x', 'quokka-token-77');",
+        )
+        .unwrap();
+        conn.close().unwrap();
+        db
+    }
+
+    fn column(store: &Store, sql: &str) -> Vec<String> {
+        store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn sessions_and_subagents_are_read_from_the_database_as_they_grow() {
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        let mut ingester = Ingester::new();
+        let folder = dir.join("shop").to_string_lossy().into_owned();
+        let session = |id: &str, parent: Option<&str>, title: &str, updated: i64| {
+            theirs
+                .execute("INSERT OR REPLACE INTO session_v2 VALUES (?1, 'p', ?2, ?3, ?4, 1798091000000, ?5)", (id, parent, &folder, title, updated))
+                .unwrap();
+        };
+        let message = |id: &str, session: &str, kind: &str, seq: i64, at: i64, data: Value| {
+            theirs
+                .execute("INSERT OR REPLACE INTO session_message VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)", (id, session, kind, seq, at, data.to_string()))
+                .unwrap();
+        };
+        let edit = |path: &str| json!({"type":"tool","id":"c1","name":"edit","state":{"status":"completed","input":{"path":path}},"time":{"created":1798091100000_i64}});
+        session("ses_one", None, "Add coupons", 1798091200000);
+        message("msg_u1", "ses_one", "user", 1, 1798091000000, json!({"text":"Add coupon support"}));
+        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
+        // A newer row keeps its parts in their own table, with the type as a column.
+        message("msg_a2", "ses_one", "assistant", 3, 1798091150000, json!({"content":[]}));
+        let patch = json!({"state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
+        theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 0, 'tool', 'c2', 0, 1798091150000, ?1)", [patch.to_string()]).unwrap();
+        theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 1, 'text', NULL, 0, 1798091150000, ?1)", [json!({"text":"Login fixed"}).to_string()]).unwrap();
+        session("ses_two", Some("ses_one"), "", 1798091300000);
+        message("msg_s1", "ses_two", "assistant", 1, 1798091300000, json!({"content":[{"type":"text","text":"sub says"}, edit(&format!("{folder}/helper.rs"))]}));
+        session("ses_three", None, "token=quokka77 in the title", 1798091400000);
+        message("msg_u3", "ses_three", "user", 1, 1798091400000, json!({"text":"hello"}));
+
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert!(!read(&mut ingester, &mut store, &db).unwrap(), "nothing changed");
+        let mut said = column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id");
+        said.sort();
+        assert_eq!(said, ["Add coupon support", "Coupons now work", "Login fixed", "hello"]);
+        let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' ORDER BY 1";
+        assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: password] in the title"]);
+        assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
+
+        message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
+        session("ses_one", None, "Add coupons", 1798091500000);
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message'").len(), 5);
+        assert_eq!(column(&store, "SELECT session FROM source ORDER BY session"), ["ses_one", "ses_three", "ses_two"]);
+        drop(theirs);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
