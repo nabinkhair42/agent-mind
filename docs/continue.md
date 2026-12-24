@@ -37,7 +37,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Joining the parts
 
-Tasks that several sessions do at the same time are in `.scratch/first-release/parallel-work.md`. Its last part, "lead", is for the session that joins them and talks with the owner. Several parts were written at the same time, each in its own place. Issue 06 joins them.
+Several parts are often written at the same time, each on a branch of its own. The [to-do list](../.scratch/first-release/todo.md) names each branch, how far it is, and how it gets into `main`; the session that keeps that list also talks with the owner. Issue 06 joined the first parts.
 
 1. **Try a team on two real computers**, also through a relay (issue 05). [The first test](first-team-test.md) is ready for a Mac and a Windows PC.
 2. **Run all tests together**, then apply one formatting style in a commit of its own.

@@ -10,25 +10,31 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
-| Test between a Mac and a Windows PC | `windows-team` | The programs are being built again, because joining changed and the old pair does not fit the new app. Then the owner does [the test](../../docs/first-team-test.md) on the real PC |
+| Test between a Mac and a Windows PC | none, merged | Both programs are built again from `5ef08d2`, and all 24 trial runs passed with the `.exe` in Wine. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC. One join test failed once under heavy load; `many-check` finds out whether it is a real fault |
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
 | Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. The next step has its own row |
-| Prompt box: `@` files, `/` commands, `+`, order of the queue, as in drawing A | `prompt-engine`, `prompt-window` | Started on 25 December. Drawing A, because it is closest to Codex and the owner asked to go ahead with everything |
-| Prompt box: model and effort, and sessions named with `@` (issue 31) | `models`, `prompt-engine`, `prompt-window` | Started. The owner calls the prompt box the most important component, so it goes first |
-| What the agent did in a conversation (issue 32), and Copy below each answer | `window-polish` | Started. Two proposals come to the owner first |
+| Prompt box, engine: files, sessions, commands, order of the queue | `prompt-engine` | Written and committed. It compiles; its tests have not run |
+| Prompt box, window, as in drawing A | `prompt-window` | Icons in the lists, `@`, and agent, model and effort are written, not compiled. Then `+`, the order of the queue, `/` |
+| Model and effort (issue 31) | `models` | Written and committed. Not compiled, no tests yet |
+| What the agent did in a conversation (issue 32), and Copy below each answer | `window-polish` | Two proposals wait for the owner |
 | A package for the owner's Mac | none | Built from `d0a7db1` and checked with made-up data. It is the version before the new prompt box. The next one follows when that is merged |
-| Search: each session once, a limit of lines for each, close to Tallwatch's command component | `search` | Started. The owner sees it in the next window |
-| Session menu: mark as unread, fork, and Open in with real programs | `session-menu` | Started |
-| A teammate's large changes load faster | `large-changes` | Started |
-| Every page and state looked at again and corrected, also in a narrow window | `window-polish` | Started |
-| Window buttons at the left on Linux | `linux-buttons` | Started. With a recommendation for what closing the window does on Windows and Linux |
-| Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Started. A security review follows |
+| Search: each session once, at most three lines for each, and commands such as New task | `search` | Written, not compiled |
+| Session menu: mark as unread, fork, by keyboard, and Open in with real programs | `session-menu` | Written and committed. Most tests and all pictures are missing |
+| A teammate's large changes load faster | `large-changes` | The cause is found: the list of all changed files was made again for every single file. The correction is written, and will be measured against two other versions |
+| Every page and state looked at again and corrected | `window-polish` | Five faults corrected, not compiled. Pictures of all pages are missing |
+| Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
+| Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | Found and corrected a fault: a computer that was removed during its first sync could stay out. Continues |
 | Out of credit (issue 23), Kiro (16) and Antigravity (15) | none | The facts are there. Building starts when the queue work of `prompt-engine` is merged |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none | Found by reading, not seen yet. Comes right after `prompt-engine` |
 
+**Why so much is written and not tested:** on 25 December the Mac was short of memory and power. Builds wait in one line, two at a time, the prompt box first, and none starts below 26 % battery. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
+
+**A branch goes into `main` when its work is finished:** all tests and the lint pass, and somebody has looked at the window. The owner asked for exactly that on 25 December.
+
 ## Waits for the owner
 
-- The first test between the Mac and the Windows PC, about 10 minutes: [first-team-test.md](../../docs/first-team-test.md). New programs are being built
+- The first test between the Mac and the Windows PC, about 20 minutes: [first-team-test.md](../../docs/first-team-test.md). The programs are in `.local/first-team-test/`
+- What the agent did in a conversation: proposal A, one line, or B, a panel. A is recommended
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
