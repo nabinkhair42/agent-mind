@@ -104,6 +104,7 @@ pub const SETTING_ROW: Pixels = px(60.);
 pub const FIELD: Pixels = px(240.);
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
+pub const JOIN: Pixels = px(92.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);

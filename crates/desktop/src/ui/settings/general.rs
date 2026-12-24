@@ -23,5 +23,5 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
         });
     let look = row("look-note", "Look", Ok("System follows this computer, also while AgentMind is open.".into()), looks, cx);
     let closing = row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx);
-    v_flex().child(heading(Page::General, None)).child(card([look.into_any_element(), closing.into_any_element()], cx))
+    v_flex().child(heading(Page::General, None)).child(card("Window", None, [look.into_any_element(), closing.into_any_element()], None, cx))
 }

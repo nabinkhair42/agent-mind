@@ -5,7 +5,7 @@ mod computers;
 mod general;
 
 use super::sidebar::Go;
-use super::{Shared, folded, header};
+use super::{Shared, folded, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
@@ -140,11 +140,16 @@ fn heading(page: Page, action: Option<Button>) -> Div {
     h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
 }
 
-/// Rows that belong together, in one card.
-fn card(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+/// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
+fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>, foot: Option<&'static str>, cx: &App) -> Div {
     let theme = cx.theme();
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().mx(theme::APART).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
-    v_flex().w_full().rounded(theme::TRAY_RADIUS).bg(theme.muted).children(rows)
+    let quiet = || h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    panel::tray(cx)
+        .w_full()
+        .child(quiet().min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state))
+        .child(panel::surface(cx).children(rows))
+        .children(foot.map(|foot| quiet().pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
 }
 
 /// What it is and its present state, and one control. In a narrow window the control goes below.
