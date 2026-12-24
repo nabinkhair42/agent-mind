@@ -10,7 +10,7 @@ Finished source is joined in the branch `next` (`../new-feature-next`), so that 
 
 | Joined in `next` | Being finished | Joins last |
 |---|---|---|
-| `window-polish`, `session-menu`, `large-changes` | `prompt-window` (holds `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live`, `kiro`, `search`, `linux-buttons` | `reconnect` (holds `many-check`), after its security review |
+| `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro` | `prompt-window` (holds `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live` | `reconnect` (holds `many-check`), after its security review |
 
 | What | Branch | Next step |
 |---|---|---|
@@ -26,14 +26,15 @@ Finished source is joined in the branch `next` (`../new-feature-next`), so that 
 | Model and effort (issue 31) | `models` | Written and committed. Not compiled, no tests yet |
 | What the agent did in a conversation (issue 32) | `thinking` | Decided: one line, as in Codex. Being written |
 | A package for the owner's Mac | none | Built from `d0a7db1` and checked with made-up data. It is the version before the new prompt box. The next one follows when that is merged |
-| Search: each session once, at most three lines for each, and commands such as New task | `search` | Written, not compiled |
+| Search: each session once, at most three lines for each, and commands such as New task | `search` | Source finished (`24a5422`), not compiled. Open: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | `session-menu` | Written and committed, also the correction that VS Code always opens a folder in a window of its own (`0fcfadf`, not compiled). Tests of the first part passed; pictures and the one real try of Open in are missing |
 | A card beside a session in the sidebar, as in Codex (issue 36) | `session-menu` | Source finished (`2485eca`), with "14 more projects" (`ee6cfdb`) and the sidebar that could stay empty after launch (issue 25, `129701f`). Not compiled. First picture: the card at the lowest row and in a narrow window |
 | A teammate's large changes load faster | `large-changes` | The cause is found: the list of all changed files was made again for every single file. The correction is written, and will be measured against two other versions |
 | Every page and state looked at again and corrected | `window-polish` | Source finished and committed on 25 December: eight faults corrected, Copy below answers, agent icons, menus. Not compiled. Next: tests, pictures of all pages, above all Copy and code with a hidden secret |
-| Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
+| Window buttons at the left on Linux | `linux-buttons` | Source finished (`82baeee`). An earlier build of nearly the same code looked right on Linux. The new test and the comparison on the Mac are open |
 | Many computers once more, then two computers that removed each other can connect again on purpose | `many-check`, `reconnect` | All 20 cases with separate computers passed on `5ef08d2`, with up to ten of them; not run: 20 minutes of sleep, and lost packets. Two faults corrected in `9375a3f`: a computer removed during its first sync took its old team along, and one that called too early after an invite stayed out. Written, not compiled: the three findings from the PC programs. `reconnect` is a draft, and gets a security review by reading |
-| Out of credit (23) and Kiro (16) | `follow-up-errors`, `kiro` | Being written. Nothing is compiled |
+| Out of credit (23) | `follow-up-errors` | Being written |
+| Kiro (16) | `kiro` | Source finished (`15cdd76`), read only, not compiled. Built from public facts: check one real session of each kind first |
 | Antigravity: new tasks and follow-ups (15) | none | Read only for now |
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none | The owner stumbled over it in the installed app. Being looked up again; then it follows `prompt-window` |
 | Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | `thinking`, `live` | The first real follow-ups, to Copilot in VS Code, worked but did not feel smooth. Six helpers do the research for every agent; then a plan for the owner |
@@ -57,8 +58,9 @@ Finished source is joined in the branch `next` (`../new-feature-next`), so that 
 ## Later
 
 - One formatting style for all code, in a commit of its own (issue 06)
+- On Windows and Linux AgentMind goes on in the tray when its window is closed, as Codex does on Windows, and quits where no tray icon shows. It needs the crate `tray-icon` (issue 18)
 - Windows and Linux with real screens (issue 09)
-- Kiro (issue 16), and Antigravity with a real conversation (issue 15)
+- Kiro (issue 16) and Antigravity (issue 15) with real conversations
 - The AgentMind icon in the taskbar when the program runs on Windows and Linux, checked on real screens
 
 ## How work gets into `main`
