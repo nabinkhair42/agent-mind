@@ -10,8 +10,13 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 
 - [ ] Research for each agent: the best way in for every kind of session, and whether its thinking and words can be followed live
 - [ ] Research: how the best other products do it, and what they show between Enter and the first word
-- [ ] Our own path is measured from Enter to the agent's first word, and every way to lose a message is known
+- [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured
 - [ ] A plan from it, which the owner sees before it is built
+- [ ] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
+- [ ] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
+- [ ] The box is closed only when an agent can truly not take a message. An agent that did not answer once does not make its sessions "finished"
+- [ ] A session that the person stopped in Claude Code says that it waits for them
+- [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other
 - [ ] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
 - [ ] Words appear as they come, where the agent allows a second program to follow. Elsewhere the page says that the agent is at work
 - [ ] The time and duration of a turn are shown
@@ -19,7 +24,8 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 
 ## Facts
 
-- No code reads thinking today, for any agent.
+- Sending takes about a second. What a person feels is the silence afterwards: the message is nowhere on the screen until the agent has written it to its file.
+- No code reads thinking today, for any agent. It is not to be stored: only its time is kept, and the text is read from the transcript when somebody opens it.
 - The window reads transcripts only. An agent writes a piece there when it is finished, so words cannot appear one by one.
 - AgentMind already connects to VS Code's agent host to send a follow-up, but does not stay to listen.
 
