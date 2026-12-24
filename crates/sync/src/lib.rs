@@ -493,7 +493,7 @@ impl Team {
                 _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, REFUSED) => {
-                    return Err("This invite no longer works, because it was cancelled or AgentMind was closed there. Make a new one on the other computer.".into());
+                    return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
                 }
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
@@ -790,6 +790,8 @@ impl Team {
     async fn admit(&self, conn: &Connection) -> Result<(), VarInt> {
         // Another process can remove a computer too, and that one may have seen the invite.
         let removed = self.db(|s| Ok(s.removed()?)).await.map_err(|_| REFUSED)?;
+        // Old ones are kept for a day, only to say why they do not work.
+        held(&self.invites).retain(|_, made| made.at.elapsed().is_ok_and(|age| age < 24 * 6 * INVITE_LIFE));
         if held(&self.invites).is_empty() {
             return Err(REFUSED);
         }
@@ -909,10 +911,14 @@ impl Team {
             got += rows.len() as u64;
             let (peer, batch) = (id.to_string(), Batch { rows, cursor, more: left > 0 });
             let stored = self.db(move |s| s.apply(&peer, &batch)).await;
-            self.touch(id, |t| {
-                t.percent = (got * 100 / (got + u64::from(left)).max(1)) as u8;
+            let percent = (got * 100 / (got + u64::from(left)).max(1)) as u8;
+            let before = self.touch(id, |t| {
                 t.stuck = stored.as_ref().err().map(|e| format!("Its sessions cannot be stored here: {e}."));
+                std::mem::replace(&mut t.percent, percent)
             });
+            if percent != before {
+                self.changed.send_replace(());
+            }
             stored?;
             if left == 0 {
                 return Ok(());

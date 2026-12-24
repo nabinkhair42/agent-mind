@@ -1,7 +1,7 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
 #![cfg(unix)]
 
-use agentmind_engine::app::{App, Compare, HERE, Link};
+use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::graph::{Agent, Place, Session, State};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 const CLAUDE: &str = r#"#!/bin/sh
 [ ! -e "$FAKE/hang" ] || exec sleep 60
 case "$1" in
-plugin) echo '[]' ;;
+--version) echo '2.1.352 (Claude Code)' ;;
+plugin) echo '[{"id":"agentmind@agentmind","enabled":true}]' ;;
 agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
@@ -147,6 +148,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question."))
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
     });
+    let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
+    assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
     let (asks, open) = (format!("session:{ASKS}"), format!("session:{OPEN}"));
     let messages = app.messages(&asks, Place::Latest).unwrap().messages;
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");

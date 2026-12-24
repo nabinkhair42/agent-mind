@@ -337,7 +337,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     let (cancelled, other) = (invite(&a), invite(&a));
     a.cancel(&cancelled);
     assert_eq!(a.invited(&cancelled).await.unwrap(), Invited::Ended);
-    refused(&c, &cancelled, "was cancelled").await;
+    refused(&c, &cancelled, "was cancelled, or").await;
     refused(&b, &other, "ana is already in your team").await;
     assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
 
@@ -431,11 +431,24 @@ async fn a_computer_comes_back_at_another_address_by_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn another_version_is_not_called_offline() {
+async fn an_older_and_a_newer_version_both_say_to_update() {
     let net = Net::new();
-    let ((a, _ra), b) = (net.start("ana").await, net.open("ben", ()).await);
+    let ((a, _ra), (b, _rb)) = (net.start("ana").await, net.start("ben").await);
     b.join(&invite(&a)).await.unwrap();
-    a.bound().set_alpns(vec![b"agentmind/sync/99".to_vec()]);
+    eventually("both to be online", async || {
+        link(&a, &b.id()).await == Some(Link::Online) && link(&b, &a.id()).await == Some(Link::Online)
+    })
+    .await;
+    let another = || ["join", "sync", "ask"].map(|part| format!("agentmind/{part}/99").into_bytes()).to_vec();
+    a.bound().set_alpns(another());
+    b.bound().set_alpns(another());
+    for team in [&a, &b] {
+        held(&team.open).drain(..).for_each(|(_, conn)| conn.upgrade().unwrap().close(VarInt::from_u32(0), b""));
+    }
+    for (team, other, name) in [(&a, b.id(), "ben"), (&b, a.id(), "ana")] {
+        let update = Some(Link::Stopped(format!("{name} {OTHER_VERSION}")));
+        eventually("the state to say so", async || link(team, &other).await == update).await;
+    }
     let error = b.live(&a.id()).await.unwrap_err();
     assert_eq!(error.to_string(), format!("ana {OTHER_VERSION}"));
     assert!(matches!(error.downcast::<Cut>().unwrap().0, Link::Stopped(_)));

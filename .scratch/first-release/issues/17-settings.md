@@ -24,7 +24,7 @@ The owner cares most about **Computers**, because it is where they connect their
 - **Agents:** whether Claude Code and Codex were found, and whether follow-ups can reach them. For the Claude Code mod, show its state and what to do; do not install it.
 - **General:** the look, and what closing the window does on this system.
 
-The engine has all of it in `crates/engine/src/app.rs`: `computers`, `invite`, `join`, `remove`, `name`, `set_name`. All but `computers` can wait for the network, so never call them on the window's thread.
+The engine has all of it in `crates/engine/src/app.rs`. `computers`, `link` and `reach` only look at what is in memory. `invite`, `invited`, `cancel_invite`, `join`, `remove`, `name`, `set_name` and `agent` can wait for the network, the disk or a program, so never call them on the window's thread.
 
 Say what is true, in the words of the command line and `docs/adr/0004-direct-team-sync.md`: an invite works once, for ten minutes, while AgentMind is open on both computers. Removing is for good, that computer keeps what it has, and it needs a new invite to come back.
 

@@ -79,7 +79,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them | Built, tried only between two engines on one computer |
+| Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
 | A computer joins with an invite that works once | Built, in Settings and for the command line |
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
@@ -98,6 +98,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake.
+- **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
