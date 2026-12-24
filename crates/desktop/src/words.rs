@@ -44,6 +44,15 @@ pub fn project(name: &str) -> &str {
     }
 }
 
+/// Whether every word of a query is in the title or the project of a session.
+pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    move |s| {
+        let text = format!("{} {}", s.title, s.project).to_lowercase();
+        words.iter().all(|w| text.contains(w))
+    }
+}
+
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     match (session.state, &session.blocked) {

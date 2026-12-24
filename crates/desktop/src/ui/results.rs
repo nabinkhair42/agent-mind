@@ -53,20 +53,16 @@ impl Results {
 
     /// Titles and projects are matched at once from memory; messages, commits and files follow.
     pub fn search(&mut self, query: String, sessions: &[Arc<Session>], cx: &mut Context<Self>) {
-        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
-        let wanted = |s: &&Arc<Session>| {
-            let text = format!("{} {}", s.title, s.project).to_lowercase();
-            words.iter().all(|w| text.contains(w))
-        };
-        self.rows = sessions.iter().filter(wanted).cloned().map(Row::Session).collect();
+        let (wanted, all) = (words::matches(&query), query.trim().is_empty());
+        self.rows = sessions.iter().filter(|s| wanted(s)).cloned().map(Row::Session).collect();
         if !self.rows.is_empty() {
-            self.rows.insert(0, Row::Heading(if words.is_empty() { "Latest sessions" } else { "Sessions" }));
+            self.rows.insert(0, Row::Heading(if all { "Latest sessions" } else { "Sessions" }));
         }
-        (self.query, self.searching) = (query, !words.is_empty());
+        (self.query, self.searching) = (query, !all);
         self.scroll = VirtualListScrollHandle::new();
         self.selected = 0;
         self.arrange(cx);
-        if words.is_empty() {
+        if all {
             self.task = Task::ready(());
             return;
         }

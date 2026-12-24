@@ -1,22 +1,52 @@
-//! What AgentMind keeps on this computer, and where.
+//! Where AgentMind keeps its data, and the archived sessions.
 
-use super::{Note, Page, card, heading, line, quiet_button, say};
+use super::super::{Down, Open, Up, now, panel, secret};
+use super::{Go, Note, Page, card, column, heading, line, named, quiet_button, say};
+use crate::theme;
 use agentmind_desktop::app::shown_path;
-use agentmind_desktop::settings::{OPEN_FOLDER, folder_size, room};
+use agentmind_desktop::board::difference;
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::settings::{OPEN_FOLDER, archived, folder_size, room, since};
+use agentmind_desktop::words;
 use agentmind_engine::Folders;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+/// With more archived sessions than this, they can be filtered.
+const FEW: usize = 10;
 
 pub struct Data {
     /// Where the data is and how much room it takes. None until it was measured.
     folder: Option<Result<(PathBuf, u64), String>>,
+    sessions: Vec<Arc<Session>>,
+    /// When each session was archived, by its id.
+    when: BTreeMap<String, i64>,
+    /// How many are archived, also those that the filter hides.
+    count: usize,
+    rows: Vec<(Arc<Session>, i64)>,
+    /// The top of the page, then the rows or one line in their place, then the space below them.
+    list: ListState,
+    filter: Entity<InputState>,
+    /// While the focus is in the top of the page, the list keeps it when it is scrolled out of sight.
+    top: FocusHandle,
+    /// On the rows. The arrow keys move `cursor`.
+    focus: FocusHandle,
+    cursor: usize,
     _measuring: Task<()>,
+    _watch: Subscription,
 }
 
+impl EventEmitter<Go> for Data {}
+
 impl Data {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(sessions: Vec<Arc<Session>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let measuring = cx.spawn(async move |this, cx| {
             let measure = || {
                 let folder = Folders::find().map_err(|e| e.to_string())?.data;
@@ -29,7 +59,73 @@ impl Data {
                 cx.notify();
             });
         });
-        Self { folder: None, _measuring: measuring }
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by title or project"));
+        let watch = cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.arrange(cx);
+            }
+        });
+        let top = cx.focus_handle();
+        let list = ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD).with_uniform_item_height(theme::SETTING_ROW);
+        list.splice_focusable(0..0, [Some(top.clone()), None, None]);
+        let mut this = Self {
+            folder: None,
+            sessions,
+            when: BTreeMap::new(),
+            count: 0,
+            rows: Vec::new(),
+            list,
+            filter,
+            top,
+            // After everything else on the page, because the rows are its end.
+            focus: cx.focus_handle().tab_stop(true).tab_index(1),
+            cursor: 0,
+            _measuring: measuring,
+            _watch: watch,
+        };
+        this.arrange(cx);
+        this
+    }
+
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
+        self.sessions = sessions;
+        self.arrange(cx);
+    }
+
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        self.count = archived(&self.sessions, &self.when, "").len();
+        let new = archived(&self.sessions, &self.when, &self.filter.read(cx).value());
+        let (mut range, mut count) = difference(&self.rows, &new);
+        // One line stands in the place of no rows.
+        if self.rows.is_empty() || new.is_empty() {
+            (range, count) = (0..self.rows.len().max(1), new.len().max(1));
+        }
+        self.list.splice(range.start + 1..range.end + 1, count);
+        self.cursor = self.cursor.min(new.len().saturating_sub(1));
+        self.rows = new;
+        cx.notify();
+    }
+
+    fn unarchive(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.when.remove(&self.rows[ix].0.id);
+        self.cursor = ix;
+        self.arrange(cx);
+        // The button is gone.
+        self.focus.focus(window, cx);
+    }
+
+    fn open(&self, ix: usize, cx: &mut Context<Self>) {
+        if let Some((session, _)) = self.rows.get(ix) {
+            cx.emit(Go::Session(session.id.clone()));
+        }
+    }
+
+    fn move_by(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(ix) = self.cursor.checked_add_signed(step).filter(|ix| *ix < self.rows.len()) {
+            self.cursor = ix;
+            self.list.scroll_to_reveal_item(ix + 1);
+            cx.notify();
+        }
     }
 
     fn here(&self, cx: &App) -> Div {
@@ -48,10 +144,87 @@ impl Data {
         let row = line("Data folder", note, div().children(open));
         card("On this computer", None, [row.into_any_element()], Some("AgentMind reads the files of your agents. It never changes or deletes them."), cx)
     }
+
+    fn above(&self, cx: &App) -> AnyElement {
+        let count = div().font_features(theme::numbers()).child(words::number(self.count));
+        let name = h_flex().gap(theme::CLOSE).child("Archived sessions").children((self.count > 0).then_some(count));
+        let filter = (self.count > FEW || !self.filter.read(cx).value().is_empty())
+            .then(|| Input::new(&self.filter).small().w(theme::FIELD).aria_label("Filter the archived sessions").into_any_element());
+        let tray = panel::tray(cx).w_full().mt(theme::NEAR).pb_0().rounded_b(px(0.)).child(named(name, filter, cx));
+        let page = v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Data, cx)).child(self.here(cx)).child(tray);
+        column(page).into_any_element()
+    }
+
+    /// One row, with the part of the tray and of its surface that lies around it.
+    fn row(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = match self.rows.get(ix) {
+            Some((session, at)) => self.session(ix, session, *at, window, cx),
+            None => {
+                let text = match self.count {
+                    0 => "Nothing is archived. To archive a session, open it and choose Archive in the menu on its title.",
+                    _ => "No archived session has these words in its title or project.",
+                };
+                say("none", Ok(text.into()), cx).px(theme::NEAR).py(theme::NEAR).into_any_element()
+            }
+        };
+        let last = ix + 1 >= self.rows.len();
+        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().border)).when(!last, |d| d.rounded_b(px(0.)));
+        let tray = panel::tray(cx).w_full().pt_0().rounded_t(px(0.)).when(!last, |d| d.pb_0().rounded_b(px(0.)));
+        column(tray.child(surface.child(row))).into_any_element()
+    }
+
+    fn session(&self, ix: usize, session: &Session, at: i64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let about = format!("{} · {}", words::project(&session.project), since("Archived", at, now()));
+        let label = format!("{}, {about}", session.title);
+        let lit = ix == self.cursor && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let button = quiet_button(("unarchive", ix), "Unarchive", cx)
+            .accessibility_label(format!("Unarchive {}", session.title))
+            // Tab goes from the rows to the button of the one the arrow keys are on.
+            .tab_stop(ix == self.cursor)
+            .tab_index(1)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.unarchive(ix, window, cx);
+            }));
+        let below = div().truncate().text_color(theme.muted_foreground).child(about);
+        line(secret::line("title", &session.title, cx), below, button)
+            .id(("archived", ix))
+            .role(Role::Button)
+            .aria_label(label)
+            // The ring takes its place from the space inside.
+            .px(theme::NEAR - px(1.))
+            .py(theme::NEAR - px(1.))
+            .border_1()
+            .border_color(if lit { theme.ring } else { transparent_black() })
+            .rounded(theme::SURFACE_RADIUS)
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.list_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(ix, cx)))
+            .test_support()
+            .into_any_element()
+    }
 }
 
 impl Render for Data {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().w_full().child(heading(Page::Data, cx)).child(self.here(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let last = self.rows.len().max(1) + 1;
+        let items = cx.processor(move |this, ix: usize, window, cx| match ix {
+            0 => this.above(cx),
+            _ if ix == last => div().h(theme::BEFORE_YOU).into_any_element(),
+            _ => this.row(ix - 1, window, cx),
+        });
+        div()
+            .id("data")
+            .track_focus(&self.focus)
+            // Only then, because Enter also presses the buttons on this page.
+            .when(self.focus.is_focused(window), |d| d.key_context("Cards"))
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.move_by(1, cx)))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.open(this.cursor, cx)))
+            .relative()
+            .size_full()
+            .child(list(self.list.clone(), items).size_full())
+            .child(Scrollbar::vertical(&self.list))
     }
 }
