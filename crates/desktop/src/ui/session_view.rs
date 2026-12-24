@@ -252,15 +252,18 @@ impl SessionView {
     fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (view, session, shared) = (cx.entity(), self.session.clone(), self.shared.clone());
         let title = SharedString::from(session.title.clone());
+        let gap = px(6.);
         let name = h_flex()
+            .w_full()
             .min_w_0()
-            .gap(px(6.))
+            .gap(gap)
             .text_size(theme::READING)
             .font_weight(FontWeight::MEDIUM)
-            .child(div().min_w_0().max_w(theme::TITLE).child(secret::line("title", &title, cx)))
+            .child(div().flex_1().min_w_0().child(secret::line("title", &title, cx)))
             .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground));
         let button = Button::new("open-title")
             .h(theme::SEND)
+            .w_full()
             .min_w_0()
             .px(theme::NEAR)
             .border_0()
@@ -278,12 +281,12 @@ impl SessionView {
             strikethrough: None,
         };
         let one_line = SharedString::from(title.replace('\n', " "));
-        let cut = window.text_system().shape_line(one_line, theme::READING, &[run], None).width() > theme::TITLE;
-        let menu = div().id("title-menu").min_w_0().when(cut, |d| {
+        let cut = window.text_system().shape_line(one_line, theme::READING, &[run], None).width() > theme::TITLE - theme::NEAR * 2. - gap - theme::MARK;
+        let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
         });
         session_menu::letters(menu, &view, &session)
-            .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx)))
+            .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx).min_w(theme::TITLE)))
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
