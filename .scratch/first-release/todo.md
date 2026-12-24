@@ -9,9 +9,9 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | Split the large file of the connection, `crates/sync/src/lib.rs` | `settings-engine` | Everything else on this branch is in `main`. Starts when the relay fault is settled, because both touch this file |
 | Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
 | Test with many separate computers | `many-computers` | One fault: with a relay but without an address server, some invites do not work. The cause is suspected, not proven. Left: some cases on the new engine, a computer that sleeps, and the Mac beside the others |
-| Speed of a team of ten | `team-speed` | Final numbers on the merged engine |
+| Speed of a team of ten | `team-speed` | The numbers for ten computers are measured. Left: write them into issue 05, why a quiet team costs 1.1 % of a core and not 0.4 %, and a crash message while it closes. Then into `main`, at the latest without the last two |
 | Test between a Mac and a Windows PC | `windows-team` | One connection test failed on a very busy Mac. Repeat it, then build both programs |
-| The window on Linux | `linux-window` | It opens on three desktops. The header above the side panel and the cut-off time in Search are being corrected |
+| The window on Linux | `linux-window` | Both corrections (header above the side panel, cut-off time in Search) are in `main`, checked on a Mac. Left: build, tests and pictures on Linux with the newest `main`, and a jump of 20 pixels in Sway |
 | Prompt box: show follow-ups that wait for an offline computer | none yet | The engine has them. Comes with drawing A or B |
 
 ## Waits for the owner
