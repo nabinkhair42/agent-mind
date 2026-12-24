@@ -93,6 +93,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 |---|---|
 | Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
 | A computer joins with an invite that works once | Built, in Settings and for the command line |
+| Two computers on the same network find each other, and connect after both people compared six digits | The window is built and tried with a stand-in. Finding and connecting are being built |
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
