@@ -32,7 +32,7 @@ fn describe(name: &str) -> String {
 }
 
 /// `id` keeps the tooltip of one bar apart from the next one's.
-fn bar(id: (&'static str, usize), name: &str, cx: &App) -> impl IntoElement + use<> {
+fn bar(id: (&'static str, usize), name: &str, cx: &App) -> Stateful<Div> {
     let (name, color) = (SharedString::from(describe(name)), theme::secret(cx.theme()));
     // The soft edge is a shadow inside the line's own height, so the lines around it do not move.
     let soft = BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(3.), spread_radius: px(1.), inset: false };
@@ -237,27 +237,103 @@ impl MarkdownPlugin for InMarkdown {
     }
 }
 
-/// Covers the markers in a diff. The marker's own text stays below the bar, so copying gives it.
-pub fn in_diff(path: &str, diff: &str, color: Hsla) -> Vec<DiffSpanHighlight> {
-    let (mut old, mut new, mut found) = (0, 0, Vec::new());
-    for text in diff.lines().skip(2) {
-        if let Some(numbers) = text.strip_prefix("@@ -") {
-            let mut starts = numbers.split(['-', '+', ' ', ',']).filter_map(|n| n.parse::<usize>().ok());
-            (old, new) = (starts.next().unwrap_or(1), starts.nth(1).unwrap_or(1));
+/// What a diff has in place of a marker. As wide as the bar behind it, and lower, so that nothing of it is seen.
+const IN_CODE: &str = "••••••••";
+
+/// The secrets in one line of a diff.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Cover {
+    pub at: DiffLinePosition,
+    /// The line as it is drawn, with spaces for its tabs.
+    line: SharedString,
+    /// Where each is in the file's line and in the drawn one, and what it was.
+    secrets: Vec<(Range<usize>, usize, SharedString)>,
+}
+
+/// Makes the markers in a diff as short as their bars, and says where they are.
+pub fn in_diff(path: &str, diff: &str) -> (String, Vec<Cover>) {
+    if !diff.contains("[secret removed") {
+        return (diff.into(), Vec::new());
+    }
+    let mut covers = Vec::new();
+    for (mark, line, old, new) in crate::changes_view::lines(diff) {
+        let found = markers(line);
+        if found.is_empty() {
             continue;
         }
-        let (mark, line) = text.split_at(text.len().min(1));
-        for (at, _) in markers(line) {
-            let sides = [(DiffSide::Original, old, "+"), (DiffSide::Modified, new, "-")];
-            for (side, number, _) in sides.into_iter().filter(|(_, _, absent)| *absent != mark) {
-                let position = DiffLinePosition::new(path.to_string(), side, number);
-                found.push(DiffSpanHighlight::new(position, at.clone()).with_background(color).with_foreground(color));
+        let (mut short, mut from, mut secrets) = (String::new(), 0, Vec::new());
+        for (at, name) in found {
+            short += &line[from..at.start];
+            secrets.push((short.len()..short.len() + IN_CODE.len(), as_drawn(&short).len(), describe(name).into()));
+            short += IN_CODE;
+            from = at.end;
+        }
+        short += &line[from..];
+        let line = SharedString::from(as_drawn(&short));
+        // An unchanged line is there once, but side by side it is drawn twice.
+        for (side, number, absent) in [(DiffSide::Original, old, "+"), (DiffSide::Modified, new, "-")] {
+            if absent != mark {
+                covers.push(Cover { at: DiffLinePosition::new(path.to_string(), side, number), line: line.clone(), secrets: secrets.clone() });
             }
         }
-        old += (mark != "+") as usize;
-        new += (mark != "-") as usize;
     }
-    found
+    let (mut out, mut from) = (String::with_capacity(diff.len()), 0);
+    for (at, _) in markers(diff) {
+        out += &diff[from..at.start];
+        out += IN_CODE;
+        from = at.end;
+    }
+    (out + &diff[from..], covers)
+}
+
+fn code_run(len: usize, cx: &App) -> TextRun {
+    let font = font(cx.theme().mono_font_family.clone());
+    TextRun { len, font, color: black(), background_color: None, underline: None, strikethrough: None }
+}
+
+/// How many lines a line of code takes in this width.
+pub fn wrapped(line: &str, size: Pixels, wrap: Pixels, window: &Window, cx: &App) -> usize {
+    let line = as_drawn(line);
+    let run = code_run(line.len(), cx);
+    let lines = window.text_system().shape_text(line.into(), size, &[run], Some(wrap), None);
+    lines.ok().and_then(|lines| Some(lines.first()?.wrap_boundaries().len())).unwrap_or(0) + 1
+}
+
+/// The kit draws a tab as spaces, up to the next fourth letter.
+fn as_drawn(text: &str) -> String {
+    let (mut out, mut column) = (String::new(), 0);
+    for c in text.chars() {
+        let spaces = 4 - column % 4;
+        if c == '\t' { out.extend(std::iter::repeat_n(' ', spaces)) } else { out.push(c) }
+        column += if c == '\t' { spaces } else { 1 };
+    }
+    out
+}
+
+impl Cover {
+    /// Gives the dots the color of the bar behind them. A clear color would leave them as they are.
+    pub fn spans(&self, cx: &App) -> impl Iterator<Item = DiffSpanHighlight> {
+        let color = theme::secret(cx.theme());
+        let span = move |at: &Range<usize>| DiffSpanHighlight::new(self.at.clone(), at.clone()).with_background(transparent_black()).with_foreground(color);
+        self.secrets.iter().map(move |(at, ..)| span(at))
+    }
+
+    /// The bars, to be drawn from the place where the line's text starts. `wrap` is the width in which the line wraps.
+    pub fn bars(&self, size: Pixels, wrap: Option<Pixels>, window: &Window, cx: &App) -> Vec<Div> {
+        let run = |len| code_run(len, cx);
+        let room = window.text_system().shape_line(IN_CODE.into(), size, &[run(IN_CODE.len())], None).width();
+        let dots = IN_CODE.chars().count() as f32;
+        // The height that the kit gives a line of code.
+        let height = size * 1.6;
+        let lines = window.text_system().shape_text(self.line.clone(), size, &[run(self.line.len())], wrap, None).unwrap_or_default();
+        let bar = |(ix, (_, at, name)): (usize, &(Range<usize>, usize, SharedString))| {
+            // Where a line wraps right before the dots, only their own place says that they are on the next one.
+            let first = lines.first()?.position_for_index(at + IN_CODE.len() / dots as usize, height)?;
+            let place = div().absolute().top(first.y).h(height).left(first.x - room / dots).w(room).flex().items_center().justify_center();
+            Some(place.child(bar(("in-code", ix), name, cx).px_0()))
+        };
+        self.secrets.iter().enumerate().filter_map(bar).collect()
+    }
 }
 
 #[cfg(test)]
@@ -287,12 +363,16 @@ mod tests {
 
     #[test]
     fn secrets_in_a_diff_are_covered_on_the_right_lines() {
-        let diff = "--- a/x\n+++ b/x\n@@ -4,2 +9,3 @@ f\n a [secret removed]\n-b\n+[secret removed: Slack token] c\n";
-        let found: Vec<_> = in_diff("x", diff, gpui_kit::red())
+        let diff = "--- a/x\n+++ b/x\n@@ -4,2 +9,3 @@ f\n a [secret removed]\n-b\n+\t[secret removed: Slack token] c [secret removed]\n";
+        let (text, covers) = in_diff("x", diff);
+        assert_eq!(text, "--- a/x\n+++ b/x\n@@ -4,2 +9,3 @@ f\n a ••••••••\n-b\n+\t•••••••• c ••••••••\n");
+        let found: Vec<_> = covers
             .iter()
-            .map(|h| (h.position().side() == DiffSide::Original, h.position().line(), h.span()))
+            .map(|c| (c.at.side() == DiffSide::Original, c.at.line(), c.line.to_string(), c.secrets.iter().map(|(at, drawn, _)| (at.clone(), *drawn)).collect::<Vec<_>>()))
             .collect();
-        assert_eq!(found, [(true, 4, 2..18), (false, 9, 2..18), (false, 10, 0..29)]);
+        let same = ("a ••••••••".to_string(), vec![(2..26, 2)]);
+        let new = ("    •••••••• c ••••••••".to_string(), vec![(1..25, 4), (28..52, 31)]);
+        assert_eq!(found, [(true, 4, same.0.clone(), same.1.clone()), (false, 9, same.0, same.1), (false, 10, new.0, new.1)]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Prepared, Res};
+use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -12,11 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
+/// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
+pub const RUNNING: &str = "The task is running, so do not start it again.";
+
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 
-pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
+pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
@@ -26,7 +29,6 @@ pub fn live(data: &Path, codex: &Path) -> Vec<LiveSession> {
             false => Some(Blocked::InstallPlugin),
         };
     }
-    found.extend(codex_sessions(codex));
     found
 }
 
@@ -60,30 +62,31 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
+    if agent == Agent::Antigravity {
+        // Nothing says how to ask it for its version, and its sessions are only read.
+        return Ok(AgentState::NotFound);
+    }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
     let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().into();
     let follow_ups = match agent {
-        Agent::Codex => FollowUps::Ready,
-        Agent::Claude => match prepared(agent)? {
-            Prepared::Ready => FollowUps::Ready,
-            Prepared::ModOff => FollowUps::ModOff,
-            Prepared::ModMissing => FollowUps::ModMissing,
-        },
+        Agent::Claude => claude_mod()?,
+        // They need no preparation. Which of their sessions take follow-ups is known for each session.
+        _ => FollowUps::Ready,
     };
     Ok(AgentState::Found { version, follow_ups })
 }
 
-/// Whether an agent can be started here, and what is missing for follow-ups. The error says why it cannot.
-pub fn prepared(agent: Agent) -> Res<Prepared> {
-    if agent == Agent::Codex {
-        return run("codex", &["--version"], None, QUICK)?.checked().map(|_| Prepared::Ready);
-    }
-    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?;
-    let plugins: Vec<Value> = serde_json::from_str(&listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
+/// Whether Claude Code has the AgentMind mod, which its follow-ups need.
+fn claude_mod() -> Res<FollowUps> {
+    mod_in(&run("claude", &["plugin", "list", "--json"], None, QUICK)?.checked()?)
+}
+
+fn mod_in(listed: &str) -> Res<FollowUps> {
+    let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
     Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
-        Some(plugin) if plugin["enabled"] == true => Prepared::Ready,
-        Some(_) => Prepared::ModOff,
-        None => Prepared::ModMissing,
+        Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
+        Some(_) => FollowUps::ModOff,
+        None => FollowUps::ModMissing,
     })
 }
 
@@ -96,7 +99,7 @@ fn plugin_installed() -> bool {
     {
         return installed;
     }
-    let installed = prepared(Agent::Claude).is_ok_and(|state| state == Prepared::Ready);
+    let installed = claude_mod().is_ok_and(|state| state == FollowUps::Ready);
     *last = Some((Instant::now(), installed));
     installed
 }
@@ -118,7 +121,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("The task is running, so do not start it again. Claude Code did not say which session it is; run claude agents on that computer to find it.".into())
+    Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
@@ -197,6 +200,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
             (_, Some("idle")) => Some(false),
             _ => None,
         },
+        started_at: row["startedAt"].as_i64().map(|ms| ms / 1000),
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
@@ -233,7 +237,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     if open.is_empty() {
         return Vec::new(); // Skips listing every transcript.
     }
-    let rollouts = ingest::transcripts(home, home);
+    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
     open.into_iter()
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
@@ -244,6 +248,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 agent: Agent::Codex,
                 cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
                 busy: None,
+                started_at: None,
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
@@ -414,9 +419,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_mod_is_on_off_or_missing() {
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap(), FollowUps::Ready);
+        assert_eq!(mod_in(r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap(), FollowUps::ModOff);
+        assert_eq!(mod_in(r#"[{"id":"another@one","enabled":true}]"#).unwrap(), FollowUps::ModMissing);
+        assert!(mod_in("not a list").is_err());
+    }
+
+    #[test]
     fn claude_listing_keeps_running_sessions_and_reads_busy() {
         let rows: Vec<Value> = serde_json::from_str(
-            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle"},
+            r#"[{"pid":1,"sessionId":"a","cwd":"/w","kind":"interactive","status":"idle","startedAt":1798091000500},
                 {"pid":2,"sessionId":"b","cwd":"/w","kind":"interactive","status":"busy"},
                 {"pid":3,"sessionId":"c","cwd":"/w","kind":"interactive","status":"waiting","waitingFor":"permission prompt"},
                 {"pid":4,"sessionId":"d","cwd":"/w","kind":"background","state":"working","status":"idle"},
@@ -427,6 +440,7 @@ mod tests {
         let got: Vec<_> = rows.iter().filter_map(claude_session).map(|s| (s.session, s.busy, s.can_send)).collect();
         let want = [("a", Some(false)), ("b", Some(true)), ("c", Some(true)), ("d", Some(true)), ("e", None)];
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
+        assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
     }

@@ -1,10 +1,11 @@
 //! The background work, in parts that fail separately: reading transcripts, watching agents, delivering follow-ups and
 //! keeping in touch with the team.
 
-use crate::app::Followup;
+use crate::app::{Followup, Way};
 use crate::graph::{Agent, LiveMap};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
@@ -13,6 +14,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
@@ -23,17 +25,28 @@ pub type Res<T> = Result<T, Box<dyn Error>>;
 pub const PAUSE: Duration = Duration::from_secs(3);
 /// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.
 const LOOK: Duration = Duration::from_millis(1500);
+/// How long sub-agents are read before the sessions get another turn.
+const LONG: Duration = Duration::from_secs(10);
 /// Until a transcript that could not be read is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
 const LONGEST_STOP: Duration = Duration::from_secs(35);
 
 /// Where AgentMind keeps its data, and where the agents keep theirs.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Folders {
     pub data: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// OpenCode's data folder, which holds its database.
+    pub opencode: PathBuf,
+    /// OpenCode's state folder, where its background server leaves its address.
+    pub opencode_state: PathBuf,
+    pub copilot: PathBuf,
+    /// Google's folder, where Antigravity keeps its conversations.
+    pub gemini: PathBuf,
+    /// VS Code's user data folder.
+    pub vscode: PathBuf,
 }
 
 impl Folders {
@@ -44,7 +57,32 @@ impl Folders {
         let data = folder("AGENTMIND_HOME", ".agentmind");
         create_private(&data)?;
         std::fs::create_dir_all(data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
-        Ok(Self { data, claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex") })
+        // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
+        let xdg = |var: &str, default: &str| folder(var, default).join("opencode");
+        let vscode = match std::env::consts::OS {
+            "macos" => home.join("Library").join("Application Support").join("Code"),
+            "windows" => std::env::var_os("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("Code"),
+            _ => folder("XDG_CONFIG_HOME", ".config").join("Code"),
+        };
+        Ok(Self {
+            data,
+            claude: folder("CLAUDE_CONFIG_DIR", ".claude"),
+            codex: folder("CODEX_HOME", ".codex"),
+            opencode: xdg("XDG_DATA_HOME", ".local/share"),
+            opencode_state: xdg("XDG_STATE_HOME", ".local/state"),
+            copilot: folder("COPILOT_HOME", ".copilot"),
+            gemini: home.join(".gemini"),
+            vscode,
+        })
+    }
+
+    /// Every transcript file the agents keep here.
+    pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
+        transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
+    }
+
+    fn homes(&self) -> messaging::Homes {
+        messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
 
     pub fn graph(&self) -> PathBuf {
@@ -55,6 +93,8 @@ impl Folders {
 #[derive(Default)]
 pub struct Agents {
     live: Arc<Mutex<LiveMap>>,
+    /// Every transcript was read once since the start.
+    caught_up: Arc<AtomicBool>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
 }
@@ -69,7 +109,8 @@ impl Agents {
         let (f, live, tell) = (folders.clone(), self.live.clone(), tell_all.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
-        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
+        let done = self.caught_up.clone();
+        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, &done, woken));
         let (f, tell) = (folders.clone(), changed.clone());
         let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
@@ -93,13 +134,17 @@ impl Agents {
         }
     }
 
+    pub fn caught_up(&self) -> bool {
+        self.caught_up.load(Ordering::Relaxed)
+    }
+
     pub fn live(&self) -> LiveMap {
         held(&self.live).clone()
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
-        Ok(shown(messaging::queued(store, bare(session))?))
+        Ok(shown(messaging::queued(store, bare(session))?, &store.computers()?))
     }
 
     /// The same for every session at once, by the graph's id of the session.
@@ -108,7 +153,8 @@ impl Agents {
         for queued in messaging::all_queued(store)? {
             by_session.entry(format!("session:{}", queued.session)).or_default().push(queued);
         }
-        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all))).collect())
+        let names = store.computers()?;
+        Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
     pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
@@ -145,25 +191,28 @@ impl Agents {
 }
 
 /// Leaves out what was delivered, and a failure that was sent again since.
-fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
+/// `names` is what `Store::computers` returns.
+fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
     let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
     let mut ix = 0;
     all.retain(|q| {
         ix += 1;
         !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
     });
-    all.into_iter().filter_map(followup).collect()
+    all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
-fn followup(q: messaging::Queued) -> Option<Followup> {
+fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Option<Followup> {
     if q.status == "sent" {
         return None;
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
     let text = secrets::clean(words);
-    let editable = !q.theirs && !q.sending && failed.is_none() && text == q.text;
-    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable })
+    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && text == q.text;
+    let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
+    let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
+    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable, to, at: q.at })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -197,24 +246,62 @@ pub fn wait(woken: &Receiver<()>, pause: Duration) -> bool {
     goes_on
 }
 
-fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+/// One thing to read. Sessions are separate too, so that the engine can stop or let others write between them.
+enum Source<'a> {
+    File(Agent),
+    Session(&'a Database, &'a Session),
+}
+
+fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: &AtomicBool, woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
+    let mut ask_opencode = Instant::now();
     loop {
         let (mut updated, mut last) = (false, Instant::now());
-        for (agent, path) in transcripts(&folders.claude, &folders.codex) {
+        let (mut opencode, db) = (None, folders.opencode.join("opencode.db"));
+        if ask_opencode <= last {
+            // Version 1 has no quick way to say what changed: with 3,000 sessions it takes a fifth of a second.
+            let rest = match safely(|| Database::open(&db)) {
+                Ok(open) => {
+                    opencode = open;
+                    (last.elapsed() * 100).min(10 * PAUSE)
+                }
+                Err(e) => {
+                    eprintln!("agentmind: skipped OpenCode's database: {e}");
+                    RETRY
+                }
+            };
+            ask_opencode = Instant::now() + rest;
+        }
+        // Claude Code keeps sub-agents in a folder of this name. They come last, because there can be thousands, and after
+        // an update all of them are read again.
+        let helper = |path: &Path| path.iter().any(|part| part == "subagents");
+        let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
+        let (begun, mut more) = (Instant::now(), false);
+        let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
+        for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
             if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
                 continue;
             }
-            let done = safely(|| Ok(ingester.file(&mut store, agent, &path)));
+            let done = safely(|| {
+                Ok(match source {
+                    Source::File(agent) => ingester.file(&mut store, agent, &path),
+                    Source::Session(open, session) => open.read(&mut ingester, &mut store, session),
+                })
+            });
             if done.is_err() {
                 ingester = Ingester::new(); // It may be left half changed by the panic.
             }
             match done.and_then(|done| done) {
-                Ok(new) => updated |= new,
+                Ok(new) => {
+                    updated |= new;
+                    // What open sessions say must not wait for all of them.
+                    more = new && helper(&path) && begun.elapsed() > LONG;
+                }
                 Err(e) => {
                     eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
                     failed.insert(path, Instant::now());
@@ -225,12 +312,16 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 sleep(Duration::from_millis(110));
                 last = Instant::now();
             }
+            if more {
+                break;
+            }
         }
-        if updated {
+        let first = !more && !caught_up.swap(true, Ordering::Relaxed);
+        if updated || first {
             changed();
             let _ = worked.send(());
         }
-        if !wait(woken, LOOK) {
+        if !more && !wait(woken, LOOK) {
             return Ok(());
         }
     }
@@ -241,7 +332,7 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
 fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     loop {
         let asked = Instant::now();
-        let sessions = messaging::live_sessions(&folders.data, &folders.codex);
+        let sessions = messaging::live_sessions(&folders.homes());
         let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect();
         let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
         if std::mem::replace(&mut *held(live), now.clone()) != now {
@@ -256,14 +347,14 @@ fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, needs_you: s.needs_you, can_send: s.can_send, blocked }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
 fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let mut seen = (0, 0);
     loop {
-        messaging::deliver(&store, &folders.codex)?;
+        messaging::deliver(&store, &folders.homes())?;
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {
@@ -289,7 +380,9 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false, computer: None, there: false, at: Some(7) };
+        let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
+        let followup = |q| super::followup(q, &names);
         let one = |status: &str| followup(queued(status, "hi"));
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
@@ -301,6 +394,13 @@ mod tests {
         let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
         assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
+        let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
+        let to = |way| Some(("Ben".to_string(), way));
+        assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [
+            (to(Way::Here), true, Some(7)),
+            (to(Way::Leaving), false, Some(7)),
+            (to(Way::There), false, Some(7)),
+        ]);
     }
 
     #[test]

@@ -1,0 +1,132 @@
+//! Reads the changed files and makes them ready to draw. Everything here runs in the background.
+
+use super::words::{self, Changed, Group, Row};
+use crate::ui::secret::{self, Cover};
+use agentmind_desktop::app::{App, Compare, Diff, FileChange};
+use gpui_kit::SharedString;
+use gpui_kit::component::diff::{DiffFile, DiffParseOptions};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone)]
+pub struct File {
+    pub row: Row,
+    pub diff: DiffFile,
+    pub body: Body,
+    /// It is closed at first, and this word says why.
+    pub closed: Option<&'static str>,
+    /// What git says about the file itself, such as a new mode.
+    pub about: Option<SharedString>,
+    /// It was too large to be shown completely.
+    pub cut: bool,
+    pub groups: Vec<Group>,
+    pub changed: Vec<Changed>,
+    pub covers: Vec<Cover>,
+    /// The highest line number.
+    last: usize,
+    text: String,
+}
+
+impl File {
+    /// The changed line with this number.
+    pub fn changed(&self, added: bool, number: usize) -> Option<&Changed> {
+        let of = |c: &Changed| if added { c.new } else { c.old };
+        let rest = &self.changed[self.changed.partition_point(|c| of(c) < number)..];
+        rest.iter().take_while(|c| of(c) == number).find(|c| c.added == added)
+    }
+
+    pub fn text(&self, line: &Changed) -> &str {
+        &self.text[line.text.clone()]
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Body {
+    Waiting,
+    Lines,
+    /// It has no lines, and why.
+    Nothing(SharedString),
+    Failed(SharedString),
+}
+
+/// Everything the panel draws.
+#[derive(Clone, Default)]
+pub struct Shown {
+    pub files: Vec<File>,
+    /// Where each file is, by the name its diff has.
+    pub places: HashMap<SharedString, usize>,
+    pub added: usize,
+    pub removed: usize,
+    /// How many digits the longest line number has.
+    pub digits: usize,
+}
+
+impl Shown {
+    fn new(files: Vec<File>) -> Self {
+        let sum = |count: fn(&Row) -> u32| files.iter().map(|f| count(&f.row) as usize).sum();
+        let (added, removed) = (sum(|r| r.file.added), sum(|r| r.file.removed));
+        let places = files.iter().enumerate().rev().map(|(ix, f)| (f.diff.path().clone(), ix)).collect();
+        let digits = files.iter().map(|f| f.last.max(1).ilog10() as usize + 1).max().unwrap_or(1);
+        Self { files, places, added, removed, digits }
+    }
+
+    pub fn file(&self, path: &str) -> Option<&File> {
+        self.files.get(*self.places.get(path)?)
+    }
+
+    /// Nothing that is drawn differs.
+    pub fn same(&self, other: &Self) -> bool {
+        let same = |(a, b): (&File, &File)| a.row == b.row && a.body == b.body && a.text == b.text && a.cut == b.cut;
+        self.files.len() == other.files.len() && self.files.iter().zip(&other.files).all(same)
+    }
+}
+
+/// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.
+pub fn list(backend: &App, session: &str, compare: &Compare, open: &HashSet<String>) -> Result<(Shown, Vec<usize>), String> {
+    let rows: Vec<Row> = backend.changed_files(session, compare)?.into_iter().map(Row::new).collect();
+    let closed = words::closed(&rows);
+    let files: Vec<File> = rows.into_iter().zip(closed).map(|(row, closed)| waiting(row, closed)).collect();
+    let wanted = |f: &File| f.body == Body::Waiting && (f.closed.is_none() || open.contains(&f.row.file.path));
+    let wanted = (0..files.len()).filter(|ix| wanted(&files[*ix])).collect();
+    Ok((Shown::new(files), wanted))
+}
+
+/// Reads the lines of some of the files.
+pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, session: &str, compare: &Compare) -> Result<(), String> {
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let changes: Vec<FileChange> = wanted.iter().map(|ix| shown.files[*ix].row.file.clone()).collect();
+    for (ix, diff) in wanted.iter().zip(backend.diffs(session, compare, &changes)?) {
+        read(&mut shown.files[*ix], diff);
+    }
+    *shown = Shown::new(std::mem::take(&mut shown.files));
+    Ok(())
+}
+
+fn waiting(row: Row, closed: Option<&'static str>) -> File {
+    let (path, name) = (row.path(), format!("file {}", row.file.path.len()));
+    let empty = |path: &str| DiffFile::parse(&format!("--- a/{path}\n+++ b/{path}\n")).ok()?.into_iter().next();
+    let diff = empty(&path).or_else(|| empty(&name)).expect("a diff without lines is a diff");
+    let body = row.no_lines().map_or(Body::Waiting, |why| Body::Nothing(why.into()));
+    File { row, diff, body, closed, about: None, cut: false, groups: Vec::new(), changed: Vec::new(), covers: Vec::new(), last: 0, text: String::new() }
+}
+
+fn read(file: &mut File, diff: Result<Diff, String>) {
+    let diff = match diff {
+        Ok(diff) => diff,
+        Err(why) => return file.body = Body::Failed(why.into()),
+    };
+    let about = words::about_file(&diff.text);
+    if !diff.text.contains("\n@@") {
+        return file.body = Body::Nothing(about.unwrap_or(file.row.no_changed_lines().into()).into());
+    }
+    let (text, covers) = secret::in_diff(file.diff.path(), &diff.text);
+    let options = DiffParseOptions::new().truncated_hunks(true);
+    match DiffFile::parse_with(&text, options).ok().and_then(|files| files.into_iter().next()) {
+        Some(lines) => (file.diff, file.body) = (lines, Body::Lines),
+        None => return file.body = Body::Failed("AgentMind does not understand what git said about this file.".into()),
+    }
+    (file.about, file.cut, file.groups) = (about.map(Into::into), diff.cut, words::groups(&text));
+    file.last = words::lines(&text).map(|(mark, _, old, new)| if mark == "-" { old } else if mark == "+" { new } else { old.max(new) }).max().unwrap_or(0);
+    (file.changed, file.covers, file.text) = (words::changed(&text), covers, text);
+}

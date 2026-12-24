@@ -1,6 +1,6 @@
 //! The changes panel alone, with a made-up project in a temporary folder.
 //!
-//! `cargo run -p agentmind-desktop --example changes [project|empty|no-git|gone|elsewhere] [still]`
+//! `cargo run -p agentmind-desktop --example changes [project|huge|empty|no-git|gone|elsewhere] [still]`
 
 #![allow(dead_code)]
 
@@ -12,13 +12,14 @@ mod panel;
 mod secret;
 #[path = "../src/theme.rs"]
 mod theme;
+#[path = "../src/ui/icons.rs"]
+mod icons;
 mod ui {
     pub(crate) use crate::{panel, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::graph::Commit;
 use agentmind_desktop::layout::{Layout, Look};
 use agentmind_engine::Folders;
 use changes_view::{Changes, Place, Source};
@@ -37,8 +38,8 @@ fn main() {
     std::fs::create_dir_all(&data).unwrap();
     let source = make(&case, &project, &data);
     // It is not started, so it reads no sessions and asks no agents.
-    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone() }).unwrap());
-    gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
+    let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone(), ..Default::default() }).unwrap());
+    gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
         theme::show(Look::System, None, cx);
@@ -113,11 +114,19 @@ fn since_start() -> f64 {
 
 fn make(case: &str, root: &Path, data: &Path) -> Source {
     let (mut folder, mut edited) = (root.to_path_buf(), Vec::new());
-    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commits: vec![] };
+    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commit: None };
     match case {
         "gone" => folder = root.join("gone"),
         "elsewhere" => source.place = Place::Elsewhere("Studio Mac".into()),
         "no-git" => {}
+        "huge" => {
+            git(root, &["init", "-q", "-b", "main"]);
+            let files: Vec<_> = (0..499).map(|n| (format!("crates/part_{:02}/src/module_{n:03}.rs", n % 40), 100)).chain([("src/table.rs".into(), 40_000)]).collect();
+            files.iter().for_each(|(path, lines)| put(root, path, many_lines(*lines, 1)));
+            commit(root, "Start the shop");
+            files.iter().for_each(|(path, lines)| put(root, path, many_lines(*lines, 2)));
+            edited = files.into_iter().map(|(path, _)| path).collect();
+        }
         _ => {
             git(root, &["init", "-q", "-b", "main"]);
             before(root);
@@ -125,14 +134,9 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
             if case != "empty" {
                 git(root, &["checkout", "-q", "-b", "cents"]);
                 put(root, "src/cart/total.rs", in_cents());
-                let first = commit(root, "Count money in cents");
+                commit(root, "Count money in cents");
                 put(root, "README.md", "# Shop\n\nPrices are whole cents.\n");
-                let why = "Explain why prices are whole numbers, and link to the page that says how they are rounded";
-                let second = commit(root, why);
-                source.commits = vec![
-                    Commit { hash: second, message: why.into() },
-                    Commit { hash: first, message: "Count money in cents".into() },
-                ];
+                commit(root, "Explain why prices are whole numbers");
                 edited = after(root);
             }
         }
@@ -182,12 +186,12 @@ fn put(root: &Path, path: &str, text: impl AsRef<[u8]>) {
 const LONG: &str = "packages/storefront/src/components/checkout/payment/methods/card/validation/expiry-date-and-security-code.test.ts";
 
 /// Every third line differs between two versions.
-fn many_lines(version: u32) -> String {
+fn many_lines(count: u32, version: u32) -> String {
     let line = |n: u32| {
         let value = if n.is_multiple_of(3) { n * version } else { n };
         format!("    pub fn step_{n}(&self, input: &str) -> Option<u32> {{ self.steps.get(input).map(|s| s + {value}) }}\n")
     };
-    (0..7_500).map(line).collect()
+    (0..count).map(line).collect()
 }
 
 fn before(root: &Path) {
@@ -195,7 +199,7 @@ fn before(root: &Path) {
     put(root, "src/cart/old_rounding.rs", "/// Rounds half up.\npub fn round(value: f64) -> f64 {\n    (value * 100.0).round() / 100.0\n}\n");
     put(root, "src/lib.rs", "pub mod cart;\n\nmod prices;\nmod stock;\nmod people;\n\npub use prices::Price;\n");
     put(root, "src/prices.rs", "pub struct Price(pub f64);\n\nimpl Price {\n    pub fn free() -> Self {\n        Self(0.0)\n    }\n}\n");
-    put(root, "src/generated.rs", many_lines(1));
+    put(root, "src/generated.rs", many_lines(7_500, 1));
     put(root, "assets/logo.png", b"\x89PNG\x00\x01");
     put(root, "config/shop.toml", "name = \"Shop\"\ntimeout = 30\npassword = \"\"\n");
     put(root, "README.md", "# Shop\n");
@@ -211,7 +215,7 @@ fn after(root: &Path) -> Vec<String> {
     put(root, "src/cart/discount.rs", DISCOUNT);
     git(root, &["mv", "src/prices.rs", "src/cents.rs"]);
     put(root, "src/lib.rs", "pub mod cart;\n\nmod cents;\nmod stock;\nmod people;\n\npub use cents::Price;\n");
-    put(root, "src/generated.rs", many_lines(2));
+    put(root, "src/generated.rs", many_lines(7_500, 2));
     put(root, "assets/logo.png", b"\x89PNG\x00\x02");
     put(root, "config/shop.toml", "name = \"Shop\"\ntimeout = 60\npassword = \"made-up-value-1234\"\nregion = \"eu\"\n");
     put(root, "deploy/run.sh", "export PORT=80\nexport API_KEY=made-up-value-1234 # for the bank\nserve --port $PORT --password=made-up-value-5678\n");

@@ -10,7 +10,7 @@
 //! sessions with 100,000 messages in the same projects. Stand-in `claude` and `codex` programs are put on the
 //! PATH, so no real agent is ever asked.
 
-use agentmind::ingest::{Ingester, transcripts};
+use agentmind::ingest::Ingester;
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_engine::{Folders, Network};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -113,7 +113,7 @@ struct History {
 
 impl History {
     fn folders(&self) -> Folders {
-        Folders { data: self.root.join("data"), claude: self.root.join("claude"), codex: self.root.join("codex") }
+        Folders { data: self.root.join("data"), claude: self.root.join("claude"), codex: self.root.join("codex"), ..Default::default() }
     }
 
     fn project(&self, i: u64) -> PathBuf {
@@ -220,7 +220,7 @@ impl History {
     fn scan(&self, ingester: &mut Ingester, store: &mut Store) -> usize {
         let folders = self.folders();
         let mut changed = 0;
-        for (agent, path) in transcripts(&folders.claude, &folders.codex) {
+        for (agent, path) in folders.transcripts() {
             changed += ingester.file(store, agent, &path).unwrap() as usize;
         }
         changed
@@ -343,6 +343,7 @@ fn main() {
     println!("  {} sessions, {} projects", overview.sessions.len(), overview.projects.len());
     timed("detail", 5, || app.detail(&longest).unwrap());
     let page = timed("messages, latest page", 5, || app.messages(&longest, Place::Latest).unwrap());
+    timed("questions, all", 5, || app.questions(&longest, None).unwrap());
     timed("messages, page before", 5, || app.messages(&longest, Place::Before(page.messages[0].key)).unwrap());
     for query in ["coupon", "zymurgy", "ka", "kalo ren"] {
         let hits = timed(&format!("search {query:?}"), 3, || app.search(query).unwrap());
@@ -371,7 +372,7 @@ fn main() {
     });
     println!("overview and messages while searching: at most {:.1?}", Duration::from_micros(worst.swap(0, Ordering::Relaxed)));
     done.store(false, Ordering::Relaxed);
-    let grown = transcripts(&folders.claude, &folders.codex).into_iter().max_by_key(|(_, p)| p.metadata().unwrap().len()).unwrap().1;
+    let grown = folders.transcripts().into_iter().max_by_key(|(_, p)| p.metadata().unwrap().len()).unwrap().1;
     let mut file = fs::File::options().append(true).open(&grown).unwrap();
     let mut rng = Rng(7);
     for _ in 0..2000 {

@@ -1,13 +1,16 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
 use crate::board::Column;
-use crate::graph::{Agent, Session, State};
+use crate::graph::{Agent, SubAgentState, Session, State, SubAgent};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
     agent.map(|agent| match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 
@@ -16,6 +19,9 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", |agent| match agent {
         Agent::Claude => "Claude",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 
@@ -107,9 +113,41 @@ pub fn short_path(path: &str) -> String {
     parts[parts.len().saturating_sub(2)..].join("/")
 }
 
-/// "1 file", "3 files".
+/// "1,204".
+pub fn number(n: usize) -> String {
+    let digits = n.to_string();
+    digits.char_indices().flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)]).flatten().collect()
+}
+
+/// "1 file", "1,204 files".
 pub fn count(n: usize, thing: &str) -> String {
-    format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
+    format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
+}
+
+/// "2 agents working". None when none does.
+pub fn agents_working(session: &Session) -> Option<String> {
+    (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
+}
+
+/// How a sub-agent is doing.
+pub fn agent_state(state: SubAgentState) -> &'static str {
+    match state {
+        SubAgentState::Working => "Working",
+        SubAgentState::Finished => "Finished",
+        SubAgentState::Unknown => "Unfinished",
+    }
+}
+
+/// What a sub-agent did: "Explore · 3 files · 1 commit". `short` leaves out all but the files.
+pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
+    let some = |n: usize, thing| (n > 0).then(|| count(n, thing));
+    let role = Some(agent.role.clone()).filter(|role| !role.is_empty() && !short);
+    [role, some(agent.files, "file"), some(agent.commits, "commit").filter(|_| !short)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// For how long it has worked, or when it was last heard.
+pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
+    if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
 pub fn state(session: &Session) -> &'static str {
@@ -169,6 +207,8 @@ mod tests {
         assert_eq!(["Now", "59 min", "23 h", "3 d", "2 mo"], [59, 3599, 86_399, 260_000, 5_300_000].map(|s| ago(now - s, now)));
         assert_eq!(clock("2026-01-31 14:05", "2026-01-31"), "14:05");
         assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
+        assert_eq!([0, 999, 1_204, 25_638, 1_000_000].map(number), ["0", "999", "1,204", "25,638", "1,000,000"]);
+        assert_eq!([count(1, "file"), count(1_204, "file")], ["1 file", "1,204 files"]);
         let worked = |seconds, files, commits| worked(seconds, files, commits).unwrap_or_default();
         assert_eq!([worked(Some(40), 0, 0), worked(None, 0, 0)], ["", ""]);
         assert_eq!([worked(Some(40), 1, 0), worked(Some(250), 0, 0)], ["Worked for 40 s", "Worked for 4 min"]);

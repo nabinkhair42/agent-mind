@@ -32,20 +32,25 @@ CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
 
-/// Keep the search index the same as the nodes. Those after `indexed_to` are not in it yet, see `index_later`.
+/// Keep the search index the same as the nodes. Those after `indexed_to` are not in it yet, see `index_later`. What
+/// sub-agents said is left out, or it would push out what sessions said.
 fn triggers() -> String {
-    let there = |rowid: &str| format!("{rowid} <= coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to'), {})", i64::MAX);
+    let there = |node: &str| {
+        let to = "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to'";
+        format!("{node}.kind NOT IN ('subagent', 'submessage') AND {node}.rowid <= coalesce(({to}), {})", i64::MAX)
+    };
     let add = "INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);";
     let remove = "INSERT INTO node_fts(node_fts, rowid, label, body) VALUES ('delete', old.rowid, old.label, old.body);";
     format!(
         "DROP TRIGGER IF EXISTS node_ai; DROP TRIGGER IF EXISTS node_ad; DROP TRIGGER IF EXISTS node_au;
-         CREATE TRIGGER node_ai AFTER INSERT ON node WHEN {} BEGIN {add} END;
-         CREATE TRIGGER node_ad AFTER DELETE ON node WHEN {} BEGIN {remove} END;
-         CREATE TRIGGER node_au AFTER UPDATE OF label, body ON node
+         DROP TRIGGER IF EXISTS search_ai; DROP TRIGGER IF EXISTS search_ad; DROP TRIGGER IF EXISTS search_au;
+         CREATE TRIGGER search_ai AFTER INSERT ON node WHEN {} BEGIN {add} END;
+         CREATE TRIGGER search_ad AFTER DELETE ON node WHEN {} BEGIN {remove} END;
+         CREATE TRIGGER search_au AFTER UPDATE OF label, body ON node
          WHEN (old.label <> new.label OR old.body <> new.body) AND {} BEGIN {remove} {add} END;",
-        there("new.rowid"),
-        there("old.rowid"),
-        there("old.rowid"),
+        there("new"),
+        there("old"),
+        there("old"),
     )
 }
 
@@ -58,7 +63,7 @@ pub(crate) fn index_later(tx: &Transaction) -> Result<()> {
 pub(crate) fn index_now(tx: &Transaction) -> Result<()> {
     tx.execute(
         "INSERT INTO node_fts(rowid, label, body) SELECT rowid, label, body FROM node
-         WHERE rowid > (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to')",
+         WHERE rowid > (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'indexed_to') AND kind NOT IN ('subagent', 'submessage')",
         [],
     )?;
     tx.execute("DELETE FROM meta WHERE key = 'indexed_to'", []).map(drop)
@@ -374,7 +379,7 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     // With the time, a session's latest message is found without reading all of them. Takes about 8 seconds, once, for 900,000 messages.
     tx.execute_batch("CREATE INDEX IF NOT EXISTS edge_dst_at ON edge(dst, rel, at); DROP INDEX IF EXISTS edge_dst;")?;
-    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'node_ai' AND instr(sql, 'indexed_to'))", [], |r| r.get(0))? {
+    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'search_ai' AND instr(sql, 'indexed_to'))", [], |r| r.get(0))? {
         tx.execute_batch(&triggers())?;
     }
     if lacks("source", "hash")? {
@@ -388,6 +393,15 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     // The messaging crate makes this table with the first follow-up.
     if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "key")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "request")? {
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;
+             ALTER TABLE follow_up ADD COLUMN at INTEGER;",
+        )?;
     }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
@@ -429,8 +443,12 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
     }
-    // The search index keeps removed words until it is rebuilt.
-    tx.execute("INSERT INTO node_fts(node_fts) VALUES ('rebuild')", [])?;
+    // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.
+    tx.execute_batch(
+        "INSERT INTO node_fts(node_fts) VALUES ('rebuild');
+         INSERT INTO node_fts(node_fts, rowid, label, body)
+           SELECT 'delete', rowid, label, body FROM node WHERE kind IN ('subagent', 'submessage');",
+    )?;
     tx.commit()?;
     // Free pages and the write-ahead log still hold the old text. If another program keeps the log
     // open, the graph is already clean to read, and the next start tries the wipe again.
@@ -504,7 +522,7 @@ mod tests {
         store
             .conn
             .execute_batch(
-                "DROP TRIGGER node_ai; CREATE TRIGGER node_ai AFTER INSERT ON node BEGIN
+                "DROP TRIGGER search_ai; CREATE TRIGGER search_ai AFTER INSERT ON node WHEN new.kind NOT IN ('subagent', 'submessage') BEGIN
                    INSERT INTO node_fts(rowid, label, body) VALUES (new.rowid, new.label, new.body);
                  END;",
             )
@@ -531,6 +549,15 @@ mod tests {
         put("f", "hazel");
         assert_eq!(["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel"].map(found), [0, 0, 1, 0, 1, 0, 1, 1]);
         // Fails when the index is not what the nodes say.
+        tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+        // What sub-agents said is left out, now and later, and removing it does no harm.
+        index_later(&tx).unwrap();
+        for text in ["iris", "jasmine"] {
+            put_node(&tx, "g", "submessage", "user", text, "").unwrap();
+        }
+        index_now(&tx).unwrap();
+        assert_eq!(["iris", "jasmine"].map(found), [0, 0]);
+        remove("g");
         tx.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
         assert_eq!(tx.query_row("SELECT count(*) FROM meta WHERE key = 'indexed_to'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }

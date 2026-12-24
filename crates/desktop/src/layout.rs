@@ -1,7 +1,9 @@
-//! The look and the sizes the user chose, kept between launches.
+//! The look and the sizes the user chose, and what the last task was for, kept between launches.
 
 use agentmind_engine::Folders;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,8 +28,11 @@ pub struct Layout {
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
     pub changes_width: f32,
-    pub files_height: f32,
     pub side_by_side: bool,
+    /// Long lines of a diff go on below instead of to the right.
+    pub wrap: bool,
+    /// The list of changed files beside their lines, where there is room for it.
+    pub file_list: bool,
 }
 
 impl Default for Layout {
@@ -37,24 +42,53 @@ impl Default for Layout {
             sidebar_open: true,
             panel_open: false,
             changes_width: 480.,
-            files_height: 180.,
             side_by_side: false,
+            wrap: false,
+            file_list: true,
         }
     }
 }
 
 impl Layout {
-    /// A missing or damaged file gives the default layout: losing these sizes costs nothing.
     pub fn load() -> Self {
-        let read = || serde_json::from_slice(&std::fs::read(Folders::find().ok()?.data.join("desktop.json")).ok()?).ok();
-        read().unwrap_or_default()
+        load("desktop.json")
     }
 
     pub fn save(&self) {
-        let write = || Ok::<_, Box<dyn std::error::Error>>(std::fs::write(Folders::find()?.data.join("desktop.json"), serde_json::to_vec(self)?)?);
-        if let Err(e) = write() {
-            eprintln!("agentmind: could not save the window layout: {e}");
-        }
+        save("desktop.json", self)
+    }
+}
+
+/// What the menus of the New task page start with.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LastTask {
+    pub computer: String,
+    pub agent: String,
+    /// By computer: the project and its folder there.
+    pub folders: BTreeMap<String, (String, String)>,
+}
+
+impl LastTask {
+    pub fn load() -> Self {
+        load("new-task.json")
+    }
+
+    pub fn save(&self) {
+        save("new-task.json", self)
+    }
+}
+
+/// A missing or damaged file gives the default: losing these choices costs nothing.
+fn load<T: DeserializeOwned + Default>(file: &str) -> T {
+    let read = || serde_json::from_slice(&std::fs::read(Folders::find().ok()?.data.join(file)).ok()?).ok();
+    read().unwrap_or_default()
+}
+
+fn save(file: &str, what: &impl Serialize) {
+    let write = || Ok::<_, Box<dyn std::error::Error>>(std::fs::write(Folders::find()?.data.join(file), serde_json::to_vec(what)?)?);
+    if let Err(e) = write() {
+        eprintln!("agentmind: could not save {file}: {e}");
     }
 }
 

@@ -1,12 +1,12 @@
-//! What a search found. Without a query, the latest sessions.
+//! The search, as Tallwatch's command palette: a field and a list on one tray. Without a query, the latest sessions.
 
-use super::{OpenSession, Shared, now, secret};
+use super::{OpenSession, Shared, icons, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::words;
-use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
-use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -20,6 +20,8 @@ enum Row {
     Heading(&'static str),
     Session(Arc<Session>),
     Hit(Hit),
+    /// Messages, commits and files could not be searched. Choosing this row tries again.
+    Failed(String),
 }
 
 pub struct Results {
@@ -30,7 +32,6 @@ pub struct Results {
     scroll: VirtualListScrollHandle,
     selected: usize,
     searching: bool,
-    error: Option<String>,
     task: Task<()>,
 }
 
@@ -46,7 +47,6 @@ impl Results {
             scroll: VirtualListScrollHandle::new(),
             selected: 0,
             searching: false,
-            error: None,
             task: Task::ready(()),
         }
     }
@@ -62,7 +62,7 @@ impl Results {
         if !self.rows.is_empty() {
             self.rows.insert(0, Row::Heading(if words.is_empty() { "Latest sessions" } else { "Sessions" }));
         }
-        (self.query, self.searching, self.error) = (query.clone(), !words.is_empty(), None);
+        (self.query, self.searching) = (query, !words.is_empty());
         self.scroll = VirtualListScrollHandle::new();
         self.selected = 0;
         self.arrange(cx);
@@ -70,7 +70,11 @@ impl Results {
             self.task = Task::ready(());
             return;
         }
-        let backend = self.shared.backend.clone();
+        self.look(cx);
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let (backend, query) = (self.shared.backend.clone(), self.query.clone());
         self.task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
             let found = cx.background_spawn(async move { backend.search(&query) }).await;
@@ -83,7 +87,7 @@ impl Results {
                         }
                         this.rows.extend(hits.into_iter().map(Row::Hit));
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) => this.rows.push(Row::Failed(e)),
                 }
                 this.arrange(cx);
             });
@@ -91,11 +95,10 @@ impl Results {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let height = |row: &Row| if matches!(row, Row::Heading(_)) { theme::PANEL_HEADER } else { theme::HIT_ROW };
+        let height = |row: &Row| if matches!(row, Row::Heading(_)) { theme::PALETTE_HEADING } else { theme::PALETTE_ROW };
         self.sizes = Rc::new(self.rows.iter().map(|row| size(px(0.), height(row))).collect());
-        // Row 0 is a heading, so it stands for nothing selected.
-        if self.selected == 0 && self.rows.len() > 1 {
-            self.selected = 1;
+        if matches!(self.rows.get(self.selected), Some(Row::Heading(_))) {
+            self.selected += 1;
         }
         cx.notify();
     }
@@ -116,53 +119,69 @@ impl Results {
         match self.rows.get(row.unwrap_or(self.selected)) {
             Some(Row::Session(s)) => cx.emit(OpenSession { id: s.id.clone(), message: None }),
             Some(Row::Hit(hit)) => cx.emit(OpenSession { id: hit.session.clone(), message: hit.message }),
-            _ => {}
+            Some(Row::Failed(_)) => {
+                self.rows.pop();
+                self.searching = true;
+                self.look(cx);
+                self.arrange(cx);
+            }
+            Some(Row::Heading(_)) | None => {}
         }
     }
 
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (first, facts) = match &self.rows[ix] {
+        let (icon, text, beside, label) = match &self.rows[ix] {
             Row::Heading(name) => {
-                return h_flex()
-                    .w_full()
-                    .h(theme::PANEL_HEADER)
-                    .px(theme::NEAR)
-                    .text_size(theme::SMALL)
-                    .text_color(theme.muted_foreground)
-                    .child(*name)
-                    .into_any_element();
+                let heading = h_flex().w_full().h(theme::PALETTE_HEADING).px(theme::CLOSE).pt(theme::CLOSE).pb(theme::TIGHT);
+                return heading.text_size(theme::SMALL).text_color(theme.muted_foreground).child(*name).into_any_element();
             }
-            Row::Session(s) => (
-                secret::line("title", &s.title, cx),
-                [words::project(&s.project), words::state(s), &words::facts(s), &words::ago(s.at, now())].join(" · "),
-            ),
+            Row::Session(s) => {
+                let (project, ago) = (words::project(&s.project), words::ago(s.at, now()));
+                let label = [&s.title, project, words::state(s), &words::facts(s), &ago].join(", ");
+                (icons::agent(s.agent), secret::line("title", &s.title, cx), format!("{project} · {ago}"), label)
+            }
             Row::Hit(hit) => {
-                let kind = match hit.kind.as_str() {
-                    "user" => "You",
-                    "assistant" => "Agent",
-                    "commit" => "Commit",
-                    _ => "File",
+                let (icon, kind) = match hit.kind.as_str() {
+                    "user" => (Lucide::MessageSquare, "You"),
+                    "assistant" => (Lucide::MessageSquare, "Agent"),
+                    "commit" => (Lucide::GitCommitHorizontal, "Commit"),
+                    _ => (Lucide::File, "File"),
                 };
-                (marked(&hit.text, cx), [kind, &hit.title, words::project(&hit.project), &words::ago(hit.at, now())].join(" · "))
+                let ago = words::ago(hit.at, now());
+                let label = [kind, &hit.text.replace(['\u{2}', '\u{3}'], ""), &hit.title, words::project(&hit.project), &ago].join(", ");
+                (Icon::new(icon), marked(&hit.text, cx), format!("{} · {ago}", hit.title), label)
+            }
+            Row::Failed(why) => {
+                let text = "Messages, commits and files could not be searched. Select to try again.";
+                (Icon::new(IconName::CircleAlert), div().truncate().child(text).into_any_element(), String::new(), format!("{text} {why}"))
             }
         };
-        v_flex()
+        h_flex()
             .id(("result", ix))
             .test_support()
             .role(Role::Button)
-            .aria_label(facts.clone())
+            .aria_label(label)
+            .aria_selected(ix == self.selected)
             .w_full()
-            .h(theme::HIT_ROW)
-            .px(theme::NEAR)
-            .justify_center()
-            .gap(theme::TIGHT)
-            .rounded(theme::RADIUS)
-            .cursor_pointer()
-            .hover(|d| d.bg(theme.list_hover))
+            .h(theme::PALETTE_ROW)
+            .px(theme::CLOSE)
+            .gap(theme::PALETTE_ICON_GAP)
+            .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
+            .text_size(theme::READING)
             .when(ix == self.selected, |d| d.bg(theme.sidebar_accent))
-            .child(div().text_size(theme::BODY).child(first))
-            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).truncate().child(facts))
+            .child(icon.with_size(theme::ICON).flex_none().text_color(theme.muted_foreground))
+            .child(div().flex_1().min_w_0().child(text))
+            .when(!beside.is_empty(), |d| {
+                d.child(div().flex_none().max_w(relative(0.4)).truncate().text_size(theme::SMALL).text_color(theme.muted_foreground).child(beside))
+            })
+            // There is one lit row for the pointer and the arrow keys together.
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected != ix {
+                    this.selected = ix;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| this.open(Some(ix), cx)))
             .into_any_element()
     }
@@ -188,26 +207,47 @@ fn marked(text: &str, cx: &App) -> AnyElement {
 
 impl Render for Results {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.rows.is_empty() && !self.searching {
-            let (title, text) = match &self.error {
-                Some(e) => ("The search did not work".to_string(), e.clone()),
-                None => (format!("Nothing found for “{}”", self.query), "Try fewer or shorter words.".into()),
-            };
-            let header = EmptyHeader::new()
-                .title(EmptyTitle::new().child(title))
-                .description(EmptyDescription::new().child(text));
-            return div().size_full().child(Empty::new().header(header)).into_any_element();
+        if self.rows.is_empty() {
+            let text = if self.searching { "Searching…" } else { "No matches. Try a different search." };
+            let empty = div().id("empty").role(Role::Status).w_full().py(theme::WIDE).text_center();
+            return empty.text_size(theme::READING).text_color(cx.theme().muted_foreground).child(text).into_any_element();
         }
-        div()
-            .relative()
-            .size_full()
-            .child(
-                v_virtual_list(cx.entity(), "results", self.sizes.clone(), |this, range, _, cx| {
-                    range.map(|ix| this.row(ix, cx)).collect()
-                })
-                .track_scroll(&self.scroll),
-            )
-            .child(Scrollbar::vertical(&self.scroll))
-            .into_any_element()
+        let rows = v_virtual_list(cx.entity(), "results", self.sizes.clone(), |this, range, _, cx| range.map(|ix| this.row(ix, cx)).collect());
+        rows.track_scroll(&self.scroll).into_any_element()
     }
+}
+
+/// The field, what was found, and the keys that work here.
+pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &Window, cx: &App) -> Div {
+    let theme = cx.theme();
+    // See-through, as in Tallwatch, so the edge also shows on the raised grey of the dark look.
+    let edge = theme.sidebar_accent;
+    let field = panel::surface(cx).flex_none().h(theme::PALETTE_FIELD).border_1().border_color(edge).child(
+        h_flex()
+            .size_full()
+            .px(theme::NEAR)
+            .gap(theme::PALETTE_ICON_GAP)
+            .child(Icon::new(IconName::Search).with_size(theme::ICON).flex_none().text_color(theme.muted_foreground))
+            .child(Input::new(search).appearance(false).aria_label("Search").text_size(theme::READING).flex_1().min_w_0().px_0()),
+    );
+    let height = theme::PALETTE_LIST.min(window.viewport_size().height * theme::PALETTE_SHARE);
+    let list = panel::surface(cx).h(height).p(theme::TIGHT).border_1().border_color(edge).child(results.clone());
+    let key = |face: AnyElement| {
+        let key = h_flex().flex_none().h(theme::KEY).min_w(theme::KEY).px(theme::TIGHT).justify_center().rounded(theme::SMALL_RADIUS);
+        key.border_1().border_color(edge).bg(theme.popover).font_weight(FontWeight::MEDIUM).child(face)
+    };
+    let arrow = |icon: Icon| key(icon.with_size(theme::MARK).into_any_element());
+    let hint = |keys: Vec<Div>, does: &'static str| h_flex().gap(theme::TIGHT).children(keys).child(does);
+    let keys = h_flex()
+        .flex_none()
+        .h(theme::PALETTE_KEYS)
+        .px(theme::PALETTE_ICON_GAP)
+        .gap(theme::APART)
+        .text_size(theme::SMALL)
+        .text_color(theme.muted_foreground)
+        .child(hint(vec![key("Esc".into_any_element())], "Close"))
+        .child(div().flex_1())
+        .child(hint(vec![arrow(Icon::new(IconName::ArrowUp)), arrow(Icon::new(IconName::ArrowDown))], "Navigate"))
+        .child(hint(vec![arrow(Icon::new(Lucide::CornerDownLeft))], "Select"));
+    v_flex().w_full().p(theme::TIGHT).gap(theme::TIGHT).child(field).child(list).child(keys)
 }

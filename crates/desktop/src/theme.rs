@@ -12,8 +12,8 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
-/// The name of a page that has no header.
-pub const HEADING: Pixels = px(20.);
+/// The question on the New task page, and the name of a page in Settings. The largest text.
+pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
 
@@ -60,13 +60,25 @@ pub const INDENT: Pixels = px(31.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);
+/// The mark of AgentMind on the New task page.
+pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
-pub const SEARCH_WIDTH: Pixels = px(620.);
-pub const SEARCH_HEIGHT: Pixels = px(460.);
+/// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
+pub const PALETTE: Pixels = px(576.);
+pub const PALETTE_TOP: Pixels = px(80.);
+pub const PALETTE_FIELD: Pixels = px(40.);
+pub const PALETTE_LIST: Pixels = px(320.);
+/// The most of the window's height that the list takes.
+pub const PALETTE_SHARE: f32 = 0.6;
+pub const PALETTE_ROW: Pixels = px(32.);
+pub const PALETTE_HEADING: Pixels = px(28.);
+pub const PALETTE_KEYS: Pixels = px(32.);
+pub const PALETTE_ICON_GAP: Pixels = px(10.);
+pub const KEY: Pixels = px(20.);
 
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
@@ -85,9 +97,8 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the search results and the list of changed files.
-pub const HIT_ROW: Pixels = px(60.);
-pub const FILE_ROW: Pixels = px(30.);
+/// Rows in the list of changed files.
+pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(7.);
@@ -96,6 +107,20 @@ pub const ROW_RADIUS: Pixels = px(7.);
 pub const MEASURE: Pixels = px(700.);
 /// The least space beside it.
 pub const BESIDE: Pixels = px(28.);
+/// The marks beside it, one for each question: how thick and how far apart, and how long under the pointer, next to it
+/// and so on, down to the length at rest. As many as fit in `MARKS`.
+pub const MARK_LINE: Pixels = px(2.);
+pub const MARK_STEP: Pixels = px(10.);
+pub const MARK_LENGTHS: [Pixels; 5] = [px(26.), px(20.), px(14.), px(10.), px(6.)];
+pub const MARKS: Pixels = px(640.);
+/// From the edge of the page to the card. The marks need this much free space beside the text.
+pub const MARKS_WIDTH: Pixels = px(52.);
+/// How long the marks take to fade out where there are more of them.
+pub const MARKS_FADE: Pixels = px(40.);
+/// The card beside a mark, and the lines in it.
+pub const CARD_WIDTH: Pixels = px(320.);
+pub const CARD_LINE: Pixels = px(20.);
+pub const CARD_RADIUS: Pixels = px(14.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
@@ -107,13 +132,22 @@ pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(220.);
 pub const SETTING_ROW: Pixels = px(60.);
+pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
 pub const JOIN: Pixels = px(92.);
+/// A dot and the longest word for a computer's state, so that all dots stand below each other.
+pub const STATE: Pixels = px(88.);
+/// The two computers that are drawn while there is no team.
+pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
+/// A menu in the composer or on its tray, and how wide it opens.
+pub const CHIP: Pixels = px(28.);
+pub const MENU: Pixels = px(280.);
+pub const SMALL_MENU: Pixels = px(200.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
 pub const TEXT_SIDE: Pixels = px(2.);
 /// The least height of the text in the composer: two lines and the space around them.
@@ -121,6 +155,30 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
+/// Where the content of the side panel starts, and the menus that open in it.
+pub const PANEL_SIDE: Pixels = px(10.);
+pub const MENU_WIDTH: Pixels = px(320.);
+pub const MENU_LEAST: Pixels = px(200.);
+/// What the check mark and the edges of a menu take beside its words.
+pub const MENU_AROUND: Pixels = px(48.);
+pub const FINDER_HEIGHT: Pixels = px(340.);
+/// The list of files beside their lines, and the width that a panel needs to have both.
+pub const FILE_LIST: Pixels = px(250.);
+pub const WITH_FILE_LIST: Pixels = px(680.);
+/// The header of a file is this high, and what the kit leaves free around its content.
+pub const FILE_HEADER: Pixels = px(32.);
+/// The colored edge of a changed line.
+pub const CHANGED_EDGE: Pixels = px(3.);
+/// From this width up the names of the compared branches stand beside the menu.
+pub const WITH_BRANCHES: Pixels = px(460.);
+pub const BRANCHES: Pixels = px(240.);
+/// A commit in the list: what it says, and below it which one it is and when it was made.
+pub const COMMIT_ROW: Pixels = px(48.);
+/// An agent in the list, and how far the agents it started stand to the right of it.
+pub const AGENT_ROW: Pixels = px(32.);
+pub const AGENT_INDENT: Pixels = px(24.);
+/// From this width up a row also says what kind of agent it is, and its commits.
+pub const WITH_KIND: Pixels = px(560.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 
@@ -316,6 +374,11 @@ pub fn idle(theme: &Theme) -> Hsla {
 /// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
+}
+
+/// A mark beside the conversation: under the pointer, for the question in view, or any other.
+pub fn mark(theme: &Theme, pointed: bool, here: bool) -> Hsla {
+    theme.foreground.opacity(if pointed { 1. } else if here { 0.6 } else { 0.2 })
 }
 
 /// Labels and icons in the sidebar.
