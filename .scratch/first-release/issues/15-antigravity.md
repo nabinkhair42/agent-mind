@@ -2,7 +2,7 @@
 
 **What to build:** Antigravity sessions appear on the board and in the knowledge graph.
 
-**Blocked by:** 01, 06
+**Blocked by:** None (can start immediately)
 
 **Status:** ready-for-agent
 
