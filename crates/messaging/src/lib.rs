@@ -2,6 +2,8 @@
 
 mod agents;
 
+pub use agents::RUNNING;
+
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};

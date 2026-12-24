@@ -17,7 +17,7 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::layout::Layout;
+use agentmind_desktop::layout::{LastTask, Layout};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -57,9 +57,11 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub struct Shared {
     pub backend: Arc<Backend>,
-    /// Follow-ups that were typed but not sent, by session.
+    /// What was typed but not sent: follow-ups by session, and a new task by `new_task::DRAFT`.
     pub drafts: Rc<RefCell<HashMap<String, String>>>,
     pub layout: Rc<Cell<Layout>>,
+    /// The last choices on the New task page.
+    pub last: Rc<RefCell<LastTask>>,
 }
 
 impl Shared {

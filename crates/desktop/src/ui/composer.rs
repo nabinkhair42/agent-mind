@@ -171,6 +171,36 @@ impl Composer {
     }
 }
 
+/// The box that a follow-up or a task is written in.
+pub fn field(ringed: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false };
+    v_flex()
+        .w_full()
+        .max_w(theme::MEASURE)
+        // Nothing of the conversation behind it can be clicked through it.
+        .occlude()
+        .p(theme::CLOSE)
+        .rounded(theme::BUBBLE_RADIUS)
+        .bg(theme::composer(theme))
+        .when(ringed, |d| d.shadow(vec![ring]))
+}
+
+/// Why something was not sent, above the text.
+pub fn problem(why: String, cx: &App) -> Stateful<Div> {
+    div().id("send-error").role(Role::Alert).p(theme::TIGHT).text_size(theme::SMALL).text_color(theme::danger(cx.theme())).child(why)
+}
+
+/// What the person should know now. It never adds a line, so the box keeps its height when it changes.
+pub fn known(words: SharedString) -> impl IntoElement {
+    let whole = words.clone();
+    div().id("known").role(Role::Status).min_w_0().truncate().child(words).tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+}
+
+pub fn send_button(words: &'static str) -> Button {
+    Button::new("send").primary().icon(IconName::ArrowUp).size(theme::SEND).rounded(theme::SEND / 2.).accessibility_label(words).tooltip(words)
+}
+
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(session) = self.session.clone() else { return div().into_any_element() };
@@ -190,11 +220,9 @@ impl Render for Composer {
             let name = div().min_w_0().truncate().child(name.to_string());
             chip().child(Icon::new(assets::IconName::Laptop).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
-        // What the person should know now. It never adds a line, so the box keeps its height when it changes.
         let known = hint.clone().map(|hint| {
             let blue = session.needs_you.is_some().then(|| div().flex_none().size(theme::DOT).rounded_full().bg(theme.link));
-            let words = div().id("known").role(Role::Status).min_w_0().truncate().child(hint.clone());
-            chip().children(blue).child(words.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx)))
+            chip().children(blue).child(known(hint))
         });
         let receiver = h_flex()
             .flex_1()
@@ -205,36 +233,14 @@ impl Render for Composer {
             .child(chip().flex_none().child(mark(session.agent, cx)).children(words::agent(session.agent)))
             .children(computer)
             .children(known);
-        let send = Button::new("send")
-            .primary()
-            .icon(IconName::ArrowUp)
-            .size(theme::SEND)
-            .rounded(theme::SEND / 2.)
-            .accessibility_label("Send the follow-up")
-            .tooltip("Send the follow-up")
+        let send = send_button("Send the follow-up")
             .loading(self.sending)
             .disabled(!open || empty)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
-        let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false };
         // Whoever comes here with a screen reader hears at once what the line below says.
         let label = hint.map_or("Follow-up".to_string(), |hint| format!("Follow-up. {hint}"));
-        let field = v_flex()
-            .w_full()
-            .max_w(theme::MEASURE)
-            // Nothing of the conversation behind it can be clicked through it.
-            .occlude()
-            .p(theme::CLOSE)
-            .rounded(theme::BUBBLE_RADIUS)
-            .bg(theme::composer(theme))
-            .when(focused && self.ringed, |d| d.shadow(vec![ring]))
-            .child(
-                v_flex()
-                    .px(theme::TIGHT)
-                    .children(queue)
-                    .children(self.error.clone().map(|e| {
-                        div().id("send-error").role(Role::Alert).p(theme::TIGHT).text_size(theme::SMALL).text_color(theme::danger(theme)).child(e)
-                    })),
-            )
+        let field = field(focused && self.ringed, cx)
+            .child(v_flex().px(theme::TIGHT).children(queue).children(self.error.clone().map(|e| problem(e, cx))))
             .child(Textarea::new(&self.input).appearance(false).text_size(theme::READING).aria_label(label).disabled(!open))
             .child(h_flex().w_full().pl(theme::CLOSE).gap(theme::CLOSE).child(receiver).child(send));
         div().flex_none().w_full().flex().justify_center().mt(-theme::OVERLAP).px(theme::BESIDE).pb(theme::APART).child(field)

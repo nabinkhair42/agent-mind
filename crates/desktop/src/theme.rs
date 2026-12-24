@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub const SMALL: Pixels = px(12.);
 pub const BODY: Pixels = px(13.);
 pub const READING: Pixels = px(14.);
+/// The question on the New task page, the only large text.
+pub const HEADING: Pixels = px(24.);
 /// The line height of text that is read rather than scanned, as a multiple of its size.
 pub const READING_LINES: f32 = 1.57;
 
@@ -97,6 +99,10 @@ pub const OVERLAP: Pixels = BUBBLE_RADIUS;
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
+/// A menu in or on the composer, and the tray above the composer that holds some.
+pub const CHIP: Pixels = px(28.);
+pub const TRAY: Pixels = px(40.);
+pub const MENU: Pixels = px(280.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
@@ -243,6 +249,11 @@ pub fn added(theme: &Theme) -> Hsla {
 
 pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
+}
+
+/// The tray above the composer, one step closer to the page than the composer itself.
+pub fn tray(theme: &Theme) -> Hsla {
+    if theme.is_dark() { theme.muted } else { theme.muted.opacity(0.6) }
 }
 
 /// The box around what the person said.

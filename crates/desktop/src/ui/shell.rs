@@ -1,7 +1,7 @@
 //! The window's frame: the sidebar, and the page beside it.
 
 use super::board::Board;
-use super::new_task::{self, NewTask as TaskForm};
+use super::new_task::{Ended, NewTask as TaskPage};
 use super::results::Results;
 use super::session_view::SessionView;
 use super::sidebar::{Go, Sidebar};
@@ -14,6 +14,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::cell::Cell;
@@ -36,7 +37,9 @@ pub struct Shell {
     /// The session that is open, in place of the board.
     session: Option<Entity<SessionView>>,
     search: Entity<InputState>,
-    task: Entity<TaskForm>,
+    task: Entity<TaskPage>,
+    /// The New task page is shown, over the board or the session it was opened from.
+    writing: bool,
     changed: async_channel::Sender<()>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
@@ -76,7 +79,9 @@ impl Shell {
         let results = cx.new(|_| Results::new(shared.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files"));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
+        let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
         let watch = vec![
+            cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
             cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
             cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
                 // First, because closing gives the focus back to where it was.
@@ -99,8 +104,7 @@ impl Shell {
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
-        let task = cx.new(|cx| TaskForm::new(shared.clone(), window, cx));
-        Self { shared, overview: None, stale: None, task, project: None, sidebar, board, results, session: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, stale: None, task, writing: false, project: None, sidebar, board, results, session: None, search, changed, _reading: reading, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -122,6 +126,10 @@ impl Shell {
         if let (Some(session), Some(Ok(overview))) = (&self.session, &self.overview) {
             session.update(cx, |session, cx| session.update(&overview.sessions, window, cx));
         }
+        if self.writing {
+            self.task.update(cx, |task, cx| task.refresh(window, cx));
+        }
+        self.arrive(window, cx);
         cx.notify();
     }
 
@@ -183,7 +191,7 @@ impl Shell {
 
     fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
-        (self.session, self.project) = (None, project);
+        (self.session, self.project, self.writing) = (None, project, false);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
@@ -199,20 +207,69 @@ impl Shell {
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
-        self.session = Some(view);
+        (self.session, self.writing) = (Some(view), false);
         cx.notify();
     }
 
-    /// From a session to the board it was opened from, and from one project's board to all of them.
+    /// From a new task to where it was opened, from a session to its board, and from one project's board to all of them.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.writing) {
+            let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
+            let page = Go::Session(view.read(cx).session().id.clone());
+            self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
+            view.update(cx, |view, cx| view.focus(window, cx));
+            return cx.notify();
+        }
         let project = self.project.clone().filter(|_| self.session.is_some());
         self.show_board(project, window, cx);
     }
 
     fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Most often the task is for the project on screen.
-        let project = self.session.as_ref().map_or(self.project.clone(), |s| Some(s.read(cx).session().project.clone()));
-        new_task::open(&self.task, project, window, cx);
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.writing = true;
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
+        self.task.update(cx, |task, cx| {
+            task.refresh(window, cx);
+            task.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens the session of a task that just started, once it has been read. Someone who went on to another page stays there.
+    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &self.overview else { return };
+        let started = self.task.read(cx).session().and_then(|id| overview.sessions.iter().find(|s| s.id == id));
+        let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
+        self.task.update(cx, |task, cx| task.finish(None, window, cx));
+        if self.writing {
+            return self.open(OpenSession { id, message: None }, window, cx);
+        }
+        self.tell(Notification::success(title).title("Task started"), "Open", Go::Session(id), window, cx);
+    }
+
+    fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrive(window, cx);
+        let note = match self.task.read(cx).told().cloned() {
+            None => return,
+            Some(_) if self.writing => return self.task.update(cx, |task, cx| task.focus(window, cx)),
+            Some(Ok(good)) => Notification::info(good),
+            Some(Err(why)) => Notification::error(why).title("New task"),
+        };
+        self.tell(note, "Show", Go::NewTask, window, cx);
+    }
+
+    fn tell(&self, note: Notification, verb: &'static str, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let note = note.action(move |_, _, cx| {
+            let (this, go) = (this.clone(), go.clone());
+            Button::new("go").small().label(verb).on_click(cx.listener(move |note, _, window, cx| {
+                note.dismiss(window, cx);
+                let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));
+            }))
+        });
+        window.push_notification(note, cx);
     }
 
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -282,6 +339,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match &self.session {
+            _ if self.writing => self.task.clone().into_any_element(),
             Some(session) => session.clone().into_any_element(),
             None => v_flex().size_full().child(self.title(window, cx)).child(div().flex_1().min_h_0().child(self.body(cx))).into_any_element(),
         };
@@ -311,7 +369,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                if let Some(session) = &this.session {
+                if let Some(session) = this.session.as_ref().filter(|_| !this.writing) {
                     session.update(cx, |session, cx| session.toggle_changes(window, cx));
                 }
             }))

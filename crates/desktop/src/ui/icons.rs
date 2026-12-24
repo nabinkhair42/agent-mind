@@ -31,19 +31,22 @@ impl AssetSource for Icons {
     }
 }
 
-/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
-pub fn mark(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
-    let icon = match agent {
+pub fn agent(agent: Option<Agent>) -> Icon {
+    match agent {
         Some(Agent::Claude) => Icon::empty().path("agents/claude.svg"),
         Some(Agent::Codex) => Icon::empty().path("agents/codex.svg"),
         None => Icon::new(IconName::SquareTerminal),
-    };
-    let name = SharedString::from(words::agent(agent).unwrap_or("Unknown agent"));
+    }
+}
+
+/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
+pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
+    let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()
         .id("mark")
         .flex_none()
         .role(Role::Image)
         .aria_label(name.clone())
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-        .child(icon.with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+        .child(agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
 }
