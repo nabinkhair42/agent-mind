@@ -139,7 +139,8 @@ gather_at_once() {
     say "$((team - 1)) join at the same moment, through a tree of invites"
     sleep "${WARM:-0}"
     for n in $(seq 2 "$team"); do (
-        at=$(invite $((n / 2))); by="with an invite of c$((n / 2)) that $(names_relay "$at")"
+        asked=$(now); at=$(invite $((n / 2))); took=$(echo "$(now) - $asked" | bc)
+        by="with an invite of c$((n / 2)) that $(names_relay "$at") and took $(printf %.1f "$took") s"
         if join "$n" "$at"; then say "c$n joined $by"; else say "c$n did NOT join $by"; fi
     ) & done; wait
     since=$(now)

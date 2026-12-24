@@ -102,11 +102,25 @@ fn seed(n: u64, sessions: u64, messages: u64) -> Res<()> {
         fs::write(home.join("claude/projects/made-up").join(format!("{}.jsonl", claude_id(n, s))), rows)?;
     }
     let cwd = home.join("work/shop");
+    for (agent, about) in [("a1", json!({"agentType":"Explore","description":"Made-up task"})), ("a2", json!({"description":"Made-up check","parentAgentId":"a1","finished":true}))] {
+        let path = helper(&home, n, agent);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path.with_extension("meta.json"), about.to_string())?;
+        fs::write(path, said(n, HELPER, 0, &cwd))?;
+    }
     let first = json!({"type":"session_meta","timestamp":time(0),"payload":{"cwd":cwd,"source":"cli"}});
     let text = json!({"type":"response_item","timestamp":time(1),"payload":{"type":"message","role":"user","content":[{"text":format!("made up codex {n}")}]}});
     let name = format!("codex/sessions/2026/12/01/rollout-2026-12-01T00-00-00-{}.jsonl", codex_id(n));
     fs::write(home.join(name), format!("{first}\n{text}\n"))?;
-    newest(&home, n, messages - 1)
+    newest(&home, n, messages - 1, 0)
+}
+
+/// Stands for the sub-agents in the texts of their messages, where sessions have their number.
+const HELPER: u64 = 90;
+
+/// The transcript of a sub-agent of the first session.
+fn helper(home: &Path, n: u64, agent: &str) -> PathBuf {
+    home.join("claude/projects/made-up").join(claude_id(n, 0)).join("subagents").join(format!("agent-{agent}.jsonl"))
 }
 
 fn time(i: u64) -> String {
@@ -122,19 +136,23 @@ fn said(n: u64, s: u64, i: u64, cwd: &Path) -> String {
     format!("{row}\n")
 }
 
-/// Its engine still has to read this message. Without that, graphs would be equal before anything new was read.
-fn newest(home: &Path, n: u64, i: u64) -> Res<()> {
-    Ok(fs::write(home.join("newest"), format!("made up {n}.0.{i} "))?)
+/// Its engine still has to read these messages of the first session and its sub-agent. Without that, graphs would be equal
+/// before anything new was read.
+fn newest(home: &Path, n: u64, session: u64, agent: u64) -> Res<()> {
+    Ok(fs::write(home.join("newest"), format!("made up {n}.0.{session} \nmade up {n}.{HELPER}.{agent} "))?)
 }
 
-/// The first session goes on.
+/// The first session goes on, and so does its sub-agent.
 fn more(n: u64, messages: u64) -> Res<()> {
     let home = home(&format!("c{n}"));
     let path = home.join("claude/projects/made-up").join(format!("{}.jsonl", claude_id(n, 0)));
     let begun = BufReader::new(File::open(&path)?).lines().count() as u64;
     let rows: String = (begun..begun + messages).map(|i| said(n, 0, i, &home.join("work/shop"))).collect();
     OpenOptions::new().append(true).open(path)?.write_all(rows.as_bytes())?;
-    newest(&home, n, begun + messages - 1)
+    let path = helper(&home, n, "a1");
+    let next = BufReader::new(File::open(&path)?).lines().count() as u64;
+    OpenOptions::new().append(true).open(path)?.write_all(said(n, HELPER, next, &home.join("work/shop")).as_bytes())?;
+    newest(&home, n, begun + messages - 1, next)
 }
 
 // Stand-in agents.
@@ -356,7 +374,7 @@ struct Seen {
     team: BTreeSet<String>,
     /// By the key of the owner: how many rows, and the sum of their hashes.
     rows: HashMap<String, (u64, u64)>,
-    /// It has read its own newest message.
+    /// It has read its own newest messages.
     current: bool,
 }
 
@@ -379,7 +397,7 @@ fn look(name: &str) -> Res<Seen> {
     let mut add = |id: &str, row: &[&str]| {
         let (n, id) = plain(id);
         let kind = id.split(':').next().unwrap_or_default();
-        if !(["session", "message", "commit"].contains(&kind) || id.starts_with("project:local/")) {
+        if !(["session", "message", "commit", "subagent", "submessage"].contains(&kind) || id.starts_with("project:local/")) {
             return;
         }
         let mut hash = DefaultHasher::new();
@@ -391,10 +409,12 @@ fn look(name: &str) -> Res<Seen> {
     let mut nodes = db.prepare("SELECT id, label, body, at FROM node")?;
     let mut nodes = nodes.query([])?;
     let newest = fs::read_to_string(home(name).join("newest")).unwrap_or_default();
-    let mut current = newest.is_empty();
+    let mut unread: Vec<&str> = newest.lines().collect();
     while let Some(r) = nodes.next()? {
         let (id, body) = (text(r, 0)?, text(r, 2)?);
-        current |= !id.contains(":@") && body.starts_with(&newest);
+        if !id.contains(":@") {
+            unread.retain(|text| !body.starts_with(text));
+        }
         add(&id, &[&text(r, 1)?, &body, &text(r, 3)?]);
     }
     let mut edges = db.prepare("SELECT src, rel, dst, at FROM edge WHERE rel <> 'from'")?;
@@ -402,7 +422,7 @@ fn look(name: &str) -> Res<Seen> {
     while let Some(r) = edges.next()? {
         add(&text(r, 0)?, &[&text(r, 1)?, &plain(&text(r, 2)?).1, &text(r, 3)?]);
     }
-    seen.current = current;
+    seen.current = unread.is_empty();
     Ok(seen)
 }
 
@@ -449,7 +469,7 @@ fn compare(since: &str, limit: u64, names: &[&str]) -> Res<()> {
                 }
             }
             if !seen.current {
-                missing.push(format!("{} has not read its own newest message", names[i]));
+                missing.push(format!("{} has not read its own newest messages", names[i]));
             }
             let extra = seen.team.iter().filter(|id| !ids.contains(&Some(id.as_str()))).count();
             if extra > 0 {
