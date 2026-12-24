@@ -45,7 +45,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 | `committed` | session | commit |
 | `edited` | session | file |
 
-- **Ids must be the same on every computer**, because sync merges nodes by id. A project is named after its git remote for that reason.
+- **Only projects with a git remote, and their files, have the same id on every computer.** Everything else from a teammate is kept under that computer's number, as in `session:@2/<id>`. [Decision 0004](adr/0004-direct-team-sync.md) has the reason.
 - **The `source` table is private to one computer.** It remembers how far each transcript was read, and is never shared.
 - **Reading is incremental.** The reader continues where it stopped, and leaves a half-written row for next time.
 - **Search uses SQLite's full-text index.** Triggers keep it in step with the nodes, so change nodes with plain INSERT, UPDATE and DELETE.

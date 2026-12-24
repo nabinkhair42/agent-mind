@@ -6,3 +6,12 @@ license = "MIT"
 
 [dependencies]
 agentmind = { path = "../.." }
+agentmind-changes = { path = "../changes" }
+data-encoding = "2"
+iroh = "1.7.0"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

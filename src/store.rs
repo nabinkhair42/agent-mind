@@ -1,6 +1,6 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
-use crate::secrets;
+use crate::{secrets, team};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
@@ -66,6 +66,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
         clean_again(&mut conn)?;
         Ok(Self { conn })
