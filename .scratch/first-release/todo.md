@@ -7,9 +7,9 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | What | Branch | Next step |
 |---|---|---|
 | Engine that connects computers | `settings-engine` | Last security check, then merge together with Settings |
-| Settings: Computers, Agents, General | `settings` | Join with the engine, show all five agents |
-| Right sidebar, step two: file column, full width | `side-panel` | Finish and test, then merge |
-| Marks along the conversation | `conversation-marks` | First pictures |
+| Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
+| Right sidebar, step two: file column, full width | `side-panel` | Finished on its branch. Read, test and merge |
+| Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
 | Clear titles for tasks from a teammate, full project names | `task-names` | Finish, then merge |
 | Agents that a session starts (issue 20) | `session-agents` | Join with `main`, drawings for the owner |
 | Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | After the merge of the engine |
