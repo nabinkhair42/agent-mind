@@ -607,6 +607,8 @@ impl Changes {
             }
             ListEvent::Cancel => {
                 this.finder = None;
+                // A list that stays shows all files again, so that the marked one is among them.
+                list.update(cx, |list, cx| list.set_query("", window, cx));
                 this.diff.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
@@ -632,7 +634,12 @@ impl Changes {
     /// The file that is read changed: the list shows where it is.
     fn mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some((list, _)), current) = (&self.list, self.current(cx)) else { return };
+        let in_use = list.focus_handle(cx).contains_focused(window, cx);
         list.update(cx, |list, cx| {
+            // What the keys chose means nothing once they are elsewhere, and would look like a second marked file.
+            if !in_use && list.selected_index().is_some() {
+                list.set_selected_index(None, window, cx);
+            }
             if let Some(at) = list.delegate_mut().mark(current) {
                 list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
                 cx.notify();
