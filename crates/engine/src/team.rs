@@ -91,7 +91,12 @@ impl Others {
         loop {
             let awaited = block_in_place(|| messaging::awaited(&held(&store)).map_err(text));
             sending.retain(|_, task| !task.is_finished());
-            for near in self.near().into_iter().filter(|near| near.link.online() && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
+            let removed = |near: &Near| near.link == Link::Removed;
+            for near in self.near().iter().filter(|near| removed(near)) {
+                block_in_place(|| never_answered(&held(&store), &near.peer.id));
+            }
+            // One that no longer knows this computer says so to each of them.
+            for near in self.near().into_iter().filter(|near| (near.link.online() || removed(near)) && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
                 // One after the other to each computer, and none waits for another computer.
                 let send = || tokio::spawn(send_to(team.clone(), store.clone(), near.peer.id.clone(), changed.clone()));
                 sending.entry(near.peer.id.clone()).or_insert_with(send);
@@ -170,6 +175,13 @@ impl Others {
         }
         done
     }
+}
+
+/// A computer that no longer knows this one has follow-ups that it will never say more about.
+fn never_answered(store: &Store, computer: &str) {
+    let status = "failed: That computer no longer knows this one, so nobody can say whether its agent took it.";
+    let all = messaging::unanswered(store, computer).unwrap_or_default();
+    all.iter().for_each(|request| drop(messaging::ended(store, computer, request, status)));
 }
 
 /// Until all are handed over, or one is not taken now. That one goes first the next time.

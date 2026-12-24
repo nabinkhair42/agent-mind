@@ -64,6 +64,8 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 const MAX_TEXT: usize = 30_000;
+/// The most characters that are kept of a reason from another computer.
+const MAX_WHY: usize = 300;
 /// The most characters a computer's name keeps.
 pub const MAX_NAME: usize = 60;
 /// Ends the error of a request that may have arrived.
@@ -825,7 +827,8 @@ impl Team {
         loop {
             let (handler, from) = (self.handler.clone(), id.to_string());
             let about = tokio::task::spawn_blocking(move || handler.unanswered(&from)).await.unwrap_or_default();
-            let (live, last, fates): News = match question(&conn, &peer, &Ask::Live { about }).await {
+            let ask = Ask::Live { about: about.clone() };
+            let (live, last, mut fates): News = match question(&conn, &peer, &ask).await {
                 Ok(answer) => answer,
                 Err(_) if matches!(conn.close_reason(), Some(ConnectionError::Reset)) => return Err(Unclear),
                 Err(_) if conn.close_reason().is_some() => return Ok(why_closed(&conn, &peer)),
@@ -837,7 +840,11 @@ impl Team {
                 }
             };
             failed = false;
+            // It decides only about what it was asked.
+            fates.retain(|(request, _)| about.contains(request));
             if !fates.is_empty() {
+                let told = |fate| if let Fate::Failed(why) = fate { Fate::Failed(said(&peer.name, &why)) } else { fate };
+                let fates: Vec<_> = fates.into_iter().map(|(request, fate)| (request, told(fate))).collect();
                 let (handler, from) = (self.handler.clone(), id.to_string());
                 let _ = tokio::task::spawn_blocking(move || fates.into_iter().for_each(|(request, fate)| handler.ended(&from, &request, fate))).await;
             }
@@ -1037,7 +1044,7 @@ impl Team {
     async fn add_peer(&self, id: String, name: String, addr: EndpointAddr) -> Res<()> {
         let addr = possible(addr, &self.relays().await?, MAX_ADDRESSES);
         self.db(move |s| {
-            s.update_team(std::slice::from_ref(&id), &[])?;
+            s.admit(&id)?;
             keep_address(s, &id, &addr);
             Ok(s.name_peer(&id, &name)?)
         })
@@ -1464,6 +1471,14 @@ fn other_version(e: &ConnectError) -> bool {
     matches!(source, ConnectionError::ConnectionClosed(close) if u64::from(close.error_code) == 0x178)
 }
 
+/// Why another computer says that something did not work. A person or an agent there may have written it, so it must not
+/// pass for a sentence of this AgentMind.
+fn said(name: &str, why: &str) -> String {
+    // Shortened once more after the filter, so that no half of a secret is left that the filter does not know.
+    let why = agentmind::secrets::clean(&why.chars().take(MAX_WHY * 30).collect::<String>());
+    format!("{name}: {}", agentmind_changes::visible(&why).chars().take(MAX_WHY).collect::<String>())
+}
+
 async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask) -> Res<T> {
     let reply: Res<Result<T, String>> = async {
         let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
@@ -1473,7 +1488,7 @@ async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer, ask: &Ask
     .await;
     let name = &peer.name;
     match (reply, why_closed(conn, peer)) {
-        (Ok(reply), _) => reply.map_err(|e| format!("{name}: {e}").into()),
+        (Ok(reply), _) => reply.map_err(|e| said(name, &e).into()),
         (Err(_), Link::Offline) => Err(format!("The connection to {name} dropped before it answered. {RETRY}").into()),
         (Err(_), link) => Err(cut(link, name)),
     }

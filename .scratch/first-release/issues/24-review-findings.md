@@ -13,6 +13,14 @@
 - [x] The folder that the Claude Code mod writes to exists before the first follow-up
 - [ ] `Queued.session` and `LiveSession.cwd` are used or gone, after `speed` and `more-agents` are merged
 
+## Known limits of a team
+
+- AgentMind asks a teammate's computer only about the 100 oldest follow-ups that wait there. The others are asked about when those are done.
+- A follow-up that was cut off while it went out cannot be removed for up to 6 days, because it may have arrived.
+- A computer that was removed and joins again has a new key, so a follow-up from before can reach a session there twice.
+- A member can make up 200 computers at one address. That address then gets about 3.5 MB in 40 seconds.
+- A member can end the open invites of others by removing a computer, also a made-up one. A new invite works.
+
 ## Not looked at
 
 The window, packaging, the tests of `sync` and `changes`, a full disk, and a damaged database.
