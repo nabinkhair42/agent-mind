@@ -51,6 +51,32 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
     }
 }
 
+/// The state of a session in the composer, in a few words. `sending` says the rest.
+pub fn brief(session: &Session) -> String {
+    match (session.state, &session.blocked) {
+        (State::Elsewhere, _) => "Cannot be reached".into(),
+        (State::Finished, _) => "Finished".into(),
+        (_, Some(_)) => "Cannot receive follow-ups".into(),
+        _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
+        (State::Working, _) => "Working".into(),
+        (State::Ready | State::Open, _) => "Ready".into(),
+    }
+}
+
+/// Follow-ups that failed are why the board says that this session needs you, unless something else keeps it from going on.
+pub fn undelivered(session: &Session, count: usize) -> Option<String> {
+    let first = matches!(session.state, State::Working | State::Ready | State::Open) && session.blocked.is_none() && session.needs_you.is_none();
+    (first && count > 0).then(|| format!("{count} follow-up{} not delivered", if count == 1 { "" } else { "s" }))
+}
+
+/// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
+pub fn refusal(why: &str) -> String {
+    let mut rest = why.trim().chars();
+    let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
+    let stop = if why.trim_end().ends_with(['.', '!', '?']) || first.is_empty() { "" } else { "." };
+    format!("Not delivered. {first}{}{stop}", rest.as_str()).trim_end().into()
+}
+
 /// Why the session needs you, when it does.
 pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {
@@ -130,6 +156,12 @@ pub fn clock(at: &str, today: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_reads_as_sentences() {
+        assert_eq!(refusal("codex refused: it was closed"), "Not delivered. Codex refused: it was closed.");
+        assert_eq!([refusal("Try later."), refusal("")], ["Not delivered. Try later.", "Not delivered."]);
+    }
 
     #[test]
     fn times_and_projects_read_naturally() {

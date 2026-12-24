@@ -15,8 +15,8 @@ struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
 gpui_kit::assets::icon_assets!(More, [
-    Columns2, CornerDownRight, FoldVertical, GitCommitHorizontal, Laptop, ListTree, Monitor, SquareArrowRight, SquareDot, SquareKanban, SquareMinus, SquarePlus,
-    TextWrap, UnfoldVertical,
+    Columns2, CornerDownRight, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, SquareArrowRight, SquareDot, SquareKanban,
+    SquareMinus, SquarePlus, TextWrap, Trash, UnfoldVertical,
 ]);
 
 pub struct Icons;

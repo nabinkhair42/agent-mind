@@ -116,6 +116,8 @@ impl SessionView {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
             }
             self.read(window, cx);
+        } else {
+            self.composer.update(cx, |c, cx| c.check(window, cx));
         }
         cx.notify();
     }
@@ -126,7 +128,7 @@ impl SessionView {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), cx));
+                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), window, cx));
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }

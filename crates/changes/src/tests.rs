@@ -162,7 +162,7 @@ fn plain_errors() {
     assert!(error(&t.0.join(".git"), &NOW).contains("only git's own data"));
     assert_eq!(error(&t.0, &Scope::Commit("deadbeef".into())), "Commit deadbeef is not in this repository.");
     t.git(&["branch", "-m", "topic"]);
-    assert!(error(&t.0, &Scope::Branch).starts_with("No default branch was found."));
+    assert!(error(&t.0, &Scope::Branch).starts_with("There is no main or master branch"));
     t.git(&["checkout", "-q", "--orphan", "main"]);
     t.git(&["commit", "-q", "--allow-empty", "-m", "unrelated"]);
     t.git(&["checkout", "-q", "topic"]);

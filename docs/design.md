@@ -40,7 +40,7 @@ Measured in the owner's Codex screenshots. The light look uses matching light gr
 | Lines | `#282828` |
 | The person's bubble | `#183e76` |
 | Text | `#ededed` |
-| Titles in the sidebar and in Finished | `#d2d6d7` |
+| Titles in the sidebar | `#d2d6d7` |
 | Labels in the sidebar | `#909497` |
 | Quiet text everywhere else | `#a3a6a8` |
 | Blue for text, marks and focus | `#629fff` |
@@ -57,8 +57,14 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
 - **One project:** a click on a project's name in the sidebar shows the board for that project alone. A click on Board shows all again.
 - **Session page:** the shape that Codex and similar apps share, because people already know it. The conversation is one column in the middle, at most about 700 px wide, with 64 px above a person's message and 20 px below it, so that an answer stands closer to its question than to the next one. The person's messages are blue bubbles on the right; the agent's text has no box. The language of a code block and its Copy button lie over its corner while the pointer is on the message or the keyboard is in use, and take no line of their own. What the agent did between two messages is one quiet line, "Worked for 4 min", which opens to the files it edited and its commits.
-- **Composer:** one box, as wide as the conversation, that floats over its end. It names the agent, and the computer when it is another one. What the person should know, such as that the agent waits for them, is one short quiet line inside it. Nothing stands above or below it.
-- **Side panel:** to the right of the conversation, full height. It has two tabs, Changes and Commits. It is closed when a session is first opened, one button opens it, and the person's choice is remembered. A file under "Worked for" opens it at that file. Added and removed lines have soft fills, and changed words only a weak tint.
+- **Composer:** one box, as wide as the conversation, that floats over its end. It names the agent, and the computer when it is another one. What the person should know, such as that the agent waits for them or that follow-ups were not delivered, is one short quiet line at its bottom left; where nobody can write, the reason stands in place of the text. Its corners are 22 px, and the send button is a circle of 28 px, 8 px from the edges: blue when there is something to send, else grey, but always visible as a button. The box grows to eight lines and then scrolls.
+- **Queue:** follow-ups that wait or failed stand on a tray that comes out from behind the top edge of the composer, 14 px narrower on each side and a little darker. It is there only when it has something to show. Each is one line of 32 px that opens on a click: a quiet mark for waiting, being sent or failed, the text, and Edit and Remove, which are always visible in quiet grey. A failed one also says why, in red, and has "Send again". After about five rows, or a quarter of the window, the tray scrolls, so it never pushes the conversation away. One that is edited is lit in the tray while its text stands in the box, and the draft comes back afterwards. If the agent takes it first, the box says so and keeps the new text. Edit is dimmed, and says why, when a teammate wrote it or it holds a hidden secret.
+- **Side panel:** to the right of the conversation, full height. It has two tabs, Changes and Commits. It is closed when a session is first opened, one button opens it, and the person's choice is remembered. A file under "Worked for" opens it at that file. It keeps the width it was dragged to; it and the conversation each keep at least 340 px.
+  - Changes shows all files below each other in one scroll, so nobody has to go back to a list. A file's header is about 36 px high, stays at the top while its lines are read, and shows its state, name, quiet folder and numbers. A click anywhere on it closes or opens the file. Long and generated files are closed at first and say so with one quiet word.
+  - The menu that chooses the changes is a grey button. It opens at the button's left edge, is only as wide as its words, and never leaves the panel. Each line has a check mark right before its name when it is chosen, what it holds in quiet text, and how many files that is. One that is not possible is dimmed and says why.
+  - Added and removed lines have soft fills over the whole width, and changed words only a weak tint. Unchanged lines are folded and can be opened. Long lines scroll sideways or wrap. A hidden secret is the same soft bar as in the conversation.
+  - A commit is two lines: what it says, and below it its id and when it was made. It opens in the same place and in the same way as the changes, with a way back above it.
+  - Keys while the lines have the focus: J and K for the next and previous file, N and P for the next and previous change, T to go to a file by its name, X to close a file, Shift X to close all, W to wrap, S for side by side.
 - **New task:** a page, not a dialog, with the heading "What needs doing?". It has one composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
 - **Narrow window:** the sidebar closes first. Its button then opens it over the page, until something is chosen, Escape is pressed or the page is clicked. In a still narrower window the changes take turns with the conversation.
 
@@ -78,7 +84,7 @@ Each column shows something else, because each needs something else from the per
 | Needs you | What the agent asks | The kind of request, in blue |
 | Working | What it is doing now | The next follow-up |
 | Ready | Its last message | Files and lines changed |
-| Finished | No panel: a plain row for each session, close together, because nothing here waits for the person | Nothing |
+| Finished | One panel for all of them, with a row for each session and a thin line between two rows | Nothing |
 
 Show only what is known. Never fill a gap with invented text.
 
