@@ -144,7 +144,7 @@ pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
 
 /// Whether a failed follow-up may be with its agent all the same. Every reason that leaves it open says so in these words.
 pub fn unsure(why: &str) -> bool {
-    why.contains("may have arrived") || why.contains("can still arrive")
+    agentmind_engine::app::unsure(why)
 }
 
 /// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
@@ -229,8 +229,8 @@ pub fn state(session: &Session) -> &'static str {
     match Column::of(session) {
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
-        Column::Ready if session.state == State::Looking => "Looking",
-        Column::Ready if session.state == State::Unknown => "Unknown",
+        Column::Finished if session.state == State::Looking => "Looking",
+        Column::Ready | Column::Finished if session.state == State::Unknown => "Unknown",
         column => column.name(),
     }
 }
@@ -293,6 +293,8 @@ mod tests {
             failed: None,
             sending: way == Way::Leaving,
             given: None,
+            unsure: false,
+            hidden: false,
             editable: way == Way::Here,
             to: Some(("Ben".into(), way)),
             at: None,

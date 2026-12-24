@@ -155,6 +155,11 @@ impl Queued {
     }
 }
 
+/// Whether the reason of a failed follow-up leaves open that it arrived. All sentences that say so are ours.
+pub fn unsure(why: &str) -> bool {
+    ["may have arrived", "can still arrive", "may not have finished"].iter().any(|words| why.contains(words))
+}
+
 /// How long a follow-up waits here for another computer, in seconds.
 const LONGEST: i64 = 7 * 86400;
 

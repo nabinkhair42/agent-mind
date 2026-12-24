@@ -26,9 +26,10 @@ impl Column {
             State::Working => Self::Working,
             // Its agents go on without the person, and it goes on by itself when they are done.
             State::Ready | State::Open if session.agents_working > 0 => Self::Working,
-            // Nobody knows yet whether it is open, so it does not count as finished.
-            State::Ready | State::Open | State::Looking | State::Unknown => Self::Ready,
-            State::Finished | State::Elsewhere => Self::Finished,
+            State::Ready | State::Open => Self::Ready,
+            // It stays where it was, so no card moves while its agent gives no answer.
+            State::Unknown if session.was_open => Self::Ready,
+            State::Finished | State::Elsewhere | State::Looking | State::Unknown => Self::Finished,
         }
     }
 
@@ -57,8 +58,7 @@ pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> [V
     // By the minute, so two busy sessions do not swap places every few seconds.
     shown.sort_by_key(|s| (Reverse(s.at / 60), &s.id));
     COLUMNS.map(|column| {
-        let open = |s: &Session| column != Column::Finished && !matches!(s.state, State::Looking | State::Unknown);
-        let recent = |s: &Session| open(s) || project.is_some() || now - s.at < RECENT;
+        let recent = |s: &Session| column != Column::Finished || project.is_some() || now - s.at < RECENT;
         shown.iter().filter(|s| Column::of(s) == column && recent(s)).map(|s| Arc::clone(s)).collect()
     })
 }
@@ -99,7 +99,9 @@ mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            was_open: false,
             goes_on: false,
+            needs_app: false,
             joinable: false,
             paused: None,
         }
@@ -118,10 +120,15 @@ mod tests {
         undelivered.failed = Some("made up".into());
         let mut leading = session("leading", "blog", 2, State::Ready);
         leading.agents_working = 2;
+        let mut silent = session("silent", "api", week * 2, State::Unknown);
+        silent.was_open = true;
         let sessions = [
             asked,
             undelivered,
             leading,
+            silent,
+            session("unknown", "api", 70, State::Unknown),
+            session("looking", "api", 80, State::Looking),
             session("busy", "shop", 1, State::Working),
             session("free", "blog", 9, State::Ready),
             session("open", "shop", 3, State::Open),
@@ -134,8 +141,8 @@ mod tests {
         let board = columns(&sessions, None, NOW);
         assert_eq!(ids(&board[0]), ["asked", "undelivered"]);
         assert_eq!(ids(&board[1]), ["busy", "leading"], "its agents still work");
-        assert_eq!(ids(&board[2]), ["open", "free"]);
-        assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop"]);
+        assert_eq!(ids(&board[2]), ["open", "free", "silent"], "the last one was open when its agent last answered");
+        assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop", "unknown", "looking"]);
         let shop = columns(&sessions, Some("shop"), NOW);
         assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "old"], "a chosen project shows older sessions");
         assert_eq!(ids(&shop[0]), ["asked"]);

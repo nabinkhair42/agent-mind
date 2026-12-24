@@ -34,7 +34,7 @@ pub enum State {
     Elsewhere,
     /// AgentMind has just started, and its agent was not asked yet.
     Looking,
-    /// Its agent did not answer, so nobody can tell whether it is open.
+    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
     Unknown,
 }
 
@@ -76,8 +76,12 @@ pub struct Session {
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
+    /// With `State::Unknown`: it was open when its agent last answered.
+    pub was_open: bool,
     /// It is finished, and a follow-up starts it again.
     pub goes_on: bool,
+    /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
+    pub needs_app: bool,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
@@ -270,7 +274,9 @@ impl Graph {
                     queued: 0,
                     failed: None,
                     followup: None,
+                    was_open: false,
                     goes_on: false,
+                    needs_app: false,
                     joinable: false,
                     paused: None,
                 });

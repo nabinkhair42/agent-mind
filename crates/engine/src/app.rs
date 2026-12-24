@@ -13,7 +13,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING};
+pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -48,10 +48,14 @@ pub struct Followup {
     pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
+    /// It failed, but may have arrived all the same, so the person looks into the session before sending it again.
+    pub unsure: bool,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
     /// Its agent has it, but its own record does not show it yet. `sending` is true as well.
     pub given: Option<Given>,
+    /// `text` leaves out a secret, so it cannot be edited here. The agent still gets it as it was written.
+    pub hidden: bool,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
     /// The computer it is for, when that is not this one, and how far it got.
