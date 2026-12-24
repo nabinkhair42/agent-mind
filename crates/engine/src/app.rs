@@ -39,8 +39,14 @@ pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.
     pub text: String,
+    /// The teammate who sent it.
+    pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
+    /// An agent is taking it, so it is too late to change or remove it.
+    pub sending: bool,
+    /// This person wrote it, it waits, and nothing in it is hidden.
+    pub editable: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -221,6 +227,16 @@ impl App {
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
         self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
+    }
+
+    /// Gives a waiting follow-up new words. `was` is its text as it was shown.
+    pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        self.agents.reword(&self.graph()?.store(), session, id, was, message).map_err(text)
+    }
+
+    /// Removes a follow-up that waits or failed.
+    pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
+        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
     }
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
