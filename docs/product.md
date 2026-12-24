@@ -35,6 +35,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Feature | Status |
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
+| A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
