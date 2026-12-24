@@ -37,6 +37,6 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 
 Related: [33](33-follow-ups-after-an-error.md), [34](34-follow-ups-to-claude-without-effort.md), and [32](32-what-the-agent-did.md) for how steps look.
 
-## For the owner
+## Send now
 
-- Today a follow-up always waits until the agent is done. Nearly every other product also offers "Send now" for one message: the agent reads it after its present step, and nothing is cut off. Recommended: waiting stays the default, and a waiting message gets "Send now" where the agent supports it. That changes a part of [decision 0003](../../../docs/adr/0003-queued-follow-ups.md).
+- Today a follow-up always waits until the agent is done. Nearly every other product also offers "Send now" for one message: the agent reads it after its present step, and nothing is cut off. The owner agreed on 25 December 2026: waiting stays the default, and a waiting message gets "Send now" where the agent supports it. See [decision 0007](../../../docs/adr/0007-send-now.md).

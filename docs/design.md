@@ -92,7 +92,8 @@ The owner calls the prompt box the most important component of the app. When a p
 - **Card beside a session:** resting on a session in the sidebar opens a card beside its row, 300 px wide, as in Codex: the whole title and its age, two lines of the last message or what the session needs, then project, computer and agent. It replaces the tooltip of a cut title, takes no clicks, and goes when the pointer leaves the row.
 - **No Copy in the prompt box** or its queue. In the conversation, each answer of the agent has a quiet Copy below it, on hover and focus, and always on the last one.
 - **Menus are one family:** the same row height, padding, tick and corners, where the outer radius is the inner one plus the padding. A menu opens a small, even distance from its button and does not cover what the person has just chosen.
-- **What the agent did (issue 32):** the line "Worked for 4 min" and what opens below it are being thought over. Two proposals come first.
+- **What the agent did (issues 32 and 35):** one quiet line, as in Codex. While the agent works it stands at the end and names the thought or the step with a running time: "Checking the cart · 12 s". At the real end of the turn it becomes "Worked for 4 min · 3 files · 1 commit" in the same place. It is closed at first and opens to thoughts, steps, files and commits in their order. A failed step is red and shows its last lines where it happened. A person's message never folds into it.
+- **Send now:** a waiting follow-up can go into the running turn, where the agent supports it. The button stands on its row in the queue; Cmd+Shift+Enter, on Windows and Linux Ctrl+Shift+Enter, does it for the text in the box. Enter always lets it wait ([decision 0007](adr/0007-send-now.md)).
 
 ## The panel
 

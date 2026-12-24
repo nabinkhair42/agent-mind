@@ -19,7 +19,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 - **The Mac app first**, so that they can look at it and ask for changes. The engine it needs is finished.
 - **No packages until the owner approves the interface.** It has to look exactly as they want first. The owner gets a package for their own Mac when they ask.
 - **The prompt box is the most important component**, in the owner's words. It goes before other parts of the window.
-- **Codex is the reference for the interface**, in light, dark and system looks. The board stays the first screen.
+- **Codex is the reference for the interface and for how it behaves**, in light, dark and system looks. When a decision about either is open, look at what Codex does and build that, without asking. The board stays the first screen.
 - **No lag.** Speed is a feature, and the targets on the product page are real requirements.
 - **A world-class, clean interface.** The owner is a design engineer and judges it by looking. Show screenshots or drawings before and after a change to the window.
 - **Only Rust.** Do not propose TypeScript or a web framework again; [decision 0001](adr/0001-rust-and-gpui.md) has the reasons.

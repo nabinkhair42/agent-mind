@@ -18,7 +18,7 @@ Since 25 December, on the owner's word: source code only, no builds. So nothing 
 | Prompt box, engine: files, sessions, commands, order of the queue | `prompt-engine` | Written and committed. It compiles; its tests have not run |
 | Prompt box, window, as in drawing A | `prompt-window` | Icons in the lists, `@`, and agent, model and effort are written, not compiled. Then `+`, the order of the queue, `/` |
 | Model and effort (issue 31) | `models` | Written and committed. Not compiled, no tests yet |
-| What the agent did in a conversation (issue 32), and Copy below each answer | `window-polish` | Two proposals wait for the owner |
+| What the agent did in a conversation (issue 32) | `thinking` | Decided: one line, as in Codex. Being written |
 | A package for the owner's Mac | none | Built from `d0a7db1` and checked with made-up data. It is the version before the new prompt box. The next one follows when that is merged |
 | Search: each session once, at most three lines for each, and commands such as New task | `search` | Written, not compiled |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | `session-menu` | Written and committed, also the correction that VS Code always opens a folder in a window of its own (`0fcfadf`, not compiled). Tests of the first part passed; pictures and the one real try of Open in are missing |
@@ -42,7 +42,6 @@ Since 25 December, on the owner's word: source code only, no builds. So nothing 
 ## Waits for the owner
 
 - The first test between the Mac and the Windows PC, about 20 minutes: [first-team-test.md](../../docs/first-team-test.md). The programs are in `.local/first-team-test/`
-- What the agent did in a conversation: proposal A, one line, or B, a panel. A is recommended
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)
