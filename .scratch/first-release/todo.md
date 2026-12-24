@@ -32,6 +32,7 @@ Since 25 December, on the owner's word: source code only, no builds. So nothing 
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none | The owner stumbled over it in the installed app. Being looked up again; then it follows `prompt-window` |
 | Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn (issue 35) | `thinking` | The first real follow-ups, to Copilot in VS Code, worked but did not feel smooth. Six helpers do the research for every agent; then a plan for the owner |
 | Write to a finished session, and it goes on (issue 37) | none | The owner met the refusal in the installed app. The rule is our own. Comes first in the research |
+| What the same session showed better in Codex: changes after a push, empty projects in the sidebar, time of a message (issue 38) | `large-changes`, `session-menu`, `prompt-window`, `thinking` | Found on two pictures of the owner. "This session has not changed any files" is wrong after a push. Being written |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | `follow-up-errors` | Found by reading, not seen yet. Being written |
 
 **Why so much is written and not tested:** on 25 December the Mac was short of memory and power. Builds wait in one line, two at a time, the prompt box first, and none starts below 26 % battery. The scripts and the rules for the helpers are kept in `.local/lead/round/` on the owner's Mac.
