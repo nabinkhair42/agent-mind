@@ -368,6 +368,38 @@ async fn a_chain_finds_each_other_without_servers() {
     all_have_all(&teams).await;
 }
 
+/// When each of them last synced with each of the others, which changes with every sync.
+async fn synced(teams: &[Arc<Team>]) -> Vec<Vec<String>> {
+    let mut times = Vec::new();
+    for team in teams {
+        times.push(all(team, "SELECT synced_at FROM computer ORDER BY n".into()).await);
+    }
+    times
+}
+
+/// Long enough for a sync or a question that brings about the next one, and too short for the sync on the timer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_without_news_does_not_sync() {
+    let teams = several(&Net::without_servers(), 5).await;
+    for other in &teams[1..] {
+        other.join(&invite(&teams[0])).await.unwrap();
+    }
+    all_have_all(&teams).await;
+    let mut synced_again = 0;
+    // Once can still be the end of the joining, or a connection that a busy computer lost.
+    for _ in 0..3 {
+        sleep(Duration::from_secs(2)).await;
+        let before = synced(&teams).await;
+        sleep(Duration::from_secs(11)).await;
+        let after = synced(&teams).await;
+        synced_again = before.iter().flatten().zip(after.iter().flatten()).filter(|(before, after)| before != after).count();
+        if synced_again == 0 {
+            return;
+        }
+    }
+    panic!("{synced_again} of 20 synced again without news");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn many_join_at_once_through_different_members_without_servers() {
     let teams = several(&Net::without_servers(), 9).await;
