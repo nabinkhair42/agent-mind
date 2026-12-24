@@ -1,8 +1,8 @@
 # First test: a Mac and a Windows PC in one team
 
-About 10 minutes. It uses made-up sessions in a folder of its own. In these windows AgentMind finds neither your real sessions nor your agents.
+About 20 minutes, 10 of them for the firewall. It uses made-up sessions in a folder of its own. In these windows AgentMind finds neither your real sessions nor your agents.
 
-**Before you start**, make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `c7790a1`. The PC needs nothing else.
+**Before you start**, delete the `team-test` folders of an earlier try. Then make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `5ef08d2`. Older ones do not fit them. The PC needs nothing else.
 
 ## 1. In every window you open
 
@@ -40,6 +40,8 @@ echo '{"type":"user","timestamp":"2026-12-01T12:00:00Z","cwd":"/test","message":
 
 ## 3. Join, and look
 
+First, on the PC: open Settings > Network & internet > the properties of your Wi-Fi or cable. Write down whether it says **Public** or **Private**, and choose **Private**.
+
 | | Where | Do this | You should see |
 |---|---|---|---|
 | 1 | Mac | `./agentmind invite` | after a few seconds, 10 at most, one long word that starts with `agentmind-`, then `running`. If a line says that the internet could not be reached, the invite only works on the same network |
@@ -50,10 +52,25 @@ echo '{"type":"user","timestamp":"2026-12-01T12:00:00Z","cwd":"/test","message":
 | 6 | PC | let it sleep for 2 minutes, wake it, wait 1 minute, then do row 5 again | a newer time on both |
 | 7 | PC, first window | press Ctrl+C | `stopping`, and the window takes commands again |
 
-If Windows asks about its firewall, choose **Allow** for private networks. If it says it protected your PC, choose **More info**, then **Run anyway**. Write down which of the two you saw.
+If Windows asks about its firewall, choose **Allow** for private networks. If it says it protected your PC, choose **More info**, then **Run anyway**. If the Mac asks about devices on your local network, choose **Allow**. Write down which of the three you saw, and at which row.
+
+## 4. The Windows firewall
+
+The Mac keeps running in its first window. Both rows should work, because AgentMind can go through the internet when the firewall lets nothing in.
+
+| | Where | Do this | You should see |
+|---|---|---|---|
+| 8 | PC | open Windows Security > Firewall & network protection > Allow an app through firewall > Change settings. Find the name that starts with `agentmind`, take away its tick on the left and both on the right, then OK. In the first window `.\agentmind run`, wait 1 minute, then row 5 | a newer time on both |
+| 9 | PC | press Ctrl+C in the first window. Give the ticks back, and set the network to **Public** as at the start of step 3. Then `.\agentmind run`, wait 1 minute, then row 5 | a newer time on both |
+
+If `agentmind` is not in the list of row 8, write that down and go on with row 9. If Windows asks about the firewall again in row 8, choose **Cancel** and write that down too. At the end, set the network back to what it was.
+
+**Not in this test:** the button "Look for computers", which finds a computer on the same Wi-Fi without the long word. Only the app with a window has it, not these two programs. The firewall matters most there, so it gets a test of its own once the app runs on the PC.
 
 ## When something is different
 
 Stop there and send back the number of the row, everything both first windows show except the long word, and whether both computers use the same Wi-Fi.
 
-**Afterwards**, press Ctrl+C on the Mac, close all these windows and delete both `team-test` folders. Only the firewall answer stays on the PC.
+To start again from the beginning, press Ctrl+C in both first windows, delete the folder `data` in both `team-test` folders, and go to step 2.
+
+**Afterwards**, press Ctrl+C in both first windows, close all these windows and delete both `team-test` folders. Only `agentmind` in the firewall's list stays on the PC; you can remove it there.
