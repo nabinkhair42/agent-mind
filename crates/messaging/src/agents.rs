@@ -186,7 +186,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     if open.is_empty() {
         return Vec::new(); // Skips listing every transcript.
     }
-    let rollouts = ingest::transcripts(home, home);
+    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
     open.into_iter()
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));

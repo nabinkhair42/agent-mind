@@ -1,6 +1,8 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod opencode;
+mod vscode;
 
 use agentmind::store::Store;
 use agentmind::team::Peer;
@@ -10,24 +12,19 @@ use std::time::Duration;
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Agent {
-    Claude,
-    Codex,
-}
+pub use agentmind::ingest::Agent;
 
-impl Agent {
-    /// As other computers know it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-        }
-    }
-
-    pub fn named(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex].into_iter().find(|agent| agent.name() == name)
-    }
+/// The folders the agents on this computer are found through.
+#[derive(Debug, Clone, Default)]
+pub struct Homes {
+    /// AgentMind's own folder.
+    pub data: PathBuf,
+    /// Where Codex keeps its sessions.
+    pub codex: PathBuf,
+    /// Where OpenCode writes the address of its background server.
+    pub opencode: PathBuf,
+    /// VS Code's user data folder, where it publishes how to reach its Copilot sessions.
+    pub vscode: PathBuf,
 }
 
 /// An agent session that is running on this machine right now.
@@ -93,9 +90,11 @@ END;
 ";
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
-/// `data` is AgentMind's folder, and `codex` the one Codex keeps its sessions in.
-pub fn live_sessions(data: &Path, codex: &Path) -> Vec<LiveSession> {
-    agents::live(data, codex)
+pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
+    let mut found = agents::live(&homes.data, &homes.codex);
+    found.extend(opencode::sessions(&homes.opencode));
+    found.extend(vscode::sessions(&homes.vscode));
+    found
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -121,7 +120,7 @@ fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
     // The id becomes part of a file name and can come from another device.
-    if session.is_empty() || session.len() > 64 || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if session.is_empty() || session.len() > 64 || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("That session does not exist.".into());
     }
     store.conn.execute_batch(SCHEMA)?;
@@ -148,7 +147,7 @@ pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
 }
 
 /// Delivers what can be delivered now and returns how many were sent. Safe to call from several processes.
-pub fn deliver(store: &Store, codex: &Path) -> Res<usize> {
+pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
     fail_abandoned(store, data_folder(store))?;
     let waiting: bool =
@@ -156,7 +155,15 @@ pub fn deliver(store: &Store, codex: &Path) -> Res<usize> {
     if !waiting {
         return Ok(0);
     }
-    deliver_to(store, &agents::codex_sessions(codex), agents::send)
+    let mut live = agents::codex_sessions(&homes.codex);
+    live.extend(opencode::sessions(&homes.opencode));
+    live.extend(vscode::sessions(&homes.vscode));
+    deliver_to(store, &live, |session, id, text| match session.agent {
+        Agent::Codex => agents::send(session, text),
+        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, id, text),
+        Agent::Copilot => vscode::send(&homes.vscode, &session.session, id, text),
+        Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
+    })
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
@@ -167,6 +174,7 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
     match agent {
         Agent::Claude => agents::start_claude(&folder, text),
         Agent::Codex => agents::start_codex(&folder, text),
+        _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
 
@@ -207,12 +215,13 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
     Err("No agent has worked in that folder yet, so AgentMind will not start one there.".into())
 }
 
-/// Claude sessions are left out: the plugin running inside each one collects its own messages.
-fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &str) -> Res<()>) -> Res<usize> {
+/// Claude sessions are left out: the plugin running inside each one collects its own messages. A busy session
+/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it.
+fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, i64, &str) -> Res<()>) -> Res<usize> {
     let mut sent = 0;
-    for session in live.iter().filter(|s| s.agent == Agent::Codex && s.can_send && s.busy != Some(true)) {
+    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && s.busy != Some(true)) {
         while let Some((id, text, _)) = claim(store, &session.session)? {
-            let result = send(session, &text);
+            let result = send(session, id, &text);
             let status = match &result {
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed: {e}"),
@@ -376,7 +385,7 @@ mod tests {
                 scope.spawn(|| {
                     let store = Store::open(&path).unwrap();
                     while statuses(&store, "a").contains(&"waiting".to_string()) {
-                        deliver_to(&store, &[live("a", None)], |_, text| {
+                        deliver_to(&store, &[live("a", None)], |_, _, text| {
                             got.lock().unwrap().push(text.to_string());
                             Ok(())
                         })
@@ -397,7 +406,7 @@ mod tests {
         enqueue(&store, "free", "now").unwrap();
         enqueue(&store, "closed", "when it is back").unwrap();
         let got = RefCell::new(Vec::new());
-        let send = |s: &LiveSession, _: &str| {
+        let send = |s: &LiveSession, _: i64, _: &str| {
             got.borrow_mut().push(s.session.clone());
             Ok(())
         };
@@ -413,9 +422,9 @@ mod tests {
     fn a_failure_keeps_its_reason_and_is_not_retried() {
         let store = memory();
         enqueue(&store, "a", "one").unwrap();
-        assert_eq!(deliver_to(&store, &[live("a", None)], |_, _| Err("no answer".into())).unwrap(), 0);
+        assert_eq!(deliver_to(&store, &[live("a", None)], |_, _, _| Err("no answer".into())).unwrap(), 0);
         assert_eq!(statuses(&store, "a"), ["failed: no answer"]);
-        assert_eq!(deliver_to(&store, &[live("a", None)], |_, _| Ok(())).unwrap(), 0);
+        assert_eq!(deliver_to(&store, &[live("a", None)], |_, _, _| Ok(())).unwrap(), 0);
     }
 
     #[test]
@@ -455,7 +464,7 @@ mod tests {
             enqueue(&store, "a", text).unwrap();
         }
         assert!(waiting());
-        assert_eq!(deliver_to(&store, &[LiveSession { agent: Agent::Claude, ..live("a", None) }], |_, _| Ok(())).unwrap(), 0);
+        assert_eq!(deliver_to(&store, &[LiveSession { agent: Agent::Claude, ..live("a", None) }], |_, _, _| Ok(())).unwrap(), 0);
 
         let one = next().unwrap();
         assert_eq!((one["text"].as_str(), one["asUser"].as_bool()), (Some("one"), Some(true)));
