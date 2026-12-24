@@ -1,7 +1,7 @@
 //! The sync itself: when it is worth a call, and what two computers of a team tell each other then.
 
 use crate::contact::{ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed};
-use crate::{MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, REFUSED, Res, SYNC, Team, clean_name, log_once};
+use crate::{MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once};
 use agentmind::store::{Store, held};
 use agentmind::team::Batch;
 use iroh::endpoint::{Connection, VarInt};
@@ -117,7 +117,7 @@ impl Team {
 
     async fn give(&self, conn: &Connection, id: &str) -> Res<()> {
         let (mut tx, mut rx) = conn.accept_bi().await?;
-        let hello: Hello = receive(&mut rx, MAX_HELLO).await?;
+        let hello: Hello = receive(&mut rx, MAX_HELLO, MESSAGE_WAIT).await?;
         let mut after = hello.cursor;
         self.learn(id, hello).await?;
         // First, so that no session is ever shown without the name of its computer.
@@ -197,12 +197,12 @@ impl Team {
         hello.cursor = self.db(move |s| Ok(s.resume(&peer)?)).await?;
         let (mut tx, mut rx) = conn.open_bi().await?;
         send(&mut tx, &fitting(hello)?).await?;
-        let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT).await?));
+        let (peer, name) = (id.to_string(), clean_name(&receive::<String>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await?));
         self.db(move |s| Ok(s.name_peer(&peer, &name)?)).await?;
         self.changed.send_replace(()); // The name can be new. The rest may take a while to arrive.
         let mut got = 0;
         loop {
-            let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH).await?;
+            let (rows, cursor, left): (Vec<_>, i64, u32) = receive(&mut rx, MAX_BATCH, MESSAGE_WAIT).await?;
             got += rows.len() as u64;
             let (peer, batch) = (id.to_string(), Batch { rows, cursor, more: left > 0 });
             let stored = self.db(move |s| s.apply(&peer, &batch)).await;

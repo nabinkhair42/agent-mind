@@ -33,7 +33,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
-const JOIN: &[u8] = b"agentmind/join/5";
+const JOIN: &[u8] = b"agentmind/join/6";
 const SYNC: &[u8] = b"agentmind/sync/5";
 const ASK: &[u8] = b"agentmind/ask/5";
 
@@ -67,6 +67,7 @@ const USED: VarInt = VarInt::from_u32(3);
 const RAN_OUT: VarInt = VarInt::from_u32(4);
 /// The secret filter has not cleaned the graph yet.
 const NOT_READY: VarInt = VarInt::from_u32(5);
+const TWO_TEAMS: VarInt = VarInt::from_u32(6);
 
 /// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]

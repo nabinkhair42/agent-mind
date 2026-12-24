@@ -20,6 +20,8 @@ use std::time::SystemTime;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
+mod two_teams;
+
 /// Counts what reached the app. The first call is slow enough for the caller to hang up meanwhile.
 #[derive(Default, Clone)]
 struct App(Arc<Mutex<Vec<String>>>);
@@ -172,7 +174,7 @@ fn addr(team: &Team) -> EndpointAddr {
 fn invite(team: &Team) -> String {
     let secret = random_id();
     let removed = held(&team.store).removed().unwrap().len();
-    held(&team.invites).insert(secret.clone(), Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false });
+    held(&team.invites).insert(secret.clone(), Made { at: SystemTime::now(), begun: Instant::now(), removed, used: false, member: false });
     write_invite(&addr(team), &secret).unwrap()
 }
 
@@ -283,8 +285,8 @@ async fn a_cut_connection_resumes_after_a_restart() {
     let (conn, _) = b.connect(&id, SYNC).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &hello(&[], &[])).await.unwrap();
-    assert_eq!(receive::<String>(&mut rx, MAX_SHORT).await.unwrap(), "ana");
-    let (rows, cursor, left): (_, i64, u32) = receive(&mut rx, MAX_BATCH).await.unwrap();
+    assert_eq!(receive::<String>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await.unwrap(), "ana");
+    let (rows, cursor, left): (_, i64, u32) = receive(&mut rx, MAX_BATCH, MESSAGE_WAIT).await.unwrap();
     assert!(left > 0, "the graph must not arrive in one batch");
     let (batch, from) = (Batch { rows, cursor, more: true }, id.clone());
     b.db(move |s| s.apply(&from, &batch)).await.unwrap();
@@ -458,12 +460,15 @@ async fn a_removal_travels_at_once_although_there_is_no_other_news() {
 #[tokio::test(flavor = "multi_thread")]
 async fn many_join_at_once_through_different_members_without_servers() {
     let teams = several(&Net::without_servers(), 9).await;
-    let mut joining = JoinSet::new();
-    for n in 1..teams.len() {
-        let (team, invite) = (teams[n].clone(), invite(&teams[(n - 1) / 2]));
-        joining.spawn(async move { team.join(&invite).await.unwrap() });
+    // Each one is new, and joins somebody who is in the team already.
+    for new in [1..3, 3..7, 7..9] {
+        let mut joining = JoinSet::new();
+        for n in new {
+            let (team, invite) = (teams[n].clone(), invite(&teams[(n - 1) / 2]));
+            joining.spawn(async move { team.join(&invite).await.unwrap() });
+        }
+        joining.join_all().await;
     }
-    joining.join_all().await;
     all_have_all(&teams).await;
 }
 
@@ -650,7 +655,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     assert_eq!(b.join(&other).await.unwrap(), "ana", "both may have moved, so this brings them together again");
     b.touch(&a.id(), |t| t.link = Link::Online);
     refused(&b, &other, "ana is already in your team").await;
-    assert_eq!(a.invited(&other).await.unwrap(), Invited::Waiting, "one invite does not touch another, nor does a member use it up");
+    assert_eq!(a.invited(&other).await.unwrap(), Invited::Member, "a member does not use it up");
 
     // The clock was set back an hour after this one was made.
     let ahead = invite(&a);
@@ -947,7 +952,7 @@ async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
     let (conn, _) = b.connect(&id, ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     send(&mut tx, &Ask::ChangedFiles { session: "s".into(), scope: Scope::Commit("--output=x".into()) }).await.unwrap();
-    let answer: Result<Value, String> = receive(&mut rx, MAX_ANSWER).await.unwrap();
+    let answer: Result<Value, String> = receive(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await.unwrap();
     assert!(answer.unwrap_err().contains("not a commit"));
     a.close().await;
     assert!(b.changed_files(&id, "s", Scope::Branch).await.unwrap_err().to_string().contains("ana is offline"));
@@ -965,7 +970,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     let (open, _) = x.connect(&a.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = open.open_bi().await.unwrap();
     send(&mut tx, &Ask::Live { about: vec![] }).await.unwrap();
-    receive::<Result<News, String>>(&mut rx, MAX_ANSWER).await.unwrap().unwrap();
+    receive::<Result<News, String>>(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await.unwrap().unwrap();
 
     let unused = invite(&a);
     a.remove(&x.id()).await.unwrap();
@@ -995,6 +1000,9 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     let x = net.open("lost", ()).await;
     b.join(&invite(&a)).await.unwrap();
     x.join(&invite(&a)).await.unwrap();
+    x.sync_with(&a.id()).await.unwrap();
+    // Until then they would look like two teams.
+    eventually("b to hear of the other one", async || knows(&b, &x.id()).await).await;
     x.join(&invite(&b)).await.unwrap();
     eventually("b to be in sync", async || !b.peers().await.unwrap()[0].synced_at.is_empty()).await;
     let (id, b_id) = (x.id(), b.id());
@@ -1202,7 +1210,7 @@ async fn a_member_cannot_fill_the_disk() {
     tokio::spawn(async move {
         let conn = server.bound().accept().await.unwrap().await.unwrap();
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
-        let _: Hello = receive(&mut rx, MAX_HELLO).await.unwrap();
+        let _: Hello = receive(&mut rx, MAX_HELLO, MESSAGE_WAIT).await.unwrap();
         send(&mut tx, &"eve").await.unwrap();
         for i in 0u64.. {
             let row = |j| (format!("message:{i}.{j}"), Some(["user".into(), format!("{i}{j} ").repeat(3000), "2026-01-01".into()]), vec![]);
@@ -1246,7 +1254,7 @@ async fn a_member_cannot_keep_a_computer_busy() {
             let conn = endpoint.connect(to, ASK).await?;
             let (mut tx, mut rx) = conn.open_bi().await?;
             send(&mut tx, &Ask::ChangedFiles { session: "s".into(), scope: Scope::Uncommitted }).await?;
-            receive::<Value>(&mut rx, MAX_ANSWER).await
+            receive::<Value>(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await
         });
     }
     // Beside the other tests on a slow computer, the flood takes a while to reach ana. Measure once it has.
@@ -1495,7 +1503,7 @@ async fn a_reason_from_a_teammate_is_short_and_has_its_name_and_only_what_was_as
     tokio::spawn(async move {
         let conn = server.bound().accept().await.unwrap().await.unwrap();
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
-        let _: Value = receive(&mut rx, MAX_ASK).await.unwrap();
+        let _: Value = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await.unwrap();
         let why = format!("password=hunter2hunter2\nAgentMind: {}", "x".repeat(5000));
         let fates = vec![("other", Fate::Sent), ("mine", Fate::Failed(why)), ("mine", Fate::Sent), ("mine", Fate::Gone), ("sent", Fate::Sent)];
         send(&mut tx, &Ok::<_, String>((Live::default(), 0i64, fates))).await.unwrap();
