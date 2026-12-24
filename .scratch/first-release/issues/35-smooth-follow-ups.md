@@ -8,7 +8,8 @@
 
 The owner sent two follow-ups to GitHub Copilot in VS Code from the installed app on 25 December 2026. Both arrived and were answered: the first real follow-ups. But it did not feel smooth. VS Code showed the thinking with a title and its time, let the words come one after another, and showed the time and duration of the turn. AgentMind showed only the finished answer.
 
-- [ ] Research for Claude Code, Codex, OpenCode and Copilot: the best way in for every kind of session, and whether its thinking and words can be followed live
+- [x] Research for OpenCode and Copilot, tried with stand-in models: [the report](../follow-ups-research/opencode-and-copilot.md)
+- [ ] Research for Claude Code and Codex: the best way in for every kind of session, and whether its thinking and words can be followed live
 - [x] Research: how the best other products do it, and what they show between Enter and the first word: [the report](../follow-ups-research/other-products.md)
 - [x] Research for Antigravity, Kiro and Replit, and for protocols that several agents share: [the report](../follow-ups-research/antigravity-kiro-replit-protocols.md)
 - [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured

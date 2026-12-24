@@ -7,7 +7,7 @@ use super::icons::mark;
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, secret, still};
+use super::{Shared, ToggleChanges, folded, header, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
@@ -447,8 +447,8 @@ impl Render for SessionView {
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
-        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the system draws none.
-        let buttons = cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. });
+        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the app draws them at the right.
+        let buttons = cfg!(windows) || !window_buttons(window, cx)[1].is_empty();
         let (above, inside) = if buttons { (Some(header), None) } else { (None, Some(header)) };
         let shared = self.shared.clone();
         page.children(above).child(
