@@ -6,19 +6,20 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Pin, archive and rename a session, and the menu on its title, as in Codex | `pin-archive` | Built, pictures are good. Last tests, then merge. Finished sessions leave the sidebar, the board keeps them |
-| Smaller points from the last safety check of the engine (issue 24) | `settings-engine` | Being built. Then the large file of the connection is split |
-| Settings, page "Data controls": Import from every agent, the archived sessions with Unarchive, and where the data is | `settings` | The archive and the data folder are built. Import is being built |
-| Test with many separate computers | `many-computers` | Ten computers, lost messages, cut lines and restarts all pass. Left: a computer that sleeps, and the Mac beside the others |
-| Connecting computers nearby (issue 30) | none yet | The design is ready. Waits for two decisions of the owner and a safety check |
-| The Claude Code mod needs version 2.1.333, not 2.1.292. AgentMind must say so when Claude Code is older | `mod-version` | Checked. To be joined with the new engine, then merge |
-| Speed of a team of ten | `team-speed` | A quiet team stays quiet. Final numbers on the merged engine |
-| Test between a Mac and a Windows PC | `windows-team` | The engine is merged, so both programs can be built |
+| Settings > Data controls: Import from every agent | `settings` | The archive is in `main`. Import is written. Its tests, pictures and a speed check are left |
+| AgentMind says so when Claude Code is older than 2.1.333, which the mod needs | `mod-version` | Joined with the new engine. Build, tests, then merge |
+| Smaller points from the last safety check of the engine (issue 24) | `settings-engine` | Finished, tested and read by a second reader. Merge, then five small follow-ups that are written but not built. Then the large file of the connection is split |
+| "Needs you" within about 2 seconds instead of up to 30 | `needs-you` | Written. Comes after `mod-version` |
+| Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
+| Test with many separate computers | `many-computers` | One fault: with a relay but without an address server, some invites do not work. The cause is suspected, not proven. Left: some cases on the new engine, a computer that sleeps, and the Mac beside the others |
+| Speed of a team of ten | `team-speed` | Final numbers on the merged engine |
+| Test between a Mac and a Windows PC | `windows-team` | One connection test failed on a very busy Mac. Repeat it, then build both programs |
+| The window on Linux | `linux-window` | It opens on three desktops. The header above the side panel and the cut-off time in Search are being corrected |
 | Prompt box: show follow-ups that wait for an offline computer | none yet | The engine has them. Comes with drawing A or B |
 
 ## Waits for the owner
 
-- Connecting nearby: is a computer visible as soon as the card is shown, or after one more button? May two teams become one this way?
+- Connecting nearby: visible only after a button "Look for computers" (recommended), or as soon as the card is shown? May two teams become one this way (recommended: not in the first version)?
 - Prompt box: drawing A or B, and what comes first (`@` files, order of the queue, `/` commands, pictures)
 - The first test between the Mac and the Windows PC, when both programs are ready
 - A private GitHub repository (issue 08)
@@ -28,7 +29,6 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 ## Later
 
-- "Needs you" within about 2 seconds instead of up to 30: planned, comes after `mod-version`
 - A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
 - Follow-ups from the window to a real session, tried with the owner
