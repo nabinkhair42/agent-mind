@@ -298,12 +298,18 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,
     }
-    let path = SHELL_PATH.get_or_init(|| {
+    if SHELL_PATH.get().is_none() {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let out = Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]).stdin(Stdio::null()).stderr(Stdio::null()).output();
-        out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string())).unwrap_or_default()
-    });
-    command.env("PATH", path).spawn()
+        // A shell that hangs is asked again next time; any other answer is kept.
+        match ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
+            Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
+            out => {
+                let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
+                let _ = SHELL_PATH.set(path.unwrap_or_default());
+            }
+        }
+    }
+    command.env("PATH", SHELL_PATH.get().unwrap()).spawn()
 }
 
 /// npm installs these as `.cmd` files, which Windows does not find by their bare name.

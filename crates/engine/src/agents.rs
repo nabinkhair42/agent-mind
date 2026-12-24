@@ -165,11 +165,14 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
             if failed.get(&path).is_some_and(|at| at.elapsed() < RETRY) {
                 continue;
             }
-            match safely(|| ingester.file(&mut store, agent, &path)) {
+            let done = safely(|| Ok(ingester.file(&mut store, agent, &path)));
+            if done.is_err() {
+                ingester = Ingester::new(); // It may be left half changed by the panic.
+            }
+            match done.and_then(|done| done) {
                 Ok(new) => updated |= new,
                 Err(e) => {
                     eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
-                    ingester = Ingester::new();
                     failed.insert(path, Instant::now());
                 }
             }
