@@ -8,17 +8,24 @@
 
 The owner: the composer "is not that great", and the queued messages "don't look like that" in Codex.
 
-- [ ] How Codex and two other great coding apps show the composer and queued messages was looked up, with links and measured sizes, before drawing
-- [ ] Queued follow-ups sit apart from the box where a person writes, in their order, each on one line that can open
-- [ ] A waiting follow-up can be changed and removed until it is sent. One that is being sent cannot
-- [ ] A failed one says why, and can be sent again or removed
-- [ ] The box grows with the text up to a limit, then scrolls. The send button is clearly a button in every state
-- [ ] Working, needs you, cannot receive, offline and waiting each have one quiet, precise place, also for screen readers
+- [x] How Codex and two other great coding apps show the composer and queued messages was looked up, with links and measured sizes, before drawing
+- [x] Queued follow-ups sit apart from the box where a person writes, in their order, each on one line that can open
+- [x] A waiting follow-up can be changed and removed until it is sent. One that is being sent cannot
+- [x] A failed one says why, and can be sent again or removed
+- [x] The box grows with the text up to a limit, then scrolls. The send button is clearly a button in every state
+- [x] Working, needs you, cannot receive, offline and waiting each have one quiet, precise place, also for screen readers
 - [ ] The New task page uses the same composer
-- [ ] Works by keyboard, in both looks and in a narrow window
+- [x] Works by keyboard, in both looks and in a narrow window
 
 ## Facts
 
-- Today the queue is plain text inside the composer, in `crates/desktop/src/ui/composer.rs`, and nothing can be changed or removed.
-- `crates/messaging` has no way to change or remove a waiting follow-up. A row turns to `sending` when an agent takes it, so both must happen only while it is `waiting`, in one step.
+- A row turns to `sending` when an agent takes it, so changing and removing happen only while it is `waiting`, in one step.
+- The parts that the New task page shares are `field`, `problem`, `known` and `send_button` in `crates/desktop/src/ui/composer.rs`, and `tray` and `OVERLAP` in `theme.rs`.
+- Codex also lets a person drag queued messages into another order. That was left out.
 - AgentMind never interrupts a session, so there is no "send now" for a busy one.
+
+## What was looked up
+
+- Codex: <https://github.com/openai/codex/issues/34021>, a picture measured at 2x. The composer is 98 px high with corners of 20 to 22 px and a 28 px button 8 px from the edges. The tray is 14 px narrower on each side, a single row is 38 px high and further rows 32 px. Its actions are always visible. The [guide](https://learn.chatgpt.com/docs/prompting#steering-and-queuing) says what they do.
+- Zed: <https://zed.dev/docs/ai/agent-panel>. The queue scrolls after 160 px.
+- T3 Code: <https://github.com/pingdotgg/t3code>. A message that was sent while somebody edited it went out twice, so here saving fails when the row was taken.
