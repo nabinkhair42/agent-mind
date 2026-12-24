@@ -1,5 +1,6 @@
 //! Where AgentMind keeps its data, and the archived sessions.
 
+use super::super::session_menu::{Asked, What};
 use super::super::{Down, Open, Shared, Up, folder, now, panel, secret};
 use super::{Go, Note, Page, card, column, heading, line, named, quiet_button, say};
 use crate::theme;
@@ -42,6 +43,7 @@ pub struct Data {
 }
 
 impl EventEmitter<Go> for Data {}
+impl EventEmitter<Asked> for Data {}
 
 impl Data {
     pub fn new(shared: Shared, sessions: Vec<Arc<Session>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -109,6 +111,8 @@ impl Data {
     }
 
     fn unarchive(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((session, _)) = self.rows.get(ix) else { return };
+        cx.emit(Asked { id: session.id.clone(), what: What::Archive });
         self.cursor = ix;
         // The button goes away with its row.
         self.focus.focus(window, cx);

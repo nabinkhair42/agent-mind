@@ -9,7 +9,7 @@
 - [x] Pages: Computers, Agents, General and Data controls. No page for something that does not work yet
 - [x] Each page shows the real state, also when something is off, missing or failed
 - [x] Nothing here changes another program's settings. For the Claude Code mod it shows the command, and says that it changes the settings of Claude Code
-- [ ] Unarchive brings a session back (its action comes with the menu of `pin-archive`)
+- [x] Unarchive brings a session back
 - [x] Works by keyboard, in both looks, and in a narrow window
 
 ## Facts

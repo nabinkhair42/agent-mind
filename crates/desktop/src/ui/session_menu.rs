@@ -21,6 +21,7 @@ pub enum What {
 }
 
 /// What the person chose for a session. The shell does it.
+#[derive(Clone)]
 pub struct Asked {
     pub id: String,
     pub what: What,

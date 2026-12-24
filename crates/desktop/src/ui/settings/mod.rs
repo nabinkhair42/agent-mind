@@ -5,6 +5,7 @@ mod computers;
 mod data;
 mod general;
 
+use super::session_menu::Asked;
 use super::sidebar::Go;
 use super::{Shared, folded, header, panel};
 use crate::theme;
@@ -77,6 +78,7 @@ pub struct Settings {
 }
 
 impl EventEmitter<Go> for Settings {}
+impl EventEmitter<Asked> for Settings {}
 
 impl Focusable for Settings {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -106,6 +108,7 @@ impl Settings {
             Page::Data => {
                 let data = cx.new(|cx| Data::new(self.shared.clone(), self.sessions.clone(), window, cx));
                 cx.subscribe(&data, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
+                cx.subscribe(&data, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
                 View::Data(data)
             }
         };
