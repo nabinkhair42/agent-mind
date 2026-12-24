@@ -14,6 +14,7 @@ AgentMind depends on how other companies' programs behave, and those can change 
 
 Things that surprised us in real history:
 
+- Codex compresses a transcript to `rollout-….jsonl.zst` once it has not changed for seven days, and removes the plain file. When the session goes on, Codex unpacks the whole file again and appends to it. For a moment both files exist, and Codex reads the plain one. The text is the same in both, so the graph knows a transcript by its plain name. Open transcripts with `ingest::open`, which reads either.
 - Codex can import Claude Code history. Those copies carry the import date and made up about 80% of all messages. `~/.codex/external_agent_session_imports.json` lists many of them.
 - Not every "user" row was typed by a person: summaries, interruptions and tool output use the same row type.
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).

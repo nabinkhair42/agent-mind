@@ -4,12 +4,13 @@
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, load_source, local_id, put_edge, put_node, save_source};
 use regex::{Regex, bytes};
+use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{DefaultHasher, Hasher};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -40,13 +41,60 @@ fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>)
             if depth < 8 {
                 collect(&path, agent, depth + 1, out);
             }
-        } else if path.extension().is_some_and(|e| e == "jsonl")
+        } else if (path.extension().is_some_and(|e| e == "jsonl")
+            || (agent == Agent::Codex && packed(&path) && !plain(&path).exists()))
             && path.exists() // A link can point at a transcript that is gone.
             && (depth == if agent == Agent::Claude { 1 } else { 3 } || parent_session(&path).is_some())
         {
             out.push((agent, path));
         }
     }
+}
+
+/// Codex compresses a transcript after a week without use, and unpacks it again when its session goes on.
+fn packed(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(".jsonl.zst")
+}
+
+/// The name a transcript has when it is not compressed. The graph knows it by this one.
+fn plain(path: &Path) -> PathBuf {
+    if packed(path) { path.with_extension("") } else { path.to_path_buf() }
+}
+
+/// The text of a transcript, compressed or not, from `offset` on.
+pub fn open(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
+    let mut file = File::open(path)?;
+    if !packed(path) {
+        file.seek(SeekFrom::Start(offset))?;
+        return Ok(Box::new(BufReader::with_capacity(1 << 16, file)));
+    }
+    let frame = StreamingDecoder::new(BufReader::new(file)).map_err(damaged)?;
+    let mut text = BufReader::with_capacity(1 << 16, Unpacked { frame, left: UNPACKED });
+    io::copy(&mut text.by_ref().take(offset), &mut io::sink())?;
+    Ok(Box::new(text))
+}
+
+/// Most bytes one compressed transcript may unpack to, because a tiny file can claim terabytes.
+const UNPACKED: u64 = 1 << 30;
+
+struct Unpacked<R: Read> {
+    frame: StreamingDecoder<R, FrameDecoder>,
+    left: u64,
+}
+
+impl<R: BufRead> Read for Unpacked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.frame.read(buf).map_err(damaged)?;
+        self.left = self.left.checked_sub(n as u64).ok_or_else(|| damaged("it unpacks to too much text"))?;
+        if n == 0 && !buf.is_empty() && !self.frame.get_mut().fill_buf()?.is_empty() {
+            return Err(damaged("it goes on after its end")); // Codex writes one frame.
+        }
+        Ok(n)
+    }
+}
+
+fn damaged(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
 /// For a subagent's transcript, `…/<session>/subagents/…/agent-x.jsonl`, the session that started it.
@@ -100,6 +148,8 @@ pub struct Ingester {
     roots: HashMap<String, Option<String>>,
     projects: HashMap<String, Project>,
     logs: HashMap<String, Log>,
+    /// Kept between files, because a new one for each costs time and memory.
+    tail: Vec<u8>,
 }
 
 impl Ingester {
@@ -109,32 +159,48 @@ impl Ingester {
 
     /// Reads whatever was added to one transcript since last time. Returns false if nothing was.
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
-        let changed = self.read(store, agent, path);
-        if changed.is_err() {
+        let meta = path.metadata()?;
+        let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
+        let (plain, state) = (plain(path), (meta.len(), modified));
+        let key = plain.to_string_lossy();
+        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, modified), |r| r.get(0))? {
+            return Ok(false);
+        }
+        let changed = self.read(store, agent, path, &plain, state);
+        if let Err(e) = &changed {
             self.projects.clear(); // It can hold ids that were rolled back.
+            if e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::InvalidData) {
+                // Unpacking it again gives the same, so wait until it changes.
+                let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let mut src = load_source(&tx, &key)?;
+                (src.size, src.modified) = state;
+                save_source(&tx, &key, &src)?;
+                tx.commit()?;
+            }
         }
         changed
     }
 
-    fn read(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
-        let meta = path.metadata()?;
-        let size = meta.len();
-        let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
-        let key = path.to_string_lossy();
-        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
-        if store.conn.prepare_cached(same)?.query_row((&key, size as i64, modified), |r| r.get(0))? {
-            return Ok(false);
-        }
+    fn read(&mut self, store: &mut Store, agent: Agent, path: &Path, plain: &Path, state: (u64, i64)) -> Res<bool> {
+        let key = plain.to_string_lossy();
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut file = File::open(path)?;
         let mut src = load_source(&tx, &key)?;
-        let rewritten = src.offset > 0 && (src.offset > size || fingerprint(&mut file, src.offset)? != src.hash);
+        // The end of the part already read tells whether that part is still the same.
+        let mut tail = std::mem::take(&mut self.tail);
+        tail.clear();
+        let from = src.offset.saturating_sub(TAIL as u64);
+        let mut reader = open(path, from)?;
+        reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
+        let rewritten = src.offset > 0 && fingerprint(&tail) != src.hash;
         if rewritten {
             src = Source::default();
+            tail.clear();
+            reader = open(path, 0)?;
         }
         let start = src.offset;
         if src.session.is_empty() {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
             // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
             src.session = stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem).to_string();
         }
@@ -154,12 +220,11 @@ impl Ingester {
                 .query_map([&pass.session], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
                 .collect::<Result<_, _>>()?;
             // Forgetting the subagents' files has them read again, so their edits come back.
-            let below = format!("{}{}", path.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
+            let below = format!("{}{}", plain.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
         }
-        let mut reader = BufReader::with_capacity(1 << 20, file);
-        reader.seek(SeekFrom::Start(start))?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
+        let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
         loop {
             line.clear();
             reader.read_until(b'\n', &mut line)?;
@@ -168,6 +233,10 @@ impl Ingester {
             }
             let row_start = pass.src.offset;
             pass.src.offset += line.len() as u64;
+            tail.extend_from_slice(&line[line.len().saturating_sub(TAIL)..]);
+            if tail.len() > 2 * TAIL {
+                tail.drain(..tail.len() - TAIL);
+            }
             if !wanted(agent, &pass, &line) {
                 continue;
             }
@@ -186,15 +255,25 @@ impl Ingester {
             for (i, event) in events.into_iter().enumerate() {
                 match event {
                     Event::Called(id) => {
+                        rows.insert(row_start, line.clone());
                         pass.src.calls.push((id, row_start));
                         if pass.src.calls.len() > 50 {
-                            pass.src.calls.remove(0); // Interrupted commands never end.
+                            rows.remove(&pass.src.calls.remove(0).1); // Interrupted commands never end.
                         }
                     }
                     Event::Returned(id, output) => {
                         let Some(call) = pass.src.calls.iter().position(|c| c.0 == id) else { continue };
                         let (_, offset) = pass.src.calls.remove(call);
-                        self.commits(&tx, &mut pass, path, offset, &id, &output, &at)?;
+                        // From an earlier pass it is read back, so its text never has to be kept in the graph.
+                        let row = match rows.remove(&offset) {
+                            Some(row) => row,
+                            None => {
+                                let mut row = Vec::new();
+                                open(path, offset)?.read_until(b'\n', &mut row)?;
+                                row
+                            }
+                        };
+                        self.commits(&tx, &mut pass, &row, &id, &output, &at)?;
                     }
                     Event::Edited(file) => self.edited(&tx, &mut pass, &file, &at)?,
                     Event::Said(who, text) => said_in(&tx, &mut pass, who, &text, &at, &format!("{row_start}.{i}"))?,
@@ -212,8 +291,9 @@ impl Ingester {
         }
         forget(&tx, &pass)?;
         let changed = pass.src.offset != start || rewritten;
-        pass.src.hash = fingerprint(reader.get_mut(), pass.src.offset)?;
-        (pass.src.size, pass.src.modified) = (size, modified);
+        pass.src.hash = fingerprint(&tail);
+        self.tail = tail;
+        (pass.src.size, pass.src.modified) = state;
         save_source(&tx, &key, &pass.src)?;
         tx.commit()?;
         Ok(changed)
@@ -244,18 +324,12 @@ impl Ingester {
     /// Stores the commits one command made. Agents often commit with -q, which prints nothing, so git is asked too.
     /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
     /// command, or when its first line is in the command itself.
-    #[allow(clippy::too_many_arguments)]
-    fn commits(&mut self, tx: &Transaction, pass: &mut Pass, path: &Path, offset: u64, id: &str, output: &str, at: &str) -> Res<()> {
+    fn commits(&mut self, tx: &Transaction, pass: &mut Pass, row: &[u8], id: &str, output: &str, at: &str) -> Res<()> {
         static PRINTED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
         static FOLDER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?([^\s"'\\;&|)$`]+)"#).unwrap());
-        // The command is read back from the transcript, so its text never has to be kept in the graph.
-        let mut line = Vec::new();
-        let mut file = BufReader::new(File::open(path)?);
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_until(b'\n', &mut line)?;
-        let row: Value = serde_json::from_str(&String::from_utf8_lossy(&line)).unwrap_or_default();
+        let row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
         let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
         let cwd = tidy(row["cwd"].as_str().unwrap_or(&pass.src.cwd));
         let seconds = |at: &str| tx.query_row("SELECT coalesce(unixepoch(?1), 0)", [at], |r| r.get::<_, i64>(0));
@@ -363,16 +437,14 @@ fn forget(tx: &Transaction, pass: &Pass) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Tells whether the part already read is still the same.
-// shortcut: compares the last megabyte before the offset, compare more if edits deep inside long transcripts matter.
-fn fingerprint(file: &mut File, offset: u64) -> std::io::Result<i64> {
-    let start = offset.saturating_sub(1 << 20);
-    let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(start))?;
-    file.take(offset - start).read_to_end(&mut bytes)?;
+/// How much of the part already read is compared to see whether it is still the same.
+// shortcut: edits before the last megabyte go unnoticed, compare more if edits deep inside long transcripts matter.
+const TAIL: usize = 1 << 20;
+
+fn fingerprint(tail: &[u8]) -> i64 {
     let mut hash = DefaultHasher::new();
-    hash.write(&bytes);
-    Ok(hash.finish() as i64)
+    hash.write(&tail[tail.len().saturating_sub(TAIL)..]);
+    hash.finish() as i64
 }
 
 /// Runs git in a folder that may belong to anyone: nothing it is configured to start may run.
@@ -642,6 +714,7 @@ fn normalize_remote(url: &str, hosts: &HashMap<String, String>) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use serde_json::json;
     use std::io::Write;
 
@@ -765,6 +838,80 @@ mod tests {
         for want in ["Fix the login bug", "session:22222222-2222-2222-2222-222222222222", "local/web", "src/login.rs", "abcdef1 Fix login"] {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_transcript_goes_on_after_codex_compresses_and_unpacks_it() {
+        let (dir, mut store) = setup("compressed");
+        let plain = dir.join("sessions/2026/12/24/rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl");
+        let zst = plain.with_extension("jsonl.zst");
+        let at = now(&store);
+        let row = |payload: Value| format!("{}\n", json!({"type":"response_item","timestamp":at,"payload":payload}));
+        let say = |text: &str| row(json!({"type":"message","role":"user","content":[{"text":text}]}));
+        let pack = |text: &str| compress_to_vec(text.as_bytes(), CompressionLevel::Fastest);
+        let mut ingester = Ingester::new();
+        let mut scan = |store: &mut Store| {
+            let found = transcripts(&dir, &dir);
+            assert_eq!(found.len(), 1);
+            ingester.file(store, found[0].0, &found[0].1)
+        };
+        let commit = row(json!({"type":"custom_tool_call","call_id":"d","input":"git commit -m 'Fix login'"}));
+        let mut text = say("one") + &say(&"long ".repeat(500_000)) + &commit;
+        write(&plain, &[]);
+        std::fs::write(&plain, &text).unwrap();
+        assert!(scan(&mut store).unwrap());
+        let before = messages(&store);
+
+        std::fs::write(&zst, pack("not this one")).unwrap();
+        assert!(!scan(&mut store).unwrap(), "the plain file comes first");
+        std::fs::write(&zst, pack(&text)).unwrap();
+        std::fs::remove_file(&plain).unwrap();
+        assert!(!scan(&mut store).unwrap(), "nothing new");
+        assert_eq!(messages(&store), before);
+
+        // More was said before the file was compressed than was read.
+        text += &row(json!({"type":"custom_tool_call_output","call_id":"d","output":"[main abcdef1] Fix login"}));
+        text += &say("two");
+        std::fs::write(&zst, pack(&text)).unwrap();
+        assert!(scan(&mut store).unwrap());
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["abcdef1 Fix login"]);
+
+        std::fs::write(&plain, text + &say("three")).unwrap();
+        std::fs::remove_file(&zst).unwrap();
+        assert!(scan(&mut store).unwrap());
+        let mut said = messages(&store);
+        said.retain(|m| !before.contains(m));
+        assert_eq!(said, ["two", "three"]);
+        assert_eq!(messages(&store).len(), 4);
+        assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'session'").len(), 1);
+        assert_eq!(column(&store, "SELECT path FROM source"), [plain.to_string_lossy()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_compressed_transcript_is_skipped_once() {
+        let (dir, mut store) = setup("damaged");
+        let zst = dir.join("rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl.zst");
+        let row = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"hello"}]}});
+        let good = compress_to_vec(format!("{row}\n").as_bytes(), CompressionLevel::Fastest);
+        let mut ingester = Ingester::new();
+        for bad in [&good[..good.len() - 9], b"no zstd", &[&good[..], b"more"].concat()] {
+            std::fs::write(&zst, bad).unwrap();
+            assert!(ingester.file(&mut store, Agent::Codex, &zst).is_err());
+            assert!(!ingester.file(&mut store, Agent::Codex, &zst).unwrap(), "not unpacked again");
+            assert!(messages(&store).is_empty());
+        }
+        std::fs::write(&zst, &good).unwrap();
+        assert!(ingester.file(&mut store, Agent::Codex, &zst).unwrap());
+        assert_eq!(messages(&store), ["hello"]);
+
+        let read = |left| {
+            let frame = StreamingDecoder::new(&good[..]).unwrap();
+            Unpacked { frame, left }.read_to_end(&mut Vec::new())
+        };
+        let size = read(UNPACKED).unwrap() as u64;
+        assert!(read(size).is_ok() && read(size - 1).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

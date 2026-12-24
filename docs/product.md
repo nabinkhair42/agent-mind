@@ -62,7 +62,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Stores messages, commits, edited files and the project of each session | Built |
 | A secret filter that everything passes through before it is stored, and that marks what it removed | Built |
 | Cleans an older graph again when the filter improves | Built |
-| Reads Codex sessions that Codex has compressed | In progress |
+| Reads Codex sessions that Codex has compressed | Built |
 | Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |

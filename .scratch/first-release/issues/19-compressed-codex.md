@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] `rollout-*.jsonl.zst` is read, with a limit on its unpacked size
-- [ ] A session is not stored twice, and not lost, when its file is compressed or unpacked again
-- [ ] A compressed file that did not change is not unpacked again
+- [x] `rollout-*.jsonl.zst` is read, with a limit on its unpacked size
+- [x] A session is not stored twice, and not lost, when its file is compressed or unpacked again
+- [x] A compressed file that did not change is not unpacked again

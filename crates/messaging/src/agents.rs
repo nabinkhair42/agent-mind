@@ -4,7 +4,7 @@ use crate::{Agent, Blocked, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -195,7 +195,7 @@ fn codex_sessions(home: &Path) -> Vec<LiveSession> {
     let rollouts = ingest::transcripts(home, home);
     open.into_iter()
         .map(|id| {
-            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().ends_with(&format!("{id}.jsonl")));
+            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
             let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
             // Only the terminal app is known to start a queued message by itself when it is idle.
             let terminal = meta["payload"]["source"] == "cli";
@@ -219,7 +219,7 @@ fn is_locked(path: &Path) -> bool {
 
 fn first_row(path: &Path) -> Option<Value> {
     let mut line = String::new();
-    BufReader::new(File::open(path).ok()?).read_line(&mut line).ok()?;
+    ingest::open(path, 0).ok()?.read_line(&mut line).ok()?;
     serde_json::from_str(&line).ok()
 }
 
@@ -360,7 +360,14 @@ mod tests {
         let mut held = Vec::new();
         for (n, source) in [(1, "cli"), (2, "vscode"), (3, "cli")] {
             let row = format!(r#"{{"type":"session_meta","payload":{{"cwd":"/w{n}","source":"{source}"}}}}"#);
-            std::fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n))), row + "\n").unwrap();
+            let file = day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n)));
+            if n == 1 {
+                // Codex keeps an old transcript compressed until something is added to it.
+                let packed = ruzstd::encoding::compress_to_vec((row + "\n").as_bytes(), ruzstd::encoding::CompressionLevel::Fastest);
+                std::fs::write(file.with_extension("jsonl.zst"), packed).unwrap();
+            } else {
+                std::fs::write(file, row + "\n").unwrap();
+            }
             let lock = File::create(locks.join(format!("{}.lock", id(n)))).unwrap();
             if n != 3 {
                 lock.lock().unwrap();
