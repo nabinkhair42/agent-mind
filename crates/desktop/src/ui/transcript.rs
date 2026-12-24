@@ -7,6 +7,7 @@ use agentmind_desktop::graph::{Page, Place};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -227,7 +228,7 @@ fn in_folder(path: &str) -> (String, String) {
 /// "Worked for 4 min", which opens to the files and commits of that time.
 fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (quiet, view, files_view) = (cx.theme().muted_foreground, view.clone(), view.clone());
-    let line = v_flex().w_full().pb(theme::NEAR).text_size(theme::BODY).text_color(quiet);
+    let line = v_flex().w_full().pb(theme::CLOSE).text_size(theme::BODY).text_color(quiet);
     if work.files.is_empty() && work.commits.is_empty() {
         return line.child(work.label.clone()).into_any_element();
     }
@@ -295,7 +296,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
                 // A table is its rows, with one hardly visible line between them.
                 .table(StyleRefinement::default().border_0().rounded(px(0.)).bg(transparent_black()))
                 .table_head(StyleRefinement::default().bg(transparent_black()).text_color(theme.foreground).font_weight(FontWeight::MEDIUM))
-                .table_cell(StyleRefinement::default().border_color(transparent_black())),
+                .table_cell(StyleRefinement::default().border_color(transparent_black()).pl(px(0.)).pr(theme::APART).py(theme::CLOSE)),
         )
         .inline_code_style(
             StyleRefinement::default()
@@ -305,6 +306,20 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
                 .font_family(theme.mono_font_family.clone())
                 .text_size(theme.mono_font_size),
         )
+        // The language and Copy lie over the corner of the code under the pointer, and take no line of their own.
+        .code_block_actions(|block, window, cx| {
+            let keyboard = window.last_input_was_keyboard();
+            h_flex()
+                .pt(px(6.))
+                .gap(theme::TIGHT)
+                .font_family(cx.theme().font_family.clone())
+                .text_size(theme::SMALL)
+                .line_height(theme::CODE_LINE)
+                .text_color(cx.theme().muted_foreground)
+                .when(!keyboard, |d| d.opacity(0.).group_hover("message", |d| d.opacity(1.)))
+                .children(block.lang())
+                .child(Clipboard::new("copy").value(block.code()).accessibility_label("Copy the code"))
+        })
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())))
         .on_link_click(|url, event, _, cx| {
@@ -318,7 +333,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, 
         false => text.w_full(),
     };
     // Who speaks shows in the shape. Screen readers get it in words, with the time.
-    let said = div().id("said").role(Role::Group).aria_label(format!("{name}, {}", row.time));
+    let said = div().id("said").group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));
     div()
         .w_full()
         .flex()
