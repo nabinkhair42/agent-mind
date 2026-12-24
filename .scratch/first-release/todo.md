@@ -34,7 +34,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 - Follow-ups from the window to a real session, tried with the owner
 - Windows and Linux with real screens (issue 09)
 - Kiro (issue 16), and Antigravity with a real conversation (issue 15)
-- The AgentMind mark inside the window
+- The AgentMind icon in the taskbar when the program runs on Windows and Linux, checked on real screens
 
 ## How work gets into `main`
 
