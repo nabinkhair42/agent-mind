@@ -14,7 +14,10 @@ use std::borrow::Cow;
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
-gpui_kit::assets::icon_assets!(More, [CornerDownRight, GitCommitHorizontal, Laptop, Monitor, SquareKanban]);
+gpui_kit::assets::icon_assets!(More, [
+    Columns2, CornerDownRight, FoldVertical, GitCommitHorizontal, Laptop, ListTree, Monitor, SquareArrowRight, SquareDot, SquareKanban, SquareMinus, SquarePlus,
+    TextWrap, UnfoldVertical,
+]);
 
 pub struct Icons;
 

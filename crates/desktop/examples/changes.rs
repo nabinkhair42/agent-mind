@@ -12,13 +12,14 @@ mod panel;
 mod secret;
 #[path = "../src/theme.rs"]
 mod theme;
+#[path = "../src/ui/icons.rs"]
+mod icons;
 mod ui {
     pub(crate) use crate::{panel, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::graph::Commit;
 use agentmind_desktop::layout::{Layout, Look};
 use agentmind_engine::Folders;
 use changes_view::{Changes, Place, Source};
@@ -38,7 +39,7 @@ fn main() {
     let source = make(&case, &project, &data);
     // It is not started, so it reads no sessions and asks no agents.
     let backend = Arc::new(Backend::open(Folders { data, claude: root.clone(), codex: root.clone() }).unwrap());
-    gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
         theme::show(Look::System, None, cx);
@@ -113,7 +114,7 @@ fn since_start() -> f64 {
 
 fn make(case: &str, root: &Path, data: &Path) -> Source {
     let (mut folder, mut edited) = (root.to_path_buf(), Vec::new());
-    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commits: vec![] };
+    let mut source = Source { session: "session:made-up".into(), place: Place::Here, commit: None };
     match case {
         "gone" => folder = root.join("gone"),
         "elsewhere" => source.place = Place::Elsewhere("Studio Mac".into()),
@@ -125,14 +126,9 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
             if case != "empty" {
                 git(root, &["checkout", "-q", "-b", "cents"]);
                 put(root, "src/cart/total.rs", in_cents());
-                let first = commit(root, "Count money in cents");
+                commit(root, "Count money in cents");
                 put(root, "README.md", "# Shop\n\nPrices are whole cents.\n");
-                let why = "Explain why prices are whole numbers, and link to the page that says how they are rounded";
-                let second = commit(root, why);
-                source.commits = vec![
-                    Commit { hash: second, message: why.into() },
-                    Commit { hash: first, message: "Count money in cents".into() },
-                ];
+                commit(root, "Explain why prices are whole numbers");
                 edited = after(root);
             }
         }
