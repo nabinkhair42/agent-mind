@@ -20,6 +20,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | A package for the owner's Mac | none | Built from `d0a7db1` and checked with made-up data. It is the version before the new prompt box. The next one follows when that is merged |
 | Search: each session once, at most three lines for each, and commands such as New task | `search` | Written, not compiled |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | `session-menu` | Written and committed. Most tests and all pictures are missing |
+| A card beside a session in the sidebar, as in Codex (issue 36) | `session-menu` | Designed, now being written. It uses only what the window already knows |
 | A teammate's large changes load faster | `large-changes` | The cause is found: the list of all changed files was made again for every single file. The correction is written, and will be measured against two other versions |
 | Every page and state looked at again and corrected | `window-polish` | Five faults corrected, not compiled. Pictures of all pages are missing |
 | Window buttons at the left on Linux | `linux-buttons` | Written, being compared with the version before |
