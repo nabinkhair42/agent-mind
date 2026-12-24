@@ -293,17 +293,23 @@ pub fn local_id(tx: &Transaction, folder: &str) -> Result<String> {
     tx.query_row("SELECT value FROM meta WHERE key = ?1", [&key], |r| r.get(0))
 }
 
+/// A day ahead, for clocks that differ. Later times are not kept, and not accepted from other computers.
+pub(crate) const LATEST_TIME: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')";
+
 /// Longest text kept for one node, in characters.
 const BODY: usize = 8000;
 
 /// The only way a node is written, so secrets are removed here, also from what other computers send.
 /// The id is stored as it is: callers must not build one from text that can hold a secret.
+/// A time that a wrong clock put too far ahead is left out, or the node would stay the newest for good.
 pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str, at: &str) -> Result<()> {
     let (label, body) = (secrets::clean(label), clean_body(body));
     tx.prepare_cached(
-        "INSERT INTO node(id, kind, label, body, at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(id) DO UPDATE SET label = excluded.label, body = excluded.body, at = max(at, excluded.at)
-         WHERE label <> excluded.label OR body <> excluded.body OR at < excluded.at",
+        &format!(
+            "INSERT INTO node(id, kind, label, body, at) VALUES (?1, ?2, ?3, ?4, iif(?5 < {LATEST_TIME}, ?5, ''))
+             ON CONFLICT(id) DO UPDATE SET label = excluded.label, body = excluded.body, at = max(at, excluded.at)
+             WHERE label <> excluded.label OR body <> excluded.body OR at < excluded.at"
+        ),
     )?
     .execute(params![id, kind, label, body, at])?;
     Ok(())
@@ -322,14 +328,17 @@ fn clean_body(body: &str) -> String {
 /// `at` is when this happened between these two nodes, which can be long before either was last active.
 pub fn put_edge(tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO edge(src, rel, dst, at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(src, rel, dst) DO UPDATE SET at = excluded.at WHERE at < excluded.at",
+        &format!(
+            "INSERT INTO edge(src, rel, dst, at) VALUES (?1, ?2, ?3, iif(?4 < {LATEST_TIME}, ?4, ''))
+             ON CONFLICT(src, rel, dst) DO UPDATE SET at = excluded.at WHERE at < excluded.at"
+        ),
     )?
     .execute([src, rel, dst, at])?;
     Ok(())
 }
 
 /// Adds the columns that graphs made by the first version lack. Without a hash, every transcript is read again.
+/// Also takes out times that are too far ahead, from before they were refused or from a clock that was corrected.
 fn upgrade(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let lacks = |table: &str, column: &str| {
@@ -349,6 +358,18 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              ALTER TABLE source ADD COLUMN hash INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE source ADD COLUMN calls TEXT NOT NULL DEFAULT '';",
         )?;
+    }
+    // The messaging crate makes this table with the first follow-up.
+    if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
+    }
+    let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
+    if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
+        tx.execute_batch(&format!(
+            "UPDATE edge SET at = '' WHERE at >= {LATEST_TIME};
+             UPDATE node SET at = iif(kind = 'session',
+               coalesce((SELECT max(at) FROM edge WHERE dst = node.id AND rel = 'said_in'), ''), '') WHERE {ahead};"
+        ))?;
     }
     tx.commit()
 }
@@ -518,6 +539,31 @@ mod tests {
         let recent = store.recent("", 24).unwrap();
         assert!(recent.contains("Real work") && recent.matches("## ").count() == 1, "{recent}");
         assert!(store.search("coupon", "").unwrap().contains("at: unknown time") && !store.session("session:0", 1).unwrap().contains("9999"));
+    }
+
+    #[test]
+    fn times_too_far_ahead_are_taken_out_when_the_graph_opens() {
+        let path = std::env::temp_dir().join(format!("agentmind-ahead-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = Store::open(&path).unwrap();
+        let tx = store.conn.transaction().unwrap();
+        for (id, at) in [("message:1", "2026-01-01"), ("message:2", "9999-01-01")] {
+            put_node(&tx, id, "message", "user", "hi", at).unwrap();
+            put_edge(&tx, id, "said_in", "session:s", at).unwrap();
+        }
+        put_node(&tx, "session:s", "session", "Title", "", "9999-01-01").unwrap();
+        tx.commit().unwrap();
+        let times = "SELECT group_concat(at, ' ') FROM (SELECT at FROM node UNION ALL SELECT at FROM edge)";
+        let far = |store: &Store| store.conn.query_row(times, [], |r| r.get::<_, String>(0)).unwrap().contains("9999");
+        assert!(!far(&store), "refused when written");
+        // As an earlier version stored them.
+        store.conn.execute_batch("UPDATE node SET at = '9999-01-01' WHERE id <> 'message:1'; UPDATE edge SET at = '9999-01-01' WHERE src = 'message:2'").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let session: String = store.conn.query_row("SELECT at FROM node WHERE id = 'session:s'", [], |r| r.get(0)).unwrap();
+        assert_eq!((far(&store), session.as_str()), (false, "2026-01-01"));
+        drop(store);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
