@@ -2,7 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, Page, Place, Question, Session, State};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 use agentmind::secrets::clean as hide;
 use crate::team::Others;
 use agentmind::store::{Store, held};
@@ -74,6 +74,17 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+}
+
+/// The agents a session started.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct SubAgents {
+    /// Working ones first, then the latest.
+    pub agents: Vec<SubAgent>,
+    /// The local date, to leave it out of today's times.
+    pub today: String,
+    /// False while this computer still reads old transcripts, so there may be more.
+    pub complete: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -155,7 +166,8 @@ impl App {
         Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
-    pub fn overview(&self) -> Reply<Overview> {
+    /// The open sessions of the whole team, and what each computer that is online said.
+    fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
         let near: Vec<Near> = self.team.near().into_iter().filter(|near| near.link.online()).collect();
@@ -164,11 +176,19 @@ impl App {
             let store = graph.store();
             live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
         }
+        Ok((live, near))
+    }
+
+    pub fn overview(&self) -> Reply<Overview> {
+        let graph = self.graph()?;
+        let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
+        let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
         for session in &mut sessions {
+            session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
                 if session.state == State::Elsewhere && near.iter().any(|near| near.peer.id == *computer) {
                     session.state = State::Finished;
@@ -183,6 +203,18 @@ impl App {
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
         Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
+    }
+
+    /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
+    pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
+        let (live, _) = self.live()?;
+        let store = self.graph()?.store();
+        Ok(SubAgents {
+            today: graph::today(&store.conn).map_err(text)?,
+            // Asked before the list, which would else miss what was read between the two.
+            complete: from_computer(session).is_some() || self.agents.caught_up(),
+            agents: graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?,
+        })
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {

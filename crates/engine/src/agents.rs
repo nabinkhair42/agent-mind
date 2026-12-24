@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
@@ -22,6 +23,8 @@ use std::time::{Duration, Instant};
 pub type Res<T> = Result<T, Box<dyn Error>>;
 
 pub const PAUSE: Duration = Duration::from_secs(3);
+/// How long sub-agents are read before the sessions get another turn.
+const LONG: Duration = Duration::from_secs(10);
 /// Until a transcript that could not be read is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
@@ -88,6 +91,8 @@ impl Folders {
 #[derive(Default)]
 pub struct Agents {
     live: Arc<Mutex<LiveMap>>,
+    /// Every transcript was read once since the start.
+    caught_up: Arc<AtomicBool>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
 }
@@ -97,7 +102,8 @@ impl Agents {
         let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
-        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, woken));
+        let done = self.caught_up.clone();
+        let reading = keep("reading sessions", move |woken| read(&f, &worked, &tell, &done, woken));
         let (f, tell) = (folders.clone(), changed.clone());
         let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
@@ -119,6 +125,10 @@ impl Agents {
         for (part, _) in held(&self.parts).iter() {
             let _ = part.send(());
         }
+    }
+
+    pub fn caught_up(&self) -> bool {
+        self.caught_up.load(Ordering::Relaxed)
     }
 
     pub fn live(&self) -> LiveMap {
@@ -235,7 +245,7 @@ enum Source<'a> {
     Session(&'a Database, &'a Session),
 }
 
-fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), caught_up: &AtomicBool, woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut failed) = (Ingester::new(), HashMap::<PathBuf, Instant>::new());
     let mut ask_opencode = Instant::now();
@@ -256,9 +266,14 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
             };
             ask_opencode = Instant::now() + rest;
         }
+        // Claude Code keeps sub-agents in a folder of this name. They come last, because there can be thousands, and after
+        // an update all of them are read again.
+        let helper = |path: &Path| path.iter().any(|part| part == "subagents");
         let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
+        let (begun, mut more) = (Instant::now(), false);
         let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
-        for (path, source) in files.chain(sessions) {
+        for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
@@ -275,7 +290,11 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 ingester = Ingester::new(); // It may be left half changed by the panic.
             }
             match done.and_then(|done| done) {
-                Ok(new) => updated |= new,
+                Ok(new) => {
+                    updated |= new;
+                    // What open sessions say must not wait for all of them.
+                    more = new && helper(&path) && begun.elapsed() > LONG;
+                }
                 Err(e) => {
                     eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
                     failed.insert(path, Instant::now());
@@ -286,12 +305,16 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 sleep(Duration::from_millis(110));
                 last = Instant::now();
             }
+            if more {
+                break;
+            }
         }
-        if updated {
+        let first = !more && !caught_up.swap(true, Ordering::Relaxed);
+        if updated || first {
             changed();
             let _ = worked.send(());
         }
-        if !wait(woken, PAUSE) {
+        if !more && !wait(woken, PAUSE) {
             return Ok(());
         }
     }
@@ -317,7 +340,7 @@ fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, needs_you: s.needs_you, can_send: s.can_send, blocked }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
 fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
