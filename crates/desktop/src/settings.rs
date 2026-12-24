@@ -9,7 +9,7 @@ use std::time::Duration;
 
 /// What the window's close button does, which `main.rs` decides.
 pub const CLOSING: &str = if cfg!(target_os = "macos") {
-    "AgentMind keeps working without its window. Click it in the Dock to open the window again. ⌘Q quits it."
+    "AgentMind keeps working. Click it in the Dock to open the window again, or press ⌘Q to quit."
 } else {
     "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again."
 };

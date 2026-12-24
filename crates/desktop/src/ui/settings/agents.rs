@@ -1,13 +1,12 @@
 //! Which agents this computer has, and whether follow-ups reach them.
 
 use super::super::{Shared, icons::mark};
-use super::{Page, card, heading};
+use super::{Page, card, heading, quiet_button};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{Standing, install_command, standing};
 use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -102,7 +101,7 @@ impl Agents {
                 .child(Clipboard::new(("copy", ix)).small().accessibility_label("Copy the command").tooltip("Copy").value(command))
         });
         let broken = matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
-        let again = Button::new(("again", ix)).ghost().xsmall().label("Check again").loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)));
+        let again = quiet_button(("again", ix), "Check again", cx).xsmall().loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)));
         let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then_some(again)).children(needs);
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
         let step = step.map(|step| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(step));
