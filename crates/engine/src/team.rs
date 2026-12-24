@@ -9,6 +9,7 @@ use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
 use agentmind_sync::{self as sync, Handler, Link, Live, Near, Network, Reach, Team, random_id};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -23,6 +24,8 @@ pub struct Others {
     started: Condvar,
     /// As team sync knew them a moment ago, so that nobody has to wait for it.
     near: Mutex<(Vec<Near>, Reach)>,
+    /// `near` has news that the board does not know yet.
+    news: AtomicBool,
     /// The ids of requests that may have arrived although the answer was lost. With the same id they are not done twice.
     unsure: Mutex<HashMap<[String; 3], String>>,
 }
@@ -30,7 +33,7 @@ pub struct Others {
 impl Others {
     pub fn new(network: Network) -> Self {
         let (running, started) = Default::default();
-        Self { network, running, started, near: Mutex::default(), unsure: Mutex::default() }
+        Self { network, running, started, near: Mutex::default(), news: AtomicBool::default(), unsure: Mutex::default() }
     }
 
     /// Keeps up the connections to the team until the engine stops.
@@ -68,21 +71,25 @@ impl Others {
         loop {
             // Another process can change the team too, so look now and then without news.
             let _ = timeout(PAUSE, news.changed()).await;
-            match self.look(&team).await {
-                Ok(true) => changed(),
-                Ok(false) => {}
-                Err(e) => eprintln!("agentmind: the team cannot be read: {e}"),
+            if let Err(e) = self.look(&team).await {
+                eprintln!("agentmind: the team cannot be read: {e}");
+            }
+            if self.news.swap(false, Ordering::SeqCst) {
+                changed();
             }
         }
     }
 
-    /// Takes over how the team is now. Returns whether the board has to show something else.
-    async fn look(&self, team: &Team) -> sync::Res<bool> {
+    /// Takes over how the team is now, and notes whether the board has to show something else.
+    async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
         let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.live.clone())).collect::<Vec<_>>();
         let new = shown(&now.0);
         let old = std::mem::replace(&mut *held(&self.near), now);
-        Ok(shown(&old.0) != new)
+        if shown(&old.0) != new {
+            self.news.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     pub fn near(&self) -> Vec<Near> {

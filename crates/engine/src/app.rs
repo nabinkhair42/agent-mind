@@ -41,8 +41,14 @@ pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.
     pub text: String,
+    /// The teammate who sent it.
+    pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
+    /// An agent is taking it, so it is too late to change or remove it.
+    pub sending: bool,
+    /// This person wrote it, it waits, and nothing in it is hidden.
+    pub editable: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -102,7 +108,7 @@ impl App {
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
         // Not emptied, in case Windows refuses that while another process holds the lock.
         let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
-        lock.try_lock().map_err(|e| match e {
+        sync::lock(&lock).map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),
         })?;
@@ -227,6 +233,16 @@ impl App {
         self.agents.send_again(&self.graph()?.store(), session, id).map_err(text)
     }
 
+    /// Gives a waiting follow-up new words. `was` is its text as it was shown.
+    pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        self.agents.reword(&self.graph()?.store(), session, id, was, message).map_err(text)
+    }
+
+    /// Removes a follow-up that waits or failed.
+    pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
+        self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
+    }
+
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
         let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, problem: None };
@@ -264,12 +280,9 @@ impl App {
         self.team.change(async |team| team.invited(invite).await)
     }
 
-    /// Ends an invite made here. It does nothing when the invite was used or ran out.
-    pub fn cancel_invite(&self, invite: &str) {
-        let _ = self.team.with(async |team| {
-            team.cancel(invite);
-            Ok(())
-        });
+    /// Ends an invite made here, and tells what became of it: a computer can have joined with it a moment ago.
+    pub fn cancel_invite(&self, invite: &str) -> Reply<Invited> {
+        self.team.change(async |team| team.cancel(invite).await)
     }
 
     /// Joins the team of the computer that made the invite, and returns that computer's name.
@@ -298,7 +311,8 @@ impl App {
 
     /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
-        sync::name(&self.graph()?.store()).map_err(text)
+        let first = sync::first_name();
+        sync::name(&self.graph()?.store(), first).map_err(text)
     }
 
     pub fn set_name(&self, name: &str) -> Reply<()> {

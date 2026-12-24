@@ -4,12 +4,12 @@
 
 **Blocked by:** 21
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Pages: Computers, Agents and General. No page for something that does not work yet
-- [ ] Each page shows the real state, also when something is off, missing or failed
-- [ ] Anything that changes another program's settings says exactly what it will change, and asks first
-- [ ] Works by keyboard, in both looks, and in a narrow window
+- [x] Pages: Computers, Agents and General. No page for something that does not work yet
+- [x] Each page shows the real state, also when something is off, missing or failed
+- [x] Nothing here changes another program's settings. For the Claude Code mod it shows the command, and says that it changes the settings of Claude Code
+- [x] Works by keyboard, in both looks, and in a narrow window
 
 ## Facts
 

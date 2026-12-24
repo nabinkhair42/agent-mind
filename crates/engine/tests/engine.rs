@@ -177,6 +177,19 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send_again(&open, queue[0].id).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| !s.failed && s.queued == 0));
 
+    // The one that asks takes nothing yet, so what waits there can be changed and removed.
+    app.send(&asks, "first").unwrap();
+    app.send(&asks, "use password=zebrafish1").unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.editable).collect::<Vec<_>>(), [true, false]);
+    app.reword(&asks, queue[0].id, &queue[0].text, "second thoughts").unwrap();
+    assert!(app.reword(&asks, queue[1].id, &queue[1].text, "no secret").is_err(), "the window never saw the whole text");
+    app.remove_followup(&asks, queue[1].id).unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["second thoughts"]);
+    app.remove_followup(&asks, queue[0].id).unwrap();
+    assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
+
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
@@ -278,8 +291,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    changes.try_iter().for_each(drop);
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
+    assert!(changes.recv_timeout(Duration::from_secs(2)).is_ok(), "the board is told to look again");
     until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Elsewhere));
@@ -308,6 +323,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), got, "a stopped engine sends nothing");
     drop(app);
+    // What a program that is just being started does with the lock of an AgentMind that ended.
+    let copy = fs::File::open(folders.data.join("engine.lock")).unwrap();
+    copy.lock().unwrap();
+    let copied = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(copy);
+    });
     assert!(App::open(folders).is_ok());
+    copied.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
