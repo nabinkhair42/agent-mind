@@ -266,6 +266,12 @@ fn follow_ups_wait(root: &Path) {
     assert!(queue.iter().all(|f| f.editable && f.to == Some(("Ben".into(), Way::Here)) && f.at.is_some()), "{queue:?}");
     ana.app.reword(&there, queue[1].id, "two", "2").unwrap();
     ana.app.remove_followup(&there, queue[2].id).unwrap();
+    // Until they leave, they can change places.
+    ana.app.move_followup(&there, queue[3].id, Some(queue[1].id)).unwrap();
+    assert_eq!(ana.queue(2, true), ["one", "four", "2"].map(|text| row(text, Some(Way::Here))));
+    ana.app.move_followup(&there, queue[3].id, None).unwrap();
+    let ben_id = ana.app.computers()[1].id.clone();
+    assert!(ana.app.files(&ben_id, "/made/up").unwrap_err().contains("Ben is offline"));
     drop(ana);
     let ana = open(root, "ana", &network); // They outlast a restart here.
     assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
@@ -274,6 +280,12 @@ fn follow_ups_wait(root: &Path) {
     let ben = open(root, "ben", &network);
     until("ben has them", 10, || ana.queue(2, true) == ["one", "2", "four"].map(|text| row(text, Some(Way::There))));
     assert_eq!(ben.queue(2, false), ["one", "2", "four"].map(|text| row(text, None)), "once and in order");
+    let first = ana.app.detail(&there).unwrap().queue;
+    ana.app.move_followup(&there, first[2].id, Some(first[0].id)).unwrap();
+    assert_eq!(ana.queue(2, true), ["four", "one", "2"].map(|text| row(text, Some(Way::There))));
+    assert_eq!(ben.queue(2, false), ["four", "one", "2"].map(|text| row(text, None)), "its agent gets them in this order");
+    ana.app.move_followup(&there, first[2].id, None).unwrap();
+    assert_eq!(ben.queue(2, false), ["one", "2", "four"].map(|text| row(text, None)));
     let mine = format!("session:{}", session(2));
     ben.app.remove_followup(&mine, ben.app.detail(&mine).unwrap().queue[0].id).unwrap();
     until("ana hears that ben removed one", 10, || ana.queue(2, true)[0].2.as_deref() == Some("It was removed on that computer before its agent took it."));

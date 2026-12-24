@@ -61,6 +61,11 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
+| Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Built in the engine; tried between two engines on one computer |
+| Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built in the engine; [how far each was tried](agents.md#commands) |
+| List the files of a project for `@`, here and on another computer | Built in the engine; tried between two engines on one computer |
+| Name another session with `@` in a follow-up or a task: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built in the engine |
+| Send a picture | Not built. [OpenCode surely takes one](agents.md#pictures) |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |

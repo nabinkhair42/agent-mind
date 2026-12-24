@@ -26,8 +26,15 @@ _Avoid_: Job, ticket
 A message for a session that already exists. It waits until the session is free.
 _Avoid_: Reply, prompt, interrupt
 
+**Command**:
+A follow-up that begins with `/` and a name the session's agent lists, such as `/compact`. The agent runs it instead of reading it.
+
+**Mention**:
+A file or a session that a person names with `@` in a follow-up or a task. A session goes along as a short quote about it.
+_Avoid_: Tag, reference
+
 **Queue**:
-The follow-ups that wait for one session, in the order they were written. In the window it stands on a tray behind the composer, together with those that were not delivered.
+The follow-ups that wait for one session, in the order they were written until a person gives one another place. In the window it stands on a tray behind the composer, together with those that were not delivered.
 
 **Changes**:
 The difference between a project's files now and at an earlier point, such as the last commit.

@@ -85,7 +85,7 @@ impl Folders {
         transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
     }
 
-    fn homes(&self) -> messaging::Homes {
+    pub fn homes(&self) -> messaging::Homes {
         messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
 
@@ -186,8 +186,9 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
-        messaging::enqueue(store, bare(session), message)?;
+    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<()> {
+        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
+        enqueue(store, bare(session), message)?;
         self.wake();
         Ok(())
     }
@@ -199,8 +200,8 @@ impl Agents {
         Ok(())
     }
 
-    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str) -> Res<()> {
-        messaging::reword(store, bare(session), id, was, message)?;
+    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str, command: bool) -> Res<()> {
+        messaging::reword(store, bare(session), id, was, message, command)?;
         self.wake();
         Ok(())
     }
@@ -222,12 +223,9 @@ impl Agents {
 /// Leaves out what was delivered, and a failure that was sent again since.
 /// `names` is what `Store::computers` returns.
 fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
-    let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
-    let mut ix = 0;
-    all.retain(|q| {
-        ix += 1;
-        !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
-    });
+    // By their ids, because a later one can have been moved before it.
+    let texts: Vec<(i64, String)> = all.iter().map(|q| (q.id, q.text.clone())).collect();
+    all.retain(|q| !(q.status.starts_with("failed") && texts.iter().any(|(id, text)| *id > q.id && *text == q.text)));
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
@@ -476,6 +474,10 @@ mod tests {
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
+        // The one that was sent again was moved before another failure and its own first try.
+        let all = [(7, "waiting", "hi"), (2, "failed: a", "hi"), (3, "failed: b", "other")];
+        let all = all.map(|(id, status, text)| messaging::Queued { id, ..queued(status, text) });
+        assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3]);
         let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
         assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
         assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);

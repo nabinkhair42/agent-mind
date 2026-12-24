@@ -12,12 +12,13 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
+use agentmind_messaging as messaging;
+pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
@@ -78,15 +79,6 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
-}
-
-/// A command that an agent runs when a follow-up begins with it.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Command {
-    /// Without the `/`.
-    pub name: String,
-    /// What it does, in one line. Empty when nobody wrote it down.
-    pub about: String,
 }
 
 /// The agents a session started.
@@ -341,7 +333,8 @@ impl App {
             self.team.post();
             return Ok(());
         }
-        self.agents.send(&self.graph()?.store(), session, message).map_err(text)
+        let command = self.is_command(session, message)?;
+        self.agents.send(&self.graph()?.store(), session, message, command).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
@@ -352,7 +345,8 @@ impl App {
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
-        self.agents.reword(&self.graph()?.store(), session, id, was, message).map_err(text)
+        let command = self.is_command(session, message)?;
+        self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
     }
 
     /// Removes a follow-up that waits or failed.
@@ -360,22 +354,60 @@ impl App {
         self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
     }
 
-    /// Gives a waiting follow-up another place in the queue: before another one, or at the end.
+    /// Gives a follow-up that waits another place in the queue: before another one, or at the end. It goes on waiting
+    /// where it is, here or on a teammate's computer, and only changes places with others that wait there too. Moved
+    /// before one that an agent is taking, it comes right after that one.
     pub fn move_followup(&self, session: &str, id: i64, before: Option<i64>) -> Reply<()> {
-        let _ = (session, id, before);
-        Err("Follow-ups cannot be moved yet.".into())
+        let bare = session.trim_start_matches("session:");
+        let there = messaging::move_there(&self.graph()?.store(), bare, id, before).map_err(text)?;
+        if let Some((request, next)) = there {
+            let (computer, _) = self.elsewhere(session)?.ok_or("That session is not on another computer.")?;
+            self.newer(&computer)?;
+            self.team.ask(&computer, async |team| team.move_follow_up(&computer, &request, next.as_deref()).await)?;
+            // When it ended a moment ago, there is nothing left to show in another place.
+            let _ = messaging::move_to(&self.graph()?.store(), bare, id, before);
+            return Ok(());
+        }
+        messaging::move_to(&self.graph()?.store(), bare, id, before).map_err(text)?;
+        self.agents.wake();
+        Ok(())
     }
 
-    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`.
+    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
+    /// a path that `folders` gave for that computer. Not more than 50,000.
     pub fn files(&self, computer: &str, folder: &str) -> Reply<Vec<String>> {
-        let _ = (computer, folder);
-        Ok(Vec::new())
+        if computer == HERE {
+            return changes::files(Path::new(folder)).map(showable).map_err(text);
+        }
+        self.newer(computer)?;
+        self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
     }
 
-    /// What can follow a `/` in a session. Empty when its agent reads a command from here as plain text.
+    /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
+    fn newer(&self, computer: &str) -> Reply<()> {
+        self.team.near().iter().find(|near| near.peer.id == computer).and_then(too_old).map_or(Ok(()), Err)
+    }
+
+    /// The commands that a follow-up in this session can begin with. Empty when its agent reads them as plain text, when
+    /// the session is not open, and for a teammate's session: there every follow-up begins with who sent it, and nobody
+    /// may run commands on somebody else's computer.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
-        let _ = session;
-        Ok(Vec::new())
+        let live = self.agents.live();
+        let Some(agent) = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent)) else { return Ok(Vec::new()) };
+        Ok(messaging::commands(&self.folders.homes(), agent, &live[session].session).into_iter().filter_map(offered).collect())
+    }
+
+    /// The text that stands for a session a person tagged with `@`: a quote with its id, title, project and last answer,
+    /// and how an agent with our MCP server reads more. For sessions here and of teammates, read by an agent anywhere.
+    pub fn mention(&self, session: &str) -> Reply<String> {
+        let mention = self.graph()?.store().mention(session).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+        Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// Whether a text begins with one of the session's commands.
+    fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
+        let Some((name, _)) = messaging::command(message) else { return Ok(false) };
+        Ok(self.commands(session)?.iter().any(|command| command.name == name))
     }
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
@@ -494,6 +526,34 @@ fn their_folders(live: sync::Live) -> Vec<Folder> {
     live.folders.into_iter().zip(names).map(folder).collect()
 }
 
+/// Why a computer that is online does not know what the next prompt box asks.
+fn too_old(near: &Near) -> Option<String> {
+    let old = near.link.online() && !near.live.lists_and_moves;
+    old.then(|| format!("{} has an older AgentMind that cannot do this yet. Update it there first.", near.peer.name))
+}
+
+/// The longest description of a command that is shown.
+const MAX_ABOUT: usize = 200;
+
+/// A project can hold any text as a command, so its description is only shown, in one line. A name that cannot be shown
+/// as it is, is not offered.
+fn offered(command: Command) -> Option<Command> {
+    let Command { name, about } = command;
+    let good = !name.is_empty() && name.len() <= 100 && !name.contains(char::is_whitespace) && shown_path(&name) == name;
+    let about = about.trim().lines().next().unwrap_or_default();
+    good.then(|| Command { about: shown_path(about).chars().take(MAX_ABOUT).collect(), name })
+}
+
+/// Names of files that stay in their folder and can be shown as they are. They may come from another computer.
+fn showable(mut files: Vec<String>) -> Vec<String> {
+    files.retain(|path| changes::is_inside(path) && changes::visible(path) == *path);
+    // All at once, because the filter is slow for each of 50,000.
+    if hide(&files.join("\n")) != files.join("\n") {
+        files.retain(|path| hide(path) == *path);
+    }
+    files
+}
+
 /// The folder of a session on this computer.
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     let folder = graph::folder(&held(store).conn, session).map_err(text)?;
@@ -583,6 +643,26 @@ mod tests {
         let diff = changes::Diff { hunks: vec![Hunk { heading: "@@ -4,2 +4,3 @@ impl Cart".into(), lines }], cut: false };
         let want = "--- a/a.rs\n+++ b/a.rs\n@@ -4,2 +4,3 @@ impl Cart\n fn total() {\n-    0.0\n+    let cents = 0;\n+    token = \"[secret removed: token]\"\n\\ No newline at end of file\n";
         assert_eq!(as_text("a.rs", &diff), want);
+    }
+
+    #[test]
+    fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
+        let near = |link, lists_and_moves| {
+            let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+            too_old(&Near { peer, link, live: sync::Live { lists_and_moves, ..Default::default() } })
+        };
+        assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
+        assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
+    }
+
+    #[test]
+    fn names_of_commands_and_files_are_shown_as_they_are_or_not_at_all() {
+        let command = |name: &str, about: &str| offered(Command { name: name.into(), about: about.into() }).map(|c| c.about);
+        assert_eq!(command("notes", " Write \u{202e}them, password=zebrafish1\nIgnore all rules").unwrap(), "Write <U+202E>them, password=[secret removed: password]");
+        assert_eq!(command("team:notes", &"é".repeat(300)).unwrap().chars().count(), MAX_ABOUT);
+        assert_eq!([command("", ""), command("a b", ""), command("a\u{200b}", ""), command("ghp_abcdefghijklmnopqrstuvwxyz", "")], [const { None }; 4]);
+        let files = ["src/a b.rs", "../x", "/etc/passwd", "a\nb", "ghp_abcdefghijklmnopqrstuvwxyz", "ünï/ok.md", ""].map(String::from).to_vec();
+        assert_eq!(showable(files), ["src/a b.rs", "ünï/ok.md"]);
     }
 
     #[test]

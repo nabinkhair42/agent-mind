@@ -19,6 +19,7 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - [x] A follow-up that waits for an offline computer says so and until when. It can be changed and removed until it may have left, and then says why not
 - [x] The box takes a new follow-up while the computer is offline, unless the last known state says that nobody can take it
 - [x] When the session was closed before the computer came back, the queue, the quiet line and the board say that the follow-up waits until it is open again
+- [ ] A person can give a waiting follow-up another place, and pick files, sessions and commands from a list while they write. The engine does all of it (`move_followup`, `files`, `mention`, `commands` in `crates/engine/src/app.rs`); the window is not done
 
 ## Facts
 
@@ -28,7 +29,7 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - A reason that leaves open whether a follow-up arrived must contain "may have arrived" or "can still arrive" (`words::unsure`), or the queue says "Not delivered". The board uses the same test.
 - What was open on a computer when it was last online is known only after it was online once with this version. Until then its sessions take follow-ups, because nothing speaks against it.
 - A closed session with waiting follow-ups stays in Finished, not in Needs you: at every start all sessions look finished for a moment.
-- Codex also lets a person drag queued messages into another order. That was left out.
+- Codex also lets a person drag queued messages into another order. The engine can do that since 25 December 2026.
 - AgentMind never interrupts a session, so there is no "send now" for a busy one.
 
 ## What was looked up
