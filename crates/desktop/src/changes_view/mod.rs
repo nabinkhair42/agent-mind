@@ -336,6 +336,8 @@ impl Changes {
             let paths = |files: Vec<&File>| files.iter().map(|f| f.diff.path().clone()).collect::<Vec<_>>();
             let (closed, open) = (paths(closed), paths(open));
             let place = before.and_then(|before| self.place(&before, &new, cx));
+            // Closing files moves the first header out of sight, so the top has to be asked for too.
+            let place = place.or_else(|| Some(Err(new.files.first()?.diff.path().clone())));
             let mode = self.mode();
             self.next_diff.update(cx, |diff, cx| {
                 diff.set_files(new.files.iter().map(|f| f.diff.clone()), cx);
@@ -384,7 +386,7 @@ impl Changes {
         cx.notify();
     }
 
-    /// Where the new lines have to be so that nothing moves: a line, or the header of a file. None at the very top.
+    /// Where the new lines have to be so that nothing moves: a line, or the header of a file.
     fn place(&self, old: &Shown, new: &Shown, cx: &App) -> Option<Result<DiffLinePosition, SharedString>> {
         let state = self.diff.read(cx);
         // A deleted file has no new lines, so follow its old ones.
@@ -395,7 +397,7 @@ impl Changes {
         let shown = |(at, _): &&(DiffLinePosition, SharedString)| old.file(top.path()).is_some_and(|f| f.groups.iter().any(|g| words::near(g, number(at))));
         // Nothing of this file is above the first line, so its header is what has to stay.
         if !before[..ix].iter().any(|line| shown(&line)) {
-            return (old.files.first()?.diff.path() != top.path()).then(|| Err(top.path().clone()));
+            return Some(Err(top.path().clone()));
         }
         // The kit puts a line below the header that stays at the top. The one below it now is about two lines further.
         let file = new.file(top.path())?;
