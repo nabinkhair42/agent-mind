@@ -6,15 +6,14 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 | What | Branch | Next step |
 |---|---|---|
-| Engine that connects computers | `settings-engine` | Last security check, then merge together with Settings |
+| Engine that connects computers | `settings-engine` | Three security fixes, and a quiet team that must stay quiet. Then the last check, and merge together with Settings |
 | Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
-| Right sidebar, step two: file column, full width | `side-panel` | Its helper finishes two files, then test and merge |
 | Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
 | Full names of projects on another computer | `settings-engine` | With the next change of the engine |
-| Agents that a session starts (issue 20) | `session-agents` | Join with `main`, drawings for the owner |
-| Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | After the merge of the engine |
+| Agents that a session starts (issue 20) | `session-agents` | Engine part done, drawings shown. The tab "Agents" is being built |
+| Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | Built. Checked and merged with the engine; then the prompt box shows them |
 | Test with many separate computers | `many-computers` | Passes with five. Ten computers are next, then merge the script |
-| Speed of a team of ten | `team-speed` | Built. Needs 30 minutes without other builds for its numbers |
+| Speed of a team of ten | `team-speed` | Built. Finding out why a quiet team sends too much, then final numbers |
 | Test between a Mac and a Windows PC | `windows-team` | Build both programs from the approved engine |
 
 ## Waits for the owner
@@ -29,6 +28,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 ## Later
 
+- "Needs you" at once instead of after up to 30 seconds: a proposal is being written
+- A teammate's changes are read one file at a time, so a large change loads slowly there
 - One formatting style for all code, in a commit of its own (issue 06)
 - Follow-ups from the window to a real session, tried with the owner
 - Windows and Linux with real screens (issue 09)
