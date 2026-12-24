@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Prepared, agent as state_of, deliver, enqueue, live_sessions, prepared, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -105,17 +105,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let here = project.canonicalize().unwrap().display().to_string();
     let long = "long \" ".repeat(1500);
 
-    fs::write(root.join("plugins"), "not a list").unwrap();
-    assert!(prepared(Agent::Claude).is_err());
-    for (plugins, state) in [
-        ("[]", Prepared::ModMissing),
-        (r#"[{"id":"agentmind@agentmind","enabled":false}]"#, Prepared::ModOff),
-        (r#"[{"id":"agentmind@agentmind","enabled":true}]"#, Prepared::Ready),
-    ] {
-        fs::write(root.join("plugins"), plugins).unwrap();
-        assert_eq!(prepared(Agent::Claude).unwrap(), state);
-    }
-    assert_eq!(prepared(Agent::Codex).unwrap(), Prepared::Ready);
+    fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
     let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
     assert_eq!(state_of(Agent::Codex, false), found("0.178.0", FollowUps::Ready));
     assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
@@ -143,11 +133,13 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    let blocked = || live_sessions(&root, &codex_home).iter().map(|s| s.blocked).collect::<Vec<_>>();
+    // OpenCode and VS Code are not running: their folders are empty.
+    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
     assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
-    assert_eq!(deliver(&store, &codex_home).unwrap(), 2);
+    assert_eq!(deliver(&store, &homes).unwrap(), 2);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");

@@ -38,6 +38,7 @@ fn run() -> Res<()> {
     if ["run", "invite", "join"].contains(&command) {
         let (stop, stopped) = std::sync::mpsc::channel();
         ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
+        let team = store::Store::open(&folders.graph())?.peers()?;
         let engine = App::open(folders)?;
         engine.start(|| {});
         match command {
@@ -45,7 +46,10 @@ fn run() -> Res<()> {
                 println!("{}", engine.invite()?);
                 eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
             }
-            "join" => eprintln!("agentmind: joined the team of {}", engine.join(&words)?),
+            "join" => match engine.join(&words)? {
+                name if team.iter().any(|peer| peer.name == name) => eprintln!("agentmind: found {name} again, which is in your team already"),
+                name => eprintln!("agentmind: joined the team of {name}"),
+            },
             _ => {}
         }
         eprintln!("agentmind: running. Press Ctrl+C to stop.");
@@ -60,7 +64,12 @@ fn run() -> Res<()> {
     match command {
         "scan" => {
             let (mut ingester, mut updated) = (ingest::Ingester::new(), 0);
-            for (agent, path) in ingest::transcripts(&folders.claude, &folders.codex) {
+            let db = folders.opencode.join("opencode.db");
+            match agentmind::opencode::read(&mut ingester, &mut store, &db) {
+                Ok(changed) => updated += changed as u32,
+                Err(e) => eprintln!("agentmind: skipped {}: {e}", db.display()),
+            }
+            for (agent, path) in folders.transcripts() {
                 match ingester.file(&mut store, agent, &path) {
                     Ok(changed) => updated += changed as u32,
                     Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),
@@ -75,7 +84,8 @@ fn run() -> Res<()> {
             }
             for peer in peers {
                 let synced = if peer.synced_at.is_empty() { "never" } else { &peer.synced_at };
-                println!("{}  {}  last synced: {synced}", &peer.id[..8], peer.name);
+                let refused = if store.refused_by(&peer.id)? { "  no longer knows this computer: ask for a new invite" } else { "" };
+                println!("{}  {}  last synced: {synced}{refused}", &peer.id[..8], peer.name);
             }
         }
         // Works beside a running engine too, which looks at the list again for every connection.

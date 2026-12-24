@@ -11,10 +11,14 @@ use std::borrow::Cow;
 #[derive(rust_embed::RustEmbed)]
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
+#[include = "agentmind.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
-gpui_kit::assets::icon_assets!(More, [CornerDownRight, GitCommitHorizontal, Laptop, Monitor, SquareKanban]);
+gpui_kit::assets::icon_assets!(More, [
+    Bot, CircleDashed, Columns2, CornerDownLeft, CornerDownRight, File, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, SquareArrowRight, SquareDot, SquareKanban,
+    SquareMinus, SquarePlus, TextWrap, Trash, UnfoldVertical,
+]);
 
 pub struct Icons;
 
@@ -31,19 +35,30 @@ impl AssetSource for Icons {
     }
 }
 
-/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
-pub fn mark(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
-    let icon = match agent {
+/// The mark of AgentMind itself, in the color of the text around it.
+pub fn agentmind() -> Icon {
+    Icon::empty().path("agentmind.svg")
+}
+
+pub fn agent(agent: Option<Agent>) -> Icon {
+    match agent {
         Some(Agent::Claude) => Icon::empty().path("agents/claude.svg"),
         Some(Agent::Codex) => Icon::empty().path("agents/codex.svg"),
+        Some(Agent::OpenCode) => Icon::empty().path("agents/opencode.svg"),
+        Some(Agent::Copilot) => Icon::empty().path("agents/githubcopilot.svg"),
+        Some(Agent::Antigravity) => Icon::empty().path("agents/antigravity.svg"),
         None => Icon::new(IconName::SquareTerminal),
-    };
-    let name = SharedString::from(words::agent(agent).unwrap_or("Unknown agent"));
+    }
+}
+
+/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
+pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
+    let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()
         .id("mark")
         .flex_none()
         .role(Role::Image)
         .aria_label(name.clone())
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-        .child(icon.with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+        .child(agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
 }

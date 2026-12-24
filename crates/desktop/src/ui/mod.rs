@@ -1,8 +1,11 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
+mod agents;
 mod board;
+mod commits;
 mod composer;
 mod icons;
+mod marks;
 mod new_task;
 pub mod panel;
 mod results;
@@ -18,7 +21,7 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::layout::{Layout, Look};
+use agentmind_desktop::layout::{LastTask, Layout, Look};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -27,16 +30,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 15] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 18] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
         ("right", Box::new(Right), Some("Cards")),
         ("enter", Box::new(Open), Some("Cards")),
         ("escape", Box::new(Back), Some("Shell")),
+        ("escape", Box::new(StopEditing), Some("Editing")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
         ("secondary-[", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
@@ -46,6 +50,8 @@ pub fn bind_keys(cx: &mut App) {
         ("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
         ("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
         ("secondary-,", Box::new(OpenSettings), Some("Shell")),
+        ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
+        ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
         ("secondary-q", Box::new(Quit), None),
     ];
     let keys = keys.map(|(key, action, context)| {
@@ -59,11 +65,13 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub struct Shared {
     pub backend: Arc<Backend>,
-    /// Follow-ups that were typed but not sent, by session.
+    /// What was typed but not sent: follow-ups by session, and a new task by `new_task::DRAFT`.
     pub drafts: Rc<RefCell<HashMap<String, String>>>,
     pub layout: Rc<Cell<Layout>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
+    /// The last choices on the New task page.
+    pub last: Rc<RefCell<LastTask>>,
 }
 
 impl Shared {
@@ -107,7 +115,9 @@ fn on_mac(window: &Window) -> bool {
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let left = if folded(shared, window) { toggle_at(window) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
     let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
-    div().id("page-header").flex_none().w_full().child(bar.child(h_flex().flex_1().min_w_0().pr(theme::NEAR).gap(px(10.)).child(content)))
+    // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
+    let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
+    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)))
 }
 
 fn now() -> i64 {

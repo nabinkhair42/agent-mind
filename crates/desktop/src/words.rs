@@ -1,13 +1,16 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
 use crate::board::Column;
-use crate::graph::{Agent, Session, State};
+use crate::graph::{Agent, SubAgentState, Session, State, SubAgent};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
     agent.map(|agent| match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 
@@ -16,6 +19,9 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     agent.map_or("Agent", |agent| match agent {
         Agent::Claude => "Claude",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::Copilot => "Copilot",
+        Agent::Antigravity => "Antigravity",
     })
 }
 
@@ -51,6 +57,32 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
     }
 }
 
+/// The state of a session in the composer, in a few words. `sending` says the rest.
+pub fn brief(session: &Session) -> String {
+    match (session.state, &session.blocked) {
+        (State::Elsewhere, _) => "Cannot be reached".into(),
+        (State::Finished, _) => "Finished".into(),
+        (_, Some(_)) => "Cannot receive follow-ups".into(),
+        _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
+        (State::Working, _) => "Working".into(),
+        (State::Ready | State::Open, _) => "Ready".into(),
+    }
+}
+
+/// Follow-ups that failed are why the board says that this session needs you, unless something else keeps it from going on.
+pub fn undelivered(session: &Session, count: usize) -> Option<String> {
+    let first = matches!(session.state, State::Working | State::Ready | State::Open) && session.blocked.is_none() && session.needs_you.is_none();
+    (first && count > 0).then(|| format!("{count} follow-up{} not delivered", if count == 1 { "" } else { "s" }))
+}
+
+/// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
+pub fn refusal(why: &str) -> String {
+    let mut rest = why.trim().chars();
+    let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
+    let stop = if why.trim_end().ends_with(['.', '!', '?']) || first.is_empty() { "" } else { "." };
+    format!("Not delivered. {first}{}{stop}", rest.as_str()).trim_end().into()
+}
+
 /// Why the session needs you, when it does.
 pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {
@@ -81,9 +113,41 @@ pub fn short_path(path: &str) -> String {
     parts[parts.len().saturating_sub(2)..].join("/")
 }
 
-/// "1 file", "3 files".
+/// "1,204".
+pub fn number(n: usize) -> String {
+    let digits = n.to_string();
+    digits.char_indices().flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)]).flatten().collect()
+}
+
+/// "1 file", "1,204 files".
 pub fn count(n: usize, thing: &str) -> String {
-    format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
+    format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
+}
+
+/// "2 agents working". None when none does.
+pub fn agents_working(session: &Session) -> Option<String> {
+    (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
+}
+
+/// How a sub-agent is doing.
+pub fn agent_state(state: SubAgentState) -> &'static str {
+    match state {
+        SubAgentState::Working => "Working",
+        SubAgentState::Finished => "Finished",
+        SubAgentState::Unknown => "Unfinished",
+    }
+}
+
+/// What a sub-agent did: "Explore · 3 files · 1 commit". `short` leaves out all but the files.
+pub fn agent_facts(agent: &SubAgent, short: bool) -> String {
+    let some = |n: usize, thing| (n > 0).then(|| count(n, thing));
+    let role = Some(agent.role.clone()).filter(|role| !role.is_empty() && !short);
+    [role, some(agent.files, "file"), some(agent.commits, "commit").filter(|_| !short)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// For how long it has worked, or when it was last heard.
+pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
+    if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
 pub fn state(session: &Session) -> &'static str {
@@ -132,11 +196,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refusal_reads_as_sentences() {
+        assert_eq!(refusal("codex refused: it was closed"), "Not delivered. Codex refused: it was closed.");
+        assert_eq!([refusal("Try later."), refusal("")], ["Not delivered. Try later.", "Not delivered."]);
+    }
+
+    #[test]
     fn times_and_projects_read_naturally() {
         let now = 1_000_000_000;
         assert_eq!(["Now", "59 min", "23 h", "3 d", "2 mo"], [59, 3599, 86_399, 260_000, 5_300_000].map(|s| ago(now - s, now)));
         assert_eq!(clock("2026-01-31 14:05", "2026-01-31"), "14:05");
         assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
+        assert_eq!([0, 999, 1_204, 25_638, 1_000_000].map(number), ["0", "999", "1,204", "25,638", "1,000,000"]);
+        assert_eq!([count(1, "file"), count(1_204, "file")], ["1 file", "1,204 files"]);
         let worked = |seconds, files, commits| worked(seconds, files, commits).unwrap_or_default();
         assert_eq!([worked(Some(40), 0, 0), worked(None, 0, 0)], ["", ""]);
         assert_eq!([worked(Some(40), 1, 0), worked(Some(250), 0, 0)], ["Worked for 40 s", "Worked for 4 min"]);

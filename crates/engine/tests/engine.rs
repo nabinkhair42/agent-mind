@@ -1,9 +1,9 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
 #![cfg(unix)]
 
-use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link};
+use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Place, Session, State};
+use agentmind_engine::graph::{Agent, Place, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -59,14 +59,14 @@ impl AddressLookup for Entry {
 
 fn local() -> Network {
     let lookup = Lookup::default();
-    Arc::new(move || {
+    Arc::new(move |port| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
             .address_lookup(lookup.0.clone())
             .address_lookup(lookup.clone())
             .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
+            .bind_addr(("127.0.0.1", port))
             .unwrap()
     })
 }
@@ -84,15 +84,26 @@ fn wait_for(app: &App, changes: &Receiver<()>, limit: u64, right: &dyn Fn(Find) 
     }
 }
 
+fn until_true(limit: u64, right: &dyn Fn() -> bool) -> bool {
+    let begun = Instant::now();
+    while !right() {
+        if begun.elapsed() > Duration::from_secs(limit) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
 // One test, because it changes this process's environment.
 #[test]
 fn sessions_here_and_on_another_computer_take_follow_ups() {
     let root = std::env::temp_dir().join(format!("agentmind-engine-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex") };
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), ..Default::default() };
     let (bin, shop, day) = (root.join("bin"), root.join("shop"), folders.codex.join("sessions/2026/01/02"));
     let (locks, project) = (folders.codex.join("thread-writer-locks"), folders.claude.join("projects/shop"));
-    for dir in [&bin, &shop, &day, &locks, &project, &folders.data] {
+    for dir in [&bin, &shop, &day, &locks, &project, &folders.data, &folders.opencode] {
         fs::create_dir_all(dir).unwrap();
     }
     // The stand-in shell keeps a missing program from leading to a real agent.
@@ -104,6 +115,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // SAFETY: this is the only test in this program and no thread is running yet.
     unsafe {
         std::env::set_var("FAKE", &root);
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+            std::env::set_var(var, root.join("home"));
+        }
         std::env::set_var("SHELL", bin.join("shell"));
         std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     }
@@ -122,6 +136,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         ),
     )
     .unwrap();
+    // Two agents of that session. The first waits for a tool, and the second, which it started, has ended.
+    let agents = project.join(ASKS).join("subagents");
+    fs::create_dir_all(&agents).unwrap();
+    let prompt = |text: &str| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{cwd}","message":{{"content":"{text}"}}}}"#);
+    let edit = format!(r#"{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}"#);
+    let edit = format!(r#"{{"type":"assistant","timestamp":"2026-01-02T03:04:06Z","message":{{"content":[{edit}]}}}}"#);
+    fs::write(agents.join("agent-a1.jsonl"), format!("{}\n{edit}\n", prompt("Round once, password=zebrafish1"))).unwrap();
+    fs::write(agents.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Fix the rounding"}"#).unwrap();
+    fs::write(agents.join("agent-a2.jsonl"), prompt("Test it") + "\n").unwrap();
+    fs::write(agents.join("agent-a2.meta.json"), r#"{"description":"Test the rounding","parentAgentId":"a1","finished":true}"#).unwrap();
     let rollout = day.join(format!("rollout-2026-01-02T03-04-05-{OPEN}.jsonl"));
     let said = |time: &str, text: &str| {
         let content = format!(r#"[{{"text":"{text}"}}]"#);
@@ -131,11 +155,25 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(&rollout, format!("{meta}\n{}", said("03:04:05", "Fix the login"))).unwrap();
     let lock = fs::File::create(locks.join(format!("{OPEN}.lock"))).unwrap();
     lock.lock().unwrap();
-    fs::write(root.join("claude-agents"), format!(r#"[{{"pid":1,"sessionId":"{ASKS}","cwd":"{cwd}","status":"waiting","waitingFor":"input needed"}}]"#)).unwrap();
+    let asking = format!(r#"[{{"pid":1,"sessionId":"{ASKS}","cwd":"{cwd}","startedAt":1000,"status":"waiting","waitingFor":"input needed"}}]"#);
+    fs::write(root.join("claude-agents"), asking).unwrap();
     // It comes first and cannot be read.
     let broken = project.join("00000000-0000-0000-0000-000000000000.jsonl");
     fs::write(&broken, "x").unwrap();
     fs::set_permissions(&broken, fs::Permissions::from_mode(0o000)).unwrap();
+
+    // OpenCode's sessions are read one by one, and the first of these cannot be.
+    let theirs = rusqlite::Connection::open(folders.opencode.join("opencode.db")).unwrap();
+    theirs
+        .execute_batch(&format!(
+            r#"CREATE TABLE session_v2(id, parent_id, directory, title, time_created, time_updated);
+               CREATE TABLE session_message(id, session_id, type, seq, time_created, time_updated, data);
+               CREATE TABLE session_part(message_id, session_id, ordinal, type, time_updated, data);
+               INSERT INTO session_v2 VALUES (1, 2, 3, 4, 5, 6), ('ses_made_up', NULL, '{cwd}', 'Expiry', 1, 1767323045000);
+               INSERT INTO session_message VALUES ('m', 'ses_made_up', 'user', 1, 1767323045000, 1767323045000, '{{"text":"Add expiry dates"}}');"#
+        ))
+        .unwrap();
+    drop(theirs);
 
     let network = local();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
@@ -145,17 +183,30 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     let until = |limit: u64, right: &dyn Fn(Find) -> bool| wait_for(&app, &changes, limit, right);
     until(10, &|find| {
-        find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question."))
+        find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question.") && s.agents_working == 1)
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
+            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
     });
     let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
     assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
     let (asks, open) = (format!("session:{ASKS}"), format!("session:{OPEN}"));
     let messages = app.messages(&asks, Place::Latest).unwrap().messages;
     assert_eq!(messages[0].body, "Add coupons with password=[secret removed: password]");
+    let agents = |app: &App, session: &str| -> Vec<_> {
+        let agents = app.sub_agents(session).unwrap();
+        agents.agents.into_iter().map(|a| (a.id, a.task, a.role, a.state, a.parent, a.files)).collect()
+    };
+    let listed = |owner: &str, state| {
+        let id = |n: u8| format!("subagent:{owner}{ASKS}/agent-a{n}");
+        let lead = (id(1), "Fix the rounding".into(), "Explore".into(), state, None, 1);
+        [lead, (id(2), "Test the rounding".into(), String::new(), SubAgentState::Finished, Some(id(1)), 0)]
+    };
+    assert_eq!(agents(&app, &asks), listed("", SubAgentState::Working));
+    let words = |app: &App, agent: &str| app.messages(agent, Place::Latest).unwrap().messages.into_iter().map(|m| m.body).collect::<Vec<_>>();
+    assert_eq!(words(&app, &listed("", SubAgentState::Working)[0].0), ["Round once, password=[secret removed: password]"]);
     let files = app.changed_files(&asks, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
-    assert!(app.diff(&asks, &Compare::Session, &files[0]).unwrap().text.contains("+let cents = 0;"));
+    assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(&asks).unwrap().added, 1);
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
@@ -177,13 +228,26 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send_again(&open, queue[0].id).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| !s.failed && s.queued == 0));
 
+    // The one that asks takes nothing yet, so what waits there can be changed and removed.
+    app.send(&asks, "first").unwrap();
+    app.send(&asks, "use password=zebrafish1").unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.editable).collect::<Vec<_>>(), [true, false]);
+    app.reword(&asks, queue[0].id, &queue[0].text, "second thoughts").unwrap();
+    assert!(app.reword(&asks, queue[1].id, &queue[1].text, "no secret").is_err(), "the window never saw the whole text");
+    app.remove_followup(&asks, queue[1].id).unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["second thoughts"]);
+    app.remove_followup(&asks, queue[0].id).unwrap();
+    assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
+
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
 
     // A second computer with a Codex session of its own.
     let blog = root.join("blog");
-    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex") };
+    let ben = Folders { data: root.join("ben"), claude: root.join("ben-claude"), codex: root.join("ben-codex"), ..Default::default() };
     let (day, locks) = (ben.codex.join("sessions/2026/01/02"), ben.codex.join("thread-writer-locks"));
     for dir in [&blog, &day, &locks, &ben.data, &ben.claude] {
         fs::create_dir_all(dir).unwrap();
@@ -224,37 +288,51 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(begun.elapsed() < Duration::from_secs(10), "{}", got());
         std::thread::sleep(Duration::from_millis(50));
     }
-    let words = "sent through AgentMind and not typed by this computer's user:\n\n";
-    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message=Follow-up from ana, {words}Shorter please, password=[secret removed: password]|")), "{}", got());
+    let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
+    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
+    until(10, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
 
+    // The agent there refuses one, long after that computer took it.
+    fs::write(root.join("refuse"), "").unwrap();
+    app.send(&there, "Shorter still").unwrap();
+    until(15, &|find| find(&theirs).is_some_and(|s| s.failed));
+    let queue = app.detail(&there).unwrap().queue;
+    assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("codex refused: made-up reason")));
+    fs::remove_file(root.join("refuse")).unwrap();
+    app.send_again(&there, queue[0].id).unwrap();
+    until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    assert!(got().ends_with("Shorter still|"));
+
+    let diff = |compare: &Compare, file: &_| app.diffs(&there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text;
     let files = app.changed_files(&there, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["post.md"]);
-    let text = app.diff(&there, &Compare::Session, &files[0]).unwrap().text;
+    let text = diff(&Compare::Session, &files[0]);
     assert!(text.contains("+Hello") && text.contains("+password=[secret removed: password]"), "{text}");
     let files = app.changed_files(&there, &Compare::Uncommitted).unwrap();
     let file = files.iter().find(|f| f.path == "key.pem").unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() > 60 && !text.contains("Made"), "{text}");
     // One line in the middle changes, far from the lines that say what it is.
     for args in ["add key.pem", "-c user.name=b -c user.email=b -c commit.gpgsign=false commit -q -m key"] {
         assert!(Command::new("git").args(args.split(' ')).current_dir(&blog).status().unwrap().success());
     }
     fs::write(blog.join("key.pem"), pem.replace(&key[30], &key[59])).unwrap();
-    let text = app.diff(&there, &Compare::Uncommitted, file).unwrap().text;
+    let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
     // Ids that are not a session of that computer.
     for id in [ASKS, &format!("@1/{OPEN}"), "../x", ""] {
         let forged = format!("session:@1/{id}");
-        assert!(app.send(&forged, "hello").is_err_and(|e| e.contains("not on this computer")), "{id}");
+        let refused = |app: &App| app.detail(&forged).unwrap().queue.first().is_some_and(|f| f.failed.as_deref().is_some_and(|why| why.contains("not on this computer")));
+        assert!(app.send(&forged, "hello").is_err() || until_true(10, &|| refused(&app)), "{id}");
         assert!(app.changed_files(&forged, &Compare::Uncommitted).is_err(), "{id}");
     }
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
-    assert_eq!((place.project.as_str(), place.path.as_str()), ("blog", cwd));
+    assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("Task from ana, {words}Add a picture"));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
     assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
     assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
 
@@ -264,7 +342,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(begun.elapsed() < Duration::from_secs(3), "the engine stops quickly with a team too");
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     let begun = Instant::now();
-    assert_eq!(app.send(&there, "Are you there?").unwrap_err(), "ben is offline. Try again when AgentMind is open there.");
+    app.send(&there, "Are you there?").unwrap();
+    let queue = app.detail(&there).unwrap().queue;
+    assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
+    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now").is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
@@ -276,18 +357,36 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // It comes back, and is then removed.
     let (other, their_changes) = start();
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
+    until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));
+    assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    // The agents of a teammate's session, while it is open and after it is closed.
+    let shared = format!("@1/{ASKS}");
+    wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
+    let received = listed("@1/", SubAgentState::Working);
+    assert_eq!(agents(&other, &format!("session:{shared}")), received);
+    assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);
+    assert_eq!(other.detail(&received[0].0).unwrap().files, ["cart.rs"]);
+    fs::write(root.join("claude-agents"), "[]").unwrap();
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Finished && s.agents_working == 0));
+    wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 0));
+    assert_eq!(agents(&other, &format!("session:{shared}")), listed("@1/", SubAgentState::Unknown));
+    assert!(app.sub_agents(&asks).unwrap().complete, "everything was read once");
+    changes.try_iter().for_each(drop);
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
+    assert!(changes.recv_timeout(Duration::from_secs(2)).is_ok(), "the board is told to look again");
     until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
+    let ana = other.computers()[1].id.clone();
+    assert!(until_true(10, &|| other.link(&ana) == Link::Removed));
     assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Elsewhere));
     assert!(!got().contains("hello"));
     drop(other);
 
     // A network that fails again and again stops only team sync.
-    let other = App::open_on(ben, Arc::new(|| panic!("made up"))).unwrap();
+    let other = App::open_on(ben, Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});
     other.send(&format!("session:{THEIRS}"), "Without a network").unwrap();
     let begun = Instant::now();
@@ -308,6 +407,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), got, "a stopped engine sends nothing");
     drop(app);
+    // What a program that is just being started does with the lock of an AgentMind that ended.
+    let copy = fs::File::open(folders.data.join("engine.lock")).unwrap();
+    copy.lock().unwrap();
+    let copied = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(copy);
+    });
     assert!(App::open(folders).is_ok());
+    copied.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }

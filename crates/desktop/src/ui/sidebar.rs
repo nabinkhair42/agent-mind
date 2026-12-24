@@ -1,7 +1,7 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
 use super::settings::Page;
-use super::{Down, Open, OpenSettings, Shared, Up, secret};
+use super::{Down, Open, OpenSettings, Shared, Up, icons, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -106,7 +106,12 @@ impl Sidebar {
         let new = lines(&self.sessions, &self.unfolded, current);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
+            // A list keeps the row at its top in view, so new rows above it would be out of sight.
+            let top = self.list.logical_scroll_top();
             self.list.splice(range, count);
+            if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+                self.list.scroll_to(ListOffset::default());
+            }
         }
         self.lines = new;
         cx.notify();
@@ -310,7 +315,7 @@ fn shortcut(key: &str) -> String {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = if self.in_settings() {
-            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
+            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
             rows.extend(Page::ALL.map(|page| self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx)));
             rows
         } else {
@@ -340,12 +345,14 @@ impl Render for Sidebar {
             .text_size(theme::BODY)
             .text_color(cx.theme().sidebar_foreground);
 
+        let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
+        let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON)).child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind"));
         let view = view
             .bg(side)
             .border_r_1()
             .border_color(line)
             // The window can be moved by its top row, where its button lies.
-            .child(div().id("sidebar-top").flex_none().w_full().child(TitleBar::new().window_controls(false).h(theme::HEADER).bg(side).border_b_0()))
+            .child(div().id("sidebar-top").flex_none().w_full().child(top.child(name)))
             .child(actions);
         if self.in_settings() {
             return view;

@@ -7,8 +7,10 @@ Everything needed to carry on is in this repository, so a new person or a new ag
 1. [Product](product.md): what AgentMind is, and what exists.
 2. [Glossary](../GLOSSARY.md): the words to use.
 3. [How it is built](architecture.md) and the [decisions](adr/).
-4. [Working with Claude Code and Codex](agents.md), before touching the reader or follow-ups.
+4. [Working with the agents](agents.md), before touching the reader or follow-ups.
 5. [The rules for changing code](../AGENTS.md).
+
+Then read the [to-do list](../.scratch/first-release/todo.md): what is in work, on which branch, what waits for the owner, and how work gets into `main`. Keep it true with every merge.
 
 Then open `.scratch/first-release/issues/` and take the lowest issue that is ready. An issue marked `claimed` may have been left behind: run `git status` and look at the branches to see how far it came.
 

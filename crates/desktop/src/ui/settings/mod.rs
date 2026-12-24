@@ -5,7 +5,7 @@ mod computers;
 mod general;
 
 use super::sidebar::Go;
-use super::{Shared, folded, header};
+use super::{Shared, folded, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
@@ -33,6 +33,14 @@ impl Page {
             Self::Computers => "Computers",
             Self::Agents => "Agents",
             Self::General => "General",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
+            Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
+            Self::General => "How AgentMind looks and behaves on this computer.",
         }
     }
 
@@ -105,7 +113,7 @@ impl Settings {
     /// The way around Settings when the sidebar is not there to show it.
     fn ways(&self, cx: &mut Context<Self>) -> Div {
         let way = |button: Button, go: Go, cx: &mut Context<Self>| button.ghost().small().on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
-        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back").tooltip("Back");
+        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back to app").tooltip("Back to app");
         let pages = Page::ALL.map(|page| way(Button::new(page.name()).label(page.name()).selected(page == self.page), Go::Settings(page), cx));
         h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
     }
@@ -134,22 +142,28 @@ impl Render for Settings {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
-/// The name of a page, and the one thing to do there when there is one.
-fn heading(page: Page, action: Option<Button>) -> Div {
-    let name = div().id("title").role(Role::Heading).flex_1().text_size(theme::HEADING).font_weight(FontWeight::MEDIUM).child(page.name());
-    h_flex().h(theme::HEADER).pb(theme::CLOSE).gap(theme::APART).child(name).children(action)
+/// The name of a page, and what it is for.
+fn heading(page: Page, cx: &App) -> Div {
+    let name = div().id("title").role(Role::Heading).text_size(theme::HEADING).line_height(theme::SETTING_TITLE).child(page.name());
+    let about = div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(page.about());
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).child(about)
 }
 
-/// Rows that belong together, in one card.
-fn card(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+/// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
+fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>, foot: Option<&'static str>, cx: &App) -> Div {
     let theme = cx.theme();
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().mx(theme::APART).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
-    v_flex().w_full().rounded(theme::TRAY_RADIUS).bg(theme.muted).children(rows)
+    let quiet = || h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(theme.border)).child(row));
+    panel::tray(cx)
+        .w_full()
+        .child(quiet().min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state))
+        .child(panel::surface(cx).children(rows))
+        .children(foot.map(|foot| quiet().pt(theme::CLOSE).pb(theme::TIGHT).child(div().min_w_0().child(foot))))
 }
 
 /// What it is and its present state, and one control. In a narrow window the control goes below.
 fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
-    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(name).child(say(id, note, cx));
+    let text = v_flex().flex_1().min_w(theme::SETTING).gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(name)).child(say(id, note, cx));
     h_flex().flex_wrap().min_h(theme::SETTING_ROW).gap_x(theme::WIDE).gap_y(theme::CLOSE).py(theme::NEAR).child(text).child(div().flex_none().max_w_full().child(control))
 }
 
@@ -157,7 +171,12 @@ fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: im
 fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
-    div().id(about).role(role).text_size(theme::SMALL).text_color(color).child(note.unwrap_or_else(|why| why))
+    div().id(about).role(role).text_color(color).child(note.unwrap_or_else(|why| why))
+}
+
+/// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
+fn quiet_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
+    Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
 }
 
 /// Shows how something ended that began on a page, and still tells of a failure when the page has closed.

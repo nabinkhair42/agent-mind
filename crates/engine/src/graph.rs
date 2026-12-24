@@ -2,9 +2,10 @@
 
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
+use agentmind::subagents;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
-use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params};
+use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params, params_from_iter};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,6 +53,8 @@ pub struct Session {
     pub blocked: Option<String>,
     pub folder: Option<PathBuf>,
     pub latest: Latest,
+    /// How many of its sub-agents work now.
+    pub agents_working: usize,
     /// Follow-ups that wait for delivery.
     pub queued: usize,
     /// Its latest follow-up was not delivered.
@@ -73,10 +76,42 @@ pub struct Latest {
     pub commits: usize,
 }
 
+/// An agent that a session started. Its id also opens its conversation, files and commits.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SubAgent {
+    pub id: String,
+    pub task: String,
+    /// What it was started as, such as `Explore`. Can be empty.
+    pub role: String,
+    pub state: SubAgentState,
+    /// In seconds since 1970, or 0 when not known.
+    pub started: i64,
+    /// Last activity, in the same way.
+    pub at: i64,
+    /// Both again, in local time as `2026-01-31 14:05`, or empty.
+    pub started_on: String,
+    pub last_on: String,
+    /// The sub-agent in the same list that started it. None when the session did.
+    pub parent: Option<String>,
+    pub files: usize,
+    pub commits: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SubAgentState {
+    Working,
+    /// It ended, also when it failed or was stopped.
+    Finished,
+    /// Nothing says that it ended, and nothing says that it still works.
+    Unknown,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Commit {
     pub hash: String,
     pub message: String,
+    /// When the session made it, in local time as `2026-01-31 14:05`, or empty.
+    pub at: String,
 }
 
 /// A project's folder, where a new task can run.
@@ -117,6 +152,16 @@ pub enum Place {
     Before(i64),
     After(i64),
     Around(i64),
+}
+
+/// Something the person asked, and how the answer begins. Both are plain text.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Question {
+    /// The key of its message.
+    pub key: i64,
+    pub ask: String,
+    /// Empty until something is said.
+    pub answer: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -204,6 +249,7 @@ impl Graph {
                     }),
                     folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
                     latest: latest.clone(),
+                    agents_working: 0,
                     queued: 0,
                     failed: false,
                     followup: None,
@@ -225,6 +271,75 @@ impl Graph {
     }
 }
 
+/// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
+const LONGEST_TOOL: i64 = 60 * 60;
+/// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
+const SILENT: i64 = 10 * 60;
+
+/// `open` is the session, when it is open, and `at` the sub-agent's last activity.
+// shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when its session's agent
+// does not say when it was opened, which only Claude Code does.
+fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> SubAgentState {
+    let Some(tools) = subagents::state(body).0 else { return SubAgentState::Finished };
+    let Some(open) = open else { return SubAgentState::Unknown };
+    match open.started_at.map(|opened| at >= opened) {
+        Some(false) => SubAgentState::Unknown, // Left over from before the session was closed and opened again.
+        // A tool can take hours, as long as the session waits for it.
+        Some(true) if tools > 0 && (open.busy != Some(false) || now - at < LONGEST_TOOL) => SubAgentState::Working,
+        _ if now - at < SILENT => SubAgentState::Working,
+        _ => SubAgentState::Unknown,
+    }
+}
+
+/// The sub-agents of a session: working ones first, then by when they started, latest first.
+pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) -> Result<Vec<SubAgent>> {
+    let mut agents = conn
+        .prepare_cached(
+            "SELECT n.id, n.label, n.body, coalesce(unixepoch(e.at), 0), coalesce(unixepoch(n.at), 0), unixepoch('now'),
+               (SELECT p.src FROM edge s JOIN edge p ON p.src = s.dst AND p.rel = 'part_of' AND p.dst = ?1 WHERE s.src = n.id AND s.rel = 'started_by'),
+               (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'edited'), (SELECT count(*) FROM edge WHERE src = n.id AND rel = 'committed'),
+               coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), ''), coalesce(strftime('%Y-%m-%d %H:%M', n.at, 'localtime'), '')
+             FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'part_of' ORDER BY e.at DESC, n.id",
+        )?
+        .query_map([session], |r| {
+            let (body, at): (String, i64) = (r.get(2)?, r.get(4)?);
+            Ok(SubAgent {
+                id: r.get(0)?,
+                task: r.get(1)?,
+                role: subagents::state(&body).1.into(),
+                state: agent_state(&body, at, r.get(5)?, open),
+                started: r.get(3)?,
+                at,
+                started_on: r.get(9)?,
+                last_on: r.get(10)?,
+                parent: r.get(6)?,
+                files: r.get::<_, i64>(7)? as usize,
+                commits: r.get::<_, i64>(8)? as usize,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    agents.sort_by_key(|agent| agent.state != SubAgentState::Working);
+    Ok(agents)
+}
+
+/// How many sub-agents work in each open session that has any. One query for all.
+pub fn agents_working(conn: &Connection, live: &LiveMap) -> Result<HashMap<String, usize>> {
+    let mut working = HashMap::new();
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT e.dst, n.body, coalesce(unixepoch(n.at), 0), unixepoch('now') FROM edge e JOIN node n ON n.id = e.src
+         WHERE e.dst IN ({}) AND e.rel = 'part_of'",
+        vec!["?"; live.len()].join(", ")
+    ))?;
+    let mut rows = stmt.query(params_from_iter(live.keys()))?;
+    while let Some(row) = rows.next()? {
+        let (session, body): (String, String) = (row.get(0)?, row.get(1)?);
+        if agent_state(&body, row.get(2)?, row.get(3)?, live.get(&session)) == SubAgentState::Working {
+            *working.entry(session).or_default() += 1;
+        }
+    }
+    Ok(working)
+}
+
 /// Every project, latest activity first.
 pub fn projects(conn: &Connection) -> Result<Vec<String>> {
     conn.prepare_cached("SELECT label FROM node WHERE kind = 'project' ORDER BY at DESC, label")?
@@ -233,13 +348,12 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
 }
 
 /// The agent and folder of every session whose transcript is on this computer.
-/// The graph does not name the agent, but Codex names its transcripts `rollout-…`.
+/// The graph does not name the agent, but each agent's transcripts are named its own way.
 pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
     conn.prepare_cached("SELECT session, path, cwd FROM source")?
         .query_map([], |r| {
             let (session, path, cwd): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            let codex = path.rsplit(['/', '\\']).next().is_some_and(|f| f.starts_with("rollout-"));
-            Ok((format!("session:{session}"), (if codex { Agent::Codex } else { Agent::Claude }, cwd.into())))
+            Ok((format!("session:{session}"), (Agent::of_source(&path), cwd.into())))
         })?
         .collect()
 }
@@ -310,14 +424,25 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
     Ok(found)
 }
 
+/// The newest first.
+// shortcut: shows the newest 500 commits, add paging if a session ever has more.
 pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
-    let labels = linked(conn, session, "committed")?;
-    Ok(labels.iter().map(|label| commit(label)).collect())
+    conn.prepare_cached(
+        "SELECT n.label, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel = 'committed' ORDER BY e.at DESC, n.label LIMIT 500",
+    )?
+    .query_map([session], |r| Ok(commit(&r.get::<_, String>(0)?, r.get(1)?)))?
+    .collect()
 }
 
-fn commit(label: &str) -> Commit {
+fn commit(label: &str, at: String) -> Commit {
     let (hash, message) = label.split_once(' ').unwrap_or((label, ""));
-    Commit { hash: hash.into(), message: message.into() }
+    Commit { hash: hash.into(), message: message.into(), at }
+}
+
+/// The local date.
+pub fn today(conn: &Connection) -> Result<String> {
+    conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
 /// Where a session on this computer runs. None when its transcript is not here.
@@ -327,23 +452,19 @@ pub fn folder(conn: &Connection, session: &str) -> Result<Option<PathBuf>> {
         .optional()
 }
 
+// shortcut: shows the newest 500 files, add paging if a session ever has more.
 pub fn files(conn: &Connection, session: &str) -> Result<Vec<String>> {
-    linked(conn, session, "edited")
-}
-
-// shortcut: shows the newest 500 commits or files, add paging if a session ever has more.
-fn linked(conn: &Connection, session: &str, rel: &str) -> Result<Vec<String>> {
     conn.prepare_cached(
         "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst
-         WHERE e.src = ?1 AND e.rel = ?2 ORDER BY n.at DESC, n.label LIMIT 500",
+         WHERE e.src = ?1 AND e.rel = 'edited' ORDER BY n.at DESC, n.label LIMIT 500",
     )?
-    .query_map([session, rel], |r| r.get(0))?
+    .query_map([session], |r| r.get(0))?
     .collect()
 }
 
 /// One page of a session, oldest message first.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
-    let today = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
+    let today = today(conn)?;
     let (read, older, newer) = match place {
         Place::Latest => {
             let (messages, older) = read(conn, session, "", None)?;
@@ -374,18 +495,51 @@ type Timed = (Message, String, String);
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
     if let (Some((_, _, from)), Some((_, to, _))) = (read.first(), read.last()) {
         let mut stmt = conn.prepare_cached(
-            "SELECT e.rel, n.label, e.at FROM edge e JOIN node n ON n.id = e.dst
+            "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
              WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
         )?;
-        let work: Vec<(String, String, String)> =
-            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_>>()?;
-        for (rel, label, at) in work {
+        let work: Vec<(String, String, String, String)> =
+            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+        for (rel, label, at, local) in work {
             let next = read.partition_point(|(_, said, _)| *said < at);
             let message = &mut read[next].0;
-            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label)) }
+            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
         }
     }
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
+}
+
+/// What the person asked in a session, oldest first: everything, or from one question on.
+pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
+    // Who spoke first, without the texts: most messages are neither a question nor the start of an answer.
+    // The time alone comes first, because only that is in the index: the messages before it are never looked at.
+    let said: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT n.rowid, n.label = 'user' FROM edge e JOIN node n ON n.id = e.src
+             WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at >= coalesce((SELECT at FROM node WHERE rowid = ?2), '')
+               AND (?2 IS NULL OR (e.at, n.rowid) >= (SELECT at, rowid FROM node WHERE rowid = ?2))
+             ORDER BY e.at, n.rowid",
+        )?
+        .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    if said.is_empty() && from.is_some() {
+        // That question is gone.
+        return questions(conn, session, None);
+    }
+    let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
+    let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
+    let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
+    asked
+        .map(|(ix, &(key, _))| {
+            let ask = body(key)?;
+            let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
+            Ok(Question {
+                key,
+                ask: clip(&lines(&ask).next().unwrap_or_else(|| ask.trim().into()), 200),
+                answer: clip(&lines(&answer).collect::<Vec<_>>().join(" "), 300),
+            })
+        })
+        .collect()
 }
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.
@@ -521,6 +675,7 @@ mod tests {
                 agent: "claude".into(),
                 session: "b".into(),
                 busy: Some(true),
+                started_at: None,
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,
                 blocked: None,
@@ -610,6 +765,79 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_agent_works_only_while_the_facts_say_so() {
+        let live = |started_at| LiveSession { started_at, ..LiveSession::default() };
+        let now = 100_000;
+        for (body, at, open, want) in [
+            ("ended\nExplore", now, Some(live(Some(0))), SubAgentState::Finished),
+            ("ended", now, None, SubAgentState::Finished),
+            ("0", now - 5, Some(live(Some(0))), SubAgentState::Working),
+            ("0", now - 5, Some(live(None)), SubAgentState::Working),
+            ("0", now - 5, None, SubAgentState::Unknown),
+            // Silent for an hour: a tool can take that long, a model cannot.
+            ("2", now - 3600, Some(live(Some(0))), SubAgentState::Working),
+            ("0", now - 3600, Some(live(Some(0))), SubAgentState::Unknown),
+            ("2", now - 3600, Some(live(None)), SubAgentState::Unknown),
+            // While the session waits itself, a tool that long was cut off.
+            ("2", now - 3599, Some(LiveSession { busy: Some(false), ..live(Some(0)) }), SubAgentState::Working),
+            ("2", now - 3600, Some(LiveSession { busy: Some(false), ..live(Some(0)) }), SubAgentState::Unknown),
+            // From before the session was opened again.
+            ("2", now - 5, Some(live(Some(now - 1))), SubAgentState::Unknown),
+            ("nonsense", 0, Some(live(Some(0))), SubAgentState::Unknown),
+        ] {
+            assert_eq!(agent_state(body, at, now, open.as_ref()), want, "{body} {at} {open:?}");
+        }
+    }
+
+    #[test]
+    fn three_hundred_sub_agents_are_listed_quickly_and_working_ones_first() {
+        let graph = graph("agents");
+        let mut store = graph.store();
+        let now: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).unwrap();
+        let tx = store.conn.transaction().unwrap();
+        for session in ["a", "b"] {
+            for i in 0..300 {
+                let (id, session) = (format!("subagent:{session}/{i}"), format!("session:{session}"));
+                let state = if i % 100 == 7 { "1" } else { "ended" };
+                put_node(&tx, &id, "subagent", &format!("Task {i}"), &format!("{state}\nExplore"), &now).unwrap();
+                put_edge(&tx, &id, "part_of", &session, &format!("2026-02-01T{:02}:{:02}:00Z", i / 60, i % 60)).unwrap();
+                for n in 0..20 {
+                    put_node(&tx, &format!("file:p:{n}"), "file", &format!("src/{n}.rs"), "", &now).unwrap();
+                    put_edge(&tx, &id, "edited", &format!("file:p:{n}"), &now).unwrap();
+                }
+                for n in 0..if i == 7 { 70 } else { 2 } {
+                    put_node(&tx, &format!("sub{id}:{n}"), "submessage", "assistant", "Text about coupons", &now).unwrap();
+                    put_edge(&tx, &format!("sub{id}:{n}"), "said_in", &id, &now).unwrap();
+                }
+            }
+        }
+        for parent in ["subagent:a/7", "subagent:b/7", "subagent:a/none"] {
+            put_edge(&tx, "subagent:a/8", "started_by", parent, &now).unwrap();
+        }
+        tx.commit().unwrap();
+
+        let live = LiveMap::from([("session:a".into(), LiveSession::default()), ("session:c".into(), LiveSession::default())]);
+        let begun = std::time::Instant::now();
+        let agents = sub_agents(&store.conn, "session:a", live.get("session:a")).unwrap();
+        let listed = begun.elapsed();
+        let working = agents_working(&store.conn, &live).unwrap();
+        println!("300 sub-agents: listed in {listed:?}, counted in {:?}", begun.elapsed() - listed);
+        assert!(cfg!(debug_assertions) || listed.as_millis() < 30, "{listed:?}");
+        assert_eq!(working, HashMap::from([("session:a".into(), 3)]), "not the ones of a closed session");
+        assert_eq!(agents.iter().take(4).map(|a| a.task.as_str()).collect::<Vec<_>>(), ["Task 207", "Task 107", "Task 7", "Task 299"]);
+        assert_eq!((agents.len(), agents[0].files, agents[0].commits, agents[0].role.as_str()), (300, 20, 0, "Explore"));
+        let nested: Vec<_> = agents.iter().filter_map(|a| Some((a.id.as_str(), a.parent.as_deref()?))).collect();
+        assert_eq!(nested, [("subagent:a/8", "subagent:a/7")]);
+
+        let page = messages(&store.conn, "subagent:a/7", Place::Latest).unwrap();
+        assert_eq!((page.messages.len(), page.older, files(&store.conn, "subagent:a/7").unwrap().len()), (60, true, 20));
+        drop(store);
+        // Many messages of sub-agents, and still only sessions here.
+        assert_eq!(graph.sessions(&live).unwrap().len(), 3);
+        assert_eq!(graph.search("coupons").unwrap().len(), 51);
+    }
+
+    #[test]
     fn a_line_is_plain_text() {
         assert_eq!(lines("```rust\n\n## The **cart** uses `cents`\n\n- more?\n").collect::<Vec<_>>(), ["The cart uses cents", "more?"]);
         let long = format!("{}. And the old orders?", "word ".repeat(30));
@@ -678,6 +906,39 @@ mod tests {
     }
 
     #[test]
+    fn questions_come_with_the_start_of_their_answer() {
+        let graph = graph("questions");
+        let say = |key: &str, who: &str, body: &str, at: &str| {
+            let mut store = graph.store();
+            let tx = store.conn.transaction().unwrap();
+            let (id, at) = (format!("message:b:{key}"), format!("2026-03-01T{at}Z"));
+            put_node(&tx, &id, "message", who, body, &at).unwrap();
+            put_edge(&tx, &id, "said_in", "session:b", &at).unwrap();
+            tx.commit().unwrap();
+        };
+        say("0", "assistant", "Hello", "10:00:00");
+        // Stored before the message that came first.
+        say("3", "user", "Also\nmore", "10:03:00");
+        say("1", "user", "\n## Fix the **cart**\nplease", "10:01:00");
+        say("2", "assistant", "It is `fixed`.\n\n- Once\n- [secret removed: password]", "10:02:00");
+        say("2b", "assistant", "Anything else?", "10:02:30");
+        let read = |from| questions(&graph.store().conn, "session:b", from).unwrap();
+        let text = |q: &[Question]| q.iter().map(|q| (q.ask.clone(), q.answer.clone())).collect::<Vec<_>>();
+        let pair = |ask: &str, answer: &str| (ask.to_string(), answer.to_string());
+        let first = read(None);
+        assert_eq!(text(&first), [pair("Fix the cart", "It is fixed. Once [secret removed: password]"), pair("Also", "")]);
+
+        say("4", "assistant", "Next", "10:04:00");
+        say("5", "user", "Next", "10:05:00");
+        // From the last one known, because its answer may have come since.
+        let next = read(Some(first[1].key));
+        assert_eq!((next[0].key, text(&next)), (first[1].key, vec![pair("Also", "Next"), pair("Next", "")]));
+        assert_eq!(read(None)[1..], next[..]);
+        assert_eq!(read(Some(-1)), read(None));
+        assert_eq!(questions(&graph.store().conn, "session:a", None).unwrap().len(), 150);
+    }
+
+    #[test]
     fn search_finds_messages_commits_and_half_typed_words() {
         let graph = graph("search");
         let hits = graph.search("coup").unwrap();
@@ -696,6 +957,7 @@ mod tests {
         let store = graph.store();
         let commits = commits(&store.conn, "session:a").unwrap();
         assert_eq!((commits[0].hash.as_str(), commits[0].message.as_str()), ("1a2b3c4", "Add coupons"));
+        assert!(commits[0].at.starts_with("2026-0"), "{}", commits[0].at);
         assert!(files(&store.conn, "session:a").unwrap().is_empty());
     }
 }

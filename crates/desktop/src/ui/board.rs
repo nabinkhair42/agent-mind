@@ -202,7 +202,7 @@ impl Board {
                     .gap(theme::CLOSE)
                     .text_size(theme::BODY)
                     .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
-                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(count.to_string())),
+                    .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::number(count))),
             )
             .child(if count == 0 {
                 let text = match column {
@@ -211,8 +211,10 @@ impl Board {
                 };
                 div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
             } else if ix == FINISHED {
-                // No box: these want nothing from the person. The rows are wider, so that their icons stand below the name.
-                div().flex_1().min_h_0().mx(theme::TIGHT - theme::CLOSE - px(1.)).child(scrolled).into_any_element()
+                // As high as its rows, until the column ends.
+                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2.;
+                let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
+                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
             } else {
                 div().flex_1().min_h_0().child(scrolled).into_any_element()
             })
@@ -227,7 +229,8 @@ impl Board {
             cx.emit(OpenSession { id: id.clone(), message: None });
         });
         if column == FINISHED {
-            return finished(&session, self.place_name(&session), selected, cx).on_click(click).test_support().into_any_element();
+            let (first, last) = (row == 0, row + 1 == self.columns[column].len());
+            return finished(&session, self.place_name(&session), selected, first, last, cx).on_click(click).test_support().into_any_element();
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
@@ -266,8 +269,17 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
         Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
         _ => (latest.line.as_str(), 2, quiet),
     };
-    let doing = latest.file.as_deref().filter(|_| column == Column::Working).map(words::short_path);
-    let body = if column == Column::Working {
+    // The session itself waits, and only its agents work.
+    let waits = column == Column::Working && session.state != State::Working;
+    let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
+    let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
+    let agents = words::agents_working(session);
+    let line = agents.clone().map(|agents| {
+        let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
+        let icon = if waits { ring() } else { div().flex_none().child(icon) };
+        h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
+    });
+    let body = if column == Column::Working && !waits {
         let what = match &doing {
             Some(file) => h_flex()
                 .min_w_0()
@@ -284,8 +296,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                 .into_any_element(),
             None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
         };
-        let ring = Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground);
-        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(div().flex_none().child(ring)).child(what).into_any_element()
+        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
     } else {
         div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
     };
@@ -315,7 +326,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     // Inside the card, because the column cuts off what is beside it.
     let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), asks]).child(
+    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks]).child(
         panel::tray(cx)
             .relative()
             .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -329,7 +340,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .flex_1()
                             .min_w_0()
                             .gap(px(6.))
-                            .child(name_of(place))
+                            .child(name_of(place, session))
                             .children(computer(session, cx)),
                     )
                     .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
@@ -340,7 +351,6 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                     .p(theme::NEAR)
                     .text_size(theme::BODY)
                     .line_height(px(20.))
-                    
                     .child(
                         div()
                             .id("title")
@@ -348,7 +358,8 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                             .child(secret::lines("title", &session.title, 2, cx)),
                     )
-                    .child(body),
+                    .child(body)
+                    .children(line),
             )
             .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
             .when(selected, |d| d.child(ring())),
@@ -356,8 +367,9 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
 }
 
 /// The project keeps its room; the computer beside it is cut first.
-fn name_of(place: String) -> Div {
-    div().flex_none().max_w(relative(0.7)).truncate().child(place)
+fn name_of(place: String, session: &Session) -> Div {
+    let shares = words::computer(session).is_some();
+    div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
 }
 
 /// Named only when it is not this one.
@@ -367,7 +379,7 @@ fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
     Some(h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name)))
 }
 
-fn finished(session: &Session, place: String, selected: bool, cx: &App) -> Stateful<Div> {
+fn finished(session: &Session, place: String, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Another computer's commits may simply not be known here.
@@ -377,15 +389,17 @@ fn finished(session: &Session, place: String, selected: bool, cx: &App) -> State
     };
     pressable(session, &[&commits])
         .h(theme::FINISHED_ROW)
-        .px(theme::CLOSE)
+        .relative()
+        .px(theme::NEAR)
         .flex()
-        .pt(px(5.))
+        .pt(px(9.))
         .gap(px(9.))
-        .border_1()
-        .border_color(transparent_black())
-        .rounded(theme::RADIUS)
-        .when(selected, |d| d.border_color(theme.ring))
+        // The first and the last row follow the corners of the surface, which does not cut them off.
+        .when(first, |d| d.rounded_t(theme::SURFACE_RADIUS))
+        .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
+        .when(!last, |d| d.border_b_1().border_color(theme.sidebar_accent))
         .hover(|d| d.bg(theme.list_hover))
+        .when(selected, |d| d.child(div().absolute().inset_0().rounded(theme::SURFACE_RADIUS).border_2().border_color(theme.ring)))
         .child(div().pt(theme::TIGHT).child(mark(session.agent, cx)))
         .child(
             v_flex()
@@ -396,7 +410,6 @@ fn finished(session: &Session, place: String, selected: bool, cx: &App) -> State
                         .gap(theme::CLOSE)
                         .text_size(theme::BODY)
                         .line_height(px(20.))
-                        .text_color(theme.sidebar_foreground)
                         .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
                         .child(quiet(words::ago(session.at, now()), cx)),
                 )
@@ -406,9 +419,8 @@ fn finished(session: &Session, place: String, selected: bool, cx: &App) -> State
                         .text_size(theme::SMALL)
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
-                        .child(name_of(place))
-                        .children(computer(session, cx))
-                        .child(div().flex_1())
+                        // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
+                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(computer(session, cx)))
                         .child(quiet(commits, cx)),
                 ),
         )

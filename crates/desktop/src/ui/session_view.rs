@@ -1,12 +1,15 @@
 //! The page of one session: the conversation and its changes.
 
+use super::agents::Agents;
+use super::commits::Commits;
 use super::composer::{Composer, Sent};
+use super::marks::Marks;
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{self, Arranged, Changes, Place, Source};
+use crate::changes_view::{Arranged, Changes, Place, Source};
 use crate::theme;
-use agentmind_desktop::app::{Detail, shown_path};
-use agentmind_desktop::graph::{Commit, Session, State};
+use agentmind_desktop::app::Detail;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
@@ -19,6 +22,7 @@ use std::sync::Arc;
 enum Tab {
     Changes,
     Commits,
+    Agents,
 }
 
 pub struct SessionView {
@@ -29,11 +33,16 @@ pub struct SessionView {
     unread: bool,
     detail_task: Task<()>,
     transcript: Entity<Transcript>,
+    marks: Entity<Marks>,
     composer: Entity<Composer>,
     changes: Entity<Changes>,
+    commits: Entity<Commits>,
+    agents: Entity<Agents>,
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
+    /// The person gave the panel the whole width.
+    whole: bool,
     tab: Tab,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
@@ -41,27 +50,31 @@ pub struct SessionView {
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let transcript = cx.new(|cx| Transcript::new(shared.clone(), cx));
+        let transcript = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Bottom, cx));
+        let marks = cx.new(|cx| Marks::new(shared.clone(), transcript.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
-        let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
+        let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
+        let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
+        let of_agent = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Top, cx));
+        let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
+        let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
+            this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
+        };
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
-            cx.subscribe(&changes, |this, _, arranged: &Arranged, cx| {
-                this.shared.keep_layout(
-                    |layout| (layout.files_height, layout.side_by_side) = (arranged.files_height, arranged.side_by_side),
-                    cx,
-                )
-            }),
-            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path): &OpenFile, window, cx| {
-                if !this.changes_seen(window) {
-                    this.toggle_changes(window, cx);
-                }
-                this.tab = Tab::Changes;
-                this.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
-                cx.notify();
-            }),
+            cx.subscribe(&changes, keep),
+            cx.subscribe(&of_commit, keep),
+            cx.subscribe_in(&transcript, window, Self::show_file),
+            cx.subscribe_in(&of_agent, window, Self::show_file),
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
+            cx.observe(&commits, |_, _, cx| cx.notify()),
+            cx.observe(&agents, |this, agents, cx| {
+                if this.tab == Tab::Agents && agents.read(cx).count().is_none() {
+                    this.tab = Tab::Changes;
+                }
+                cx.notify();
+            }),
         ];
         Self {
             shared,
@@ -70,14 +83,27 @@ impl SessionView {
             unread: false,
             detail_task: Task::ready(()),
             transcript,
+            marks,
             composer,
             changes,
+            commits,
+            agents,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
+            whole: false,
             tab: Tab::Changes,
             focus: cx.focus_handle(),
             _watch: watch,
         }
+    }
+
+    fn show_file(&mut self, _: &Entity<Transcript>, OpenFile(path): &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.changes_seen(window) {
+            self.toggle_changes(window, cx);
+        }
+        self.tab = Tab::Changes;
+        self.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
+        cx.notify();
     }
 
     pub fn session(&self) -> &Arc<Session> {
@@ -86,9 +112,12 @@ impl SessionView {
 
     pub fn open(&mut self, session: Arc<Session>, message: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
-        (self.detail, self.tab) = (None, Tab::Changes);
+        (self.detail, self.tab, self.whole) = (None, Tab::Changes, false);
+        self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
+        self.agents.update(cx, |agents, cx| agents.show(&session, cx));
+        self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.read(window, cx);
         self.focus(window, cx);
@@ -98,7 +127,7 @@ impl SessionView {
     /// The cursor goes to the follow-up box when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
-        if composer.open() && !self.on_changes { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+        if composer.open() && !self.on_changes && !self.whole { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
     }
 
     /// Something changed on this computer. Only what belongs to this session is read again.
@@ -109,9 +138,13 @@ impl SessionView {
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
             if spoke {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
+                self.marks.update(cx, |m, cx| m.refresh(cx));
             }
             self.read(window, cx);
+        } else {
+            self.composer.update(cx, |c, cx| c.check(window, cx));
         }
+        self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         cx.notify();
     }
 
@@ -121,7 +154,7 @@ impl SessionView {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), cx));
+                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), window, cx));
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }
@@ -138,8 +171,16 @@ impl SessionView {
             State::Elsewhere => Place::Elsewhere(words::computer(&self.session).unwrap_or("the computer it ran on").into()),
             _ => Place::Here,
         };
-        let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone() };
-        self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+        let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
+        self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
+    }
+
+    /// Only while the conversation is on the screen.
+    pub fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
+        if !self.changes_seen(window) || !(self.whole || self.narrow(window)) {
+            self.marks.update(cx, |m, cx| m.step(step, cx));
+        }
     }
 
     pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,6 +189,11 @@ impl SessionView {
             self.focus(window, cx);
         } else {
             self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+            self.whole = false;
+            if !self.changes_seen(window) {
+                // The focus may have been in the panel.
+                self.focus(window, cx);
+            }
         }
         self.show_changes(window, cx);
         cx.notify();
@@ -178,6 +224,20 @@ impl SessionView {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)))
     }
 
+    /// Gives the panel the whole width, and back.
+    fn widen(&self, cx: &mut Context<Self>) -> Button {
+        let (icon, words) = if self.whole { (IconName::Minimize, "Show the conversation too") } else { (IconName::Maximize, "Use the whole width") };
+        Button::new("widen").ghost().flex_none().icon(icon).accessibility_label(words).tooltip(words).on_click(cx.listener(|this, _, _, cx| {
+            this.whole ^= true;
+            cx.notify();
+        }))
+    }
+
+    /// Only the panel is there, and there is room for its tabs beside the title.
+    fn in_one_row(&self, window: &Window) -> bool {
+        self.whole && self.changes_seen(window) && !self.narrow(window)
+    }
+
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let session = &self.session;
         let title = SharedString::from(session.title.clone());
@@ -205,17 +265,14 @@ impl SessionView {
                     .text_color(cx.theme().muted_foreground)
                     .child(words::state(session)),
             )
-            .child(div().flex_1())
-            .children((!self.changes_seen(window)).then(|| self.toggle(window, cx)));
+            .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
+            // The title is cut before the tabs are.
+            .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    fn commits(&self) -> &[Commit] {
-        self.detail.as_ref().map_or(&[], |detail| &detail.commits)
-    }
-
-    /// The changes and the commits, each behind a tab.
-    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The tabs of the panel, and at the end the buttons that widen and close it.
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
             let (here, theme) = (self.tab == tab, cx.theme());
             let quiet = theme.muted_foreground;
@@ -226,90 +283,80 @@ impl SessionView {
                 .rounded(theme::RADIUS)
                 .role(Role::Tab)
                 .aria_selected(here)
-                .accessibility_label(if count > 0 { format!("{name}, {count}") } else { name.into() })
+                .accessibility_label(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() })
                 .when(here, |b| b.bg(theme.sidebar_accent))
                 .child(
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
                         .child(div().when(!here, |d| d.text_color(quiet)).child(name))
-                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(count.to_string()))),
+                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.tab == tab {
+                        // A second click leaves the commit or the agent that is open.
+                        match tab {
+                            Tab::Commits => this.commits.update(cx, |commits, cx| commits.close(window, cx)),
+                            Tab::Agents => this.agents.update(cx, |agents, cx| agents.close(window, cx)),
+                            Tab::Changes => {}
+                        }
+                    }
                     this.tab = tab;
+                    // The arrow keys work in a list at once.
+                    match tab {
+                        Tab::Commits => this.commits.focus_handle(cx).focus(window, cx),
+                        Tab::Agents => this.agents.focus_handle(cx).focus(window, cx),
+                        Tab::Changes => {}
+                    }
                     cx.notify();
                 }))
         };
         let tabs = h_flex()
             .id("tabs")
             .role(Role::TabList)
-            .aria_label("Changes and commits")
+            .aria_label("Changes, commits and agents")
             .gap(theme::TIGHT)
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
-            .child(tab(Tab::Commits, "Commits", self.commits().len(), cx));
-        let row = h_flex().flex_1().min_w_0().pr(theme::NEAR).child(tabs).child(div().flex_1()).child(self.toggle(window, cx));
+            .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx))
+            // Only for a session that has any, or may have some while older ones are still read.
+            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", count, cx)));
+        h_flex()
+            .gap(theme::TIGHT)
+            // The space around the tabs is for the focus ring.
+            .child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden())
+            .children((!self.narrow(window)).then(|| self.widen(cx)))
+            .child(self.toggle(window, cx).flex_none())
+    }
+
+    /// The changes, the commits and the agents, each behind a tab.
+    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
-        let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
+        let bar = (!self.in_one_row(window)).then(|| {
+            // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the buttons always stay.
+            let row = div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
+            TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)
+        });
         let body = match self.tab {
             Tab::Changes => still(&self.changes, window),
-            Tab::Commits => self.commit_list(cx),
+            Tab::Commits => still(&self.commits, window),
+            Tab::Agents => still(&self.agents, window),
         };
         v_flex()
             .size_full()
             .bg(canvas)
-            .child(div().id("side-header").flex_none().w_full().child(bar.child(row)))
+            .children(bar.map(|bar| div().id("side-header").flex_none().w_full().child(bar)))
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
-    }
-
-    fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.commits().is_empty() {
-            let known = self.detail.is_some();
-            return div().size_full().when(known, |d| d.child(changes_view::note(Some("No commits"), "This session has not committed anything.", cx))).into_any_element();
-        }
-        let row = |this: &Self, ix: usize, cx: &mut Context<Self>| {
-            let commit = this.commits().get(ix)?;
-            let (hash, message) = (commit.hash.clone(), shown_path(commit.message.lines().next().unwrap_or_default()));
-            let short = div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family(cx.theme().mono_font_family.clone());
-            let row = Button::new(("commit", ix))
-                .ghost()
-                .w_full()
-                .h(theme::FILE_ROW)
-                .px(px(10.))
-                .rounded(theme::ROW_RADIUS)
-                .accessibility_label(format!("{message}, {hash}"))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(theme::CLOSE)
-                        .text_size(theme::BODY)
-                        .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
-                        .child(short.child(hash.clone())),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.tab = Tab::Changes;
-                    this.changes.update(cx, |changes, cx| changes.show_commit(&hash, window, cx));
-                    cx.notify();
-                }));
-            Some(div().w_full().px(theme::ROW_SIDE).child(row))
-        };
-        uniform_list(
-            "commits",
-            self.commits().len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| row(this, ix, cx)).collect::<Vec<_>>()),
-        )
-        .size_full()
-        .py(theme::ROW_SIDE)
-        .into_any_element()
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
         v_flex()
+            .relative()
             .size_full()
             // Text scrolls away below the header, so a line shows where.
             .border_t_1()
             .border_color(cx.theme().border)
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
+            .child(div().absolute().inset_0().child(still(&self.marks, window)))
             .child(self.composer.clone())
     }
 }
@@ -327,9 +374,13 @@ impl Render for SessionView {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }
+        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx), self.agents.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
+            // The window became too narrow for the panel. Without a focus on the page no key would work.
+            cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
+        }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();
-        if !seen || narrow {
+        if !seen || narrow || self.whole {
             let body = if seen { self.side(window, cx) } else { self.conversation(window, cx) };
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }

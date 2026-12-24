@@ -6,13 +6,16 @@ use crate::graph;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
-use agentmind_messaging::{self as messaging, Agent};
-use agentmind_sync::{self as sync, Handler, Link, Live, Near, Network, Reach, Team, random_id};
+use agentmind_messaging::{self as messaging, Agent, Outcome};
+use agentmind_sync::{self as sync, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
+use tokio::sync::Notify;
+use tokio::task::{JoinHandle, block_in_place};
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -23,6 +26,10 @@ pub struct Others {
     started: Condvar,
     /// As team sync knew them a moment ago, so that nobody has to wait for it.
     near: Mutex<(Vec<Near>, Reach)>,
+    /// There may be follow-ups to hand over now.
+    post: Notify,
+    /// `near` has news that the board does not know yet.
+    news: AtomicBool,
     /// The ids of requests that may have arrived although the answer was lost. With the same id they are not done twice.
     unsure: Mutex<HashMap<[String; 3], String>>,
 }
@@ -30,7 +37,7 @@ pub struct Others {
 impl Others {
     pub fn new(network: Network) -> Self {
         let (running, started) = Default::default();
-        Self { network, running, started, near: Mutex::default(), unsure: Mutex::default() }
+        Self { network, running, started, near: Mutex::default(), post: Notify::new(), news: AtomicBool::default(), unsure: Mutex::default() }
     }
 
     /// Keeps up the connections to the team until the engine stops.
@@ -51,11 +58,12 @@ impl Others {
         *held(&self.running) = Some((runtime.clone(), team.clone()));
         self.started.notify_all();
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
+        let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), changed.clone()));
         let end = loop {
             if !wait(woken, PAUSE) {
                 break Ok(());
             }
-            if syncing.is_finished() || watching.is_finished() {
+            if syncing.is_finished() || watching.is_finished() || sending.is_finished() {
                 break Err("the connection to the team ended".into());
             }
         };
@@ -68,21 +76,49 @@ impl Others {
         loop {
             // Another process can change the team too, so look now and then without news.
             let _ = timeout(PAUSE, news.changed()).await;
-            match self.look(&team).await {
-                Ok(true) => changed(),
-                Ok(false) => {}
-                Err(e) => eprintln!("agentmind: the team cannot be read: {e}"),
+            if let Err(e) = self.look(&team).await {
+                eprintln!("agentmind: the team cannot be read: {e}");
+            }
+            if self.news.swap(false, Ordering::SeqCst) {
+                changed();
             }
         }
     }
 
-    /// Takes over how the team is now. Returns whether the board has to show something else.
-    async fn look(&self, team: &Team) -> sync::Res<bool> {
+    /// Hands over the follow-ups that wait for computers which can be reached now.
+    async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn() + Clone + Send + 'static) {
+        let mut sending: HashMap<String, JoinHandle<()>> = HashMap::new();
+        loop {
+            let awaited = block_in_place(|| messaging::awaited(&held(&store)).map_err(text));
+            sending.retain(|_, task| !task.is_finished());
+            for near in self.near().into_iter().filter(|near| near.link.online() && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
+                // One after the other to each computer, and none waits for another computer.
+                let send = || tokio::spawn(send_to(team.clone(), store.clone(), near.peer.id.clone(), changed.clone()));
+                sending.entry(near.peer.id.clone()).or_insert_with(send);
+            }
+            if let Err(e) = awaited {
+                eprintln!("agentmind: the follow-ups for other computers cannot be read: {e}");
+            }
+            let _ = timeout(PAUSE, self.post.notified()).await;
+        }
+    }
+
+    /// Tells that a follow-up for another computer was written.
+    pub fn post(&self) {
+        self.post.notify_one();
+    }
+
+    /// Takes over how the team is now, and notes whether the board has to show something else.
+    async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
         let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.live.clone())).collect::<Vec<_>>();
         let new = shown(&now.0);
         let old = std::mem::replace(&mut *held(&self.near), now);
-        Ok(shown(&old.0) != new)
+        if shown(&old.0) != new {
+            self.news.store(true, Ordering::SeqCst);
+            self.post.notify_one(); // Somebody may be back, for whom follow-ups wait.
+        }
+        Ok(())
     }
 
     pub fn near(&self) -> Vec<Near> {
@@ -136,6 +172,34 @@ impl Others {
     }
 }
 
+/// Until all are handed over, or one is not taken now. That one goes first the next time.
+async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, computer: String, changed: impl Fn()) {
+    let next = || block_in_place(|| messaging::next_for(&held(&store), &computer).map_err(text));
+    loop {
+        let sent = match next() {
+            Ok(Some(sent)) => sent,
+            Ok(None) => return,
+            Err(e) => return eprintln!("agentmind: a follow-up for another computer cannot be read: {e}"),
+        };
+        changed();
+        let outcome = match team.follow_up(&computer, &sent.request, &sent.session, &sent.text).await {
+            Delivery::Done => Outcome::There,
+            Delivery::Refused(why) => Outcome::Failed(why),
+            Delivery::NotSent(Link::Removed) => Outcome::Failed("That computer no longer knows this one, so it needs a new invite.".into()),
+            Delivery::NotSent(_) => Outcome::NotSent,
+            Delivery::Unsure => Outcome::Unsure,
+        };
+        if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {
+            // It stays marked as being sent, and goes again with the same request.
+            return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
+        }
+        changed();
+        if matches!(outcome, Outcome::NotSent | Outcome::Unsure) {
+            return;
+        }
+    }
+}
+
 /// This computer, as teammates reach it. What they name is checked against what is really here.
 struct Here {
     folders: Folders,
@@ -167,12 +231,43 @@ impl Handler for Here {
         let mut sessions: Vec<_> = self.agents.live().into_values().collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let store = held(&self.store);
-        let folders = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| f.path).collect();
+        let folders = graph::folders(&store.conn).unwrap_or_default();
+        let (projects, folders) = folders.into_iter().map(|f| (f.project, f.path)).unzip();
         // An agent that has worked here is installed here.
         let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
         agents.sort();
         agents.dedup();
-        Live { sessions, folders, agents }
+        Live { sessions, folders, projects, agents }
+    }
+
+    fn fate(&self, queued: &str, sender: &Peer) -> Fate {
+        let status = queued.parse().ok().map(|id| messaging::status_for(&held(&self.store), id, &sender.id));
+        match status {
+            Some(Ok(Some(status))) if status == "sent" => Fate::Sent,
+            Some(Ok(Some(status))) => match status.strip_prefix("failed: ") {
+                Some(why) => Fate::Failed(why.into()),
+                None => Fate::Waits,
+            },
+            // It could not be read now. The teammate asks again.
+            Some(Err(_)) => Fate::Waits,
+            _ => Fate::Gone,
+        }
+    }
+
+    fn unanswered(&self, computer: &str) -> Vec<String> {
+        messaging::unanswered(&held(&self.store), computer).unwrap_or_default()
+    }
+
+    fn ended(&self, computer: &str, request: &str, fate: Fate) {
+        let status = match fate {
+            Fate::Waits => return,
+            Fate::Sent => "sent".into(),
+            Fate::Failed(why) => format!("failed: {why}"),
+            Fate::Gone => "failed: It was removed on that computer before its agent took it.".into(),
+        };
+        if let Err(e) = messaging::ended(&held(&self.store), computer, request, &status) {
+            eprintln!("agentmind: the end of a follow-up was not saved: {e}");
+        }
     }
 
     fn changed_files(&self, session: &str, scope: &Scope) -> Reply<Vec<FileChange>> {
