@@ -96,7 +96,8 @@ impl App {
 
     /// `network` is how to reach the team. Nothing is connected without one.
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
-        let lock = File::create(folders.data.join("engine.lock")).map_err(text)?;
+        // Not emptied, in case Windows refuses that while another process holds the lock.
+        let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
         lock.try_lock().map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),

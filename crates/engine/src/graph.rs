@@ -93,6 +93,12 @@ pub struct Message {
     pub body: String,
     /// Local time as `2026-01-31 14:05`, or empty.
     pub at: String,
+    /// The seconds since the message before it.
+    pub after: Option<i64>,
+    /// What the session edited and committed since the message before it.
+    // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
+    pub files: Vec<String>,
+    pub commits: Vec<Commit>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -306,13 +312,12 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
 
 pub fn commits(conn: &Connection, session: &str) -> Result<Vec<Commit>> {
     let labels = linked(conn, session, "committed")?;
-    Ok(labels
-        .into_iter()
-        .map(|label| {
-            let (hash, message) = label.split_once(' ').unwrap_or((&label, ""));
-            Commit { hash: hash.into(), message: message.into() }
-        })
-        .collect())
+    Ok(labels.iter().map(|label| commit(label)).collect())
+}
+
+fn commit(label: &str) -> Commit {
+    let (hash, message) = label.split_once(' ').unwrap_or((label, ""));
+    Commit { hash: hash.into(), message: message.into() }
 }
 
 /// Where a session on this computer runs. None when its transcript is not here.
@@ -339,48 +344,74 @@ fn linked(conn: &Connection, session: &str, rel: &str) -> Result<Vec<String>> {
 /// One page of a session, oldest message first.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     let today = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
-    Ok(match place {
+    let (read, older, newer) = match place {
         Place::Latest => {
             let (messages, older) = read(conn, session, "", None)?;
-            Page { today, messages, older, newer: false }
+            (messages, older, false)
         }
         Place::Before(key) => {
             let (messages, older) = read(conn, session, "<", Some(key))?;
-            Page { today, messages, older, newer: true }
+            (messages, older, true)
         }
         Place::After(key) => {
             let (messages, newer) = read(conn, session, ">", Some(key))?;
-            Page { today, messages, older: true, newer }
+            (messages, true, newer)
         }
         Place::Around(key) => {
             let (mut messages, older) = read(conn, session, "<=", Some(key))?;
             let (after, newer) = read(conn, session, ">", Some(key))?;
             messages.extend(after);
-            Page { today, messages, older, newer }
+            (messages, older, newer)
         }
-    })
+    };
+    Ok(Page { today, messages: with_work(conn, session, read)?, older, newer })
+}
+
+/// A message with its exact time and that of the message before it.
+type Timed = (Message, String, String);
+
+/// Gives every message the files and commits since the one before it.
+fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
+    if let (Some((_, _, from)), Some((_, to, _))) = (read.first(), read.last()) {
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.rel, n.label, e.at FROM edge e JOIN node n ON n.id = e.dst
+             WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
+        )?;
+        let work: Vec<(String, String, String)> =
+            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_>>()?;
+        for (rel, label, at) in work {
+            let next = read.partition_point(|(_, said, _)| *said < at);
+            let message = &mut read[next].0;
+            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label)) }
+        }
+    }
+    Ok(read.into_iter().map(|(message, _, _)| message).collect())
 }
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.
-fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Message>, bool)> {
+fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Timed>, bool)> {
     let order = if from == ">" { "ASC" } else { "DESC" };
     let bound = if from.is_empty() {
         "?2 IS NULL".to_string()
     } else {
-        format!("(n.at, n.rowid) {from} (SELECT at, rowid FROM node WHERE rowid = ?2)")
+        format!("(t, r) {from} (SELECT at, rowid FROM node WHERE rowid = ?2)")
     };
     // Picks the rows first, so sorting a long session never carries its message bodies.
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT m.rowid, m.label, m.body, coalesce(strftime('%Y-%m-%d %H:%M', m.at, 'localtime'), '') FROM (
-           SELECT n.rowid AS r, n.at AS t FROM edge e JOIN node n ON n.id = e.src
-           WHERE e.dst = ?1 AND e.rel = 'said_in' AND {bound}
-           ORDER BY n.at {order}, n.rowid {order} LIMIT {})
+        "SELECT m.rowid, m.label, m.body, coalesce(strftime('%Y-%m-%d %H:%M', t, 'localtime'), ''), unixepoch(t) - unixepoch(before), t,
+           coalesce(before, '')
+         FROM (
+           SELECT * FROM (
+             SELECT n.rowid AS r, n.at AS t, lag(n.at) OVER (ORDER BY n.at, n.rowid) AS before
+             FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in')
+           WHERE {bound} ORDER BY t {order}, r {order} LIMIT {})
          JOIN node m ON m.rowid = r ORDER BY t {order}, r {order}",
         PAGE + 1
     ))?;
     let mut messages = stmt
         .query_map(params![session, key], |r| {
-            Ok(Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)? })
+            let (files, commits) = (Vec::new(), Vec::new());
+            Ok((Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits }, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;
     let more = messages.len() > PAGE;
@@ -552,6 +583,37 @@ mod tests {
         assert_eq!(middle.messages[59].body, "note 75 about coupons");
         let end = page(Place::After(all.messages[140].key));
         assert_eq!((end.messages.len(), end.newer), (9, false));
+    }
+
+    #[test]
+    fn a_message_has_the_work_since_the_one_before_it() {
+        let graph = graph("work");
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        for (key, who, at) in [("0", "user", "10:00:00"), ("1", "assistant", "10:04:10"), ("2", "assistant", "10:05:00")] {
+            let (id, at) = (format!("message:b:{key}"), format!("2026-03-01T{at}.000Z"));
+            put_node(&tx, &id, "message", who, "Text", &at).unwrap();
+            put_edge(&tx, &id, "said_in", "session:b", &at).unwrap();
+        }
+        for (id, kind, label, rel, at) in [
+            ("file:b", "file", "src/cart.rs", "edited", "10:02:00"),
+            ("commit:b", "commit", "1a2b3c4 Round once", "committed", "10:04:10"),
+            // Nothing was said after it yet.
+            ("file:c", "file", "src/late.rs", "edited", "10:06:00"),
+        ] {
+            let at = format!("2026-03-01T{at}.000Z");
+            put_node(&tx, id, kind, label, "", &at).unwrap();
+            put_edge(&tx, "session:b", rel, id, &at).unwrap();
+        }
+        tx.commit().unwrap();
+        let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
+        let all = read(Place::Latest);
+        assert_eq!(all.iter().map(|m| m.after).collect::<Vec<_>>(), [None, Some(250), Some(50)]);
+        assert_eq!(all[1].files, ["src/cart.rs"]);
+        assert_eq!(all[1].commits[0].message, "Round once");
+        assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
+        // The same when the page starts there.
+        assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
     }
 
     #[test]

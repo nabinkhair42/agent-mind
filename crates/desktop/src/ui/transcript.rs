@@ -2,25 +2,49 @@
 
 use super::{Shared, secret};
 use crate::theme;
+use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::{Page, Place};
 use agentmind_desktop::words;
-use gpui_kit::component::button::Button;
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 /// Older messages are read when this many are left above the view.
 const AHEAD: usize = 12;
+/// An opened line of work names this many files; the rest are a number.
+const NAMED: usize = 20;
+/// The space above the first message and below the last.
+const ENDS: Pixels = px(28.);
 
 struct Row {
     key: i64,
     you: bool,
     time: String,
     body: SharedString,
+    /// What the agent did before this message.
+    work: Option<Work>,
+}
+
+struct Work {
+    label: SharedString,
+    /// Names with their folders, and hashes with their messages.
+    files: Vec<(String, String)>,
+    commits: Vec<(String, String)>,
+}
+
+/// Where the conversation starts on the screen, and where each row on it does.
+#[derive(Default)]
+struct Drawn {
+    start: Pixels,
+    rows: Vec<(usize, Pixels)>,
 }
 
 pub struct Transcript {
@@ -28,11 +52,14 @@ pub struct Transcript {
     session: Option<String>,
     agent: &'static str,
     rows: Rc<Vec<Row>>,
+    /// The messages whose line of work is open.
+    opened: Rc<HashSet<i64>>,
     older: bool,
     newer: bool,
     /// None until the first page of this session arrives.
     answer: Option<Result<(), String>>,
     scroller: Entity<MessageScrollerState>,
+    drawn: Rc<RefCell<Drawn>>,
     task: Option<Task<()>>,
     /// New messages were announced while a page was being read.
     again: bool,
@@ -51,10 +78,12 @@ impl Transcript {
             session: None,
             agent: "Agent",
             rows: Rc::default(),
+            opened: Rc::default(),
             older: false,
             newer: false,
             answer: None,
             scroller,
+            drawn: Rc::default(),
             task: None,
             again: false,
             _watch: watch,
@@ -63,7 +92,7 @@ impl Transcript {
 
     pub fn open(&mut self, session: String, agent: &'static str, message: Option<i64>, cx: &mut Context<Self>) {
         (self.session, self.agent) = (Some(session), agent);
-        (self.rows, self.answer, self.again) = (Rc::default(), None, false);
+        (self.rows, self.opened, self.answer, self.again) = (Rc::default(), Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
@@ -144,6 +173,24 @@ impl Transcript {
         self.rows = Rc::new(new);
     }
 
+    fn unfold(&mut self, key: i64, cx: &mut Context<Self>) {
+        let opened = Rc::make_mut(&mut self.opened);
+        if !opened.remove(&key) {
+            opened.insert(key);
+        }
+        if let Some(ix) = self.rows.iter().position(|row| row.key == key) {
+            // At its end the list grows upward, which would take the line away from under the pointer.
+            let drawn = self.drawn.borrow();
+            let top = drawn.start + ENDS;
+            let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).map(|&(item_ix, y)| ListOffset { item_ix, offset_in_item: top - y });
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(ix..ix + 1, cx);
+                first.map(|first| scroller.scroll_to_offset(first, cx));
+            });
+        }
+        cx.notify();
+    }
+
     fn latest(&mut self, cx: &mut Context<Self>) {
         self.read(Place::Latest, cx);
     }
@@ -157,12 +204,61 @@ fn rows(page: Page) -> Rows {
         let you = m.who == "user";
         // People expect their own line breaks to stay; Markdown would join the lines.
         let body = if you { m.body.replace('\n', "  \n") } else { m.body };
-        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into() }
+        let work = words::worked(m.after.filter(|_| !you), m.files.len(), m.commits.len()).map(|label| Work {
+            label: label.into(),
+            files: m.files.iter().map(|path| in_folder(&shown_path(path))).collect(),
+            commits: m.commits.into_iter().map(|c| (c.hash, shown_path(&c.message))).collect(),
+        });
+        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), work }
     };
     (page.messages.into_iter().map(row).collect(), page.older, page.newer)
 }
 
-fn message(rows: &[Row], ix: usize, agent: &'static str, cx: &App) -> AnyElement {
+/// The name of a file, and its folder.
+fn in_folder(path: &str) -> (String, String) {
+    path.rsplit_once('/').map_or((path.into(), String::new()), |(folder, name)| (name.into(), folder.into()))
+}
+
+/// "Worked for 4 min", which opens to the files and commits of that time.
+fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+    let (quiet, view) = (cx.theme().muted_foreground, view.clone());
+    let line = v_flex().w_full().pb(theme::NEAR).text_size(theme::BODY).text_color(quiet);
+    if work.files.is_empty() && work.commits.is_empty() {
+        return line.child(work.label.clone()).into_any_element();
+    }
+    let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+    let button = Button::new(("work", key as u64))
+        .ghost()
+        .small()
+        .ml(-theme::CLOSE)
+        .px(theme::CLOSE)
+        .accessibility_label(work.label.clone())
+        .aria_expanded(open)
+        .child(h_flex().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(work.label.clone()).child(Icon::new(icon).with_size(theme::BODY)))
+        .on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, cx)));
+    let row = |icon: Icon, first: AnyElement, second: AnyElement| {
+        h_flex().w_full().min_w_0().gap(theme::CLOSE).child(icon.with_size(theme::SMALL_ICON).flex_none()).child(first).child(second)
+    };
+    let name = |name: &str| div().flex_none().max_w(relative(0.7)).text_color(cx.theme().foreground).child(secret::line("name", name, cx)).into_any_element();
+    let files = work.files.iter().take(NAMED).map(|(file, folder)| {
+        row(Icon::new(IconName::File), name(file), div().min_w_0().truncate().text_size(theme::SMALL).child(folder.clone()).into_any_element())
+    });
+    let more = work.files.len().saturating_sub(NAMED);
+    let commits = work.commits.iter().map(|(hash, message)| {
+        let hash = div().flex_none().text_size(theme::SMALL).font_family(cx.theme().mono_font_family.clone()).child(hash.clone());
+        let message = div().min_w_0().text_color(cx.theme().foreground).child(secret::line("commit", message, cx));
+        row(Icon::new(assets::IconName::GitCommitHorizontal), message.into_any_element(), hash.into_any_element())
+    });
+    line.items_start()
+        .child(button)
+        .when(open, |d| {
+            let more = (more > 0).then(|| h_flex().pl(theme::SMALL_ICON + theme::CLOSE).child(format!("{} more", words::count(more, "file"))));
+            d.child(v_flex().id("done").w_full().pt(theme::TIGHT).gap(px(6.)).children(files).children(more).children(commits))
+        })
+        .into_any_element()
+}
+
+fn message(rows: &[Row], ix: usize, agent: &'static str, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, theme) = (&rows[ix], cx.theme());
     let last = rows.get(ix + 1).is_none_or(|next| next.you != row.you);
     let name = if row.you { "You" } else { agent };
@@ -180,7 +276,7 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, cx: &App) -> AnyElement
         });
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
-        true => text.ml_auto().max_w(relative(0.82)).px(theme::BUBBLE_RADIUS).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme.muted),
+        true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
     };
     // Who speaks shows in the shape. Screen readers get it in words, with the time.
@@ -189,7 +285,14 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, cx: &App) -> AnyElement
         .w_full()
         .flex()
         .justify_center()
-        .child(said.w_full().max_w(theme::MEASURE).flex().pb(if last { px(6.) } else { px(0.) }).child(text))
+        .child(
+            v_flex()
+                .w_full()
+                .max_w(theme::MEASURE)
+                .pb(if last { theme::CLOSE } else { px(0.) })
+                .children(row.work.as_ref().map(|done| work(row.key, done, opened.contains(&row.key), view, cx)))
+                .child(said.w_full().flex().child(text)),
+        )
         .into_any_element()
 }
 
@@ -214,19 +317,26 @@ impl Render for Transcript {
             Some(Ok(())) if empty => return note("Nothing was said in this session yet.".into()),
             _ => {}
         }
-        let (rows, agent, partial) = (self.rows.clone(), self.agent, self.newer);
+        let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
+        self.drawn.borrow_mut().rows.clear();
+        let (drawn, place) = (self.drawn.clone(), self.drawn.clone());
         div()
             .relative()
             .size_full()
+            .on_prepaint(move |bounds, _, _| place.borrow_mut().start = bounds.top())
             .child(
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, _, cx| match rows.get(ix) {
-                    Some(_) => message(&rows, ix, agent, cx),
+                    Some(_) => {
+                        let drawn = drawn.clone();
+                        let row = div().child(message(&rows, ix, agent, &opened, &view, cx));
+                        row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
+                    }
                     None => div().into_any_element(),
                 })
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(px(28.)).py(px(28.)))
+                .with_list_style(StyleRefinement::default().px(ENDS).py(ENDS))
                 .with_row_style(StyleRefinement::default().pb(theme::APART))
                 .size_full(),
             )

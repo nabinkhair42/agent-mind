@@ -5,14 +5,6 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// A titled section that fills the space it is given. Never put one inside another.
-pub fn panel(header: impl IntoElement, body: impl IntoElement, cx: &App) -> Div {
-    tray(cx)
-        .size_full()
-        .child(h_flex().flex_none().w_full().h(theme::PANEL_HEADER).px(theme::CLOSE).gap(theme::CLOSE).child(header))
-        .child(surface(cx).flex_1().min_h_0().child(body))
-}
-
 pub fn tray(cx: &App) -> Div {
     v_flex().min_w_0().p(theme::TIGHT).rounded(theme::TRAY_RADIUS).bg(cx.theme().muted)
 }

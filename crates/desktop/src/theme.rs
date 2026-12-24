@@ -79,11 +79,16 @@ pub const QUEUE: Pixels = px(168.);
 pub const MARKER: Pixels = px(2.);
 /// Rows in the search results and the list of changed files.
 pub const HIT_ROW: Pixels = px(60.);
-pub const FILE_ROW: Pixels = px(28.);
+pub const FILE_ROW: Pixels = px(30.);
+/// The space and the round corners of a row that lies free in a list.
+pub const ROW_SIDE: Pixels = px(6.);
+pub const ROW_RADIUS: Pixels = px(7.);
 
 /// The conversation's column, and the round corners in it.
 pub const MEASURE: Pixels = px(620.);
-pub const BUBBLE_RADIUS: Pixels = px(14.);
+pub const BUBBLE_RADIUS: Pixels = px(18.);
+/// The tabs above the changes.
+pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
@@ -119,6 +124,8 @@ struct Colors {
     added: &'static str,
     /// The bar that stands in for a secret.
     secret: &'static str,
+    /// What the person said.
+    bubble: &'static str,
 }
 
 const LIGHT: Colors = Colors {
@@ -142,6 +149,7 @@ const LIGHT: Colors = Colors {
     danger: "#c8102e",
     added: "#166b2f",
     secret: "#b5b5b5",
+    bubble: "#e6edfd",
 };
 
 const DARK: Colors = Colors {
@@ -165,6 +173,7 @@ const DARK: Colors = Colors {
     danger: "#ff6467",
     added: "#4ac26b",
     secret: "#5c5c5c",
+    bubble: "#1c398e",
 };
 
 /// Gives both looks and the fonts to the kit. Call `show` next.
@@ -215,6 +224,11 @@ pub fn red_on_tray(theme: &Theme) -> Hsla {
 /// The line around a card under the pointer.
 pub fn strong_line(theme: &Theme) -> Hsla {
     theme.chart_3
+}
+
+/// The box around what the person said.
+pub fn bubble(theme: &Theme) -> Hsla {
+    theme.chart_4
 }
 
 /// The kit has no name for this color, so it travels as the one for placeholders, which AgentMind does not use.
@@ -289,6 +303,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         (c.accent_on_tray, vec![&mut to.chart_1]),
         (c.danger_on_tray, vec![&mut to.chart_2]),
         (c.strong, vec![&mut to.chart_3]),
+        (c.bubble, vec![&mut to.chart_4]),
         // Without this the kit paints a track over the end of every row.
         ("#ffffff00", vec![&mut to.scrollbar]),
     ] {

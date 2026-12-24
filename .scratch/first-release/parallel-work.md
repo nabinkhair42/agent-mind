@@ -72,3 +72,36 @@ Look for, in this order:
 5. **Code that can be deleted.**
 
 Prove each finding with a small test or exact steps, in a temporary folder outside the project. Leave out matters of taste. Report at most 15 findings, the worst first: the file and line, what happens to a person, the proof, and the smallest fix.
+
+## Task: lead
+
+**Goal:** lead the project: finish the Mac app, and check and merge the work of the other sessions. One session does this at a time. It is the only one that works in the project folder on `main`, and the only one that talks with the owner about the whole app. The rule about `crates/desktop/src/ui` does not apply to it.
+
+**Read first:** `docs/continue.md`, above all what the owner wants and what to ask before.
+
+### 1. Finish the Mac app, so that the owner can look at it
+
+Branch `window`, already checked out in `../new-feature-window`. Nothing in it is unfinished. Do the issues in this order: **21 (the Codex look), 17 (Settings), 22 (New task)**. Commit after each part. Show the owner screenshots after each issue, in light and dark, with few words, and open the real app with made-up data for them. How to do both is in `.local/window/README.md` in the project folder, which is not in git.
+
+### 2. Merge the other sessions
+
+These run at the same time, on the owner's Max plan, each in its own copy:
+
+| Session | Branch and folder | Does |
+|---|---|---|
+| Linux | `linux`, `../new-feature-linux` | builds and tries the app and the window on Linux, and the checks for each change |
+| Speed | `speed`, `../new-feature-speed` | measures a very large history and fixes what is slow |
+| More agents | `more-agents`, `../new-feature-more-agents` | OpenCode, GitHub Copilot, Antigravity |
+| Packaging | `packaging`, `../new-feature-packaging` | a Mac app to install with a double click |
+| Review | none | looks for bugs and security holes, changes nothing |
+
+Never work in their folders. The owner pastes each report into this session. For each one: read the whole change, merge `main` into it, run all tests and clippy, try the riskiest claim yourself, and only then merge it into `main`. Then remove its copy and branch. `speed` and `window` both changed `crates/engine/src/graph.rs`, so look closely there. Turn each real finding of the review into an issue, and fix the worst first.
+
+### 3. After that
+
+- Issue 20: show the agents that a session started. The owner asked for it.
+- Issue 06: everything together, then one commit for formatting.
+- Issue 09: the owner's Windows PC.
+- **Known and not fixed:** if Codex installed with npm answers too late, AgentMind gives up but Codex can keep running, and trying again can start the same task twice.
+
+Several builds run on this Mac at the same time and its disk is nearly full: check the free space before a build, and use one build folder.
