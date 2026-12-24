@@ -232,8 +232,8 @@ impl Chooser {
         let title = hide(&mention::title(&session.title));
         let taken = |name: &String| matches!(self.chosen.get(name), Some(Named::File(_))) || matches!(self.chosen.get(name), Some(Named::Session(id, ..)) if *id != session.id);
         // Two sessions can have one title.
-        let names = std::iter::once(title.clone()).chain((2..).map(|n| format!("{title} {n}"))).map(|title| mention::mention(&title));
-        let name = names.into_iter().find(|name| !taken(name)).unwrap_or_default();
+        let mut names = std::iter::once(title.clone()).chain((2..).map(|n| format!("{title} {n}"))).map(|title| mention::mention(&title));
+        let name = names.find(|name| !taken(name)).unwrap_or_default();
         self.chosen.insert(name.clone(), Named::Session(session.id.clone(), icons::agent(session.agent), None));
         let (backend, id, key) = (self.shared.backend.clone(), session.id.clone(), name.clone());
         cx.spawn(async move |this, cx| {

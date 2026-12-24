@@ -1,5 +1,6 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
+mod agent_menu;
 mod agents;
 mod board;
 mod commits;
@@ -9,7 +10,6 @@ mod icons;
 mod marks;
 mod new_task;
 pub mod panel;
-mod agent_menu;
 mod picker;
 mod results;
 pub mod secret;

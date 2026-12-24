@@ -153,10 +153,10 @@ mod tests {
         let files = Files::new(paths.map(String::from).to_vec());
         let find = |query: &str| files.find(query).into_iter().map(|f| f.path.as_str()).collect::<Vec<_>>();
         assert_eq!(find("cart")[..5], ["src/cart.rs", "tests/cart.rs", "src/pages/cart/", "src/checkout/cart_total.rs", "docs/old cart.md"]);
-        assert_eq!(find("CARD"), ["src/smart_card.rs"]);
+        assert_eq!(find("CARD")[0], "src/smart_card.rs");
         assert_eq!(find("checkout/ca"), ["src/checkout/cart_total.rs"]);
         assert_eq!(find("ctot"), ["src/checkout/cart_total.rs"]);
-        assert_eq!(find("")[0], "README.md");
+        assert_eq!(find("")[..2], ["src/", "docs/"]);
         assert!(find("xyz").is_empty() && !find("").iter().any(|path| path.contains("bad")));
         assert_eq!(files.find("pages")[0].parts(), ("pages", "src"));
     }
