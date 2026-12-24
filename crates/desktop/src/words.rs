@@ -12,6 +12,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
         Agent::OpenCode => "OpenCode",
         Agent::Copilot => "GitHub Copilot",
         Agent::Antigravity => "Antigravity",
+        Agent::Kiro => "Kiro",
     })
 }
 
@@ -23,6 +24,7 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
         Agent::OpenCode => "OpenCode",
         Agent::Copilot => "Copilot",
         Agent::Antigravity => "Antigravity",
+        Agent::Kiro => "Kiro",
     })
 }
 
@@ -54,9 +56,13 @@ pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
     }
 }
 
+/// Why no session of Kiro takes a follow-up, open or not.
+pub const KIRO_ONLY_READ: &str = "Kiro lets only one program use a session, so its sessions take no follow-ups yet.";
+
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     match (session.state, &session.blocked) {
+        _ if session.agent == Some(Agent::Kiro) => Err(KIRO_ONLY_READ.into()),
         (State::Finished, _) => Err("This session is finished. Open it again to send a follow-up.".into()),
         (_, Some(why)) => Err(why.clone()),
         (State::Elsewhere, _) => Ok(Some(format!("{} is offline. It gets your follow-up when it is back within 7 days.", computer(session).unwrap_or("Its computer")))),
@@ -323,6 +329,8 @@ mod tests {
         assert_eq!([brief(&offline), state(&offline).into()], ["Offline", "Offline"]);
         let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
         assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
+        let kiro = |state| sending(&Session { agent: Some(Agent::Kiro), ..crate::kept::tests::session("a", 0, state) });
+        assert_eq!([kiro(State::Finished), kiro(State::Elsewhere)], [Err(KIRO_ONLY_READ.into()), Err(KIRO_ONLY_READ.into())]);
         let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
         assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
     }

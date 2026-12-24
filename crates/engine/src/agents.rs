@@ -44,6 +44,7 @@ pub struct Folders {
     pub copilot: PathBuf,
     /// Google's folder, where Antigravity keeps its conversations.
     pub gemini: PathBuf,
+    pub kiro: PathBuf,
     /// VS Code's user data folder.
     pub vscode: PathBuf,
 }
@@ -73,6 +74,7 @@ impl Folders {
             opencode_state: xdg("XDG_STATE_HOME", ".local/state")?,
             copilot: folder("COPILOT_HOME", ".copilot")?,
             gemini: home.join(".gemini"),
+            kiro: folder("KIRO_HOME", ".kiro")?,
             vscode,
         };
         create_private(&found.data)?;
@@ -82,7 +84,13 @@ impl Folders {
 
     /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
-        transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
+        transcripts(&[
+            (Agent::Claude, &self.claude),
+            (Agent::Codex, &self.codex),
+            (Agent::Copilot, &self.copilot),
+            (Agent::Antigravity, &self.gemini),
+            (Agent::Kiro, &self.kiro),
+        ])
     }
 
     fn homes(&self) -> messaging::Homes {
@@ -513,7 +521,7 @@ mod tests {
     fn another_look_finds_what_is_new_and_stores_nothing_twice() {
         let root = std::env::temp_dir().join(format!("agentmind-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), ..Default::default() };
+        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), kiro: root.join("kiro"), ..Default::default() };
         let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
         for folder in [&folders.data, &folders.opencode, &project, &day] {
             std::fs::create_dir_all(folder).unwrap();

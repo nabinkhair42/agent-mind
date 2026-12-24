@@ -244,7 +244,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
-        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity) => ("", &FollowUps::Ready),
+        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro) => ("", &FollowUps::Ready),
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
             return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
@@ -280,6 +280,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
             };
             match agent {
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
+                Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
                 Agent::Copilot if all == can => Standing { line: format!("{line} In a terminal, its sessions take none."), ..Standing::default() },
                 _ if all == can => Standing { line, ..Standing::default() },
                 Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
@@ -473,6 +474,7 @@ mod tests {
         assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
         let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
+        assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
         assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));

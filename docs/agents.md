@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither was Kiro: its part comes from public source code. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -12,8 +12,11 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | OpenCode | `~/.local/share/opencode/opencode.db`, a SQLite database | the session's row |
 | GitHub Copilot, in the terminal and in VS Code | `~/.copilot/session-state/<id>/events.jsonl` | the folder's name |
 | Antigravity | `~/.gemini/<app>/brain/<id>/.system_generated/logs/`, where the app is `antigravity`, `antigravity-cli` or `antigravity-ide` | the folder below `brain` |
+| Kiro's editor, and version 3 of its command line | `~/.kiro/sessions/<hash>/sess_<id>/messages.jsonl` | the folder's name |
+| Kiro's sub-agents | `sub-executions/<id>.jsonl` in the folder of the session | the name of the session's folder |
+| Kiro's command line, version 2 | `~/.kiro/sessions/cli/<id>.jsonl` | the file name |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` and `COPILOT_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `KIRO_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
 
 Things that surprised us in real history:
 
@@ -59,6 +62,18 @@ Antigravity:
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
+Kiro, **not tried with a real Kiro**. Its maker documents no format. This is what the maker's own [Kiro Crew](https://github.com/kirodotdev/KiroCrew/tree/9700c37443b53ca9f913ddb15cedd02fc9efd279) shows, or what at least two of these readers agree on: [AWS Labs](https://github.com/awslabs/aidlc-workflows/tree/abc458999cd90147ebcefb9b8ea0dc492c2984be), [Atuin](https://github.com/atuinsh/atuin/tree/1c0ee691f91544d0debcaef1bf234ca9e5eb602d), [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [AgentsView](https://github.com/kenn-io/agentsview/tree/20dafb61a0734a8b20341431232968546725da2d) and [Tokscale](https://github.com/junhoyeo/tokscale/tree/9dd21d06bfb09594d9b6a2235a2602f382d513fd).
+
+- The editor and version 3 write rows `{"timestamp", "payload": {"type", …}}`. AgentMind reads `user`, `assistant`, `tool_call` and `tool_result`. An `assistant` row with the `operationType` `Reasoning` is its thinking, and `Summary` stands in for old messages. Both are left out.
+- Version 2 writes rows `{"kind", "data"}`: `Prompt`, `AssistantMessage` and `ToolResults`. Only a prompt has a time, so an answer in the graph carries the time of its prompt.
+- No row names the title or the folder. They are in `session.json` beside `messages.jsonl`, or in `<id>.json` for version 2. Kiro finds the title later, so a change of that file alone is read too.
+- The `id` of a row can repeat, so a message is known by its place in the file.
+- A `tool_call` row is written when the tool has ended. So its commits are looked for from the last message on.
+- What sub-agents say is not shown. Their edits and commits count for the session.
+- Kiro can cut a long text in the middle of a word ([report](https://github.com/kirodotdev/Kiro/issues/12763)).
+- Known from one source only, so not used: `denied` and `failed` as the `status` of a `tool_call` (a refused edit therefore counts as an edit), user rows that Kiro wrote itself, `pending_interaction` for a session that waits for its person, and `~/.kiro/session-leases/` for one that is open.
+- Not read: sessions of older editors in `globalStorage/kiro.kiroagent`, those of older command lines in `data.sqlite3`, and those in Kiro's cloud.
+
 ## Live states
 
 | Agent | Source | Tells us |
@@ -67,7 +82,7 @@ Antigravity:
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
-| Copilot in the terminal, Antigravity | nothing is read | they show as Finished |
+| Copilot in the terminal, Antigravity, Kiro | nothing is read | they show as Finished |
 
 The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind.
 
@@ -123,6 +138,8 @@ An exchange with OpenCode ends after ten seconds, however little or much the oth
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
 **Antigravity:** read only. Its app has `agentapi send-message`, but nothing says whether that waits for a busy agent, and it could not be tried without signing in.
+
+**Kiro:** read only. Its documentation says that a session can be active in one process at a time, and a second one is refused ([report](https://github.com/kirodotdev/Kiro/issues/12853)). So an open session cannot be reached. `kiro-cli acp` can go on with a closed one and start new tasks. Neither is built.
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 
