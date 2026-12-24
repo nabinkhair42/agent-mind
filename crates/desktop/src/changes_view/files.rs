@@ -9,6 +9,8 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 pub struct Files {
+    /// How high a row is.
+    height: Pixels,
     shown: Rc<Shown>,
     found: Vec<usize>,
     selected: Option<IndexPath>,
@@ -18,8 +20,8 @@ pub struct Files {
 }
 
 impl Files {
-    pub fn new(shown: Rc<Shown>) -> Self {
-        Self { found: (0..shown.files.len()).collect(), shown, selected: None, query: String::new(), marked: None }
+    pub fn new(shown: Rc<Shown>, height: Pixels) -> Self {
+        Self { height, found: (0..shown.files.len()).collect(), shown, selected: None, query: String::new(), marked: None }
     }
 
     /// The files were read again. The search stays.
@@ -73,7 +75,7 @@ impl ListDelegate for Files {
         let label = SharedString::from(row.label());
         let content = h_flex().id("file").tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
         let content = content.w_full().min_w_0().gap(theme::CLOSE).child(about(row, cx).child(folder(row.folder.clone(), cx))).child(counts(row.file.added as usize, row.file.removed as usize, cx));
-        let item = ListItem::new(at).h(theme::FILE_ROW).py_0().px(theme::CLOSE).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
+        let item = ListItem::new(at).h(self.height).py_0().px(theme::CLOSE).rounded(theme::SURFACE_RADIUS - theme::TIGHT).text_size(theme::BODY);
         let item = if marked { item.bg(cx.theme().sidebar_accent) } else { item };
         Some(item.selected(self.selected == Some(at)).child(content))
     }

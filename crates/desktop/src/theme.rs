@@ -65,8 +65,18 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
-pub const SEARCH_WIDTH: Pixels = px(620.);
-pub const SEARCH_HEIGHT: Pixels = px(460.);
+/// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
+pub const PALETTE: Pixels = px(576.);
+pub const PALETTE_TOP: Pixels = px(80.);
+pub const PALETTE_FIELD: Pixels = px(40.);
+pub const PALETTE_LIST: Pixels = px(320.);
+/// The most of the window's height that the list takes.
+pub const PALETTE_SHARE: f32 = 0.6;
+pub const PALETTE_ROW: Pixels = px(32.);
+pub const PALETTE_HEADING: Pixels = px(28.);
+pub const PALETTE_KEYS: Pixels = px(32.);
+pub const PALETTE_ICON_GAP: Pixels = px(10.);
+pub const KEY: Pixels = px(20.);
 
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
@@ -85,8 +95,7 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
-/// Rows in the search results and the list of changed files.
-pub const HIT_ROW: Pixels = px(60.);
+/// Rows in the list of changed files.
 pub const FILE_ROW: Pixels = px(28.);
 /// The space and the round corners of a row that lies free in a list.
 pub const ROW_SIDE: Pixels = px(6.);

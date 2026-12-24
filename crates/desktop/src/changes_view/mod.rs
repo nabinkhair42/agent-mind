@@ -585,16 +585,16 @@ impl Changes {
         if let Some((list, _)) = self.list.as_ref().filter(|_| self.listed()) {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
-        self.finder = self.new_list(window, cx);
+        self.finder = self.new_list(theme::PALETTE_ROW, window, cx);
         if let Some((list, _)) = &self.finder {
             list.update(cx, |list, cx| list.focus(window, cx));
         }
         cx.notify();
     }
 
-    fn new_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<(Entity<ListState<Files>>, Subscription)> {
+    fn new_list(&self, row: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<(Entity<ListState<Files>>, Subscription)> {
         let shown = self.content().filter(|shown| !shown.files.is_empty())?.clone();
-        let list = cx.new(|cx| ListState::new(Files::new(shown), window, cx).searchable(true));
+        let list = cx.new(|cx| ListState::new(Files::new(shown, row), window, cx).searchable(true));
         let chosen = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
             ListEvent::Confirm(at) => {
                 let path = list.read(cx).delegate().path(*at);
@@ -623,7 +623,7 @@ impl Changes {
             return None;
         }
         if self.list.is_none() {
-            self.list = self.new_list(window, cx);
+            self.list = self.new_list(theme::FILE_ROW, window, cx);
         }
         let list = self.list.as_ref()?.0.clone();
         list.update(cx, |list, _| list.delegate_mut().show(shown));
@@ -767,7 +767,10 @@ impl Changes {
         let list = self.finder.as_ref().map(|(list, _)| list.clone());
         let finder = Popover::new("find-file")
             .anchor(Anchor::TopRight)
+            // As the search over all sessions looks.
             .p(theme::TIGHT)
+            .rounded(theme::SURFACE_RADIUS)
+            .border_color(cx.theme().sidebar_accent)
             .open(list.is_some())
             .on_open_change(move |open, window, cx| view.update(cx, |this, cx| this.find(*open, window, cx)))
             // The popover takes the focus when it opens, and it belongs to the field in it.
