@@ -28,6 +28,7 @@
 # The computers run the engine of `agentmind run` in a small test program (computer.rs), with a relay and an address server of
 # our own in place of iroh's public ones. REAL=1 runs the real `agentmind` instead. It cannot be pointed at other servers, so it
 # has none: like a team on one network without internet. SERVERS=relay or SERVERS=none leaves out what is not named.
+# WARM=10 waits 10 seconds between the start of the programs and the first invite, where all join at the same moment.
 # LOSS=20 DELAY=300 before any case loses 20 percent of all packets and delays each by 300 ms.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -128,13 +129,19 @@ begin() {
 together() { begin; computers 1 "$team" a; since=$(now); gather 1 "$team"; since=$(now); step "the team of $team is together" "$limit" $(all); }
 
 
+# names_relay <invite>: whether it works beyond the network of the computer that made it.
+names_relay() { case $(printf %s "${1#agentmind-}" | tr -- '-_' '+/' | base64 -d 2>/dev/null) in *'"Relay"'*) echo "names the relay" ;; *) echo "names NO relay" ;; esac; }
 # Everyone asks to join at the same moment, also those whose own inviter has not joined yet. One running engine can make many
 # invites, which the real program cannot.
 gather_at_once() {
     local n
     for n in $(all); do up "$n" & done; wait
     say "$((team - 1)) join at the same moment, through a tree of invites"
-    for n in $(seq 2 "$team"); do (at=$(invite $((n / 2))); join "$n" "$at") & done; wait
+    sleep "${WARM:-0}"
+    for n in $(seq 2 "$team"); do (
+        at=$(invite $((n / 2))); by="with an invite of c$((n / 2)) that $(names_relay "$at")"
+        if join "$n" "$at"; then say "c$n joined $by"; else say "c$n did NOT join $by"; fi
+    ) & done; wait
     since=$(now)
 }
 # move <number>: gives it another address in the same network.
