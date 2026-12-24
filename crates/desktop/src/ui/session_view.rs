@@ -140,7 +140,12 @@ impl SessionView {
         if let Some(now) = sessions.iter().find(|s| s.id == self.session.id).filter(|s| **s != self.session).cloned() {
             let spoke = now.at != self.session.at || now.latest != self.session.latest;
             self.session = now.clone();
+            let closed = !self.composer.read(cx).open();
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
+            // A session that just started takes text only a moment after its page opened.
+            if closed && self.focus.is_focused(window) {
+                self.focus(window, cx);
+            }
             if spoke {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
                 self.marks.update(cx, |m, cx| m.refresh(cx));
