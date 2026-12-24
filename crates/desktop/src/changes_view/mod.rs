@@ -975,7 +975,7 @@ fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedS
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .children(cover)
         .child(fill)
-        .child(about(&file.row, cx))
+        .child(about(&file.row, cx).child(folder(file.row.from.as_ref().map_or(file.row.folder.clone(), |from| format!("renamed from {from}")), cx)))
         .children(why)
         .child(counts(file.row.file.added as usize, file.row.file.removed as usize, cx))
         .on_prepaint(move |bounds, _, _| heads.borrow_mut().push((bounds.top(), place.clone())))
@@ -1051,7 +1051,7 @@ fn loading(cx: &App) -> impl IntoElement + use<> {
         .child(file(0.3, &[0.55, 0.45, 0.65, 0.4]))
 }
 
-/// The state, name and folder of a file.
+/// The state and the name of a file. A name that is too long loses its middle.
 fn about(row: &Row, cx: &App) -> Div {
     let theme = cx.theme();
     let (icon, color) = match row.file.kind {
@@ -1060,15 +1060,19 @@ fn about(row: &Row, cx: &App) -> Div {
         Kind::Modified => (Lucide::SquareDot, theme.muted_foreground),
         Kind::Renamed => (Lucide::SquareArrowRight, theme.muted_foreground),
     };
-    let folder = row.from.as_ref().map_or(row.folder.clone(), |from| format!("from {from}"));
+    let (start, ending) = row.name.split_at(row.ending());
     h_flex()
         .flex_1()
         .min_w_0()
         .gap(theme::CLOSE)
         .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(color))
-        .child(div().min_w_0().child(secret::line("name", &row.name, cx)))
-        // Cut at its start, because the nearest folder says the most.
-        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL).text_color(theme.muted_foreground).child(folder))
+        .child(h_flex().min_w_0().child(div().min_w_0().child(secret::line("name", start, cx))).child(div().flex_none().child(ending.to_string())))
+}
+
+/// Cut at its start, because the nearest folder says the most.
+fn folder(path: String, cx: &App) -> Div {
+    let quiet = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL);
+    quiet.text_color(cx.theme().muted_foreground).child(path)
 }
 
 fn counts(added: usize, removed: usize, cx: &App) -> Div {

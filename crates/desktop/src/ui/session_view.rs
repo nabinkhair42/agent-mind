@@ -203,6 +203,11 @@ impl SessionView {
         }))
     }
 
+    /// Only the panel is there, and there is room for its tabs beside the title.
+    fn in_one_row(&self, window: &Window) -> bool {
+        self.whole && self.changes_seen(window) && !self.narrow(window)
+    }
+
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let session = &self.session;
         let title = SharedString::from(session.title.clone());
@@ -230,13 +235,14 @@ impl SessionView {
                     .text_color(cx.theme().muted_foreground)
                     .child(words::state(session)),
             )
-            .child(div().flex_1())
-            .children((!self.changes_seen(window)).then(|| self.toggle(window, cx)));
+            .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
+            // The title is cut before the tabs are.
+            .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    /// The changes and the commits, each behind a tab.
-    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The tabs of the panel, and at the end the buttons that widen and close it.
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
             let (here, theme) = (self.tab == tab, cx.theme());
             let quiet = theme.muted_foreground;
@@ -272,12 +278,22 @@ impl SessionView {
             .gap(theme::TIGHT)
             .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
             .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx));
-        // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the button always stays.
-        // The space around the tabs is for the focus ring.
-        let row = h_flex().absolute().inset_0().pr(theme::NEAR).gap(theme::TIGHT).child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden()).children((!self.narrow(window)).then(|| self.widen(cx))).child(self.toggle(window, cx).flex_none());
-        let row = div().relative().flex_1().h_full().child(row);
+        h_flex()
+            .gap(theme::TIGHT)
+            // The space around the tabs is for the focus ring.
+            .child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden())
+            .children((!self.narrow(window)).then(|| self.widen(cx)))
+            .child(self.toggle(window, cx).flex_none())
+    }
+
+    /// The changes and the commits, each behind a tab.
+    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
-        let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0();
+        let bar = (!self.in_one_row(window)).then(|| {
+            // The kit's title bar grows with its content. Taken out of its sizes, the tabs are cut and the buttons always stay.
+            let row = div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
+            TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)
+        });
         let body = match self.tab {
             Tab::Changes => still(&self.changes, window),
             Tab::Commits => still(&self.commits, window),
@@ -285,7 +301,7 @@ impl SessionView {
         v_flex()
             .size_full()
             .bg(canvas)
-            .child(div().id("side-header").flex_none().w_full().child(bar.child(row)))
+            .children(bar.map(|bar| div().id("side-header").flex_none().w_full().child(bar)))
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
     }
 

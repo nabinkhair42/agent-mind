@@ -26,6 +26,13 @@ impl Row {
         if self.folder.is_empty() { self.name.clone() } else { format!("{}/{}", self.folder, self.name) }
     }
 
+    /// Where the ending of the name starts, which stays when the rest is cut: ".test.ts" says what kind of file it is.
+    pub fn ending(&self) -> usize {
+        const LONGEST: usize = 12;
+        let dots = self.name.char_indices().skip(1).filter(|(_, c)| *c == '.').map(|(ix, _)| ix);
+        dots.into_iter().find(|ix| self.name.len() - ix <= LONGEST).unwrap_or(self.name.len())
+    }
+
     /// The whole row as a sentence, for screen readers and the tooltip.
     pub fn label(&self) -> String {
         let mut label = format!("{}, {}", self.path(), kind(self.file.kind));
@@ -235,6 +242,16 @@ mod tests {
         assert_eq!(parts("list.rs"), ("".into(), "list.rs".into()));
         assert_eq!(parts("vendor/other/"), ("vendor".into(), "other/".into()));
         assert_eq!(parts("a/\u{1b}[2Jb\u{202e}.rs"), ("a".into(), "␛[2Jb<U+202E>.rs".into()));
+    }
+
+    #[test]
+    fn a_name_that_is_cut_keeps_its_ending() {
+        let ending = |name| {
+            let row = row(name, Kind::Added);
+            row.name[row.ending()..].to_string()
+        };
+        let found = ["card.test.ts", "cart.rs", ".env", "Makefile", "a.very-long-word-that-is-no-ending.rs", "notes."].map(ending);
+        assert_eq!(found, [".test.ts", ".rs", "", "", ".rs", "."]);
     }
 
     #[test]

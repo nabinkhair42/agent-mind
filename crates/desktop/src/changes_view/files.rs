@@ -1,10 +1,10 @@
 //! The list of changed files with a field to search in it: beside the lines, or in a menu to jump to one.
 
 use super::read::Shown;
-use super::{about, counts};
+use super::{about, counts, folder};
 use crate::theme;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
-use gpui_kit::component::{ActiveTheme as _, IndexPath, h_flex};
+use gpui_kit::component::{ActiveTheme as _, IndexPath, h_flex, tooltip::Tooltip};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -70,7 +70,9 @@ impl ListDelegate for Files {
     fn render_item(&mut self, at: IndexPath, _: &mut Window, cx: &mut Context<ListState<Self>>) -> Option<ListItem> {
         let file = self.shown.files.get(*self.found.get(at.row)?)?;
         let (row, marked) = (&file.row, self.marked.as_ref() == Some(file.diff.path()));
-        let content = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(about(row, cx)).child(counts(row.file.added as usize, row.file.removed as usize, cx));
+        let label = SharedString::from(row.label());
+        let content = h_flex().id("file").tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+        let content = content.w_full().min_w_0().gap(theme::CLOSE).child(about(row, cx).child(folder(row.folder.clone(), cx))).child(counts(row.file.added as usize, row.file.removed as usize, cx));
         let item = ListItem::new(at).h(theme::FILE_ROW).py_0().px(theme::CLOSE).rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let item = if marked { item.bg(cx.theme().sidebar_accent) } else { item };
         Some(item.selected(self.selected == Some(at)).child(content))
