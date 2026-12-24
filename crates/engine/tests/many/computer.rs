@@ -27,7 +27,7 @@ type Res<T> = Result<T, Box<dyn Error>>;
 const ROOT: &str = "/team";
 const BLINK: Duration = Duration::from_millis(200);
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {

@@ -10,6 +10,7 @@ use agentmind::team::{Batch, Row};
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
+use iroh::tls::CaTlsConfig;
 use iroh::{EndpointAddr, TransportAddr};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -789,6 +790,39 @@ async fn a_good_invite_works_on_a_bad_connection() {
     assert!(joined >= 7 && a.peers().await.unwrap().len() >= joined, "{done:?}");
     let blames = |(name, _): &(Result<String, String>, _)| name.as_ref().is_err_and(|e| !e.contains("did not answer"));
     assert!(!done.iter().any(blames), "the invite is good: {done:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_works_when_the_computer_that_made_it_can_answer_only_through_the_relay() {
+    let (map, relay, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+    let net = Net::new();
+    let [ana, ben] = ["ana", "ben"].map(|name| {
+        let (dir, map) = (net.dir(name), map.clone());
+        let network = move |port| {
+            let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
+            let builder = builder.clear_ip_transports().bind_addr(("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), port)).unwrap();
+            (builder.ca_tls_config(CaTlsConfig::insecure_skip_verify()), RelayMode::Custom(map.clone()))
+        };
+        let store = Store::open(&dir.join("graph.db")).unwrap();
+        Team::open(&dir, Arc::new(Mutex::new(store)), (), Arc::new(network))
+    });
+    let invite = ana.invite().await.unwrap();
+    tokio::spawn(ana.clone().run());
+    // What comes here goes on to ana. What she sends back is lost.
+    let (way, to) = (tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap(), ana.bound().bound_sockets()[0]);
+    let at = way.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut packet = vec![0; 65536];
+        while let Ok((size, from)) = way.recv_from(&mut packet).await {
+            if from != to {
+                let _ = way.send_to(&packet[..size], to).await;
+            }
+        }
+    });
+    let (addr, secret) = read_invite(&invite).unwrap();
+    let both = EndpointAddr::from_parts(addr.id, [TransportAddr::Ip(at), TransportAddr::Relay(relay)]);
+    ben.join(&write_invite(&both, &secret).unwrap()).await.unwrap();
+    assert!(knows(&ana, &ben.id()).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

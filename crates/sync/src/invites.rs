@@ -6,10 +6,11 @@ use crate::{ASK, CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT
 use agentmind::store::held;
 use agentmind::team::Peer;
 use data_encoding::BASE64URL_NOPAD;
-use iroh::endpoint::{Connection, VarInt};
-use iroh::{EndpointAddr, RelayMode, SecretKey, Watcher};
+use iroh::endpoint::{ConnectError, Connection, VarInt};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant, SystemTime};
+use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 
 pub(crate) const INVITE_PREFIX: &str = "agentmind-";
@@ -20,6 +21,9 @@ pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 const KNOCK_WAIT: Duration = Duration::from_secs(3);
+
+/// For reaching the other computer through the relay alone.
+const RELAY_FIRST: Duration = Duration::from_secs(3);
 
 /// What a computer that wants to join says.
 #[derive(Serialize, Deserialize)]
@@ -170,13 +174,14 @@ impl Team {
             return Err(format!("{they} was removed from the team. Make the invite on this computer instead{or}.").into());
         }
         let together = self.touch(&id, |t| t.link.online());
+        let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
         let mut renewed = false;
         for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
             if addr.id == endpoint.id() {
                 return Err("This invite was made on this computer. Paste it on the other one.".into());
             }
-            let conn = match timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await {
+            let conn = match reach(&endpoint, &addr).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(e)) if other_version(&e) => return Err(format!("{they} {OTHER_VERSION}").into()),
                 _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both computers are online, then try again.").into()),
@@ -211,6 +216,11 @@ impl Team {
                     }
                     self.renew_key().await?;
                     renewed = true;
+                    continue;
+                }
+                // It knew this computer once, and perhaps lost its graph. A teammate of both then names this one in a moment.
+                _ if closed_with(&conn, TWO_TEAMS) && met && tries_left > 0 => {
+                    sleep(Duration::from_secs(2)).await;
                     continue;
                 }
                 _ if closed_with(&conn, TWO_TEAMS) => return Err(way_out("Both computers already have a team, and two teams cannot be connected.")),
@@ -302,6 +312,7 @@ impl Team {
                 }
                 // Only now, or somebody without an invite could find out that this computer has a team.
                 if knock.team > 0 && teammates > 0 {
+                    self.tell(); // A teammate can know better whether it is one of them.
                     return Ok(Err(TWO_TEAMS));
                 }
                 made.used = true;
@@ -328,6 +339,18 @@ impl Team {
         self.changed.send_replace(());
         Ok(())
     }
+}
+
+/// A computer answers only where the first word reached it, until the two are connected. When it cannot send there, as
+/// behind some firewalls, whatever comes through the relay is lost too. So the relay is tried alone first.
+async fn reach(endpoint: &Endpoint, addr: &EndpointAddr) -> Result<Result<Connection, ConnectError>, Elapsed> {
+    let relays = EndpointAddr::from_parts(addr.id, addr.addrs.iter().filter(|addr| addr.is_relay()).cloned());
+    if !relays.is_empty()
+        && let Ok(Ok(conn)) = timeout(RELAY_FIRST, endpoint.connect(relays, JOIN)).await
+    {
+        return Ok(Ok(conn));
+    }
+    timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await
 }
 
 pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {

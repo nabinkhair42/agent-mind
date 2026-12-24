@@ -313,15 +313,31 @@ async fn only_a_valid_invite_tells_that_there_is_a_team() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_of_one_team_find_each_other_although_only_one_still_knows_the_other() {
     let net = Net::new();
-    // Ben calls nobody by himself, or he could hear that ana does not know him before he joins her again.
-    let ((ana, _), (cy, _), ben) = (net.start("ana").await, net.start("cy").await, net.open("ben", ()).await);
+    let ((ana, _), (cy, _), (ben, _)) = (net.start("ana").await, net.start("cy").await, net.start("ben").await);
     cy.join(&invite(&ana)).await.unwrap();
     ben.join(&invite(&ana)).await.unwrap();
-    ben.sync_with(&ana.id()).await.unwrap();
+    met(&ben, &ana).await;
     // As if ana's graph came from an old backup, in which there is only cy.
     let old = ben.id();
     ana.db(move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?)).await.unwrap();
     assert!(!knows(&ana, &ben.id()).await);
+    ben.join(&invite(&ana)).await.unwrap();
+    assert!(knows(&ana, &ben.id()).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_of_one_team_find_each_other_also_after_one_heard_that_the_other_does_not_know_it() {
+    let net = Net::new();
+    let ((ana, _), (cy, _), (ben, _)) = (net.start("ana").await, net.start("cy").await, net.start("ben").await);
+    cy.join(&invite(&ana)).await.unwrap();
+    ben.join(&invite(&ana)).await.unwrap();
+    met(&ben, &ana).await;
+    met(&ben, &cy).await;
+    // The same as above, and her refusal arrives before he joins her again.
+    let old = ben.id();
+    ana.db({ let old = old.clone(); move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?) }).await.unwrap();
+    ana.hang_up(&[old]);
+    hears_of_it(&ben, &[&ana]).await;
     ben.join(&invite(&ana)).await.unwrap();
     assert!(knows(&ana, &ben.id()).await);
 }
