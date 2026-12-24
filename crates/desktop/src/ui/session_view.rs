@@ -283,7 +283,13 @@ impl SessionView {
         let one_line = SharedString::from(title.replace('\n', " "));
         let cut = window.text_system().shape_line(one_line, theme::READING, &[run], None).width() > theme::TITLE - theme::NEAR * 2. - gap - theme::MARK;
         let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
-            d.tooltip(move |window, cx| Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
+            d.tooltip(move |window, cx| {
+                // Over the open menu it would hide the first rows.
+                if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+                    return cx.new(|_| EmptyView).into();
+                }
+                Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
+            })
         });
         session_menu::letters(menu, &view, &session)
             .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx).min_w(theme::TITLE)))
