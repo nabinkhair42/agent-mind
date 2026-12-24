@@ -11,7 +11,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -28,6 +28,22 @@ struct Edit {
     now: String,
 }
 
+impl Edit {
+    /// The agent took the follow-up before the change was saved: what the box holds now, and what the person has to know.
+    /// New words are not lost and not sent either. They stand before the draft that waited, and the person decides.
+    fn overtaken(self, failed: bool, draft: &str) -> (String, &'static str) {
+        let changed = !self.now.trim().is_empty() && self.now.trim() != self.was.trim();
+        let says = match (changed, failed) {
+            (true, false) => "It was sent with the old words before you saved your change. Your new text is still here.",
+            (true, true) => "Sending it failed before you saved your change. Your new text is still here.",
+            (false, false) => "It was sent before you changed it.",
+            (false, true) => "Sending it failed before you changed it.",
+        };
+        let texts = [changed.then_some(self.now.as_str()), Some(draft).filter(|d| !d.trim().is_empty())];
+        (texts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"), says)
+    }
+}
+
 pub struct Composer {
     shared: Shared,
     session: Option<Arc<Session>>,
@@ -39,6 +55,7 @@ pub struct Composer {
     edits: HashMap<String, Edit>,
     input: Entity<TextareaState>,
     sending: bool,
+    checking: Task<()>,
     error: Option<String>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
     ringed: bool,
@@ -77,6 +94,7 @@ impl Composer {
             edits: HashMap::new(),
             input,
             sending: false,
+            checking: Task::ready(()),
             error: None,
             ringed: false,
             _watch: [watch, entered],
@@ -94,13 +112,30 @@ impl Composer {
         self.session = Some(session);
         if other {
             (self.queue, self.unfolded, self.error) = (Vec::new(), Vec::new(), None);
+            self.scroll = ScrollHandle::new();
             self.fill(window, cx);
         }
         cx.notify();
     }
 
+    /// Reads the queue again while something is in it. A follow-up can be taken and sent without any other trace in the
+    /// session, and then its row must not stay.
+    pub fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.session.as_ref().map(|s| s.id.clone()).filter(|_| !self.queue.is_empty()) else { return };
+        let (backend, asked) = (self.shared.backend.clone(), id.clone());
+        self.checking = cx.spawn_in(window, async move |this, cx| {
+            let Ok(detail) = cx.background_spawn(async move { backend.detail(&asked) }).await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.session.as_ref().is_some_and(|s| s.id == id) {
+                    this.show_queue(detail.queue, window, cx);
+                }
+            });
+        });
+    }
+
     pub fn show_queue(&mut self, queue: Vec<Followup>, window: &mut Window, cx: &mut Context<Self>) {
-        if queue.len() > self.queue.len() {
+        // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
+        if !self.queue.is_empty() && queue.len() > self.queue.len() {
             self.scroll.scroll_to_item(queue.len() - 1);
         }
         self.queue = queue;
@@ -108,13 +143,13 @@ impl Composer {
         if self.edits.get(&session).is_some_and(|edit| !self.queue.iter().any(|f| f.id == edit.followup && f.editable))
             && let Some(edit) = self.edits.remove(&session)
         {
-            // The agent took it first. New words are not lost: they go back into the box as a draft.
-            if edit.now.trim() != edit.was.trim() && !edit.now.trim().is_empty() {
-                let mut drafts = self.shared.drafts.borrow_mut();
-                let draft = drafts.entry(session).or_default();
-                *draft = if draft.trim().is_empty() { edit.now } else { format!("{}\n\n{draft}", edit.now) };
-                self.error = Some("It was sent before you saved your change. Your new text is still here.".into());
-            }
+            let failed = self.queue.iter().any(|f| f.id == edit.followup && f.failed.is_some());
+            let mut drafts = self.shared.drafts.borrow_mut();
+            let draft = drafts.entry(session).or_default();
+            let (text, says) = edit.overtaken(failed, draft);
+            *draft = text;
+            drop(drafts);
+            self.error = Some(says.into());
             self.fill(window, cx);
         }
         cx.notify();
@@ -236,6 +271,7 @@ impl Composer {
         done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         (self.sending, self.error) = (true, None);
+        let session = self.session.as_ref().map(|s| s.id.clone());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_spawn(async move { ask() }).await;
@@ -243,7 +279,9 @@ impl Composer {
                 this.sending = false;
                 match answer {
                     Ok(()) => done(this, window, cx),
-                    Err(e) => this.error = Some(format!("{failed} {e}")),
+                    // Another session has nothing to do with it. There the text still waits as it was.
+                    Err(e) if this.session.as_ref().map(|s| &s.id) == session.as_ref() => this.error = Some(format!("{failed} {e}")),
+                    Err(_) => {}
                 }
                 // Also after a refusal: the queue on the screen can be out of date.
                 cx.emit(Sent);
@@ -264,17 +302,22 @@ impl Composer {
         };
         let icon = div().id("state").flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon);
         let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
-        let text = if open { secret::whole("followup", &followup.text, cx) } else { secret::line("followup", &followup.text.replace('\n', " "), cx) };
+        let text = if open { secret::whole("followup", &followup.text, cx) } else { secret::line("followup", &followup.text.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
         let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
+        // Without this a missing pencil looks like a fault.
+        let fixed = (followup.failed.is_none() && !followup.sending && !followup.editable).then(|| match &followup.from {
+            Some(name) => format!("{name} wrote it, so you can remove it but not edit it."),
+            None => "It holds a hidden secret, which editing would lose. You can remove it.".to_string(),
+        });
         let words = Button::new("text")
-            .ghost()
+            .text()
             .h_auto()
             .flex_1()
             .min_w_0()
-            .p_0()
-            .bg(theme.transparent)
+            .py_0()
+            .px(theme::TIGHT)
             .aria_expanded(open)
-            .accessibility_label(format!("{says}{from}, {place}: {}", followup.text))
+            .accessibility_label(format!("{says}{from}, {place}: {} {}", followup.text, fixed.as_deref().unwrap_or_default()))
             .child(
                 v_flex()
                     .w_full()
@@ -283,7 +326,7 @@ impl Composer {
                     .line_height(theme::CODE_LINE)
                     .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
                     .children(followup.failed.as_ref().map(|why| {
-                        div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(theme::danger(theme)).child(format!("Not delivered. {why}"))
+                        div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(theme::danger(theme)).child(words::refusal(why))
                     })),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -297,7 +340,12 @@ impl Composer {
             Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
         };
         let again = followup.failed.is_some().then(|| {
-            Button::new("again").ghost().small().label("Send again").disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+            small_button("again", "Send again", cx).disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+        });
+        let fixed = fixed.map(|why| {
+            let pencil = Icon::new(assets::IconName::Pencil).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
+            let why = SharedString::from(why);
+            div().id("fixed").size(theme::WIDE).flex().items_center().justify_center().child(pencil).tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
         });
         let edit = followup.editable.then(|| {
             act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
@@ -305,7 +353,9 @@ impl Composer {
         let remove = (!followup.sending).then(|| {
             act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.remove(id, window, cx)))
         });
-        let actions = h_flex().flex_none().gap(theme::TIGHT).when(!edited, |d| d.children(again).children(edit).children(remove));
+        // While it is edited the place of its buttons stays free, so its text does not move.
+        let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
+        let actions = actions.when(!edited, |d| d.children(again).children(fixed).children(edit).children(remove));
         // Everything stands on the first line, also when the row has more.
         let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
         h_flex()
@@ -319,9 +369,11 @@ impl Composer {
             .pl(theme::CLOSE)
             .pr(theme::TIGHT)
             .rounded(theme::NEAR)
+            .hover(|d| d.bg(theme.list_hover))
             .when(edited, |d| d.bg(theme.list_active))
             .child(first(div()).child(icon))
-            .child(div().flex_1().min_w_0().flex().py(theme::ROW_SIDE).child(words))
+            // The text stands in line with the others, and the ring of the keyboard around it has some air.
+            .child(div().flex_1().min_w_0().flex().mx(-theme::TIGHT).py(theme::ROW_SIDE).child(words))
             .child(first(div()).child(actions))
     }
 
@@ -335,13 +387,14 @@ impl Composer {
             .aria_label("Follow-ups")
             .max_h(theme::QUEUE.min(window.viewport_size().height * theme::QUEUE_SHARE))
             .overflow_y_scroll()
+            // Inside, so that a row that is cut off goes on behind the edges.
+            .p(theme::TIGHT)
             .track_scroll(&self.scroll)
             .children(rows);
         let tray = v_flex()
             .occlude()
             .mx(theme::TRAY_INSET)
-            .p(theme::TIGHT)
-            .pb(theme::OVERLAP + theme::TIGHT)
+            .pb(theme::OVERLAP)
             .mb(-theme::OVERLAP)
             .rounded_t(theme::BUBBLE_RADIUS)
             .border_1()
@@ -377,6 +430,11 @@ pub fn problem(why: String, cx: &App) -> Stateful<Div> {
 pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> impl IntoElement {
     let whole = whole.into();
     div().id("known").role(Role::Status).min_w_0().truncate().child(words.into()).tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+}
+
+/// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
+fn small_button(id: &'static str, label: &'static str, cx: &App) -> Button {
+    Button::new(id).secondary().small().label(label).bg(theme::idle(cx.theme()))
 }
 
 /// The round button at the end of the box. Grey while there is nothing to send, but always a button.
@@ -415,7 +473,10 @@ impl Render for Composer {
             _ if editing => ("Editing a waiting follow-up".into(), "Enter saves the change. Escape leaves the follow-up as it was.".into()),
             // Where the reason would stand is a text that was typed before.
             Some(why) if !takes && !empty => (why.clone(), why.clone()),
-            _ => (words::brief(&session), sentence.clone().unwrap_or_else(|| words::brief(&session))),
+            _ => match words::undelivered(&session, self.queue.iter().filter(|f| f.failed.is_some()).count()) {
+                Some(what) => (what.clone(), format!("{what}. Send again or remove what stands above.")),
+                None => (words::brief(&session), sentence.clone().unwrap_or_else(|| words::brief(&session))),
+            },
         };
         let blue = (takes && !editing && session.needs_you.is_some()).then(|| div().flex_none().size(theme::DOT).rounded_full().bg(theme.link));
         let receiver = h_flex()
@@ -434,7 +495,7 @@ impl Render for Composer {
             None => "Follow-up".to_string(),
         };
         let text = if open || !empty {
-            let input = Textarea::new(&self.input).appearance(false).text_size(theme::READING).px(theme::ROW_SIDE).py(theme::TIGHT);
+            let input = Textarea::new(&self.input).appearance(false).with_size(Size::XSmall).text_size(theme::READING).px(theme::TEXT_SIDE).py(theme::TIGHT);
             input.aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
@@ -445,11 +506,11 @@ impl Render for Composer {
             .when(editing, |b| b.icon(IconName::Check))
             .loading(self.sending && !empty)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
-        let cancel = editing.then(|| Button::new("stop-editing").ghost().small().label("Cancel").on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
+        let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(focused && self.ringed, cx)
             .children(self.error.clone().map(|e| problem(e, cx)))
             .child(text)
-            .child(h_flex().w_full().pl(theme::ROW_SIDE).gap(theme::CLOSE).child(receiver).children(cancel).child(send));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).pl(theme::ROW_SIDE).gap(theme::CLOSE).child(receiver).children(cancel).child(send));
         let both = v_flex().w_full().max_w(theme::MEASURE).children(tray).child(field);
         div()
             .when(editing, |d| d.key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_editing(window, cx))))
@@ -462,5 +523,23 @@ impl Render for Composer {
             .pb(theme::APART)
             .child(both)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_change_that_comes_too_late_stays_in_the_box() {
+        let edit = |now: &str| Edit { followup: 1, was: "old".into(), now: now.into() };
+        let (text, says) = edit("new").overtaken(false, "a draft");
+        assert_eq!(text, "new\n\na draft");
+        assert!(says.contains("sent with the old words"));
+        assert_eq!(edit("new").overtaken(true, " ").0, "new");
+        // Nothing was changed, so the old words do not come back and cannot go out twice.
+        assert_eq!([edit("old ").overtaken(false, "a draft").0, edit("").overtaken(false, "").0], ["a draft", ""]);
     }
 }

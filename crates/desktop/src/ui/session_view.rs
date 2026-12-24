@@ -111,6 +111,8 @@ impl SessionView {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
             }
             self.read(window, cx);
+        } else {
+            self.composer.update(cx, |c, cx| c.check(window, cx));
         }
         cx.notify();
     }
