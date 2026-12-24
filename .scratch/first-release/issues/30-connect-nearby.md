@@ -74,7 +74,7 @@ Once connected, the same computer stays in the list with "Connect" and "Your tea
 
 Not tried: the packaged app, and the question of macOS about the local network. Finding worked in a program started from a terminal, which macOS may treat otherwise, and the test could not see whether macOS asked. Closing only the window of the Mac app was not tried either.
 
-Two computers that **both** removed each other can connect again since 25 December 2026, nearby and with an invite. [Decision 0004](../../../docs/adr/0004-direct-team-sync.md#two-that-removed-each-other) has the rules. If the first try says to press Connect on the other computer, do that. It was tested between two engines, not by hand in two windows.
+Two computers that **both** removed each other can connect again, nearby and with an invite. This was written on 25 December 2026. [Decision 0004](../../../docs/adr/0004-direct-team-sync.md#two-that-removed-each-other) has the rules. If the first try says to press Connect on the other computer, do that. An earlier form of it passed 84 of the 86 sync tests, and the two failures were mistakes in new tests. The present form was not compiled yet, and nobody tried it in two windows.
 
 ## To do on a real Windows PC
 

@@ -143,16 +143,16 @@ async fn a_stolen_key_that_was_removed_stays_out() {
     }
     met(&eve, &cy).await;
     let (stolen, seen) = (eve.id(), invite(&ana));
-    // Whoever has it removes everybody, and everybody removes it.
+    // Everybody removes it, and then whoever has it removes everybody.
+    ana.remove(&stolen).await.unwrap();
+    eventually("cy to hear of it", async || removed(&cy).await.contains(&stolen)).await;
     for one in [&ana, &cy] {
         eve.remove(&one.id()).await.unwrap();
     }
-    ana.remove(&stolen).await.unwrap();
-    cy.remove(&stolen).await.unwrap();
     for one in [&ana, &cy] {
-        // Its own invite under a name that everybody knows, an invite from before, and none.
-        is_told(one, &new_invite(&net, &eve).await, REMOVED_HERE).await;
-        assert!(!knows(one, &stolen).await && !knows(one, &eve.id()).await);
+        // An invite with the stolen key under a name that everybody knows, an invite from before, and none.
+        is_told(one, &invite(&eve), REMOVED_HERE).await;
+        assert!(!knows(one, &stolen).await);
         let _open = invite(one);
         for secret in [seen.clone(), write_invite(&addr(one), "wrong").unwrap()] {
             assert_eq!(knock(&eve, one, &secret, 0).await, Some(REFUSED));
@@ -164,7 +164,8 @@ async fn a_stolen_key_that_was_removed_stays_out() {
         assert!(!knows(&ana, &stolen).await);
     }
     assert!(removed(&ana).await.contains(&stolen) && removed(&cy).await.contains(&stolen));
-    // Asking ana to connect with it changed nothing for her team.
+    // Using its invite changed nothing for ana's team, and did not even contact it.
+    assert!(!held(&ana.store).refused_by(&stolen).unwrap());
     let key = ana.id();
     new_invite(&net, &ana).await;
     assert_eq!((ana.id(), size(&ana).await), (key, 2));

@@ -113,6 +113,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions. Members also learn the last network addresses of each other's computers, also while a computer is closed.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
 - **Two teams never become one**, neither nearby nor with an invite. To move to the other team, a computer first removes the computers of its own team, and AgentMind says so.
+- **A computer that was removed comes back only as a new one.** Its earlier sessions then show twice. Two computers that removed each other can connect again too, when one makes an invite and the other uses it, or when both compare the digits. If one of them has a team, another computer of that team first has to remove it and take it in again. Written, not tried yet.
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.

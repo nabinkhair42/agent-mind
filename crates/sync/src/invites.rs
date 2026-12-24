@@ -21,7 +21,6 @@ pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
 const KNOCK_WAIT: Duration = Duration::from_secs(3);
-
 /// For reaching the other computer through the relay alone.
 const RELAY_FIRST: Duration = Duration::from_secs(3);
 
@@ -165,9 +164,13 @@ impl Team {
         let they = if nearby { "The other computer" } else { "The computer that made this invite" };
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
-        if self.db(|s| Ok(s.removed()?)).await?.contains(&id) {
-            // The invite that is made here now has to name a new key then.
-            if self.is_refused_at(&addr).await.unwrap_or(false) {
+        let inviter = id.clone();
+        let look = self.db(move |s| Ok((s.removed()?.contains(&inviter), s.teammates("")? == 0 && !s.refused_by(&inviter)?)));
+        let (removed, unsure) = look.await?;
+        if removed {
+            // If it removed this one too, the invite that is made here next has to name a new key. That one learns where this
+            // computer is, so it is asked only when the answer matters.
+            if unsure && self.is_refused_at(&addr).await.unwrap_or(false) {
                 self.db(move |s| Ok(s.note_refusal(&id, true)?)).await?;
             }
             let or = if nearby { ", or press Connect on the other one" } else { "" };
@@ -181,7 +184,7 @@ impl Team {
             if addr.id == endpoint.id() {
                 return Err("This invite was made on this computer. Paste it on the other one.".into());
             }
-            let conn = match reach(&endpoint, &addr).await {
+            let conn = match reach(&endpoint, &addr, JOIN).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(e)) if other_version(&e) => return Err(format!("{they} {OTHER_VERSION}").into()),
                 _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both computers are online, then try again.").into()),
@@ -211,7 +214,7 @@ impl Team {
                     if refused.await? > 0 {
                         return Err(way_out(&format!(
                             "{they} once removed this one, so this one needs a new key. To keep its present team, remove this \
-                             computer on another one of that team, and join again with an invite from there."
+                             computer on another one of that team, join again with an invite from there, and then try this again."
                         )));
                     }
                     self.renew_key().await?;
@@ -220,6 +223,7 @@ impl Team {
                 }
                 // It knew this computer once, and perhaps lost its graph. A teammate of both then names this one in a moment.
                 _ if closed_with(&conn, TWO_TEAMS) && met && tries_left > 0 => {
+                    drop(one_at_a_time);
                     sleep(Duration::from_secs(2)).await;
                     continue;
                 }
@@ -233,7 +237,7 @@ impl Team {
                 _ if tries_left > 0 => {
                     drop(one_at_a_time);
                     // Perhaps many ask at the same moment, or the two ask each other. Then one of them has to be first.
-                    sleep(Duration::from_secs(if endpoint.id() < addr.id { 1 } else { 3 })).await;
+                    sleep(Duration::from_secs(if endpoint.id() < addr.id { 1 } else { 2 })).await;
                     continue;
                 }
                 _ if nearby => return Err("The connection dropped while joining. Press Connect again.".into()),
@@ -255,7 +259,7 @@ impl Team {
 
     /// Asks a computer that this one removed whether it removed this one too.
     async fn is_refused_at(&self, addr: &EndpointAddr) -> Res<bool> {
-        let conn = timeout(CONNECT_WAIT, self.endpoint().await?.connect(addr.clone(), ASK)).await??;
+        let conn = reach(&self.endpoint().await?, addr, ASK).await??;
         let peer = Peer { id: addr.id.to_string(), name: String::new(), synced_at: String::new() };
         // The answer itself is not used.
         let _ = timeout(HELLO_WAIT, question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() })).await;
@@ -343,14 +347,14 @@ impl Team {
 
 /// A computer answers only where the first word reached it, until the two are connected. When it cannot send there, as
 /// behind some firewalls, whatever comes through the relay is lost too. So the relay is tried alone first.
-async fn reach(endpoint: &Endpoint, addr: &EndpointAddr) -> Result<Result<Connection, ConnectError>, Elapsed> {
+async fn reach(endpoint: &Endpoint, addr: &EndpointAddr, protocol: &[u8]) -> Result<Result<Connection, ConnectError>, Elapsed> {
     let relays = EndpointAddr::from_parts(addr.id, addr.addrs.iter().filter(|addr| addr.is_relay()).cloned());
     if !relays.is_empty()
-        && let Ok(Ok(conn)) = timeout(RELAY_FIRST, endpoint.connect(relays, JOIN)).await
+        && let Ok(Ok(conn)) = timeout(RELAY_FIRST, endpoint.connect(relays, protocol)).await
     {
         return Ok(Ok(conn));
     }
-    timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), JOIN)).await
+    timeout(CONNECT_WAIT, endpoint.connect(addr.clone(), protocol)).await
 }
 
 pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {

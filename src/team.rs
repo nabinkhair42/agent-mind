@@ -762,6 +762,22 @@ mod tests {
     }
 
     #[test]
+    fn a_new_key_is_needed_only_without_a_team_and_after_two_removed_each_other() {
+        let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        s.admit("ben").unwrap();
+        s.update_team(&[], &["ben".into()]).unwrap();
+        assert!(!s.needs_new_key().unwrap(), "he may still know this one");
+        s.note_refusal("ben", true).unwrap();
+        assert!(s.needs_new_key().unwrap());
+        s.admit("amy").unwrap();
+        assert!(!s.needs_new_key().unwrap(), "amy knows only the present key");
+        s.update_team(&[], &["amy".into()]).unwrap();
+        assert!(s.needs_new_key().unwrap());
+        s.note_new_key().unwrap();
+        assert!(!s.needs_new_key().unwrap(), "once is enough");
+    }
+
+    #[test]
     fn a_graph_that_was_lost_counts_on() {
         let (mut a, mut b) = (store(), store());
         write(&mut a, "first", AT);

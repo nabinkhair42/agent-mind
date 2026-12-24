@@ -51,9 +51,11 @@ To move a team into another one, its computers leave it one by one. The design o
 
 Each of the two shuts out the key of the other for good, and that stays so. They connect again when both get a new key, and that takes something from both persons: one makes the invite, the other one uses it. With the six digits, both press.
 
-- **The one that makes the invite gets a new key first**, if it has no team and knows that a computer it removed shuts it out too. It knows that when it was refused before it removed the other one. Otherwise it asks when a person uses an invite of a computer that was removed here. Such an invite never works, and the answer is to make it on this side.
+- **The one that makes the invite gets a new key first**, if it has no team and knows that a computer it removed shuts it out too. It knows that when it was refused before it removed the other one. Otherwise it asks that computer when a person uses its invite here. Such an invite never works, and the window says to make one on this side.
 - **The one that uses the invite** gets its new key as after every removal.
 - **A computer that has a team keeps its key**, because its team knows only that one. The window says what to do: another computer of the team removes it and takes it in again with an invite. Then it has a new key and its team.
+
+**Asking shows this computer's network address to the one that was removed,** and that it is on. So it asks only when a person used its invite, this computer has no team, and the answer is not known yet. Whoever has a stolen computer can see that address once, if it gets somebody without a team to use its invite. An invite with a new key would show it the same, because joining contacts whoever made the invite. Never asking would mean a new key on a guess: then a computer that removed another one, and tries the wrong direction first, stays in the list of the other one twice, with its sessions.
 
 We did not take back the removal instead. A removal that can be undone would need news about it, and whoever has a stolen key could send that, or an invite under a name that everybody knows.
 

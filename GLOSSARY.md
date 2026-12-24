@@ -105,6 +105,10 @@ _Avoid_: Organization, group
 A code that adds one computer to a team, once.
 _Avoid_: Link, key
 
+**Key**:
+What a computer proves with that it is the same one as before. One that comes back after it was removed gets a new key, so it counts as a new computer.
+_Avoid_: Identity, certificate
+
 **Look for computers**:
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.
 _Avoid_: Scan, discover, pair
