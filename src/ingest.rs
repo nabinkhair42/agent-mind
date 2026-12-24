@@ -414,7 +414,7 @@ impl Ingester {
         static PRINTED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
         static FOLDER: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?([^\s"'\\;&|)$`]+)"#).unwrap());
+            LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#).unwrap());
         if !can_commit(command) {
             return Ok(());
         }
@@ -695,7 +695,7 @@ pub(crate) fn can_commit(command: &str) -> bool {
 /// The files a patch in Codex's format changes.
 pub(crate) fn patched(patch: &str) -> impl Iterator<Item = String> + '_ {
     static PATCH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"\\]+)"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).unwrap());
     PATCH.captures_iter(patch).map(|c| c[1].trim().to_string())
 }
 
@@ -816,7 +816,7 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
             Some("custom_tool_call" | "function_call") => {
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
-                out.extend(patched(input).map(Event::Edited));
+                out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
             }
             Some("custom_tool_call_output" | "function_call_output") => out.extend(returned(&p["call_id"], &p["output"])),
@@ -884,6 +884,19 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         }
     }
     out
+}
+
+/// Inside JSON or a script, a patch has its line ends and backslashes escaped, sometimes more than once.
+fn unescape_patch(input: &str) -> String {
+    const START: &str = "*** Begin Patch";
+    let mut text = input.to_string();
+    for _ in 0..3 {
+        if !text.contains(START) || text.lines().any(|line| line.trim_end().ends_with(START)) {
+            break;
+        }
+        text = text.replace("\\\\", "\0").replace("\\r", "").replace("\\n", "\n").replace('\0', "\\");
+    }
+    text
 }
 
 fn returned(id: &Value, output: &Value) -> Option<Event> {
@@ -1062,6 +1075,7 @@ mod tests {
         assert!(store.search("expiry", "other-project").unwrap().contains("Nothing found"));
         let log = store.session(&format!("session:{A}"), 50).unwrap();
         assert_eq!(log.matches("assistant:").count(), 2);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1088,13 +1102,28 @@ mod tests {
         for want in ["Fix the login bug", "session:22222222-2222-2222-2222-222222222222", "local/web", "src/login.rs", "abcdef1 Fix login"] {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_patch_names_its_files_however_it_is_escaped() {
+        let raw = "*** Begin Patch\n*** Update File: src\\new.rs\n+x\n*** Add File: b c.rs\n+y\n*** End Patch";
+        let once = json!({"input": raw}).to_string();
+        let twice = json!({"code": once}).to_string();
+        for input in [raw, &raw.replace('\n', "\r\n"), &once, &twice, "a('*** Begin Patch' + '\\n*** Update File: src/new.rs\\n+x')"] {
+            let row = json!({"type":"response_item","payload":{"type":"function_call","call_id":"c","arguments":input}});
+            let mut pass = Pass { session: "s".into(), ..Pass::new(Source::default(), None) };
+            let files = codex_events(&row, &mut pass).into_iter().filter_map(|e| if let Event::Edited(file) = e { Some(file.replace('\\', "/")) } else { None });
+            assert_eq!(files.collect::<Vec<_>>(), ["src/new.rs", "b c.rs"][..if input.starts_with('a') { 1 } else { 2 }], "{input}");
+        }
     }
 
     #[test]
     fn a_transcript_goes_on_after_codex_compresses_and_unpacks_it() {
         let (dir, mut store) = setup("compressed");
-        let plain = dir.join("sessions/2026/12/24/rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl");
+        let day = ["sessions", "2026", "12", "24"].iter().fold(dir.clone(), |folder, part| folder.join(part));
+        let plain = day.join("rollout-2026-12-24T01-02-03-22222222-2222-2222-2222-222222222222.jsonl");
         let zst = plain.with_extension("jsonl.zst");
         let at = now(&store);
         let row = |payload: Value| format!("{}\n", json!({"type":"response_item","timestamp":at,"payload":payload}));
@@ -1136,6 +1165,7 @@ mod tests {
         assert_eq!(messages(&store).len(), 4);
         assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'session'").len(), 1);
         assert_eq!(column(&store, "SELECT path FROM source"), [plain.to_string_lossy()]);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1162,6 +1192,7 @@ mod tests {
         };
         let size = read(UNPACKED).unwrap() as u64;
         assert!(read(size).is_ok() && read(size - 1).is_err());
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1189,6 +1220,7 @@ mod tests {
         }
         assert_eq!(messages(&store), ["continued 1", "copied 2", "continued 2"]);
         assert_eq!(column(&store, "SELECT at FROM node WHERE body = 'copied 2'"), ["2026-01-01T00:00:00.000Z"]);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1217,6 +1249,7 @@ mod tests {
         let mut typed = messages(&store);
         typed.sort();
         assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1233,9 +1266,17 @@ mod tests {
         run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Work of another agent"]);
         append(&path, format!("{}\n", result(&now(&store), "c1", "abc Work of another agent")).as_bytes());
         ingester.file(&mut store, Agent::Claude, &path).unwrap();
-        let commits = column(&store, "SELECT label FROM node WHERE kind = 'commit'");
-        assert_eq!(commits.len(), 1, "{commits:?}");
-        assert!(commits[0].ends_with(" Add the \"big\" coupon"));
+        let commits = |store: &Store| column(store, "SELECT label FROM node WHERE kind = 'commit'");
+        assert_eq!(commits(&store).len(), 1, "{:?}", commits(&store));
+        assert!(commits(&store)[0].ends_with(" Add the \"big\" coupon"));
+
+        let elsewhere = bash(&now(&store), "c2", &dir, &format!("cd {}; git commit -qm 'Fix the login page'", repo.display()));
+        append(&path, format!("{elsewhere}\n").as_bytes());
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Fix the login page"]);
+        append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &path).unwrap();
+        assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1246,12 +1287,13 @@ mod tests {
         run_git(&repo, &["init", "-q"]);
         write(&path, &[bash(&at, "c1", &repo, "git commit -m x"), result(&at, "c1", "[main 1a2b3c4] Add coupons")]);
         let mut ingester = Ingester::new();
-        ingester.stuck.insert(repo.to_string_lossy().into(), Instant::now());
+        ingester.stuck.insert(tidy(&repo.to_string_lossy()), Instant::now());
         assert!(ingester.file(&mut store, Agent::Claude, &path).is_err());
         assert!(!store.recent("", 24).unwrap().contains("1a2b3c4"));
         ingester.stuck.clear();
         assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it is read again");
         assert!(store.recent("", 24).unwrap().contains("1a2b3c4 Add coupons"));
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1287,6 +1329,7 @@ mod tests {
         write(&main, &[user(&at, "Build it well")]);
         scan(&mut store);
         assert_eq!(column(&store, edited), ["Build it well cart.rs"], "a rewritten session keeps its subagents' edits");
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1309,6 +1352,7 @@ mod tests {
         append(&path, b"{\"type\":\"user\",\"timestamp\":\"2026-01-01\",\"message\":{\"content\":\"caf\xff\"}}\n");
         ingester.file(&mut store, Agent::Claude, &path).unwrap();
         assert!(messages(&store).contains(&"caf\u{fffd}".to_string()), "a broken character must not lose the row");
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1323,6 +1367,7 @@ mod tests {
             Ingester::new().file(&mut store, Agent::Claude, path).unwrap();
         }
         assert_eq!(store.recent("", 24).unwrap().matches("cart.rs").count(), 1);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1352,6 +1397,7 @@ mod tests {
         assert_ne!(local.split(':').nth(1), other.split(':').nth(1));
         assert_eq!(ingester.project(&tx, "").unwrap().label, "local/unknown", "an empty folder is not our own repository");
         drop(tx);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -90,9 +90,9 @@ fn on_mac(window: &Window) -> bool {
 }
 
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons.
-fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
+fn header(content: impl IntoElement, line: Hsla, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let left = if on_mac(window) && folded(shared, window) { theme::TRAFFIC_LIGHTS_WIDTH - theme::STRIP } else { theme::PAGE };
-    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar);
+    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_color(line);
     div().id("page-header").flex_none().w_full().child(bar.child(h_flex().flex_1().min_w_0().pr(theme::NEAR).gap(px(10.)).child(content)))
 }
 

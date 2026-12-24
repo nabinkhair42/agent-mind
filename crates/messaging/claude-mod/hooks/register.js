@@ -5,7 +5,8 @@ let isSending = false
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
 
 async function signal($, session, name) {
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+  // Git Bash can set HOME to another folder, so ask for the one agentmind uses on Windows first.
+  const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
   const folder = (await $.env.get('AGENTMIND_HOME')) ?? `${home}/.agentmind`
   return `${folder}/claude/${session}.${name}`
 }

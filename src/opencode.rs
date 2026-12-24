@@ -201,7 +201,7 @@ mod tests {
         message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
         // A newer row keeps its parts in their own table, with the type as a column.
         message("msg_a2", "ses_one", "assistant", 3, 1798091150000, json!({"content":[]}));
-        let patch = json!({"state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
+        let patch = json!({"name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 0, 'tool', 'c2', 0, 1798091150000, ?1)", [patch.to_string()]).unwrap();
         theirs.execute("INSERT INTO session_part VALUES ('msg_a2', 'ses_one', 1, 'text', NULL, 0, 1798091150000, ?1)", [json!({"text":"Login fixed"}).to_string()]).unwrap();
         session("ses_two", Some("ses_one"), "", 1798091300000);
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(said, ["Add coupon support", "Coupons now work", "Login fixed", "hello"]);
         let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
-        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: password] in the title"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
 
         message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));

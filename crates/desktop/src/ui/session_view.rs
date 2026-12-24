@@ -3,16 +3,23 @@
 use super::composer::{Composer, Sent};
 use super::transcript::Transcript;
 use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{Arranged, Changes, Place, Source};
+use crate::changes_view::{self, Arranged, Changes, Place, Source};
 use crate::theme;
-use agentmind_desktop::app::Detail;
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::app::{Detail, shown_path};
+use agentmind_desktop::graph::{Commit, Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
-use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, TitleBar, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Changes,
+    Commits,
+}
 
 pub struct SessionView {
     shared: Shared,
@@ -27,8 +34,7 @@ pub struct SessionView {
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
     on_changes: bool,
-    /// The changes take the whole width.
-    expanded: bool,
+    tab: Tab,
     focus: FocusHandle,
     _watch: Vec<Subscription>,
 }
@@ -46,6 +52,8 @@ impl SessionView {
                     cx,
                 )
             }),
+            // The tab says how many there are.
+            cx.observe(&changes, |_, _, cx| cx.notify()),
         ];
         Self {
             shared,
@@ -58,7 +66,7 @@ impl SessionView {
             changes,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
-            expanded: false,
+            tab: Tab::Changes,
             focus: cx.focus_handle(),
             _watch: watch,
         }
@@ -70,7 +78,7 @@ impl SessionView {
 
     pub fn open(&mut self, session: Arc<Session>, message: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
-        self.detail = None;
+        (self.detail, self.tab) = (None, Tab::Changes);
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
@@ -82,7 +90,7 @@ impl SessionView {
     /// The cursor goes to the follow-up box when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
-        if composer.open() && !self.on_changes && !self.expanded { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+        if composer.open() && !self.on_changes { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
     }
 
     /// Something changed on this computer. Only what belongs to this session is read again.
@@ -130,7 +138,7 @@ impl SessionView {
         if self.narrow(window) {
             self.on_changes ^= true;
             self.focus(window, cx);
-        } else if !std::mem::take(&mut self.expanded) {
+        } else {
             self.shared.keep_layout(|layout| layout.changes_shown ^= true, cx);
         }
         self.show_changes(window, cx);
@@ -144,30 +152,27 @@ impl SessionView {
     }
 
     fn changes_seen(&self, window: &Window) -> bool {
-        if self.narrow(window) { self.on_changes } else { self.expanded || self.shared.layout.get().changes_shown }
+        if self.narrow(window) { self.on_changes } else { self.shared.layout.get().changes_shown }
     }
 
-    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (session, seen, narrow) = (&self.session, self.changes_seen(window), self.narrow(window));
-        let title = SharedString::from(session.title.clone());
-        let expand = (seen && !narrow).then(|| {
-            let words = if self.expanded { "Show the conversation again" } else { "Show the changes in full width" };
-            Button::new("expand")
-                .ghost()
-                .icon(if self.expanded { IconName::Minimize } else { IconName::Maximize })
-                .accessibility_label(words)
-                .tooltip(words)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.expanded ^= true;
-                    this.show_changes(window, cx);
-                    cx.notify();
-                }))
-        });
-        let words = match (narrow, seen) {
+    /// Shows or hides the changes. It is in the row of tabs, and in the header while there are no tabs.
+    fn toggle(&self, window: &Window, cx: &mut Context<Self>) -> Button {
+        let words = match (self.narrow(window), self.changes_seen(window)) {
             (true, true) => "Show the conversation",
             (_, false) => "Show the changes",
             (false, true) => "Hide the changes",
         };
+        Button::new("toggle-changes")
+            .ghost()
+            .icon(IconName::PanelRight)
+            .accessibility_label(words)
+            .tooltip_with_action(words, &ToggleChanges, Some("Shell"))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)))
+    }
+
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let session = &self.session;
+        let title = SharedString::from(session.title.clone());
         let content = h_flex()
             .flex_1()
             .min_w_0()
@@ -192,18 +197,102 @@ impl SessionView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(words::state(session)),
             )
-            .child(div().flex_none().text_color(cx.theme().muted_foreground).child(words::project(&session.project).to_string()))
             .child(div().flex_1())
-            .children(expand)
-            .child(
-                Button::new("changes")
-                    .ghost()
-                    .icon(IconName::PanelRight)
-                    .accessibility_label(words)
-                    .tooltip_with_action(words, &ToggleChanges, Some("Shell"))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx))),
-            );
-        header(content, &self.shared, window, cx).into_any_element()
+            .children((!self.changes_seen(window)).then(|| self.toggle(window, cx)));
+        header(content, transparent_black(), &self.shared, window, cx).into_any_element()
+    }
+
+    fn commits(&self) -> &[Commit] {
+        self.detail.as_ref().map_or(&[], |detail| &detail.commits)
+    }
+
+    /// The changes and the commits, each behind a tab.
+    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
+            let (here, theme) = (self.tab == tab, cx.theme());
+            let quiet = theme.muted_foreground;
+            Button::new(name)
+                .ghost()
+                .h(theme::TAB)
+                .px(px(10.))
+                .rounded(theme::RADIUS)
+                .role(Role::Tab)
+                .aria_selected(here)
+                .accessibility_label(if count > 0 { format!("{name}, {count}") } else { name.into() })
+                .when(here, |b| b.bg(theme.muted))
+                .child(
+                    h_flex()
+                        .gap(px(6.))
+                        .text_size(theme::BODY)
+                        .child(div().font_weight(FontWeight::MEDIUM).when(!here, |d| d.text_color(quiet)).child(name))
+                        .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(count.to_string()))),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = tab;
+                    cx.notify();
+                }))
+        };
+        let tabs = h_flex()
+            .id("tabs")
+            .role(Role::TabList)
+            .aria_label("Changes and commits")
+            .gap(theme::TIGHT)
+            .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
+            .child(tab(Tab::Commits, "Commits", self.commits().len(), cx));
+        let row = h_flex().flex_1().min_w_0().pr(theme::NEAR).child(tabs).child(div().flex_1()).child(self.toggle(window, cx));
+        let (canvas, line) = (cx.theme().title_bar, cx.theme().border);
+        let bar = TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_color(line);
+        let body = match self.tab {
+            Tab::Changes => still(&self.changes, window),
+            Tab::Commits => self.commit_list(cx),
+        };
+        v_flex()
+            .size_full()
+            .bg(canvas)
+            .child(div().id("side-header").flex_none().w_full().child(bar.child(row)))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
+    fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.commits().is_empty() {
+            let known = self.detail.is_some();
+            return div().size_full().when(known, |d| d.child(changes_view::note(Some("No commits"), "This session has not committed anything.", cx))).into_any_element();
+        }
+        let row = |this: &Self, ix: usize, cx: &mut Context<Self>| {
+            let commit = this.commits().get(ix)?;
+            let (hash, message) = (commit.hash.clone(), shown_path(commit.message.lines().next().unwrap_or_default()));
+            let short = div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family(cx.theme().mono_font_family.clone());
+            let row = Button::new(("commit", ix))
+                .ghost()
+                .w_full()
+                .h(theme::FILE_ROW)
+                .px(px(10.))
+                .rounded(theme::ROW_RADIUS)
+                .accessibility_label(format!("{message}, {hash}"))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(theme::CLOSE)
+                        .text_size(theme::BODY)
+                        .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
+                        .child(short.child(hash.clone())),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.tab = Tab::Changes;
+                    this.changes.update(cx, |changes, cx| changes.show_commit(&hash, window, cx));
+                    cx.notify();
+                }));
+            Some(div().w_full().px(theme::ROW_SIDE).child(row))
+        };
+        uniform_list(
+            "commits",
+            self.commits().len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| row(this, ix, cx)).collect::<Vec<_>>()),
+        )
+        .size_full()
+        .py(theme::ROW_SIDE)
+        .into_any_element()
     }
 
     fn conversation(&self, window: &Window) -> Div {
@@ -229,10 +318,11 @@ impl Render for SessionView {
         }
         let header = self.header(window, cx);
         let page = v_flex().id("session-view").track_focus(&self.focus).size_full();
-        if !seen || narrow || self.expanded {
-            let changes = || div().size_full().p(theme::CLOSE).child(still(&self.changes, window));
-            return page.child(header).child(div().flex_1().min_h_0().child(if seen { changes() } else { self.conversation(window) }));
+        if !seen || narrow {
+            let body = if seen { self.side(window, cx) } else { self.conversation(window) };
+            return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
+        let side = self.side(window, cx);
         // On a Mac the changes reach the top of the window. Elsewhere the window's buttons are there.
         let (above, inside) = if cfg!(target_os = "macos") { (None, Some(header)) } else { (Some(header), None) };
         let shared = self.shared.clone();
@@ -255,7 +345,7 @@ impl Render for SessionView {
                         resizable_panel()
                             .size(px(layout.changes_width))
                             .size_range(theme::SMALLEST_CONVERSATION..Pixels::MAX)
-                            .child(div().size_full().p(theme::CLOSE).child(still(&self.changes, window))),
+                            .child(side),
                     ),
             ),
         )
