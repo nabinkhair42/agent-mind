@@ -11,7 +11,8 @@
 #   offline          a computer is closed while the others work, and works while they are away
 #   restarted        all are closed at the same moment and opened again
 #   moved            a computer gets a new address while it runs, then while it is closed
-#   all-moved        two computers, then all, get new addresses while they are closed
+#   two-moved        two computers get new addresses while they are closed, and the others stay
+#   all-moved        all get new addresses while they are closed
 #   cut              the network goes away in the middle of a first sync
 #   killed           a computer is killed in the middle of a first sync, and in the middle of writing
 #   clock            one clock is an hour ahead and one an hour behind; one is set back after an invite was made
@@ -188,16 +189,18 @@ moved() {
     move 2; since=$(now); more $(all); step "c2 got a new address while it runs" "$limit" $(all)
     stop 2; move 2; more $(all); start 2 run; since=$(now); step "c2 got a new address while it was closed" "$limit" $(all)
 }
+two-moved() {
+    [ "$team" -gt 2 ] || { echo "this takes 3 computers"; exit 1; }
+    together
+    stop 2 & stop 3 & wait; move 2; move 3; start 2 run; start 3 run; more $(all)
+    since=$(now); step "c2 and c3 got new addresses while closed, c1 stayed" "$limit" $(all)
+}
 all-moved() {
-    together; local n
-    if [ "$team" -gt 2 ]; then
-        stop 2; stop 3; move 2; move 3; start 2 run; start 3 run; more $(all)
-        since=$(now); step "c2 and c3 both got new addresses while closed" 40 $(all)
-    fi
+    together; local n at
     for n in $(all); do stop "$n" & done; wait
     for n in $(all); do move "$n"; start "$n" run; done; more $(all)
-    since=$(now); step "all got new addresses while closed" 40 $(all)
-    say "a new invite from c1 for each:"; at=$(invite 1); join 2 "$at"; since=$(now); step "c1 and c2 after c2 used a new invite" 20 1 2 $(seq 3 "$team" | sed 's/^/~/')
+    since=$(now); step "all got new addresses while closed" "$limit" $(all)
+    at=$(invite 1); join 2 "$at"; since=$(now); step "c1 and c2 after c2 used a new invite" 20 1 2 $(seq 3 "$team" | sed 's/^/~/')
 }
 cut() {
     first_sync
@@ -310,7 +313,7 @@ mac() {
 begun=$(date +%s)
 case $case in
     clean) clean "${2:-}"; exit ;;
-    one-by-one | at-once | relay | offline | restarted | moved | all-moved | cut | killed | clock | asleep | messages | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
+    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
     *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
 say "what the programs said:"
