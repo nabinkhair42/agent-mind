@@ -59,9 +59,10 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Feature | Status |
 |---|---|
 | Reads Claude Code and Codex sessions, and picks up only what is new | Built |
-| Stores messages, commits, edited files and the project of each session | Built, with known gaps |
-| A secret filter that everything passes through before it is stored or shared, and that marks what it removed | In progress |
-| Cleans an older graph again when the filter improves | In progress |
+| Stores messages, commits, edited files and the project of each session | Built |
+| A secret filter that everything passes through before it is stored, and that marks what it removed | Built |
+| Cleans an older graph again when the filter improves | Built |
+| Reads Codex sessions that Codex has compressed | In progress |
 | Shows a removed secret as a blurred bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | In progress |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | In progress |
@@ -85,6 +86,7 @@ The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follo
 
 ## Limits we accept
 
+- **The graph can miss files that an agent changed through shell commands**, and commits whose message is not in the command.
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake.

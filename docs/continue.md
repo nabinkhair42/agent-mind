@@ -34,12 +34,9 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 Several parts were written at the same time, each in its own place. Issue 06 joins them.
 
-1. **Merge the `reader-fixes` branch** into `main`. It has the secret filter, the reader fixes and a changed `src/store.rs`.
-2. **Apply `crates/sync/store.patch`**, if it exists. It adds the change tracking that sync needs to the same `src/store.rs`. Then delete the patch.
-3. **Keep one secret filter.** `crates/desktop/src/secrets.rs` stands in until step 1. Point the window and team sync to the one in `src/`.
-4. **Delete graphs made by older versions**, which can still contain secrets, or let the new filter clean them.
-5. **Move the engine out of the window** into `crates/engine` (issue 18).
-6. **Run all tests together**, then apply one formatting style in a commit of its own.
+1. **Merge the `engine` branch**, which moves the engine out of the window (issue 18).
+2. **Merge team sync** when its security problems are fixed (issue 05), and connect it to the engine.
+3. **Run all tests together**, then apply one formatting style in a commit of its own.
 
 ## On hold: iPhone and Android
 
