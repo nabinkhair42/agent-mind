@@ -152,6 +152,9 @@ pub(crate) mod tests {
             followup: None,
             model: None,
             effort: None,
+            goes_on: false,
+            joinable: false,
+            paused: None,
         }
     }
 

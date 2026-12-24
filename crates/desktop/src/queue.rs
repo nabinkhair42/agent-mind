@@ -30,7 +30,7 @@ mod tests {
 
     #[test]
     fn a_follow_up_goes_before_the_next_one_that_waits() {
-        let row = |id, sending, failed: Option<&str>, to| Followup { id, text: String::new(), from: None, failed: failed.map(Into::into), sending, editable: true, to, at: None, until: None };
+        let row = |id, sending, failed: Option<&str>, to| Followup { id, text: String::new(), from: None, failed: failed.map(Into::into), sending, given: None, editable: true, to, at: None, until: None };
         let queue = [row(1, true, None, None), row(2, false, None, None), row(3, false, Some("no"), None), row(4, false, None, None), row(5, false, None, Some(("Ben".into(), Way::Here)))];
         assert_eq!([before(&queue, 1, 3), before(&queue, 1, 4), before(&queue, 4, 1)], [Some(Some(5)), Some(None), Some(Some(2))]);
         assert_eq!([before(&queue, 1, 1), before(&queue, 1, 2), before(&queue, 0, 3), before(&queue, 2, 0)], [None; 4], "nothing changes, or it cannot move");
