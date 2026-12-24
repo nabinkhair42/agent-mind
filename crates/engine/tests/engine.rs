@@ -59,14 +59,14 @@ impl AddressLookup for Entry {
 
 fn local() -> Network {
     let lookup = Lookup::default();
-    Arc::new(move || {
+    Arc::new(move |port| {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .portmapper_config(PortmapperConfig::Disabled)
             .address_lookup(lookup.0.clone())
             .address_lookup(lookup.clone())
             .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
+            .bind_addr(("127.0.0.1", port))
             .unwrap()
     })
 }
@@ -177,6 +177,19 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send_again(&open, queue[0].id).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| !s.failed && s.queued == 0));
 
+    // The one that asks takes nothing yet, so what waits there can be changed and removed.
+    app.send(&asks, "first").unwrap();
+    app.send(&asks, "use password=zebrafish1").unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.editable).collect::<Vec<_>>(), [true, false]);
+    app.reword(&asks, queue[0].id, &queue[0].text, "second thoughts").unwrap();
+    assert!(app.reword(&asks, queue[1].id, &queue[1].text, "no secret").is_err(), "the window never saw the whole text");
+    app.remove_followup(&asks, queue[1].id).unwrap();
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!(queue.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["second thoughts"]);
+    app.remove_followup(&asks, queue[0].id).unwrap();
+    assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
+
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
@@ -224,8 +237,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(begun.elapsed() < Duration::from_secs(10), "{}", got());
         std::thread::sleep(Duration::from_millis(50));
     }
-    let words = "sent through AgentMind and not typed by this computer's user:\n\n";
-    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message=Follow-up from ana, {words}Shorter please, password=[secret removed: password]|")), "{}", got());
+    let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
+    assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
 
     let files = app.changed_files(&there, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["post.md"]);
@@ -254,7 +267,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!((place.project.as_str(), place.path.as_str()), ("blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("Task from ana, {words}Add a picture"));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
     assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
     assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
 
@@ -278,8 +291,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    changes.try_iter().for_each(drop);
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
+    assert!(changes.recv_timeout(Duration::from_secs(2)).is_ok(), "the board is told to look again");
     until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Elsewhere));
@@ -287,7 +302,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     drop(other);
 
     // A network that fails again and again stops only team sync.
-    let other = App::open_on(ben, Arc::new(|| panic!("made up"))).unwrap();
+    let other = App::open_on(ben, Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});
     other.send(&format!("session:{THEIRS}"), "Without a network").unwrap();
     let begun = Instant::now();
@@ -308,6 +323,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), got, "a stopped engine sends nothing");
     drop(app);
+    // What a program that is just being started does with the lock of an AgentMind that ended.
+    let copy = fs::File::open(folders.data.join("engine.lock")).unwrap();
+    copy.lock().unwrap();
+    let copied = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(copy);
+    });
     assert!(App::open(folders).is_ok());
+    copied.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }

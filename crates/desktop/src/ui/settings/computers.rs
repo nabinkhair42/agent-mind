@@ -3,7 +3,7 @@
 use super::super::{Back, Shared, now};
 use super::{Note, Page, card, finish, heading, row};
 use crate::theme;
-use agentmind_desktop::app::{Computer, HERE, Invited, THIS_COMPUTER};
+use agentmind_desktop::app::{Computer, HERE, Invited, Reach, THIS_COMPUTER};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 
 const TICK: Duration = Duration::from_secs(1);
 const COPIED: Duration = Duration::from_secs(2);
+const CONNECTED: Duration = Duration::from_secs(20);
 
 enum Invite {
     None,
@@ -219,12 +220,35 @@ impl Computers {
     }
 
     fn cancel_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Invite::Waiting { code, .. } = std::mem::replace(&mut self.invite, Invite::None) else { return };
-        let backend = self.shared.backend.clone();
-        cx.background_spawn(async move { backend.cancel_invite(&code) }).detach();
-        self.invite_note = Some(Ok("The invite was cancelled. Nobody can join with it.".into()));
-        self.inviting.focus(window, cx);
-        cx.notify();
+        let Invite::Waiting { code, .. } = &self.invite else { return };
+        let (backend, code) = (self.shared.backend.clone(), code.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = code.clone();
+            let became = cx.background_spawn(async move {
+                backend.cancel_invite(&asked);
+                backend.invited(&asked)
+            });
+            let note: Note = match became.await {
+                Ok(Invited::Ended) => Ok("The invite was cancelled. Nobody can join with it.".into()),
+                Ok(Invited::Used) => Ok("A computer already joined with it.".into()),
+                Ok(Invited::Waiting) => Err("The invite was not cancelled. Try again.".into()),
+                Err(why) => Err(format!("The invite was not cancelled. {why}").into()),
+            };
+            let failed = note.as_ref().err().map(ToString::to_string);
+            finish(&this, failed, cx, |this, window, cx| {
+                if !matches!(&this.invite, Invite::Waiting { code: now, .. } if *now == code) {
+                    return;
+                }
+                if note.is_ok() {
+                    // Stays open for the news when the first computer has just joined.
+                    (this.invite, this.connecting) = (Invite::None, true);
+                    this.inviting.focus(window, cx);
+                }
+                this.invite_note = Some(note);
+                this.look(cx);
+            });
+        })
+        .detach();
     }
 
     fn make_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -349,7 +373,8 @@ impl Computers {
             let id = ElementId::Name(other.id.clone().into());
             rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, remove, cx), link.online(), cx).into_any_element());
         }
-        card(rows, cx)
+        let foot = self.team.is_empty().then_some("No other computer yet. Connect one to see its sessions here, and to send to them.");
+        card("Team", None, rows, foot, cx)
     }
 
     fn connect(&self, cx: &mut Context<Self>) -> Div {
@@ -373,10 +398,16 @@ impl Computers {
         let button = h_flex().gap(theme::TIGHT).children(cancel).child(button);
         let (note, shown) = match &self.invite {
             Invite::Waiting { code, made, .. } => {
-                let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.background).font_family(theme.mono_font_family.clone()).child(beginning(code));
-                let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(time_left(made.elapsed().unwrap_or_default()).unwrap_or_default());
-                let shown = h_flex().pb(theme::APART).gap(theme::NEAR).text_size(theme::SMALL).child(code).child(left);
-                (Ok("Paste it in Settings on the other computer. It works once, while AgentMind is open on both.".into()), Some(shown))
+                let age = made.elapsed().unwrap_or_default();
+                let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.muted).font_family(theme.mono_font_family.clone()).child(beginning(code));
+                let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(format!("{} · keep AgentMind open on both computers", time_left(age).unwrap_or_default()));
+                let shown = h_flex().pb(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).child(code).child(left);
+                let how = match self.shared.backend.reach() {
+                    // Sooner it may only not be connected yet.
+                    Reach::Nearby if age > CONNECTED => "The internet cannot be reached, so only a computer on the same network can join.",
+                    _ => "Paste it in Settings on the other computer. It works once.",
+                };
+                (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
             _ => (self.invite_note.clone().unwrap_or(Ok("Make an invite here, then paste it in Settings on the other computer.".into())), None),
         };
@@ -389,6 +420,7 @@ impl Computers {
             .child(
                 Button::new("join")
                     .outline()
+                    .w(theme::JOIN)
                     .label(if self.joining { "Joining" } else { "Join" })
                     .loading(self.joining)
                     .disabled(empty)
@@ -400,10 +432,7 @@ impl Computers {
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         let shares = "Computers in a team share all their sessions, directly and encrypted. What was shared cannot be taken back.";
-        v_flex()
-            .gap(theme::CLOSE)
-            .child(card([invite.into_any_element(), join.into_any_element()], cx))
-            .child(div().px(theme::APART).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(shares))
+        card("Connect a computer", None, [invite.into_any_element(), join.into_any_element()], Some(shares), cx)
     }
 }
 
@@ -423,17 +452,19 @@ impl Render for Computers {
             true => button.ghost().label("Done"),
             false => button.primary().label("Connect a computer"),
         };
-        let button = button.on_click(cx.listener(|this, _, _, cx| {
+        let button = button.on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;
             (this.invite_note, this.join_note) = (None, None);
+            // A pasted invite is a secret too.
+            if !this.joining {
+                this.code.update(cx, |code, cx| code.set_value("", window, cx));
+            }
             cx.notify();
         }));
-        let part = |name: &'static str, cx: &App| div().px(theme::APART).text_color(cx.theme().muted_foreground).child(name);
         let connect = (alone || self.connecting).then(|| self.connect(cx));
-        let page = v_flex().w_full().child(heading(Page::Computers, (!alone).then_some(button)));
-        match alone {
-            true => page.child(self.list(cx)).child(part("No other computer yet. Connect one to see its sessions here, and to send to them.", cx).pt(theme::WIDE).pb(theme::CLOSE)).children(connect),
-            false => page.children(connect.map(|connect| connect.pb(theme::WIDE))).child(self.list(cx)),
-        }
+        v_flex()
+            .w_full()
+            .child(heading(Page::Computers, (!alone).then_some(button)))
+            .child(v_flex().gap(theme::APART).child(self.list(cx)).children(connect))
     }
 }

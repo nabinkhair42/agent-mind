@@ -27,7 +27,7 @@ A message for a session that already exists. It waits until the session is free.
 _Avoid_: Reply, prompt, interrupt
 
 **Queue**:
-The follow-ups that wait for one session, in the order they were written.
+The follow-ups that wait for one session, in the order they were written. In the window it stands on a tray behind the composer, together with those that were not delivered.
 
 **Changes**:
 The difference between a project's files now and at an earlier point, such as the last commit.

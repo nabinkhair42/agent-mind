@@ -58,7 +58,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - **The parts fail separately.** Reading, watching agents, sending follow-ups and team sync each have their own thread and their own connection to the graph, and start again after a failure.
 - **It hides where a session lives.** The window names a session, never a folder or a computer. `App::elsewhere` in `crates/engine/src/app.rs` finds out whose it is, and the engine asks that computer when it is not this one.
 - **A teammate that is offline holds up nothing.** The engine keeps a connection to each one, asks every 5 seconds what its sessions do, and remembers the answer. The overview only reads that, and a request to a computer known to be offline fails at once.
-- **Computers come back by themselves.** One that starts, wakes up or changes its network calls everyone, and whoever is called looks at it again at once. A computer that is silent for 15 seconds counts as offline. Each one also remembers where the others were last, for when iroh's lookup servers cannot be reached.
+- **Computers come back by themselves.** One that starts, wakes up or changes its network calls everyone, and whoever is called looks at it again at once. A computer that is silent for 15 seconds counts as offline. Each one also remembers where the others were last, keeps its own port, and passes on where it met others, for when iroh's lookup servers cannot be reached.
 - **All computers of a team need the same protocol.** Raise the numbers in `crates/sync/src/lib.rs` (`JOIN`, `SYNC`, `ASK`) when a message changes. Then an older and a newer AgentMind tell the person to update instead of saying "offline".
 - **Without a team there is no network.** The first invite, made or used, opens it.
 - **A second process cannot use the network**, because the computer's key belongs to the running engine. So `agentmind invite` and `agentmind join` are engines themselves, and refuse to start beside another one. `agentmind team` and `agentmind remove` only need the graph and work at any time.
@@ -69,6 +69,7 @@ A follow-up is a row in the queue with the status waiting, sending, sent or fail
 
 - Only one process can claim a row, and a session never has two in progress, so order is kept.
 - If AgentMind stops in the middle of sending, the row becomes failed, not waiting. The message may have arrived, and sending it twice could make an agent do the work twice. The person decides.
+- A person can change or remove a row while it waits. That is one statement which also checks that the row still waits and still has the text the person saw, so it wins against a send at the same moment completely or not at all.
 - "Sent" means the agent accepted the message, not that it answered.
 - A follow-up from another computer names its sender, and never counts as the words of the person at this one.
 - A task can only start in a folder where an agent has already worked.

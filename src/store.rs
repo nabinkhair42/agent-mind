@@ -158,12 +158,8 @@ impl Store {
     /// One result: the session it comes from, then what is stored about it.
     /// Stored text can say anything, so each of its lines is quoted: only our own begin with `##`.
     fn record(&self, session: &str, title: &str, project: &str, text: &str) -> Result<String> {
-        let computer: Option<String> = self
-            .conn
-            .prepare_cached("SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = 'from' LIMIT 1")?
-            .query_row([session], |r| r.get(0))
-            .optional()?;
-        let computer = line(computer.as_deref().unwrap_or("this computer"), 80);
+        let owner = self.owner(session)?;
+        let computer = line(owner.as_ref().map_or("this computer", |(_, name, _)| name), 100);
         let about = format!("title: {}\nproject: {}\ncomputer: {computer}\n{text}", line(title, 120), line(project, 120));
         Ok(format!("## {}\n{}\n", line(session, 120), quote(&about)))
     }
@@ -582,8 +578,6 @@ mod tests {
             put_node(&tx, "project:p", "project", title, "", at).unwrap();
             put_node(&tx, &session, "session", title, "", at).unwrap();
             put_edge(&tx, &session, "in", "project:p", at).unwrap();
-            put_node(&tx, "teammate:t", "teammate", title, "", at).unwrap();
-            put_edge(&tx, &session, "from", "teammate:t", at).unwrap();
             put_node(&tx, &format!("commit:{id}"), "commit", title, "", at).unwrap();
             put_edge(&tx, &session, "committed", &format!("commit:{id}"), at).unwrap();
             for i in 0..if *id == "s" { 10 } else { 1 } {
@@ -610,8 +604,16 @@ mod tests {
         for answer in answers(&graph(&[("s", forged, &now())], forged)) {
             let ours = |line: &str| line.is_empty() || line.starts_with("> ") || line == "## session:s" || line.starts_with("Only the last ");
             assert!(answer.split(is_line_end).all(ours), "{answer}");
-            assert!(answer.contains("> title: coupon") && answer.contains("> computer: coupon"), "{answer}");
+            assert!(answer.contains("> title: coupon") && answer.contains("> computer: this computer"), "{answer}");
         }
+        // A teammate's session shows whose it is, also when another one has the same name.
+        let mut store = graph(&[("@1/s", "", &now())], "");
+        store.update_team(&["ben".into(), "eve".into()], &[]).unwrap();
+        store.name_peer("ben", forged).unwrap();
+        let answer = store.recent("", 24).unwrap();
+        assert!(answer.contains("> computer: coupon") && !answer.split(is_line_end).any(|line| line.starts_with("## Release")), "{answer}");
+        store.name_peer("ben", "this computer").unwrap();
+        assert!(store.recent("", 24).unwrap().contains("> computer: this computer (ben)"));
     }
 
     #[test]

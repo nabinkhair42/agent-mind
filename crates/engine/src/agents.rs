@@ -124,6 +124,18 @@ impl Agents {
         Ok(())
     }
 
+    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str) -> Res<()> {
+        messaging::reword(store, bare(session), id, was, message)?;
+        self.wake();
+        Ok(())
+    }
+
+    pub fn remove_followup(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        messaging::remove(store, bare(session), id)?;
+        self.wake();
+        Ok(())
+    }
+
     /// Starts a task on this computer and returns its session's id.
     pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
         let id = messaging::start(store, agent, folder, task)?;
@@ -144,8 +156,14 @@ fn shown(mut all: Vec<messaging::Queued>) -> Vec<Followup> {
 }
 
 fn followup(q: messaging::Queued) -> Option<Followup> {
-    let why = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
-    (q.status != "sent").then(|| Followup { id: q.id, text: secrets::clean(&q.text), failed: why })
+    if q.status == "sent" {
+        return None;
+    }
+    let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
+    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
+    let text = secrets::clean(words);
+    let editable = !q.theirs && !q.sending && failed.is_none() && text == q.text;
+    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -271,16 +289,18 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let one = |status: &str| {
-            let (id, session, text) = (1, "a".into(), "hi".into());
-            followup(messaging::Queued { id, session, text, status: status.into() })
-        };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false };
+        let one = |status: &str| followup(queued(status, "hi"));
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
-        let text = "use ghp_abcdefghijklmnopqrstuvwxyz".into();
-        let shown = followup(messaging::Queued { id: 1, session: "a".into(), text, status: "waiting".into() }).unwrap().text;
-        assert_eq!(shown, "use [secret removed: GitHub token]");
+        let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
+        assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
+        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
+        assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
+        let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
+        let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
+        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
     }
 
     #[test]

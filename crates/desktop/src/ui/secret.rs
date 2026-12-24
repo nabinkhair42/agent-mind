@@ -99,6 +99,28 @@ pub fn lines(id: &'static str, text: &str, most: usize, cx: &App) -> AnyElement 
     if markers(text).is_empty() { div().min_w_0().line_clamp(most).text_ellipsis().child(SharedString::from(text)).into_any_element() } else { line(id, text, cx) }
 }
 
+/// All of it, over as many lines as it takes.
+pub fn whole(id: &'static str, text: &str, cx: &App) -> AnyElement {
+    let found = markers(text);
+    if found.is_empty() {
+        return div().min_w_0().child(SharedString::from(text)).into_any_element();
+    }
+    // Word by word, so that a line can also end beside a bar. An empty one as wide as the row ends a paragraph.
+    let words = |text: &str| {
+        let words = text.split_inclusive([' ', '\n']).flat_map(|word| {
+            let end = word.ends_with('\n').then(|| div().w_full());
+            std::iter::once(div().child(word.trim_end_matches('\n').to_string())).chain(end)
+        });
+        words.collect::<Vec<_>>()
+    };
+    let (mut parts, mut from) = (h_flex().min_w_0().flex_wrap(), 0);
+    for (ix, (at, name)) in found.into_iter().enumerate() {
+        parts = parts.children(words(&text[from..at.start])).child(bar((id, ix), name, cx));
+        from = at.end;
+    }
+    parts.children(words(&text[from..])).into_any_element()
+}
+
 /// Lets Markdown see each marker as an object of its own, by giving it a link definition. Code is not affected by one.
 pub fn markdown(body: &str) -> String {
     let body = &plain_dollars(body);

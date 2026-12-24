@@ -75,10 +75,14 @@ pub const COLUMN_GAP: Pixels = px(14.);
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
 pub const CARDS_AHEAD: Pixels = px(600.);
-pub const FINISHED_ROW: Pixels = px(48.);
+pub const FINISHED_ROW: Pixels = px(56.);
 
-/// The most the list of queued follow-ups takes before it scrolls.
-pub const QUEUE: Pixels = px(168.);
+/// The queue stands on a tray behind the top of the composer, a little narrower than it. It takes at most this height,
+/// and this part of the window, before it scrolls. The half row at its end shows that there is more.
+pub const QUEUE: Pixels = px(180.);
+pub const QUEUE_SHARE: f32 = 0.25;
+pub const QUEUE_ROW: Pixels = px(32.);
+pub const TRAY_INSET: Pixels = px(14.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
 /// Rows in the search results and the list of changed files.
@@ -96,17 +100,24 @@ pub const BESIDE: Pixels = px(28.);
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
-/// How far the follow-up box lies over the end of the conversation, so that text goes on behind its round corners.
-pub const OVERLAP: Pixels = BUBBLE_RADIUS;
+/// The composer's corners share their center with those of its round button: half a button and the space around it.
+pub const COMPOSER_RADIUS: Pixels = px(22.);
+/// How far the composer lies over what is above it, so that this goes on behind its round corners.
+pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
 pub const SETTING: Pixels = px(220.);
 pub const SETTING_ROW: Pixels = px(60.);
 pub const FIELD: Pixels = px(240.);
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
+pub const JOIN: Pixels = px(92.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
 pub const SEND: Pixels = px(28.);
+/// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
+pub const TEXT_SIDE: Pixels = px(2.);
+/// The least height of the text in the composer: two lines and the space around them.
+pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
@@ -290,6 +301,16 @@ pub fn added(theme: &Theme) -> Hsla {
 
 pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
+}
+
+/// The tray behind the composer, one step closer to the page than the composer itself.
+pub fn tray(theme: &Theme) -> Hsla {
+    if theme.is_dark() { theme.muted } else { theme.background.blend(theme.muted.opacity(0.6)) }
+}
+
+/// A round button that has nothing to do yet. It still has to look like a button.
+pub fn idle(theme: &Theme) -> Hsla {
+    theme.foreground.opacity(0.12)
 }
 
 /// The box around what the person said.

@@ -485,7 +485,7 @@ impl AddressLookupBuilder for Handle {
 
 fn direct(port: u16, handle: &Handle) -> Network {
     let handle = handle.clone();
-    Arc::new(move || {
+    Arc::new(move |_| {
         let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).portmapper_config(PortmapperConfig::Disabled);
         builder.clear_ip_transports().bind_addr(("127.0.0.1", port)).unwrap().address_lookup(handle.clone())
     })
