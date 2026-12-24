@@ -203,18 +203,22 @@ impl Store {
     /// order, so `removed` may also name one we have not heard of yet. Returns those that were still in it.
     pub fn update_team(&mut self, added: &[String], removed: &[String]) -> Result<Vec<String>> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let add = |id: &String, room: &str| {
-            let sql = format!("INSERT INTO computer(id) SELECT ?1 WHERE (SELECT {room} FROM computer) ON CONFLICT DO NOTHING");
-            tx.prepare_cached(&sql)?.execute(params![id, MAX_COMPUTERS])
-        };
+        let count = "SELECT count(*) FILTER (WHERE NOT removed), count(*) FILTER (WHERE removed) FROM computer";
+        let (mut members, mut gone): (i64, i64) = tx.query_row(count, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let add = |id: &String| tx.prepare_cached("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING")?.execute([id]);
         for id in added {
             // Also all together, or naming and then removing them would make room for more.
-            add(id, "total(NOT removed) < ?2 AND count(*) < 2 * ?2")?;
+            if members < MAX_COMPUTERS && members + gone < 2 * MAX_COMPUTERS {
+                members += add(id)? as i64;
+            }
         }
         let mut dropped = Vec::new();
         for id in removed {
-            add(id, "total(removed) < ?2")?;
+            if gone < MAX_COMPUTERS {
+                add(id)?;
+            }
             if tx.prepare_cached("UPDATE computer SET removed = 1 WHERE id = ?1 AND NOT removed")?.execute([id])? > 0 {
+                gone += 1;
                 dropped.push(id.clone());
             }
         }
