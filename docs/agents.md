@@ -90,6 +90,7 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 - `asUser: true` is only for text the person at this computer wrote.
 - Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `/` or `!` for both agents, so a message that starts with a file path is refused too.
 - If sending is cut off midway, the follow-up is marked failed and never sent again.
+- The mod needs Claude Code 2.1.333, the first version that tells a mod whether its session is idle (`$.session.info().state`). From 2.1.323 on, Claude Code does not load a plugin outside the range in its `engines`; before that, it ignores the range. The mod writes no `.alive` file while the state is missing, and AgentMind then compares `claude --version` and asks for an update. This comes from Claude Code's changelog and was not tried with an old version.
 - `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 

@@ -31,6 +31,7 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
+        ("claude", "--version") => println!("2.1.332 (Claude Code)"),
         ("claude", "plugin") => println!(r#"[{{"id":"agentmind@agentmind","enabled":true}}]"#),
         ("claude", "agents") => println!(
             r#"[{{"id":"7c5dcf5d","sessionId":"7c5dcf5d-full","cwd":"/w","kind":"background","pid":1,"state":"working","status":"busy"}}]"#
@@ -124,7 +125,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     // OpenCode and VS Code are not running: their folders are empty.
     let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
-    assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
+    assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
     assert_eq!(deliver(&store, &homes).unwrap(), 2);

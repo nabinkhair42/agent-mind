@@ -50,6 +50,7 @@ pub struct LiveSession {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Blocked {
     InstallPlugin,
+    UpdateClaude,
     RestartSession,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
@@ -59,6 +60,7 @@ impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
+            Self::UpdateClaude => "Update Claude Code to version 2.1.333 or later and restart this session to send follow-ups here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
             Self::TerminalOnly => "Codex sessions can only receive follow-ups when they were started in a terminal.",
         })

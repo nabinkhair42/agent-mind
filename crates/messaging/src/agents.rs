@@ -16,6 +16,8 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
+/// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
+const CLAUDE_NEEDED: [u32; 3] = [2, 1, 333];
 
 pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
@@ -23,8 +25,7 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
             true => None,
-            false if plugin_installed() => Some(Blocked::RestartSession),
-            false => Some(Blocked::InstallPlugin),
+            false => Some(no_plugin()),
         };
     }
     found
@@ -40,20 +41,34 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
-/// Remembered for half a minute, because the dashboard asks for the live sessions every few seconds.
-fn plugin_installed() -> bool {
-    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+/// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
+/// sessions every few seconds.
+fn no_plugin() -> Blocked {
+    static LAST: Mutex<Option<(Instant, Blocked)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, installed)) = *last
+    if let Some((at, why)) = *last
         && at.elapsed() < Duration::from_secs(30)
     {
-        return installed;
+        return why;
     }
-    let listed = run("claude", &["plugin", "list", "--json"], None, QUICK).map(|o| o.out).unwrap_or_default();
-    let plugins: Vec<Value> = serde_json::from_str(&listed).unwrap_or_default();
-    let installed = plugins.iter().any(|p| p["id"] == "agentmind@agentmind" && p["enabled"] == true);
-    *last = Some((Instant::now(), installed));
-    installed
+    let ask = |args: &[&str]| run("claude", args, None, QUICK).map(|o| o.out).unwrap_or_default();
+    let why = why_silent(&ask(&["--version"]), &ask(&["plugin", "list", "--json"]));
+    *last = Some((Instant::now(), why));
+    why
+}
+
+/// An old Claude Code does not load the plugin, or loads it and never says when the session is idle.
+fn why_silent(version: &str, plugins: &str) -> Blocked {
+    let number = version.split([' ', '-']).next().unwrap_or_default();
+    let number: Option<Vec<u32>> = number.split('.').map(|part| part.parse().ok()).collect();
+    let plugins: Vec<Value> = serde_json::from_str(plugins).unwrap_or_default();
+    if number.is_some_and(|number| number.as_slice() < CLAUDE_NEEDED.as_slice()) {
+        Blocked::UpdateClaude
+    } else if plugins.iter().any(|p| p["id"] == "agentmind@agentmind" && p["enabled"] == true) {
+        Blocked::RestartSession
+    } else {
+        Blocked::InstallPlugin
+    }
 }
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
@@ -371,6 +386,24 @@ mod tests {
         assert_eq!(got, want.map(|(id, busy)| (id.to_string(), busy, false)));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
+    }
+
+    #[test]
+    fn a_silent_plugin_has_a_reason() {
+        let on = r#"[{"id":"agentmind@agentmind","enabled":true}]"#;
+        for old in ["2.1.332 (Claude Code)\n", "2.1.99 (Claude Code)", "2.0.400", "1.9.999"] {
+            assert_eq!((why_silent(old, on), why_silent(old, "[]")), (Blocked::UpdateClaude, Blocked::UpdateClaude), "{old}");
+        }
+        // A version it cannot read is no reason to ask for an update.
+        for new in ["2.1.333 (Claude Code)\n", "2.1.1000", "2.2.0-beta.1", "3.0.0", "", "what?"] {
+            assert_eq!((why_silent(new, on), why_silent(new, "[]")), (Blocked::RestartSession, Blocked::InstallPlugin), "{new}");
+        }
+        assert_eq!(why_silent("2.1.333", &on.replace("true", "false")), Blocked::InstallPlugin);
+        // The same version stands in three other files.
+        let needed = CLAUDE_NEEDED.map(|part| part.to_string()).join(".");
+        assert!(include_str!("../claude-mod/.claude-plugin/plugin.json").contains(&format!(r#""claude-code": ">={needed}""#)));
+        assert!(include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {needed} or later")));
+        assert!(Blocked::UpdateClaude.to_string().contains(&needed));
     }
 
     #[test]
