@@ -3,7 +3,7 @@
 use super::super::{Shared, icons::mark};
 use super::{Page, card, heading, row};
 use crate::theme;
-use agentmind_desktop::app::Prepared;
+use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{Standing, install_command, standing};
 use agentmind_desktop::words;
@@ -19,7 +19,7 @@ pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
-    found: [Option<Result<Prepared, String>>; 2],
+    found: [Option<AgentState>; 2],
     /// Installs the mod, when this app came with it.
     install: Option<String>,
     checking: bool,
@@ -53,7 +53,7 @@ impl Agents {
         cx.notify();
         let ask = AGENTS.map(|agent| {
             let backend = self.shared.backend.clone();
-            cx.background_spawn(async move { backend.prepared(agent) })
+            cx.background_spawn(async move { backend.agent(agent) })
         });
         let install = cx.background_spawn(async { std::env::current_exe().ok().and_then(|app| install_command(&app)) });
         cx.spawn(async move |this, cx| {
@@ -76,7 +76,12 @@ impl Agents {
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let agent = AGENTS[ix];
-        let name = h_flex().gap(theme::CLOSE).child(mark(Some(agent), cx)).child(words::agent(Some(agent)).unwrap_or_default());
+        let version = match &self.found[ix] {
+            Some(AgentState::Found { version, .. }) => version.clone(),
+            _ => String::new(),
+        };
+        let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
+        let name = h_flex().gap(theme::CLOSE).child(mark(Some(agent), cx)).child(words::agent(Some(agent)).unwrap_or_default()).child(version);
         let Standing { needs, line, step, command } = match &self.found[ix] {
             None => Standing { line: "Looking for it on this computer.".into(), ..Standing::default() },
             Some(found) => standing(agent, found, &self.sessions, self.install.as_deref()),
@@ -96,7 +101,7 @@ impl Agents {
                 .child(div().flex_1().min_w_0().font_family(theme.mono_font_family.clone()).text_size(theme::SMALL).child(command.clone()))
                 .child(Clipboard::new(("copy", ix)).small().accessibility_label("Copy the command").tooltip("Copy").value(command))
         });
-        let broken = matches!(self.found[ix], Some(Err(_)));
+        let broken = matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let again = Button::new(("again", ix)).ghost().small().label("Check again").loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)));
         let control = h_flex().gap(theme::NEAR).children(broken.then_some(again)).children(needs);
         let mut agent = v_flex().child(row(("agent", ix), name, Ok(line.into()), control, cx));

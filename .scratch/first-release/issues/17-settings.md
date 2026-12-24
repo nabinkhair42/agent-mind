@@ -19,7 +19,7 @@ How it looks: `docs/design.md`, "The window". Leave out a control until the part
 
 The owner cares most about **Computers**, because it is where they connect their devices.
 
-- **Way in:** the user control at the foot of the sidebar shows this computer's name. Its menu has Settings (Cmd+, or Ctrl+,) and the look. Settings has its own list of pages with a way back on top, and Escape goes back to where the person was. Drafts stay.
+- **Way in:** the user control at the foot of the sidebar shows this computer's name. One click on it, or Cmd+, (Ctrl+,), opens Settings on Computers. There is no menu; the look is on General. Settings has its own list of pages with a way back on top, and Escape goes back to where the person was. Drafts stay.
 - **Computers:** this one on top, with a name that can be changed. Below it the team: name, online or not, last synced in words. "Connect a computer" offers both ways: make an invite, with Copy and the time that is left, or paste one. Remove asks first.
 - **Agents:** whether Claude Code and Codex were found, and whether follow-ups can reach them. For the Claude Code mod, show its state and what to do; do not install it.
 - **General:** the look, and what closing the window does on this system.

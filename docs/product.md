@@ -28,7 +28,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | Show the agents a session started: their task, state, conversation and edited files | Planned |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
-| Settings: the team's computers, the agents, and the look | Planned; the look can already be chosen in the sidebar |
+| Settings: the team's computers, the agents, and the look | Built |
 
 ### Session view
 
@@ -80,8 +80,8 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Feature | Status |
 |---|---|
 | Computers in a team share the knowledge graph directly, encrypted between them | Built, tried only between two engines on one computer |
-| A computer joins with an invite that works once | Built for the command line, planned for Settings |
-| List the computers of the team, and remove one | Built for the command line, planned for Settings |
+| A computer joins with an invite that works once | Built, in Settings and for the command line |
+| List the computers of the team, and remove one | Built, in Settings and for the command line |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Planned: today it shows only there |

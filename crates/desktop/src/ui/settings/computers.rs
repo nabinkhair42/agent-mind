@@ -32,6 +32,8 @@ pub struct Computers {
     name_problem: Option<String>,
     /// The button to rename, which gets the focus back.
     rename: FocusHandle,
+    /// The button for the invite, which gets it when Cancel goes away.
+    inviting: FocusHandle,
     team: Vec<Computer>,
     /// The computer that is being removed, or why it was not.
     removing: Option<(String, Option<String>)>,
@@ -94,6 +96,7 @@ impl Computers {
             renaming: false,
             name_problem: None,
             rename: cx.focus_handle(),
+            inviting: cx.focus_handle(),
             team: Vec::new(),
             removing: None,
             connecting: false,
@@ -215,6 +218,15 @@ impl Computers {
         }
     }
 
+    fn cancel_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Invite::Waiting { code, .. } = std::mem::replace(&mut self.invite, Invite::None) else { return };
+        let backend = self.shared.backend.clone();
+        cx.background_spawn(async move { backend.cancel_invite(&code) }).detach();
+        self.invite_note = Some(Ok("The invite was cancelled. Nobody can join with it.".into()));
+        self.inviting.focus(window, cx);
+        cx.notify();
+    }
+
     fn make_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
         (self.invite, self.invite_note) = (Invite::Making, None);
@@ -332,9 +344,10 @@ impl Computers {
                 .loading(busy)
                 .accessibility_label(format!("Remove {}", other.name))
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(&asked, window, cx)));
-            let note = failed.map_or_else(|| Ok(status(other, &self.team, now).into()), |why| Err(why.into()));
+            let link = self.shared.backend.link(&other.id);
+            let note = failed.map_or_else(|| Ok(status(other, &link, &self.team, now).into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
-            rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, remove, cx), other.online, cx).into_any_element());
+            rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, remove, cx), link.online(), cx).into_any_element());
         }
         card(rows, cx)
     }
@@ -348,12 +361,16 @@ impl Computers {
             Invite::Waiting { .. } => ("Copy invite", Some(IconName::Copy)),
         };
         let button = Button::new("invite")
+            .track_focus(&self.inviting)
             .primary()
             .w(theme::INVITE)
             .label(label)
             .when_some(icon, |button, icon| button.icon(icon))
             .loading(matches!(self.invite, Invite::Making))
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
+        let cancel = matches!(self.invite, Invite::Waiting { .. })
+            .then(|| Button::new("cancel-invite").ghost().label("Cancel").accessibility_label("Cancel the invite").on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx))));
+        let button = h_flex().gap(theme::TIGHT).children(cancel).child(button);
         let (note, shown) = match &self.invite {
             Invite::Waiting { code, made, .. } => {
                 let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.background).font_family(theme.mono_font_family.clone()).child(beginning(code));
