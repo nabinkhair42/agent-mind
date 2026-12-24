@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 pub type Res<T> = Result<T, Box<dyn Error>>;
 
 pub const PAUSE: Duration = Duration::from_secs(3);
+/// How long sub-agents are read before the sessions get another turn.
+const LONG: Duration = Duration::from_secs(10);
 /// Until a transcript that could not be read is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 /// Longer than an agent may take to accept a follow-up.
@@ -252,9 +254,14 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
             };
             ask_opencode = Instant::now() + rest;
         }
+        // Claude Code keeps sub-agents in a folder of this name. They come last, because there can be thousands, and after
+        // an update all of them are read again.
+        let helper = |path: &Path| path.iter().any(|part| part == "subagents");
         let files = folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
+        let (begun, mut more) = (Instant::now(), false);
         let sessions = opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
-        for (path, source) in files.chain(sessions) {
+        for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(());
             }
@@ -271,7 +278,11 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 ingester = Ingester::new(); // It may be left half changed by the panic.
             }
             match done.and_then(|done| done) {
-                Ok(new) => updated |= new,
+                Ok(new) => {
+                    updated |= new;
+                    // What open sessions say must not wait for all of them.
+                    more = new && helper(&path) && begun.elapsed() > LONG;
+                }
                 Err(e) => {
                     eprintln!("agentmind: skipped {:?}: {e}", path.file_name().unwrap_or_default());
                     failed.insert(path, Instant::now());
@@ -282,12 +293,15 @@ fn read(folders: &Folders, worked: &Sender<()>, changed: &impl Fn(), woken: &Rec
                 sleep(Duration::from_millis(110));
                 last = Instant::now();
             }
+            if more {
+                break;
+            }
         }
         if updated {
             changed();
             let _ = worked.send(());
         }
-        if !wait(woken, PAUSE) {
+        if !more && !wait(woken, PAUSE) {
             return Ok(());
         }
     }
