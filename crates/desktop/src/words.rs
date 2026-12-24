@@ -1,5 +1,6 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
+use crate::app::{Followup, Way};
 use crate::board::Column;
 use crate::graph::{Agent, SubAgentState, Session, State, SubAgent};
 
@@ -79,9 +80,58 @@ pub fn brief(session: &Session) -> String {
 }
 
 /// Follow-ups that failed are why the board says that this session needs you, unless something else keeps it from going on.
-pub fn undelivered(session: &Session, count: usize) -> Option<String> {
-    let first = matches!(session.state, State::Working | State::Ready | State::Open) && session.blocked.is_none() && session.needs_you.is_none();
-    (first && count > 0).then(|| format!("{count} follow-up{} not delivered", if count == 1 { "" } else { "s" }))
+pub fn undelivered(session: &Session, queue: &[Followup]) -> Option<String> {
+    let (count, unsure) = queue.iter().filter_map(|f| f.failed.as_deref()).fold((0, false), |(n, any), why| (n + 1, any || unsure(why)));
+    let first = session.state != State::Finished && session.blocked.is_none() && session.needs_you.is_none();
+    (first && count > 0).then(|| format!("{} {}", self::count(count, "follow-up"), if unsure { "may not have arrived" } else { "not delivered" }))
+}
+
+/// What happens to a follow-up that waits. `online` is whether the computer it is for can be reached.
+pub fn waits(followup: &Followup, online: bool, today: &str) -> String {
+    match &followup.to {
+        None if followup.sending => "Being sent".into(),
+        None => "Waits until the session is free".into(),
+        Some((name, Way::Here)) if online => format!("Goes to {name} in a moment"),
+        Some((name, Way::Here)) => match &followup.until {
+            Some(at) => format!("Waits for {name} to come online, until {}", clock(at, today)),
+            None => format!("Waits for {name} to come online"),
+        },
+        Some((name, Way::Leaving)) if online => format!("On its way to {name}"),
+        Some((name, Way::Leaving)) => format!("May have reached {name}. That is known when it is online again"),
+        Some((name, Way::There)) => format!("{name} has it. Its agent gets it when the session is open and free"),
+    }
+}
+
+/// Follow-ups that wait here for an offline computer, for the line in the composer: in a few words beside the name of that
+/// computer, and all of it.
+pub fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(String, String)> {
+    let mut here = queue.iter().filter(|f| f.failed.is_none() && matches!(f.to, Some((_, Way::Here))));
+    let first = here.next().filter(|_| session.state == State::Elsewhere)?;
+    let (name, count) = (&first.to.as_ref()?.0, 1 + here.count());
+    let (begin, which) = if count == 1 { ("Waits".into(), "") } else { (format!("{count} wait"), "the first ") };
+    let until = first.until.as_ref().map_or(String::new(), |at| format!(", {which}until {}", clock(at, today)));
+    let brief = format!("{begin} for it to come online{until}");
+    let whole = format!("{begin} for {name} to come online{until}. AgentMind sends by itself when it is open there. What waited for 7 days fails, and can be sent again.");
+    Some((brief, whole))
+}
+
+/// Why a waiting follow-up cannot be edited, and whether it can still be removed.
+pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
+    match (&followup.to, &followup.from) {
+        _ if followup.editable || followup.failed.is_some() => None,
+        (Some((name, Way::Leaving)), _) => Some((format!("It may have reached {name} already, so it is too late to edit or remove it."), false)),
+        (Some((name, Way::There)), _) => Some((format!("{name} has it, so it can only be removed there."), false)),
+        // For a moment, and then it is gone.
+        _ if followup.sending => None,
+        // Without a reason a missing pencil looks like a fault.
+        (_, Some(name)) => Some((format!("{name} wrote it, so you can remove it but not edit it."), true)),
+        _ => Some(("It holds a hidden secret, which editing would lose. You can remove it.".into(), true)),
+    }
+}
+
+/// Whether a failed follow-up may be with its agent all the same. Every reason that leaves it open says so in these words.
+pub fn unsure(why: &str) -> bool {
+    why.contains("may have arrived") || why.contains("can still arrive")
 }
 
 /// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
@@ -89,7 +139,8 @@ pub fn refusal(why: &str) -> String {
     let mut rest = why.trim().chars();
     let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
     let stop = if why.trim_end().ends_with(['.', '!', '?']) || first.is_empty() { "" } else { "." };
-    format!("Not delivered. {first}{}{stop}", rest.as_str()).trim_end().into()
+    let begin = if unsure(why) { "" } else { "Not delivered. " };
+    format!("{begin}{first}{}{stop}", rest.as_str()).trim_end().into()
 }
 
 /// Why the session needs you, when it does.
@@ -208,6 +259,42 @@ mod tests {
     fn a_refusal_reads_as_sentences() {
         assert_eq!(refusal("codex refused: it was closed"), "Not delivered. Codex refused: it was closed.");
         assert_eq!([refusal("Try later."), refusal("")], ["Not delivered. Try later.", "Not delivered."]);
+        // It would contradict the reason.
+        assert_eq!(refusal("It waited there for 6 days, and can still arrive."), "It waited there for 6 days, and can still arrive.");
+    }
+
+    #[test]
+    fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
+        let away = |way| Followup {
+            id: 1,
+            text: "hi".into(),
+            from: None,
+            failed: None,
+            sending: way == Way::Leaving,
+            editable: way == Way::Here,
+            to: Some(("Ben".into(), way)),
+            at: None,
+            until: (way == Way::Here).then(|| "2026-01-31 14:05".into()),
+        };
+        let says = |way, online| waits(&away(way), online, "2026-01-30");
+        assert_eq!(says(Way::Here, false), "Waits for Ben to come online, until 31 Jan, 14:05");
+        assert_eq!([says(Way::Here, true), says(Way::Leaving, true)], ["Goes to Ben in a moment", "On its way to Ben"]);
+        assert!(says(Way::Leaving, false).starts_with("May have reached Ben") && says(Way::There, false).starts_with("Ben has it"));
+        // The engine refuses to remove the last two.
+        assert_eq!([Way::Here, Way::Leaving, Way::There].map(|way| fixed(&away(way)).map(|(_, remove)| remove)), [None, Some(false), Some(false)]);
+        let secret = Followup { editable: false, ..away(Way::Here) };
+        assert!(fixed(&secret).is_some_and(|(why, remove)| why.contains("secret") && remove));
+
+        let session = |state| Session { state, ..crate::kept::tests::session("a", 0, State::Ready) };
+        let line = |state, queue: &[Followup]| held_back(&session(state), queue, "2026-01-31");
+        let (one, whole) = line(State::Elsewhere, &[away(Way::There), away(Way::Here)]).unwrap();
+        assert_eq!(one, "Waits for it to come online, until 14:05");
+        assert!(whole.starts_with("Waits for Ben to come online, until 14:05. "));
+        assert_eq!(line(State::Elsewhere, &[away(Way::Here), away(Way::Here)]).unwrap().0, "2 wait for it to come online, the first until 14:05");
+        assert_eq!([line(State::Ready, &[away(Way::Here)]), line(State::Elsewhere, &[away(Way::There)])], [None, None]);
+        let failed = |why: &str| Followup { failed: Some(why.into()), ..away(Way::Here) };
+        assert_eq!(undelivered(&session(State::Ready), &[failed("no"), failed("no"), away(Way::Here)]).unwrap(), "2 follow-ups not delivered");
+        assert_eq!(undelivered(&session(State::Ready), &[failed("It may have arrived.")]).unwrap(), "1 follow-up may not have arrived");
     }
 
     #[test]

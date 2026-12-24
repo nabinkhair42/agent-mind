@@ -164,7 +164,7 @@ impl SessionView {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), window, cx));
+                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), &detail.today, window, cx));
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }

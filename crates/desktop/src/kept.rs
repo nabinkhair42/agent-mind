@@ -127,13 +127,13 @@ impl Kept {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::board::columns;
     use crate::graph::{Latest, State};
     use crate::sidebar::{Line, lines};
 
-    fn session(id: &str, at: i64, state: State) -> Session {
+    pub fn session(id: &str, at: i64, state: State) -> Session {
         Session {
             id: id.into(),
             title: id.into(),

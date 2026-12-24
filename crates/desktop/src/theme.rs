@@ -97,6 +97,8 @@ pub const QUEUE: Pixels = px(180.);
 pub const QUEUE_SHARE: f32 = 0.25;
 pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
+/// The name of another computer in the composer.
+pub const COMPUTER: Pixels = px(144.);
 /// What marks the selected row of a list.
 pub const MARKER: Pixels = px(2.);
 /// Rows in the list of changed files.
