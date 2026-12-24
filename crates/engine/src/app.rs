@@ -5,7 +5,7 @@ use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
-use crate::team::Others;
+use crate::team::{Others, last_open_on};
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_changes as changes;
@@ -15,6 +15,7 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach, only_nearby};
+use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -169,12 +170,12 @@ impl App {
         Ok(owner.map(|(computer, _, there)| (computer, there)))
     }
 
-    /// The open sessions of the whole team, and what each computer that is online said.
+    /// The open sessions of the whole team, and what is known about each computer.
     fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
-        let near: Vec<Near> = self.team.near().into_iter().filter(|near| near.link.online()).collect();
-        for Near { peer, live: open, .. } in &near {
+        let near = self.team.near();
+        for Near { peer, live: open, .. } in near.iter().filter(|near| near.link.online()) {
             // Without an id here, it was removed from the team a moment ago.
             let store = graph.store();
             live.extend(open.sessions.iter().filter_map(|s| Some((store.theirs(&peer.id, &s.session).ok()?, s.clone()))));
@@ -190,18 +191,32 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
-                if session.state == State::Elsewhere && near.iter().any(|near| near.peer.id == *computer) {
+                let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
+                if session.state == State::Elsewhere && link.is_some_and(Link::online) {
                     session.state = State::Finished;
+                } else if session.state == State::Elsewhere {
+                    session.blocked = match link {
+                        _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
+                        Some(link @ (Link::Removed | Link::Stopped(_))) => link.problem(name),
+                        // What is not known does not keep anybody from writing.
+                        _ => match last_open.entry(computer).or_insert_with(|| last_open_on(&store, computer)) {
+                            None => None,
+                            Some(open) => open.get(session.id.split_once('/').map_or("", |(_, there)| there)).cloned().unwrap_or_else(|| {
+                                Some(format!("This session was finished when {name} was last online. Open it again there to send a follow-up."))
+                            }),
+                        },
+                    };
                 }
                 session.computer = Some(name.clone());
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
-            session.failed = queue.last().is_some_and(|q| q.failed.is_some());
-            let shown = if session.failed { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
+            session.failed = queue.last().and_then(|q| q.failed.clone());
+            let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
             session.followup = shown.map(|q| q.text.clone());
         }
         let projects = graph::projects(&store.conn).map_err(text)?;

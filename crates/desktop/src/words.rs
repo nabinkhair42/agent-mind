@@ -57,9 +57,9 @@ pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     match (session.state, &session.blocked) {
-        (State::Elsewhere, _) => Err(format!("{} cannot be reached now. Open AgentMind there to send a follow-up.", computer(session).unwrap_or("The computer of this session"))),
         (State::Finished, _) => Err("This session is finished. Open it again to send a follow-up.".into()),
         (_, Some(why)) => Err(why.clone()),
+        (State::Elsewhere, _) => Ok(Some(format!("{} is offline. It gets your follow-up when it is back within 7 days.", computer(session).unwrap_or("Its computer")))),
         _ if session.needs_you.is_some() => Ok(Some(format!("{}. Answer it in the session.", asks(session).unwrap_or_default()))),
         (State::Working, _) => Ok(Some("Working. It gets your follow-up when it finishes.".into())),
         (State::Ready, _) => Ok(None),
@@ -70,9 +70,9 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
 /// The state of a session in the composer, in a few words. `sending` says the rest.
 pub fn brief(session: &Session) -> String {
     match (session.state, &session.blocked) {
-        (State::Elsewhere, _) => "Cannot be reached".into(),
         (State::Finished, _) => "Finished".into(),
         (_, Some(_)) => "Cannot receive follow-ups".into(),
+        (State::Elsewhere, _) => "Offline".into(),
         _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
         (State::Working, _) => "Working".into(),
         (State::Ready | State::Open, _) => "Ready".into(),
@@ -82,14 +82,16 @@ pub fn brief(session: &Session) -> String {
 /// Follow-ups that failed are why the board says that this session needs you, unless something else keeps it from going on.
 pub fn undelivered(session: &Session, queue: &[Followup]) -> Option<String> {
     let (count, unsure) = queue.iter().filter_map(|f| f.failed.as_deref()).fold((0, false), |(n, any), why| (n + 1, any || unsure(why)));
-    let first = session.state != State::Finished && session.blocked.is_none() && session.needs_you.is_none();
+    let first = session.state != State::Finished && (session.blocked.is_none() || session.state == State::Elsewhere) && session.needs_you.is_none();
     (first && count > 0).then(|| format!("{} {}", self::count(count, "follow-up"), if unsure { "may not have arrived" } else { "not delivered" }))
 }
 
-/// What happens to a follow-up that waits. `online` is whether the computer it is for can be reached.
-pub fn waits(followup: &Followup, online: bool, today: &str) -> String {
+/// What happens to a follow-up that waits for a session in this state.
+pub fn waits(followup: &Followup, state: State, today: &str) -> String {
+    let online = state != State::Elsewhere;
     match &followup.to {
         None if followup.sending => "Being sent".into(),
+        None if state == State::Finished => "Waits until the session is open again".into(),
         None => "Waits until the session is free".into(),
         Some((name, Way::Here)) if online => format!("Goes to {name} in a moment"),
         Some((name, Way::Here)) => match &followup.until {
@@ -98,13 +100,20 @@ pub fn waits(followup: &Followup, online: bool, today: &str) -> String {
         },
         Some((name, Way::Leaving)) if online => format!("On its way to {name}"),
         Some((name, Way::Leaving)) => format!("May have reached {name}. That is known when it is online again"),
+        Some((name, Way::There)) if state == State::Finished => format!("{name} has it, but the session is closed. Its agent gets it when the session is open again"),
         Some((name, Way::There)) => format!("{name} has it. Its agent gets it when the session is open and free"),
     }
 }
 
-/// Follow-ups that wait here for an offline computer, for the line in the composer: in a few words beside the name of that
+/// Follow-ups that wait for more than a free session, for the line in the composer: in a few words beside the name of the
 /// computer, and all of it.
 pub fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(String, String)> {
+    let waiting = queue.iter().filter(|f| f.failed.is_none()).count();
+    if session.state == State::Finished && waiting > 0 {
+        let brief = format!("{} until the session is open again", if waiting == 1 { "1 follow-up waits".into() } else { format!("{waiting} follow-ups wait") });
+        let what = computer(session).map_or("Open it, or remove what stands above.".into(), |name| format!("Open it on {name}, or remove there what is no longer needed."));
+        return Some((brief.clone(), format!("{brief}. {what}")));
+    }
     let mut here = queue.iter().filter(|f| f.failed.is_none() && matches!(f.to, Some((_, Way::Here))));
     let first = here.next().filter(|_| session.state == State::Elsewhere)?;
     let (name, count) = (&first.to.as_ref()?.0, 1 + here.count());
@@ -148,13 +157,15 @@ pub fn needs(session: &Session) -> Option<&str> {
     match &session.needs_you {
         Some(what) if !what.trim().is_empty() => Some(what),
         Some(_) => Some("It needs you before it can continue."),
-        None => session.failed.then_some("Your last follow-up was not delivered."),
+        None => session.failed.as_deref().map(|why| if unsure(why) { "Your last follow-up may not have arrived." } else { "Your last follow-up was not delivered." }),
     }
 }
 
 /// What it waits for, in a few words. Agents report one of a few sentences; one nobody expected is shown as it is.
 pub fn asks(session: &Session) -> Option<&str> {
-    let Some(what) = &session.needs_you else { return session.failed.then_some("Follow-up not delivered") };
+    let Some(what) = &session.needs_you else {
+        return session.failed.as_deref().map(|why| if unsure(why) { "Follow-up may not have arrived" } else { "Follow-up not delivered" });
+    };
     Some(match what.as_str() {
         "It needs your permission to continue." => "Needs your permission",
         "It asked you a question." => "Asks a question",
@@ -211,7 +222,11 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
 }
 
 pub fn state(session: &Session) -> &'static str {
-    Column::of(session).name()
+    match Column::of(session) {
+        // Nobody knows whether it is still open there.
+        Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
+        column => column.name(),
+    }
 }
 
 pub fn ago(at: i64, now: i64) -> String {
@@ -276,10 +291,12 @@ mod tests {
             at: None,
             until: (way == Way::Here).then(|| "2026-01-31 14:05".into()),
         };
-        let says = |way, online| waits(&away(way), online, "2026-01-30");
-        assert_eq!(says(Way::Here, false), "Waits for Ben to come online, until 31 Jan, 14:05");
-        assert_eq!([says(Way::Here, true), says(Way::Leaving, true)], ["Goes to Ben in a moment", "On its way to Ben"]);
-        assert!(says(Way::Leaving, false).starts_with("May have reached Ben") && says(Way::There, false).starts_with("Ben has it"));
+        let says = |way, state| waits(&away(way), state, "2026-01-30");
+        let (off, on) = (State::Elsewhere, State::Ready);
+        assert_eq!(says(Way::Here, off), "Waits for Ben to come online, until 31 Jan, 14:05");
+        assert_eq!([says(Way::Here, on), says(Way::Leaving, on)], ["Goes to Ben in a moment", "On its way to Ben"]);
+        assert!(says(Way::Leaving, off).starts_with("May have reached Ben") && says(Way::There, off).starts_with("Ben has it. "));
+        assert!(says(Way::There, State::Finished).starts_with("Ben has it, but the session is closed."));
         // The engine refuses to remove the last two.
         assert_eq!([Way::Here, Way::Leaving, Way::There].map(|way| fixed(&away(way)).map(|(_, remove)| remove)), [None, Some(false), Some(false)]);
         let secret = Followup { editable: false, ..away(Way::Here) };
@@ -292,9 +309,22 @@ mod tests {
         assert!(whole.starts_with("Waits for Ben to come online, until 14:05. "));
         assert_eq!(line(State::Elsewhere, &[away(Way::Here), away(Way::Here)]).unwrap().0, "2 wait for it to come online, the first until 14:05");
         assert_eq!([line(State::Ready, &[away(Way::Here)]), line(State::Elsewhere, &[away(Way::There)])], [None, None]);
+        let (closed, _) = line(State::Finished, &[away(Way::There), away(Way::There)]).unwrap();
+        assert_eq!(closed, "2 follow-ups wait until the session is open again");
         let failed = |why: &str| Followup { failed: Some(why.into()), ..away(Way::Here) };
         assert_eq!(undelivered(&session(State::Ready), &[failed("no"), failed("no"), away(Way::Here)]).unwrap(), "2 follow-ups not delivered");
         assert_eq!(undelivered(&session(State::Ready), &[failed("It may have arrived.")]).unwrap(), "1 follow-up may not have arrived");
+    }
+
+    #[test]
+    fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
+        let offline = Session { computer: Some("Ben".into()), ..crate::kept::tests::session("a", 0, State::Elsewhere) };
+        assert!(sending(&offline).unwrap().unwrap().starts_with("Ben is offline."));
+        assert_eq!([brief(&offline), state(&offline).into()], ["Offline", "Offline"]);
+        let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
+        assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
+        let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
+        assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
     }
 
     #[test]

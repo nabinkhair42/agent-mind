@@ -97,7 +97,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |
-| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window shows what waits and until when, and can change and remove it, on macOS. Its box does not take a new one while the computer is offline |
+| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they wait on that computer until it is open again, and the window says so. Tried between two engines on one computer |
 
 ## Platforms
 

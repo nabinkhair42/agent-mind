@@ -3,12 +3,13 @@
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::graph;
+use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
 use agentmind_sync::{self as sync, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
@@ -97,13 +98,16 @@ impl Others {
     /// Hands over the follow-ups that wait for computers which can be reached now.
     async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn() + Clone + Send + 'static) {
         let mut sending: HashMap<String, JoinHandle<()>> = HashMap::new();
-        let mut gone = HashSet::new();
+        let (mut gone, mut noted) = (HashSet::new(), HashMap::new());
         loop {
             let awaited = block_in_place(|| messaging::awaited(&held(&store)).map_err(text));
             sending.retain(|_, task| !task.is_finished());
             // Also those for computers that stay away, which nothing else looks at.
             if awaited.as_ref().is_ok_and(|all| !all.is_empty()) && block_in_place(|| messaging::fail_old(&held(&store)).is_ok_and(|n| n > 0)) {
                 changed();
+            }
+            for near in self.near().iter().filter(|near| near.link.online()) {
+                block_in_place(|| note_open(&held(&store), near, &mut noted));
             }
             for computer in newly_gone(&self.near(), &mut gone) {
                 if let Err(e) = block_in_place(|| never_answered(&held(&store), &computer).map_err(text)) {
@@ -191,6 +195,23 @@ impl Others {
         }
         done
     }
+}
+
+/// The sessions that were open on a computer, and why one of them took no follow-ups.
+type Open = BTreeMap<String, Option<String>>;
+
+/// Keeps what is open on a computer for when it is offline, also after a restart here. `noted` saves writing the same again.
+fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
+    let open: Open = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean))).collect();
+    let Ok(open) = serde_json::to_string(&open) else { return };
+    if noted.get(&near.peer.id) != Some(&open) && store.set_meta(&format!("open:{}", near.peer.id), &open).is_ok() {
+        noted.insert(near.peer.id.clone(), open);
+    }
+}
+
+/// What was open on a computer when it was last online. None when that is not known.
+pub fn last_open_on(store: &Store, computer: &str) -> Option<Open> {
+    serde_json::from_str(&store.meta(&format!("open:{computer}")).ok()??).ok()
 }
 
 /// The computers that have stopped knowing this one since the last time. Each comes once: what it takes after that shows
