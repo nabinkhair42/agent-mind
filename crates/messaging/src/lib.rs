@@ -18,6 +18,15 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub use agentmind::ingest::Agent;
 
+/// A command that an agent runs when a follow-up begins with it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Command {
+    /// Without the `/`.
+    pub name: String,
+    /// What it does, in one line. Empty when nobody wrote it down.
+    pub about: String,
+}
+
 /// The folders the agents on this computer are found through.
 #[derive(Debug, Clone, Default)]
 pub struct Homes {
@@ -163,7 +172,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   key TEXT, -- random, set when it is first sent, and the same when it is sent again
   computer TEXT, -- id of the computer that has the session, NULL when it is here
   request TEXT, -- by which that computer knows it when it comes again
-  at INTEGER);
+  at INTEGER,
+  place INTEGER); -- where it stands in the queue once somebody moved it, NULL means at its id
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -230,14 +240,14 @@ pub fn awaited(store: &Store) -> Res<Vec<String>> {
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// Takes the oldest follow-up for a computer: one that waits, or one that may have arrived already. Nothing newer goes
+/// Takes the first follow-up for a computer: one that waits, or one that may have arrived already. Nothing behind it goes
 /// before it. Only one engine runs for each graph, so nobody else takes it too.
 pub fn next_for(store: &Store, computer: &str) -> Res<Option<Outgoing>> {
     store.conn.execute_batch(SCHEMA)?;
     fail_old(store)?;
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
     let sql = "SELECT id, session, text, request, status = 'sending' FROM follow_up
-               WHERE computer = ?1 AND status IN ('waiting', 'sending') ORDER BY id LIMIT 1";
+               WHERE computer = ?1 AND status IN ('waiting', 'sending') ORDER BY coalesce(place, id) LIMIT 1";
     let next = tx.query_row(sql, [computer], |r| {
         let session: String = r.get(1)?;
         let session = session.split_once('/').map_or(session.as_str(), |(_, there)| there).into();
@@ -323,10 +333,97 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it or takes it left the team.".into())
 }
 
+/// Saves a command that this computer's user typed for a session here, such as `/compact`. Only for one that `commands`
+/// names: an agent can read any other as plain text.
+pub fn enqueue_command(store: &Store, session: &str, text: &str) -> Res<i64> {
+    check_command(text)?;
+    insert(store, session, text.trim(), None)
+}
+
+/// The commands that an open session on this computer runs when a follow-up begins with one, as its agent names them
+/// itself. Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
+pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
+    match agent {
+        Agent::Claude => agents::claude_commands(&homes.data, session),
+        Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
+        Agent::Copilot => vscode::commands(&homes.vscode, session),
+        // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
+        Agent::Codex | Agent::Antigravity => Vec::new(),
+    }
+}
+
+/// The command a follow-up begins with, and what stands behind it.
+pub fn command(text: &str) -> Option<(&str, &str)> {
+    let (name, rest) = text.trim().strip_prefix('/').map(|text| text.split_once(char::is_whitespace).unwrap_or((text, "")))?;
+    (!name.is_empty()).then(|| (name, rest.trim_start()))
+}
+
+/// Gives a follow-up that waits another place: before another one of its session, or at the end. It changes places only
+/// with others that wait as well, so nothing goes before one that is being sent.
+pub fn move_to(store: &Store, session: &str, id: i64, before: Option<i64>) -> Res<()> {
+    arrange(store, session, id, before, None)
+}
+
+/// The same for one that a teammate sent here. It changes places only with others from there, so nobody else waits longer.
+pub fn move_from(store: &Store, id: i64, before: Option<i64>, sender: &str) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT session FROM follow_up WHERE id = ?1 AND sender = ?2";
+    let session: Option<String> = store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?;
+    arrange(store, &session.ok_or(GONE)?, id, before, Some(sender))
+}
+
+/// For a follow-up that waits on the other computer: its request, and the one it would then stand before there.
+pub fn move_there(store: &Store, session: &str, id: i64, before: Option<i64>) -> Res<Option<(String, Option<String>)>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let request = |id: i64| store.conn.query_row("SELECT request FROM follow_up WHERE id = ?1 AND status = 'there'", [id], |r| r.get(0)).optional();
+    let Some(moved) = request(id)? else { return Ok(None) };
+    let (order, _) = order(&store.conn, session, id, before, None)?.ok_or(GONE)?;
+    let next = order.iter().skip_while(|other| **other != id).nth(1);
+    Ok(Some((moved, next.map(|next| request(*next)).transpose()?.flatten())))
+}
+
+const GONE: &str = "It cannot be moved: it is being sent, was sent already or was removed.";
+
+fn arrange(store: &Store, session: &str, id: i64, before: Option<i64>, sender: Option<&str>) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let moved = change(store, session, |db| {
+        let Some((order, places)) = order(db, session, id, before, sender)? else { return Ok(false) };
+        for (id, place) in order.iter().zip(places) {
+            db.execute("UPDATE follow_up SET place = ?2 WHERE id = ?1", [*id, place])?;
+        }
+        Ok(true)
+    })?;
+    if moved { Ok(()) } else { Err(GONE.into()) }
+}
+
+/// The follow-ups that wait where this one waits, in their new order, and the places they share. None when it no longer
+/// waits, or `before` was removed. `before` can be any follow-up of the session, also one that was taken a moment ago.
+fn order(db: &Connection, session: &str, id: i64, before: Option<i64>, sender: Option<&str>) -> rusqlite::Result<Option<(Vec<i64>, Vec<i64>)>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT id, coalesce(place, id) FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'there')
+           AND status = (SELECT status FROM follow_up WHERE id = ?2) AND (?3 IS NULL OR sender = ?3) ORDER BY 2",
+    )?;
+    let rows = stmt.query_map(params![session, id, sender], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (mut order, places): (Vec<i64>, Vec<i64>) = rows.collect::<Result<Vec<(i64, i64)>, _>>()?.into_iter().unzip();
+    let Some(from) = order.iter().position(|other| *other == id) else { return Ok(None) };
+    let mut end = i64::MAX;
+    if let Some(before) = before {
+        let sql = "SELECT coalesce(place, id) FROM follow_up WHERE id = ?1 AND session = ?2";
+        let Some(place) = db.query_row(sql, params![before, session], |r| r.get(0)).optional()? else { return Ok(None) };
+        end = place;
+    }
+    let to = places.iter().enumerate().filter(|(ix, place)| *ix != from && **place < end).count();
+    order.remove(from);
+    order.insert(to, id);
+    Ok(Some((order, places)))
+}
+
 /// Gives a waiting follow-up new words, and it keeps its place. `was` is the text the person saw: when that is not
 /// what is stored, as with a hidden secret, nothing changes. A teammate's words are theirs alone.
-pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str) -> Res<()> {
-    check(text)?;
+/// `command` says that the new words are one that `commands` names.
+pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
+    if command { check_command(text)? } else { check(text)? }
+    let text = if command { text.trim() } else { text };
     store.conn.execute_batch(SCHEMA)?;
     let changed = change(store, session, |db| {
         // With its old key, OpenCode would answer new words with the old message.
@@ -384,14 +481,14 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res
     saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
 }
 
-/// Every follow-up for one session, oldest first.
+/// Every follow-up for one session, in the order in which they go.
 pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
-    select(store, "WHERE session = ?1 ORDER BY id", [session])
+    select(store, "WHERE session = ?1 ORDER BY coalesce(place, id)", [session])
 }
 
-/// Every follow-up of every session, oldest first within a session.
+/// Every follow-up of every session, within a session in the order in which they go.
 pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
-    select(store, "ORDER BY session, id", [])
+    select(store, "ORDER BY session, coalesce(place, id)", [])
 }
 
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
@@ -467,6 +564,12 @@ fn check(text: &str) -> Res<()> {
     Ok(())
 }
 
+fn check_command(text: &str) -> Res<()> {
+    let (name, rest) = command(text).ok_or("This is not a command.")?;
+    // The rest is not looked at, and the name makes sure that there is something.
+    check(&format!("{name} {rest}"))
+}
+
 fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
     let folder = Path::new(cwd);
     let real = folder.canonicalize().ok().filter(|p| p.is_dir()).ok_or("That folder does not exist on this computer.")?;
@@ -511,7 +614,11 @@ pub fn claude_next(store: &Store, session: &str) -> Res<Option<String>> {
         db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
     })?;
     Ok(claim(store, session)?
-        .map(|c| serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() }).to_string()))
+        .map(|c| {
+            let command = command(&c.text).filter(|_| c.sender.is_none());
+            let (command, args) = command.unzip();
+            serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none(), "command": command, "args": args }).to_string()
+        }))
 }
 
 /// Records what Claude Code did with a message. Returns true when the plugin should wait for the user's next
@@ -583,7 +690,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     signs.filter_map(|file| file.metadata().ok()?.modified().ok()).fold((0, None), |(count, last), at| (count + 1, last.max(Some(at))))
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive` and `.state`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state` and `.commands`.
 fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -603,14 +710,14 @@ struct Claimed {
     key: String,
 }
 
-/// Takes the session's oldest waiting row. One statement, so only one process can win it; a session
+/// Takes the session's first waiting row. One statement, so only one process can win it; a session
 /// with a send in progress is skipped, so a later message never overtakes an earlier one.
 fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(store
         .conn
         .query_row(
             "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-             WHERE id = (SELECT min(id) FROM follow_up WHERE session = ?1 AND status = 'waiting')
+             WHERE id = (SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY coalesce(place, id) LIMIT 1)
                AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')
              RETURNING id, text, sender, key",
             [session],
@@ -691,7 +798,7 @@ mod tests {
         assert_eq!(again, Outgoing { again: true, ..one.clone() });
         tried(&store, &again, &Outcome::NotSent).unwrap();
         assert!(queued(&store, "@1/s").unwrap()[0].sending, "it may have arrived before");
-        assert!(remove(&store, "@1/s", one.id).is_err() && reword(&store, "@1/s", one.id, "one", "1").is_err());
+        assert!(remove(&store, "@1/s", one.id).is_err() && reword(&store, "@1/s", one.id, "one", "1", false).is_err());
         tried(&store, &again, &Outcome::There).unwrap();
 
         let two = next_for(&store, "ben").unwrap().unwrap();
@@ -711,7 +818,7 @@ mod tests {
         send_again(&store, "@1/s", two.id).unwrap();
         let three = queued(&store, "@1/s").unwrap()[2].clone();
         assert!(three.computer.as_deref() == Some("ben") && three.at.is_some() && !three.sending && !three.theirs);
-        reword(&store, "@1/s", three.id, "three", "3").unwrap();
+        reword(&store, "@1/s", three.id, "three", "3", false).unwrap();
         let next = next_for(&store, "ben").unwrap().unwrap();
         assert_eq!(next.text, "3");
         tried(&store, &next, &Outcome::There).unwrap();
@@ -985,7 +1092,7 @@ mod tests {
                 id = send_again(&store, "a", id).unwrap();
             }
             if keys.len() > 1 {
-                reword(&store, "a", id, "one", text).unwrap();
+                reword(&store, "a", id, "one", text, false).unwrap();
             }
             let sending = claim(&store, "a").unwrap().unwrap();
             assert_eq!((sending.id, sending.text.as_str()), (id, text));
@@ -1034,22 +1141,153 @@ mod tests {
         assert!(send_again(&store, "a", again).is_err(), "its sender was removed");
     }
 
+    fn texts(store: &Store, session: &str) -> Vec<String> {
+        queued(store, session).unwrap().into_iter().map(|q| q.text).collect()
+    }
+
+    #[test]
+    fn a_follow_up_moves_among_those_that_wait_and_is_sent_in_that_order() {
+        let mut store = memory();
+        let ids: Vec<i64> = ["a", "b", "c", "d"].iter().map(|text| enqueue(&store, "s", text).unwrap()).collect();
+        let other = enqueue(&store, "other", "x").unwrap();
+        let moved = |id: i64, before: Option<i64>, want: &str| {
+            move_to(&store, "s", id, before).unwrap();
+            assert_eq!(texts(&store, "s").concat(), want);
+        };
+        moved(ids[3], Some(ids[0]), "dabc");
+        moved(ids[3], Some(ids[2]), "abdc");
+        moved(ids[0], None, "bdca");
+        moved(ids[0], Some(ids[0]), "bdca");
+        assert!(move_to(&store, "s", other, None).is_err() && move_to(&store, "s", ids[0], Some(other)).is_err() && move_to(&store, "s", 99, None).is_err());
+        // An agent takes the first one. Nothing goes before that, also when it is asked for.
+        let taken = claim(&store, "s").unwrap().unwrap();
+        assert_eq!(taken.text, "b");
+        assert!(move_to(&store, "s", taken.id, None).unwrap_err().to_string().contains("being sent"));
+        move_to(&store, "s", ids[0], Some(taken.id)).unwrap();
+        assert_eq!(texts(&store, "s").concat(), "badc");
+        set_status(&store, "s", taken.id, "failed: made up").unwrap();
+        enqueue(&store, "s", "new").unwrap();
+        assert_eq!(texts(&store, "s").concat(), "badcnew", "a new one is the last");
+        let mut sent = Vec::new();
+        while let Some(next) = claim(&store, "s").unwrap() {
+            set_status(&store, "s", next.id, "sent").unwrap();
+            sent.push(next.text);
+        }
+        assert_eq!(sent, ["a", "d", "c", "new"]);
+
+        // A teammate's change places only among themselves.
+        store.update_team(&["sam".into(), "kim".into()], &[]).unwrap();
+        let from = |sender: &str, text: &str| enqueue_from(&store, "t", &Peer { id: sender.into(), ..sam(sender) }, text).unwrap();
+        let (one, _mine, two, kim) = (from("sam", "1"), enqueue(&store, "t", "mine").unwrap(), from("sam", "2"), from("kim", "3"));
+        move_from(&store, two, Some(one), "sam").unwrap();
+        let shown: Vec<String> = queued(&store, "t").unwrap().iter().map(|q| q.from().map_or(q.text.clone(), |(_, words)| words.into())).collect();
+        assert_eq!(shown, ["2", "mine", "1", "3"]);
+        assert!(move_from(&store, kim, None, "sam").is_err());
+        move_from(&store, two, None, "sam").unwrap();
+        assert_eq!(queued(&store, "t").unwrap()[2].id, two, "the last of theirs, and still before kim's");
+    }
+
+    #[test]
+    fn what_waits_for_another_computer_moves_until_it_leaves_and_then_there() {
+        let store = with_team(&["one", "two", "three", "four"]);
+        let ids: Vec<i64> = queued(&store, "@1/s").unwrap().iter().map(|q| q.id).collect();
+        assert_eq!(move_there(&store, "@1/s", ids[2], None).unwrap(), None, "it waits here");
+        move_to(&store, "@1/s", ids[2], Some(ids[0])).unwrap();
+        let next = || next_for(&store, "ben").unwrap().unwrap();
+        let three = next();
+        assert_eq!(three.text, "three");
+        assert!(move_to(&store, "@1/s", three.id, None).is_err(), "it may have arrived");
+        tried(&store, &three, &Outcome::Unsure).unwrap();
+        move_to(&store, "@1/s", ids[1], Some(three.id)).unwrap();
+        assert_eq!(next().text, "three", "it goes again first");
+        tried(&store, &three, &Outcome::There).unwrap();
+        let two = next();
+        assert_eq!(two.text, "two");
+        tried(&store, &two, &Outcome::There).unwrap();
+        // Two of them wait there now. The other computer knows them by their requests.
+        let asked = |id, before| move_there(&store, "@1/s", id, before).unwrap().unwrap();
+        assert_eq!(asked(two.id, Some(three.id)), (two.request.clone(), Some(three.request.clone())));
+        assert_eq!(asked(three.id, Some(ids[0])), (three.request.clone(), None), "before one that still waits here, so the last there");
+        move_to(&store, "@1/s", two.id, Some(three.id)).unwrap();
+        assert_eq!(texts(&store, "@1/s"), ["two", "three", "one", "four"]);
+        assert_eq!(next().text, "one");
+    }
+
+    #[test]
+    fn moving_while_an_agent_takes_one_loses_and_repeats_nothing() {
+        let dir = std::env::temp_dir().join(format!("agentmind-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = || Store::open(&dir.join("graph.db")).unwrap();
+        let ids: Vec<i64> = (0..60).map(|n| enqueue(&open(), "a", &n.to_string()).unwrap()).collect();
+        let mut got = std::thread::scope(|scope| {
+            let moving = scope.spawn(|| {
+                let store = open();
+                // One that is taken meanwhile is refused, and the others keep their order.
+                ids.iter().rev().filter(|id| move_to(&store, "a", **id, Some(ids[0])).is_ok()).count()
+            });
+            let (store, mut got) = (open(), Vec::new());
+            while let Some(next) = claim(&store, "a").unwrap() {
+                set_status(&store, "a", next.id, "sent").unwrap();
+                got.push(next.id);
+            }
+            println!("moved while they were sent: {}", moving.join().unwrap());
+            got
+        });
+        got.sort();
+        assert_eq!(got, ids);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_reaches_the_mod_as_one_and_a_teammates_never() {
+        let mut store = memory();
+        assert_eq!(command(" /compact keep\nthe names "), Some(("compact", "keep\nthe names")));
+        assert_eq!([command("compact"), command("/"), command("/ x")], [None; 3]);
+        assert!(enqueue_command(&store, "a", "compact").is_err() && enqueue_command(&store, "a", "//x").is_err());
+        let id = enqueue_command(&store, "a", " /compact keep the names\n").unwrap();
+        reword(&store, "a", id, "/compact keep the names", "/compact now", true).unwrap();
+        let next = |store: &Store| serde_json::from_str::<serde_json::Value>(&claude_next(store, "a").unwrap().unwrap()).unwrap();
+        let sent = next(&store);
+        assert_eq!((&sent["command"], &sent["args"], &sent["text"]), (&"compact".into(), &"now".into(), &"/compact now".into()));
+        claude_done(&store, id, "sent", "").unwrap();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        assert!(enqueue_from(&store, "a", &sam("Sam"), "/compact").is_err());
+        enqueue_from(&store, "a", &sam("Sam"), "please /compact").unwrap();
+        assert!(next(&store)["command"].is_null());
+    }
+
+    #[test]
+    fn claude_commands_are_those_the_running_mod_wrote_down() {
+        let dir = std::env::temp_dir().join(format!("agentmind-commands-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("claude")).unwrap();
+        let homes = Homes { data: dir.clone(), ..Homes::default() };
+        let names = || commands(&homes, Agent::Claude, "a").into_iter().map(|c| c.name).collect::<Vec<_>>();
+        let listed = r#"[{"name":"compact","description":"Shorten","source":"builtin"},{"name":"login","description":"","source":"builtin"},
+                         {"name":"release-notes","description":"Write them","source":"user"}]"#;
+        std::fs::write(signal(&dir, "a", "commands"), listed).unwrap();
+        assert!(names().is_empty(), "the mod does not run");
+        std::fs::write(signal(&dir, "a", "alive"), "").unwrap();
+        assert_eq!(names(), ["compact", "release-notes"], "nothing that opens a dialog");
+        assert!(commands(&homes, Agent::Codex, "a").is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_waiting_follow_up_can_be_changed_and_removed_until_it_is_sent() {
         let mut store = memory();
         let texts = |store: &Store| queued(store, "a").unwrap().into_iter().map(|q| q.text).collect::<Vec<_>>();
         let ids: Vec<i64> = ["one", "two", "three"].map(|text| enqueue(&store, "a", text).unwrap()).into();
-        reword(&store, "a", ids[1], "two", "2").unwrap();
+        reword(&store, "a", ids[1], "two", "2", false).unwrap();
         assert_eq!(texts(&store), ["one", "2", "three"], "it keeps its place");
-        assert!(reword(&store, "a", ids[1], "two", "II").is_err(), "it is not the text the person saw");
-        assert!(reword(&store, "a", ids[1], "2", " /clear").is_err() && reword(&store, "b", ids[1], "2", "II").is_err());
+        assert!(reword(&store, "a", ids[1], "two", "II", false).is_err(), "it is not the text the person saw");
+        assert!(reword(&store, "a", ids[1], "2", " /clear", false).is_err() && reword(&store, "b", ids[1], "2", "II", false).is_err());
         assert!(remove(&store, "b", ids[1]).is_err());
 
         claim(&store, "a").unwrap().unwrap();
         assert!(queued(&store, "a").unwrap()[0].sending);
-        assert!(reword(&store, "a", ids[0], "one", "1").is_err() && remove(&store, "a", ids[0]).is_err(), "it is being sent");
+        assert!(reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(), "it is being sent");
         claude_done(&store, ids[0], "sent", "").unwrap();
-        assert!(reword(&store, "a", ids[0], "one", "1").is_err() && remove(&store, "a", ids[0]).is_err(), "it was sent");
+        assert!(reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(), "it was sent");
         remove(&store, "a", ids[1]).unwrap();
         remove(&store, "a", ids[2]).unwrap();
         assert_eq!(texts(&store), ["one"]);
@@ -1058,7 +1296,7 @@ mod tests {
         let theirs = enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap();
         let shown = queued(&store, "a").unwrap().pop().unwrap();
         assert_eq!(shown.from(), Some(("Sam", "tidy up")));
-        assert!(reword(&store, "a", theirs, &shown.text, "mine").is_err(), "their words are theirs");
+        assert!(reword(&store, "a", theirs, &shown.text, "mine", false).is_err(), "their words are theirs");
         remove(&store, "a", theirs).unwrap();
     }
 
@@ -1077,7 +1315,7 @@ mod tests {
         let first = enqueue(&store, "a", "one").unwrap();
         fail();
         let second = send_again(&store, "a", first).unwrap();
-        reword(&store, "a", second, "one", "1").unwrap();
+        reword(&store, "a", second, "one", "1", false).unwrap();
         assert_eq!(statuses(&store, "a"), ["waiting"]);
     }
 
@@ -1106,7 +1344,7 @@ mod tests {
             for (ix, (id, name)) in ids.iter().enumerate() {
                 let old = format!("old {name}");
                 if ix % 2 == 0 {
-                    let changed = reword(&store, "a", *id, &old, &format!("new {name}")).is_ok();
+                    let changed = reword(&store, "a", *id, &old, &format!("new {name}"), false).is_ok();
                     expected.push(if changed { format!("new {name}") } else { old });
                 } else if remove(&store, "a", *id).is_err() {
                     expected.push(old);

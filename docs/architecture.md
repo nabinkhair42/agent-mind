@@ -78,6 +78,8 @@ A follow-up is a row in the queue with the status waiting, sending, sent or fail
 - If AgentMind stops in the middle of sending, the row becomes failed, not waiting. The message may have arrived, and sending it twice could make an agent do the work twice. The person decides.
 - A person can change or remove a row while it waits. That is one statement which also checks that the row still waits and still has the text the person saw, so it wins against a send at the same moment completely or not at all.
 - "Sent" means the agent accepted the message, not that it answered.
+- A person can give a waiting row another place (`place`, or else its id). Only rows that wait in the same queue change places, in one transaction, so an agent that takes one at that moment gets the first of the old or of the new order. A teammate can only move their own rows among themselves.
+- A row whose text begins with `/` is a command. The engine takes one only when the session's own agent lists it, and never from or for another computer: a follow-up from there begins with who sent it.
 - A follow-up for another computer waits here until that computer can be reached, for 7 days at most. If it stays away longer, the follow-up fails. Else it goes to the queue there, once: each try carries the same request id, which that computer remembers for 7 days. When an answer was lost, it goes again with that id, and it can no longer be changed.
 - When the session is closed by the time it gets there, it waits in that computer's queue and goes out once the session is open again. After 6 days without an answer it shows as failed here, with the words that it can still arrive.
 - The row stays in the sender's queue until the other computer says that the agent has the message, or why not.
@@ -94,7 +96,7 @@ The window's thread only draws. It asks the engine in the background and gets fi
 
 - **Transcripts, synced data and file contents** can contain anything, including text written to steer an agent. Show them as text, and tell agents that ask through MCP that it is quoted information.
 - **A project folder** can hold git settings that run programs. Switch those off for every git command.
-- **Another computer in the team** may ask only for one of this computer's own sessions by name, never for a folder or file path of its choice. A new task can only start in a folder that this computer offered.
+- **Another computer in the team** may ask only for one of this computer's own sessions by name, never for a folder or file path of its choice. A new task can only start in a folder that this computer offered, and only for such a folder does it list the files, by name and without what git ignores.
 - **Secrets** pass through the filter before text is stored, shown or shared.
 
 ## Data on disk

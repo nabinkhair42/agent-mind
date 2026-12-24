@@ -3,7 +3,7 @@
 //! Only reads. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
 
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -91,6 +91,10 @@ fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LIST_BYTES: usize = 32 << 20;
 const LIST_FILES: usize = 50_000;
+/// All names of `files` together, so that the list fits in an answer to another computer.
+const NAME_BYTES: usize = 4 << 20;
+/// How long `files` looks around without git.
+const WALK: Duration = Duration::from_secs(3);
 const DIFF_BYTES: usize = 4 << 20;
 const DIFF_LINES: usize = 20_000;
 const LINE_CHARS: usize = 4_000;
@@ -143,6 +147,55 @@ pub fn changed_files(folder: &Path, scope: &Scope) -> Res<Vec<FileChange>> {
     }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// The files in a project's folder, relative to it and with forward slashes: those git tracks, and new ones it does not
+/// ignore. Without git, what lies there. Names that cannot be shown as they are, are left out.
+// shortcut: leaves out what is over `LIST_FILES` or `NAME_BYTES`, let git filter by what was typed if projects get there.
+pub fn files(folder: &Path) -> Res<Vec<String>> {
+    if !folder.is_dir() {
+        return Err(format!("The folder {} does not exist.", visible(&folder.to_string_lossy())).into());
+    }
+    let (listed, gone) = match Repo::open(folder) {
+        Ok(repo) => {
+            // From here git lists only this folder, and names each file relative to it.
+            let here = Repo { root: folder.to_path_buf(), ..repo };
+            let list = |what: &[&str]| here.need(&[&["ls-files", "-z"], what].concat(), LIST_BYTES);
+            let (listed, gone) = (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
+            // What was cut off can end in the middle of a name.
+            let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
+            let names = |out: &[u8]| out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>();
+            (names(&listed.out[..whole]), names(&gone.out).into_iter().collect())
+        }
+        Err(_) => (walk(folder), HashSet::new()),
+    };
+    let mut room = NAME_BYTES;
+    let named = listed.into_iter().filter(|path| is_inside(path) && !path.ends_with('/') && !gone.contains(path) && visible(path) == *path);
+    Ok(named.take(LIST_FILES).take_while(|path| { room = room.saturating_sub(path.len() + 3); room > 0 }).collect())
+}
+
+/// What lies in a folder without git, the nearest first. Follows no links and leaves out hidden folders.
+fn walk(folder: &Path) -> Vec<String> {
+    let begun = Instant::now();
+    // A folder that holds the person's whole home is no project, and macOS asks the person about some folders in there.
+    let whole_home = std::env::home_dir().is_some_and(|home| home.starts_with(folder));
+    let (mut found, mut next) = (Vec::new(), VecDeque::from([String::new()]));
+    while let Some(within) = next.pop_front() {
+        let mut entries: Vec<_> = std::fs::read_dir(folder.join(&within)).into_iter().flatten().flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if found.len() >= LIST_FILES || begun.elapsed() > WALK {
+                return found;
+            }
+            let (Ok(name), Ok(kind)) = (entry.file_name().into_string(), entry.file_type()) else { continue };
+            if kind.is_file() {
+                found.push(format!("{within}{name}"));
+            } else if kind.is_dir() && !whole_home && !name.starts_with('.') {
+                next.push_back(format!("{within}{name}/"));
+            }
+        }
+    }
+    found
 }
 
 pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
@@ -210,12 +263,16 @@ pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Resu
 /// The request may come from another computer. An empty path would match every file.
 fn inside(file: &FileChange) -> Res<()> {
     for path in std::iter::once(&file.path).chain(&file.old_path) {
-        let inside = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
-        if path.is_empty() || path.contains('\0') || !inside {
+        if !is_inside(path) {
             return Err(format!("\"{}\" is not a path inside this repository.", visible(path)).into());
         }
     }
     Ok(())
+}
+
+/// Whether a path stays inside the folder it is relative to.
+pub fn is_inside(path: &str) -> bool {
+    !path.is_empty() && !path.contains('\0') && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
