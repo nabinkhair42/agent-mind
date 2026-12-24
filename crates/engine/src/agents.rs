@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 pub type Res<T> = Result<T, Box<dyn Error>>;
 
 pub const PAUSE: Duration = Duration::from_secs(3);
+/// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.
+const LOOK: Duration = Duration::from_millis(1500);
 /// How long sub-agents are read before the sessions get another turn.
 const LONG: Duration = Duration::from_secs(10);
 /// Longer than an agent may take to accept a follow-up.
@@ -50,27 +52,32 @@ impl Folders {
     /// This person's own. Creates the data folder.
     pub fn find() -> Res<Self> {
         let home = std::env::home_dir().ok_or("cannot find your home folder")?;
-        let folder = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| home.join(default), PathBuf::from);
-        let data = folder("AGENTMIND_HOME", ".agentmind");
-        create_private(&data)?;
-        std::fs::create_dir_all(data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
+        let folder = |var: &str, default: &str| match std::env::var_os(var).filter(|path| !path.is_empty()).map(PathBuf::from) {
+            None => Ok(home.join(default)),
+            Some(path) if path.is_absolute() => Ok(path),
+            // It would become a folder inside the one AgentMind was started from.
+            Some(path) => Err(format!("{var} is set to {}, which is not a full path on this computer.", path.display())),
+        };
         // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
-        let xdg = |var: &str, default: &str| folder(var, default).join("opencode");
+        let xdg = |var: &str, default: &str| folder(var, default).map(|path| path.join("opencode"));
         let vscode = match std::env::consts::OS {
             "macos" => home.join("Library").join("Application Support").join("Code"),
-            "windows" => std::env::var_os("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("Code"),
-            _ => folder("XDG_CONFIG_HOME", ".config").join("Code"),
+            "windows" => folder("APPDATA", r"AppData\Roaming")?.join("Code"),
+            _ => folder("XDG_CONFIG_HOME", ".config")?.join("Code"),
         };
-        Ok(Self {
-            data,
-            claude: folder("CLAUDE_CONFIG_DIR", ".claude"),
-            codex: folder("CODEX_HOME", ".codex"),
-            opencode: xdg("XDG_DATA_HOME", ".local/share"),
-            opencode_state: xdg("XDG_STATE_HOME", ".local/state"),
-            copilot: folder("COPILOT_HOME", ".copilot"),
+        let found = Self {
+            data: folder("AGENTMIND_HOME", ".agentmind")?,
+            claude: folder("CLAUDE_CONFIG_DIR", ".claude")?,
+            codex: folder("CODEX_HOME", ".codex")?,
+            opencode: xdg("XDG_DATA_HOME", ".local/share")?,
+            opencode_state: xdg("XDG_STATE_HOME", ".local/state")?,
+            copilot: folder("COPILOT_HOME", ".copilot")?,
             gemini: home.join(".gemini"),
             vscode,
-        })
+        };
+        create_private(&found.data)?;
+        std::fs::create_dir_all(found.data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
+        Ok(found)
     }
 
     /// Every transcript file the agents keep here.
@@ -110,13 +117,18 @@ pub struct Agents {
 
 impl Agents {
     pub fn start(self: &Arc<Self>, folders: &Folders, team: &Arc<Others>, changed: impl Fn() + Clone + Send + 'static) {
-        let (f, live, tell) = (folders.clone(), self.live.clone(), changed.clone());
+        let (tell, others) = (changed.clone(), team.clone());
+        let tell_all = move || {
+            tell();
+            others.tell();
+        };
+        let (f, live, tell) = (folders.clone(), self.live.clone(), tell_all.clone());
         let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
-        let (f, worked, tell) = (folders.clone(), watching.0.clone(), changed.clone());
+        let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
         let agents = self.clone();
         let reading = keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken));
-        let (f, tell) = (folders.clone(), changed.clone());
-        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, woken));
+        let (f, tell, others) = (folders.clone(), changed.clone(), team.clone());
+        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, &|| others.tell(), woken));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
         let syncing = keep("team sync", move |woken| team.run(&f, &agents, &changed, woken));
         held(&self.parts).extend([watching, reading, sending, syncing]);
@@ -289,6 +301,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
         if held(&agents.reading).asked {
             let before = import::sessions(folders, &store.conn)?;
             import::forget_looks(&store.conn)?;
+            ingester = Ingester::new(); // It remembers the same in memory.
             ask_opencode = last;
             let mut reading = held(&agents.reading);
             (reading.asked, reading.before) = (false, Some(before));
@@ -402,7 +415,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
         if std::mem::replace(&mut seen, signs) != signs || updated || first {
             let _ = worked.send(());
         }
-        if !more && !wait(woken, PAUSE) {
+        if !more && !wait(woken, LOOK) {
             return Ok(());
         }
     }
@@ -431,15 +444,21 @@ fn shared(s: messaging::LiveSession) -> LiveSession {
     LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
 }
 
-fn deliver(folders: &Folders, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+/// `answered` says that a teammate who sent a follow-up here can hear more about it.
+fn deliver(folders: &Folders, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
-    let mut seen = (0, 0);
+    let (mut seen, mut theirs) = ((0, 0), (0, 0, 0));
     loop {
         messaging::deliver(&store, &folders.homes())?;
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {
             changed();
+            // Not for every write: a sync writes too, and would bring about the next one.
+            let now = messaging::from_teammates(&store)?;
+            if std::mem::replace(&mut theirs, now) != now {
+                answered();
+            }
         }
         if !wait(woken, PAUSE) {
             return Ok(());
@@ -550,6 +569,9 @@ mod tests {
         let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.here, i.sessions, i.at.is_some())).collect::<Vec<_>>();
         assert_eq!(counts(all()), [(true, 2, true), (true, 0, false), (true, 1, true), (false, 0, false), (false, 0, false)]);
 
+        // One look at which nothing is new, after which the reader knows the files from memory.
+        agents.wake();
+        sleep(Duration::from_millis(300));
         // The sessions of a deleted transcript stay, and nothing counts as new because it was looked at.
         std::fs::remove_file(project.join("b.jsonl")).unwrap();
         store.conn.execute("UPDATE meta SET value = '5' WHERE key LIKE 'imported:%'", []).unwrap();
@@ -558,6 +580,8 @@ mod tests {
         assert!(agents.import().reading);
         let second = look();
         assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
+        let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
+        assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
         assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None)]);
 
         std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();

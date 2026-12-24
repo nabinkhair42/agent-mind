@@ -1,6 +1,5 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
-#![cfg(unix)]
 
 use agentmind_engine::app::{App, HERE, Invited, Link, Reach, Way};
 use agentmind_engine::graph::Place;
@@ -10,9 +9,7 @@ use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::tls::CaTlsConfig;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
 use std::fs;
-use std::io::{BufRead, BufReader, Lines};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -143,6 +140,7 @@ fn computers_connect_and_come_back_by_themselves() {
     }
     on_the_same_network(&root.join("direct"));
     through_a_relay(&root.join("relay"));
+    #[cfg(unix)] // Windows has no signal that stops a program for a while.
     asleep(&root.join("sleep"));
     follow_ups_wait(&root.join("waiting"));
     fs::remove_dir_all(root).unwrap();
@@ -182,7 +180,7 @@ fn on_the_same_network(root: &Path) {
     until("both are online", 10, || ben.link() == Some(Link::Online));
 
     work(&ana.folders, 3, 1);
-    until("a new session shows on the other computer", 15, || ben.sees(3, 1));
+    until("a new session shows on the other computer", 5, || ben.sees(3, 1));
     ben.app.set_name("Ben's PC").unwrap();
     until("a new name shows on the other computer", 5, || ana.app.computers()[1].name == "Ben's PC");
 
@@ -292,7 +290,10 @@ fn follow_ups_wait(root: &Path) {
 }
 
 /// Stopping a whole program is like a computer that sleeps: it says nothing before, and its clock jumps after.
+#[cfg(unix)]
 fn asleep(root: &Path) {
+    use std::io::{BufRead, BufReader, Lines};
+    use std::process::{Child, ChildStdout, Command, Stdio};
     println!("Asleep:");
     let ana = open(root, "ana", &direct());
     let start = |invite: &str| {

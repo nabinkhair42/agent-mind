@@ -136,9 +136,9 @@ impl Results {
             }
             Row::Session(s) => {
                 let (project, ago) = (words::project(&s.project), words::ago(s.at, now()));
-                let beside = format!("{}{project} · {ago}", archived(&s.id));
-                let label = [&s.title, words::state(s), &words::facts(s), &beside].join(", ");
-                (icons::agent(s.agent), secret::line("title", &s.title, cx), beside, label)
+                let place = format!("{}{project}", archived(&s.id));
+                let label = [&s.title, words::state(s), &words::facts(s), &place, &ago].join(", ");
+                (icons::agent(s.agent), secret::line("title", &s.title, cx), Some((place, ago)), label)
             }
             Row::Hit(hit) => {
                 let (icon, kind) = match hit.kind.as_str() {
@@ -149,13 +149,13 @@ impl Results {
                 };
                 let ago = words::ago(hit.at, now());
                 let title = kept.names.get(&hit.session).unwrap_or(&hit.title);
-                let beside = format!("{}{title} · {ago}", archived(&hit.session));
-                let label = [kind, &hit.text.replace(['\u{2}', '\u{3}'], ""), words::project(&hit.project), &beside].join(", ");
-                (Icon::new(icon), marked(&hit.text, cx), beside, label)
+                let place = format!("{}{title}", archived(&hit.session));
+                let label = [kind, &hit.text.replace(['\u{2}', '\u{3}'], ""), words::project(&hit.project), &place, &ago].join(", ");
+                (Icon::new(icon), marked(&hit.text, cx), Some((place, ago)), label)
             }
             Row::Failed(why) => {
                 let text = "Messages, commits and files could not be searched. Select to try again.";
-                (Icon::new(IconName::CircleAlert), div().truncate().child(text).into_any_element(), String::new(), format!("{text} {why}"))
+                (Icon::new(IconName::CircleAlert), div().truncate().child(text).into_any_element(), None, format!("{text} {why}"))
             }
         };
         h_flex()
@@ -173,8 +173,10 @@ impl Results {
             .when(ix == self.selected, |d| d.bg(theme.sidebar_accent))
             .child(icon.with_size(theme::ICON).flex_none().text_color(theme.muted_foreground))
             .child(div().flex_1().min_w_0().child(text))
-            .when(!beside.is_empty(), |d| {
-                d.child(div().flex_none().max_w(relative(0.4)).truncate().text_size(theme::SMALL).text_color(theme.muted_foreground).child(beside))
+            .when_some(beside, |d, (place, ago)| {
+                let beside = h_flex().flex_none().max_w(relative(0.4)).text_size(theme::SMALL).text_color(theme.muted_foreground);
+                // A long place is cut, never the time.
+                d.child(beside.child(div().min_w_0().truncate().child(place)).child(div().flex_none().child(format!(" · {ago}"))))
             })
             // There is one lit row for the pointer and the arrow keys together.
             .on_mouse_move(cx.listener(move |this, _, _, cx| {

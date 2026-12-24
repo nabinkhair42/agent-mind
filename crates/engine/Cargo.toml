@@ -11,7 +11,7 @@ agentmind-changes = { path = "../changes" }
 agentmind-messaging = { path = "../messaging" }
 agentmind-sync = { path = "../sync" }
 rusqlite.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
 # With a relay that runs inside the test.

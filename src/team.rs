@@ -5,7 +5,7 @@
 //! Projects with a git remote, and their files, are the same thing on every computer. They are never sent:
 //! a session names them, and their label and time follow from that, so nobody can rename or remove them.
 
-use crate::store::{LATEST_TIME, Store, put_edge, put_node};
+use crate::store::{LATEST_TIME, Store, index_later, index_now, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -323,6 +323,7 @@ impl Store {
         let (now, limit): (String, String) =
             tx.query_row(&format!("SELECT {NOW}, {LATEST_TIME}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let (mut grown, mut ahead) = (0, String::new());
+        index_later(&tx)?;
         for row in batch.rows.iter().filter(|row| valid(row)) {
             let mut row = Cow::Borrowed(row);
             let latest = times(&row).max().unwrap_or_default();
@@ -342,6 +343,7 @@ impl Store {
                 params![n, ahead],
             )?;
         }
+        index_now(&tx)?;
         let held: i64 = tx.query_row(
             "UPDATE computer SET held = held + ?2, cursor = ?3, synced_at = iif(?4, synced_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
              WHERE n = ?1 RETURNING held",

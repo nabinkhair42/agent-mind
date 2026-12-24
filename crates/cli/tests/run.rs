@@ -25,6 +25,21 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         assert!(line.contains("running. Press Ctrl+C"), "{line}");
         engine
     };
+    // A path of another system must not become a folder where the program was started.
+    let foreign = if cfg!(windows) { "/made/up" } else { r"Z:\made\up" };
+    let only_here = match std::env::consts::OS {
+        "macos" => None,
+        "windows" => Some("APPDATA"),
+        _ => Some("XDG_CONFIG_HOME"),
+    };
+    let everywhere = ["AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+    for var in everywhere.into_iter().chain(only_here) {
+        let refused = call(&["team"]).current_dir(&home).env(var, foreign).output().unwrap();
+        let says = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(!refused.status.success() && says.contains(&format!("{var} is set to {foreign}, which is not a full path")), "{says}");
+    }
+    assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0, "nothing was made");
+    assert!(call(&["team"]).env("CODEX_HOME", "").output().unwrap().status.success(), "empty counts as not set");
     let mut engine: Child = start();
     for second in [&["run"][..], &["invite"], &["join", "x"]] {
         let second = call(second).output().unwrap();

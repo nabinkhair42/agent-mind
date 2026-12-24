@@ -3,7 +3,7 @@
 
 use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::secrets::clean;
-use crate::store::{Source, Store, clip, load_source, put_node, save_source};
+use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::Value;
@@ -132,6 +132,7 @@ impl Database {
             return Ok(false);
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        index_later(&tx)?;
         let mut src = if unknown { Source::default() } else { load_source(&tx, &key(&session.id))? };
         (src.session, src.cwd) = (session.id.clone(), session.directory.clone());
         if !session.title.is_empty() {
@@ -220,6 +221,7 @@ impl Database {
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
+        index_now(&tx)?;
         tx.commit()?;
         Ok(changed)
     }
@@ -518,7 +520,7 @@ mod tests {
         message("msg_u5", "ses_five", "user", 1, 1798091600000, json!({"text":format!("Task from Ana{}Add a picture", crate::team::SIGNED)}));
         assert!(read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT label FROM node WHERE id = 'session:ses_five'"), ["Add a picture"]);
-        drop(theirs);
+        drop((store, theirs));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

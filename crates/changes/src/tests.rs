@@ -90,6 +90,7 @@ fn lines(diff: &Diff) -> Vec<String> {
 }
 
 /// Reading all files at once gives the same changes as reading each alone.
+#[cfg(unix)]
 fn same_together(t: &Temp, scope: &Scope) {
     let files = t.list(scope);
     let changed = |diff: &Diff| lines(diff).into_iter().filter(|line| !line.starts_with(' ')).collect::<Vec<_>>();

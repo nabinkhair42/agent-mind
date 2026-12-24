@@ -51,7 +51,7 @@ The mark is two sessions that overlap, with what they both know in the part they
 | Windows | `icon/agentmind.ico`, 16 to 256 pixels |
 | Linux | `icon/agentmind.svg` and `icon/agentmind.png`, 512 pixels |
 
-macOS 26 and later can also show a light, a dark and a tinted version. That needs a file from Apple's [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons), which does not exist yet. On Windows, the program file itself has no icon yet; the installer, the Start menu and the list of installed apps do. No package has been built since the icon was added.
+macOS 26 and later can also show a light, a dark and a tinted version. That needs a file from Apple's [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons), which does not exist yet. On Windows, `crates/desktop/build.rs` puts the icon into the program file too; it was not seen in a real taskbar. No package has been built since the icon was added.
 
 ## Signing a release
 

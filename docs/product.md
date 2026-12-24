@@ -101,7 +101,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows. There, the command line also shared a team with a Mac program on the same computer. No real Windows computer has run it yet. iPhone and Android are on hold.
 
 `packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. The Linux and Windows packages are drafted and have not been built; `packaging/README.md` has the details.
 
@@ -130,6 +130,8 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 | Drawing one frame | Under 8.3 ms, which allows 120 frames a second |
 
 These are targets. The window has not been measured against them.
+
+A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. [Issue 05](../.scratch/first-release/issues/05-team-sync.md) has all numbers.
 
 The engine meets these targets with 9,000 sessions and 900,000 messages from five computers, measured on one Mac:
 
