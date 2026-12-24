@@ -4,6 +4,7 @@ use super::{Shared, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::{Page, Place};
+use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,9 +25,14 @@ const AHEAD: usize = 12;
 const NAMED: usize = 20;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
+/// The question being read is the last one that starts in this first part of the view.
+const READ_AT: f32 = 0.25;
 
 /// Someone wants to see what became of a file the agent edited.
 pub struct OpenFile(pub String);
+
+/// Another question came into view.
+pub struct Moved;
 
 struct Row {
     key: i64,
@@ -49,6 +55,27 @@ struct Work {
 struct Drawn {
     start: Pixels,
     rows: Vec<(usize, Pixels)>,
+    /// The question someone jumped to, and where it came to stand. It counts as the one in view until it moves,
+    /// because the last ones cannot be scrolled to the top.
+    jumped: Option<(i64, Option<Pixels>)>,
+    seen: Seen,
+}
+
+impl Drawn {
+    fn look(&mut self, rows: &[Row], end: Pixels, at_end: bool) -> Seen {
+        let line = self.start + (end - self.start) * READ_AT;
+        let first = if at_end { rows.len() } else { self.rows.iter().rfind(|(_, y)| *y <= line).map_or(0, |(ix, _)| ix + 1) };
+        let place = |key: i64| self.rows.iter().find(|(ix, _)| rows.get(*ix).is_some_and(|row| row.key == key)).map(|(_, y)| *y - self.start);
+        let mut now = rows[..first.min(rows.len())].iter().rfind(|row| row.you).map(|row| row.key);
+        if let Some((key, stood)) = self.jumped {
+            let stands = place(key);
+            let moved = stood.is_some_and(|stood| stands.is_none_or(|stands| (stands - stood).abs() > px(1.)));
+            self.jumped = (!moved).then_some((key, stood.or(stands)));
+            now = if moved { now } else { Some(key) };
+        }
+        let next = rows[first.min(rows.len())..].iter().find(|row| row.you).map(|row| row.key);
+        Seen { now, next, passed: now.is_some_and(|key| place(key).is_none_or(|y| y < px(0.))), end: at_end }
+    }
 }
 
 pub struct Transcript {
@@ -71,6 +98,7 @@ pub struct Transcript {
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
+impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
@@ -100,6 +128,7 @@ impl Transcript {
         (self.session, self.agent) = (Some(session), agent);
         (self.rows, self.opened, self.answer, self.again) = (Rc::default(), Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
+        *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
         cx.notify();
@@ -112,6 +141,20 @@ impl Transcript {
         } else if !self.newer {
             self.read(self.rows.last().map_or(Place::Latest, |row| Place::After(row.key)), cx);
         }
+    }
+
+    pub fn seen(&self) -> Seen {
+        self.drawn.borrow().seen
+    }
+
+    /// Shows one message of this session, and reads around it only when it is not loaded.
+    pub fn jump(&mut self, key: i64, cx: &mut Context<Self>) {
+        self.drawn.borrow_mut().jumped = Some((key, None));
+        match self.rows.iter().position(|row| row.key == key) {
+            Some(ix) => self.scroller.update(cx, |scroller, cx| land(scroller, ix, cx)),
+            None => self.read(Place::Around(key), cx),
+        }
+        cx.notify();
     }
 
     fn fill(&mut self, cx: &mut Context<Self>) {
@@ -136,7 +179,10 @@ impl Transcript {
                 this.task = None;
                 match page {
                     Ok((rows, older, newer)) => this.add(place, rows, older, newer, cx),
-                    Err(e) => this.answer = Some(Err(e)),
+                    Err(e) => {
+                        this.answer = Some(Err(e));
+                        this.drawn.borrow_mut().jumped = None;
+                    }
                 }
                 if std::mem::take(&mut this.again) {
                     this.refresh(cx);
@@ -159,7 +205,7 @@ impl Transcript {
                 if let Place::Around(key) = place
                     && let Some(ix) = new.iter().position(|row| row.key == key)
                 {
-                    scroller.scroll_to_item(ix, cx);
+                    land(scroller, ix, cx);
                 }
             }
             Place::Before(_) => {
@@ -200,6 +246,13 @@ impl Transcript {
     fn latest(&mut self, cx: &mut Context<Self>) {
         self.read(Place::Latest, cx);
     }
+}
+
+/// Puts a message at the top of the view, with the space above it that the first one has.
+fn land(scroller: &mut MessageScrollerState, item_ix: usize, cx: &mut Context<MessageScrollerState>) {
+    // Less than nothing of the row is scrolled away. What shows above it is the space below the row before.
+    let offset_in_item = if item_ix == 0 { px(0.) } else { -ENDS };
+    scroller.scroll_to_offset(ListOffset { item_ix, offset_in_item }, cx);
 }
 
 type Rows = (Vec<Row>, bool, bool);
@@ -372,7 +425,8 @@ impl Render for Transcript {
         }
         let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
         self.drawn.borrow_mut().rows.clear();
-        let (drawn, place) = (self.drawn.clone(), self.drawn.clone());
+        let (drawn, place, all) = (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
+        let (seen_rows, scroller, this) = (self.rows.clone(), self.scroller.clone(), cx.entity());
         div()
             .relative()
             .size_full()
@@ -394,6 +448,15 @@ impl Render for Transcript {
                 .with_jump_button_style(StyleRefinement::default().mb(theme::OVERLAP).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
             )
+            // After the rows, so it knows where they are now.
+            .on_prepaint(move |bounds, _, cx| {
+                let at_end = !partial && !scroller.read(cx).is_scrolled_up();
+                let mut drawn = all.borrow_mut();
+                let seen = drawn.look(&seen_rows, bounds.bottom(), at_end);
+                if std::mem::replace(&mut drawn.seen, seen) != seen {
+                    cx.defer(move |cx| this.update(cx, |_, cx| cx.emit(Moved)));
+                }
+            })
             // Opened from a search: the end of the conversation is not loaded, so the kit's own button cannot reach it.
             .when(partial, |d| {
                 d.child(
@@ -408,5 +471,37 @@ impl Render for Transcript {
                 )
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_question_in_view_is_known_from_where_the_rows_are() {
+        // Two questions with two answers each.
+        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None };
+        let rows: Vec<Row> = (0..6).map(row).collect();
+        let at = |ix: usize, y: f32| (ix, px(100. + y));
+        let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
+        let seen = |now, next, passed, end| Seen { now, next, passed, end };
+        assert_eq!(drawn.look(&rows, px(500.), false), seen(Some(0), Some(3), true, false));
+        // At its end the last question counts, wherever it is.
+        assert_eq!(drawn.look(&rows, px(500.), true), seen(Some(3), None, false, true));
+
+        // The one a person jumped to counts until it moves.
+        drawn.jumped = Some((3, None));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(3));
+        drawn.rows[2] = at(3, 290.);
+        assert_eq!((drawn.look(&rows, px(500.), false).now, drawn.jumped), (Some(0), None));
+
+        // Its page is still being read.
+        drawn.jumped = Some((90, None));
+        assert_eq!(drawn.look(&rows, px(500.), false).now, Some(90));
+        assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
     }
 }

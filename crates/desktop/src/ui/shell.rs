@@ -5,7 +5,7 @@ use super::new_task::{Ended, NewTask as TaskPage};
 use super::results::Results;
 use super::session_view::SessionView;
 use super::sidebar::{Go, Sidebar};
-use super::{Back, NewTask, NextSession, OpenSession, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still, toggle_at};
+use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, still, toggle_at};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
@@ -293,6 +293,12 @@ impl Shell {
         }
     }
 
+    fn step_question(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(session) = self.session.as_ref().filter(|_| !self.writing) {
+            session.update(cx, |session, cx| session.step_question(step, cx));
+        }
+    }
+
     fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What the person chose is about the sidebar beside the page, not about a narrow window.
         if window.viewport_size().width < theme::ROOMY {
@@ -435,6 +441,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousQuestion, _, cx| this.step_question(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextQuestion, _, cx| this.step_question(1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
                 if let Some(session) = this.session.as_ref().filter(|_| !this.writing) {

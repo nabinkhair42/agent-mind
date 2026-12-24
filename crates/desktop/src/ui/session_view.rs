@@ -1,6 +1,7 @@
 //! The page of one session: the conversation and its changes.
 
 use super::composer::{Composer, Sent};
+use super::marks::Marks;
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, secret, still};
 use crate::changes_view::{self, Arranged, Changes, Place, Source};
@@ -29,6 +30,7 @@ pub struct SessionView {
     unread: bool,
     detail_task: Task<()>,
     transcript: Entity<Transcript>,
+    marks: Entity<Marks>,
     composer: Entity<Composer>,
     changes: Entity<Changes>,
     panes: Entity<ResizableState>,
@@ -42,6 +44,7 @@ pub struct SessionView {
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), cx));
+        let marks = cx.new(|cx| Marks::new(shared.clone(), transcript.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
         let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
         let watch = vec![
@@ -70,6 +73,7 @@ impl SessionView {
             unread: false,
             detail_task: Task::ready(()),
             transcript,
+            marks,
             composer,
             changes,
             panes: cx.new(|_| ResizableState::default()),
@@ -89,6 +93,7 @@ impl SessionView {
         (self.detail, self.tab) = (None, Tab::Changes);
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
+        self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
         self.read(window, cx);
         self.focus(window, cx);
@@ -109,6 +114,7 @@ impl SessionView {
             self.composer.update(cx, |c, cx| c.show(now, window, cx));
             if spoke {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
+                self.marks.update(cx, |m, cx| m.refresh(cx));
             }
             self.read(window, cx);
         } else {
@@ -142,6 +148,10 @@ impl SessionView {
         };
         let source = Source { session: self.session.id.clone(), place, commits: detail.commits.clone() };
         self.changes.update(cx, |changes, cx| changes.show(source, window, cx));
+    }
+
+    pub fn step_question(&mut self, step: isize, cx: &mut Context<Self>) {
+        self.marks.update(cx, |m, cx| m.step(step, cx));
     }
 
     pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -307,11 +317,13 @@ impl SessionView {
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
         v_flex()
+            .relative()
             .size_full()
             // Text scrolls away below the header, so a line shows where.
             .border_t_1()
             .border_color(cx.theme().border)
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
+            .child(div().absolute().inset_0().child(still(&self.marks, window)))
             .child(self.composer.clone())
     }
 }
