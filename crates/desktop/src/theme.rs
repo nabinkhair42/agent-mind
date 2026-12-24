@@ -45,11 +45,11 @@ pub const SMALLEST_WINDOW: Size<Pixels> = Size { width: px(560.), height: px(420
 pub const HEADER: Pixels = px(52.);
 /// The space at the sides of a page.
 pub const PAGE: Pixels = px(20.);
-/// What the Mac's window buttons take from the left edge of the window.
+/// What the Mac's window buttons take from the left edge of the window. The sidebar's button stands after them.
 pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
 pub const SIDEBAR: Pixels = px(257.);
-pub const STRIP: Pixels = px(49.);
-/// From this width up the sidebar can be open.
+pub const TOGGLE: Pixels = px(32.);
+/// From this width up the sidebar stands beside the page. Below it, it lies over the page.
 pub const ROOMY: Pixels = px(1000.);
 pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.

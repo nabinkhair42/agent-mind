@@ -155,7 +155,7 @@ impl SessionView {
 
     /// There is room for the conversation or for the changes, not for both.
     fn narrow(&self, window: &Window) -> bool {
-        let sidebar = if folded(&self.shared, window) { theme::STRIP } else { theme::SIDEBAR };
+        let sidebar = if folded(&self.shared, window) { px(0.) } else { theme::SIDEBAR };
         window.viewport_size().width - sidebar < theme::NARROW
     }
 

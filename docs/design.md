@@ -46,7 +46,8 @@ Measured in the owner's Codex screenshots. The light look uses matching light gr
 
 A sidebar on the left, and one page beside it. The board is the first page. Choosing a session, on the board or in the sidebar, opens it as a page of its own, as in Codex.
 
-- **Sidebar:** the same on every page, 256 px wide, with rows of 30 px. From the top: New task, Search, Board; then each project as a folder with its open sessions indented below it; at the bottom the user control. A session shows only its title, and a mark at the right when it is working (a ring), needs the person (a blue dot) or has failed (a red dot). Finished sessions are one quiet row that opens. Shortcuts show on hover. The sidebar is always there: it can fold to a strip of icons, 48 px wide, but never disappears.
+- **Sidebar:** the same on every page, 256 px wide, with rows of 30 px. From the top: New task, Search, Board; then each project as a folder with its open sessions indented below it; at the bottom the user control. A session shows only its title, and a mark at the right when it is working (a ring), needs the person (a blue dot) or has failed (a red dot). Finished sessions are one quiet row that opens. Shortcuts show on hover.
+- **Sidebar button:** at the top left, after the Mac's window buttons, and first of all on Windows and Linux. It shows and hides the sidebar, and it never moves: open, it lies over the top row of the sidebar; closed, the sidebar is gone completely and the title of the page follows the button on the same line. The choice is remembered.
 - **User control:** the row at the bottom of the sidebar, with the name of this computer. It opens a menu with Settings and the look. AgentMind has no accounts, so it names a computer, not a user.
 - **Settings:** three pages of their own: Computers, Agents and General. The sidebar changes to their list, with a way back at the top, and Escape goes back too. A page is one calm column with a setting in each row: what it is, its present state, and one control. Computers is the most important: people connect, name and remove their computers there. Show only what AgentMind really knows, and no page for something that does not work yet.
 - **Page header:** one line, 52 px high, with the name of the page and the number of open sessions. It holds no search, filter or main button: those live in the sidebar.
@@ -55,7 +56,7 @@ A sidebar on the left, and one page beside it. The board is the first page. Choo
 - **Composer:** one box, as wide as the conversation, that floats over its end. It names the agent, and the computer when it is another one. What the person should know, such as that the agent waits for them, is one short quiet line inside it. Nothing stands above or below it.
 - **Side panel:** to the right of the conversation, full height. It has two tabs, Changes and Commits. It is closed when a session is first opened, one button opens it, and the person's choice is remembered. A file under "Worked for" opens it at that file. Added and removed lines have soft fills, and changed words only a weak tint.
 - **New task:** a page, not a dialog, with the heading "What needs doing?". It has one composer, with the computer and the project on a tray above it and the agent inside it. Each is a menu that starts with the last choice.
-- **Narrow window:** the sidebar folds to its strip first, then the changes take turns with the conversation.
+- **Narrow window:** the sidebar closes first. Its button then opens it over the page, until something is chosen, Escape is pressed or the page is clicked. In a still narrower window the changes take turns with the conversation.
 
 ## The panel
 
