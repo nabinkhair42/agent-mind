@@ -14,7 +14,7 @@ People run several agents at once, on several computers. They lose track of whic
 
 ## Features
 
-"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows or Linux. "In progress" means code is being written. "Planned" means nothing exists yet.
+"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "In progress" means code is being written. "Planned" means nothing exists yet.
 
 ### Board
 
@@ -69,7 +69,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 | Shows a removed secret as a grey bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | Built on macOS |
 | Agents ask it questions through MCP: recent work, search, and reading one session | Built |
 | Updates by itself while the app runs | Built |
-| Keeps working on a computer without a screen, with `agentmind run` | Built, not tried on Windows and Linux |
+| Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed | Built on macOS; on Windows and Linux, closing the window quits |
 | Reads and sends to OpenCode and GitHub Copilot sessions | In progress |
 | Reads Antigravity sessions | In progress |
@@ -88,7 +88,7 @@ Sending was tested with stand-in agents, and with the real Claude Code program c
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, the knowledge graph and follow-up tests pass and the command line runs; the window has not been tried there. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows; no real Windows computer has run it yet. iPhone and Android are on hold.
 
 `packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. The Linux and Windows packages are drafted and have not been built; `packaging/README.md` has the details.
 
