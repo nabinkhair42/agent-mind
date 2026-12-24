@@ -7,9 +7,7 @@ One page with everything that is open, for the owner and for whoever leads. The 
 | What | Branch | Next step |
 |---|---|---|
 | Settings > Data controls: Import from every agent | `settings` | The archive is in `main`. Import is written. Its tests, pictures and a speed check are left |
-| AgentMind says so when Claude Code is older than 2.1.333, which the mod needs | `mod-version` | Joined with the new engine. Build, tests, then merge |
-| Smaller points from the last safety check of the engine (issue 24) | `settings-engine` | Finished, tested and read by a second reader. Merge, then five small follow-ups that are written but not built. Then the large file of the connection is split |
-| "Needs you" within about 2 seconds instead of up to 30 | `needs-you` | Written. Comes after `mod-version` |
+| Five small follow-ups of the last safety check of the engine (issue 24) | `settings-engine` | Written. Build and tests, then merge. Then the large file of the connection is split |
 | Connecting computers nearby (issue 30) | none yet | The design is ready and was checked for safety. Two decisions of the owner, then a test of the Windows firewall, then building |
 | Test with many separate computers | `many-computers` | One fault: with a relay but without an address server, some invites do not work. The cause is suspected, not proven. Left: some cases on the new engine, a computer that sleeps, and the Mac beside the others |
 | Speed of a team of ten | `team-speed` | Final numbers on the merged engine |

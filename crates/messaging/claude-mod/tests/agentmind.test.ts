@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 // Stands in for Claude Code and for the agentmind program.
 function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
-  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, drop, status }
+  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], drop, status }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
   on('session.id', () => ({ value: 's1' }))
@@ -10,8 +10,15 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
     if (e.path.endsWith('/.agentmind/claude/s1.alive')) world.beats++
+    if (e.path.endsWith('.state')) world.signs.push(e.path)
     return { value: undefined }
   })
+  on('fs.remove', ($, e) => {
+    world.signs = world.signs.filter((path) => path !== e.path)
+    return { value: undefined }
+  })
+  on('session.state', ($, e) => ({ status: e.status }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('process.run', ($, e) => {
     world.runs.push(e.argv)
     const next = e.argv[1] === 'claude-next' ? JSON.stringify(world.queue[0]) : ''
@@ -69,6 +76,17 @@ test('a session that does not say what it does is not offered for sending', asyn
   await world.clock.advance(10_000)
   expect(world.beats).toBe(1)
   expect(world.submitted).toHaveLength(1)
+})
+
+test('AgentMind gets a sign when the session does something else, and none is left behind', async ($, on) => {
+  const world = fakes(on)
+  await $.session.start(start)
+  await world.clock.advance(2000)
+  expect(world.signs).toEqual([])
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  expect(world.signs).toEqual(['/home/me/.agentmind/claude/s1.state'])
+  await $.session.end({ sessionId: 's1', reason: 'other' })
+  expect(world.signs).toEqual([])
 })
 
 test('after a Stop it asks again only when a turn has completed', async ($, on) => {

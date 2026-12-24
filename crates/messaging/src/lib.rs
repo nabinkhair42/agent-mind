@@ -12,7 +12,7 @@ use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -561,7 +561,15 @@ fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> ru
     Ok(result)
 }
 
-/// The two files the Claude plugin shares with AgentMind: `.waiting` and `.alive`.
+/// Is another one whenever the plugin says that a Claude Code session does something else now, or has ended. What it
+/// does, only `live_sessions` knows.
+pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
+    let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
+    let signs = files.filter(|file| file.path().extension().is_some_and(|end| end == "state"));
+    signs.filter_map(|file| file.metadata().ok()?.modified().ok()).fold((0, None), |(count, last), at| (count + 1, last.max(Some(at))))
+}
+
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive` and `.state`.
 fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }

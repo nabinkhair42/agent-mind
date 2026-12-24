@@ -297,7 +297,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send(&there, "Shorter still").unwrap();
     until(15, &|find| find(&theirs).is_some_and(|s| s.failed));
     let queue = app.detail(&there).unwrap().queue;
-    assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("codex refused: made-up reason")));
+    assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("ben: codex refused: made-up reason")));
     fs::remove_file(root.join("refuse")).unwrap();
     app.send_again(&there, queue[0].id).unwrap();
     until(15, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && !s.failed));

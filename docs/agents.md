@@ -98,6 +98,7 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 3. The mod calls `$.prompt.submit` with the text, then reports the result with `agentmind claude-done`.
 
 - The mod also writes `claude/<id>.alive` every ten seconds. AgentMind offers sending only when that file is less than 30 seconds old.
+- The mod writes an empty `claude/<id>.state` whenever Claude Code raises `session.state`: the session works, waits for its person, or is free. It is only a sign to ask `claude agents --json` now instead of up to 30 seconds later. Tried with Claude Code 2.1.352 and a stand-in model: the list is already right when the event comes, for a permission (`permission prompt`) and for a question (`input needed`). The event does not come when a session starts. AgentMind reacts only when a sign changes, so one that a crash left behind wakes nothing, and what is shown never comes from it.
 - After a person stops a session, Claude Code refuses prompts until that person writes again. The follow-up goes back to waiting.
 - `asUser: true` is only for text the person at this computer wrote.
 - Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `/` or `!` for both agents, so a message that starts with a file path is refused too.
@@ -143,6 +144,6 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 
 ## Rules for testing
 
-A real agent can be tried without an account: give it a stand-in model on this computer and folders of its own. OpenCode takes one as a provider in `opencode.json`, Copilot in the terminal through `COPILOT_PROVIDER_BASE_URL`, and VS Code through the action `root/modelSourceRegisterRequested`. Several of the surprises above only showed that way.
+A real agent can be tried without an account: give it a stand-in model on this computer and folders of its own. Claude Code takes one through `ANTHROPIC_BASE_URL`, with `CLAUDE_CONFIG_DIR` for the folder and `--plugin-dir` for the mod. OpenCode takes one as a provider in `opencode.json`, Copilot in the terminal through `COPILOT_PROVIDER_BASE_URL`, and VS Code through the action `root/modelSourceRegisterRequested`. Several of the surprises above only showed that way.
 
 Use stand-in programs, as `crates/messaging/tests/` does. A test must never reach a real session: it would spend someone's agent credit and could change their code.
