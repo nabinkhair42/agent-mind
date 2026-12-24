@@ -18,6 +18,8 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
+/// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
+pub const CLAUDE_NEEDED: &str = "2.1.333";
 
 pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
@@ -25,8 +27,7 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
             true => None,
-            false if plugin_installed() => Some(Blocked::RestartSession),
-            false => Some(Blocked::InstallPlugin),
+            false => Some(no_plugin()),
         };
     }
     found
@@ -67,13 +68,21 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
         return Ok(AgentState::NotFound);
     }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
-    let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().into();
+    let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().to_string();
     let follow_ups = match agent {
+        // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
+        Agent::Claude if older(&version, CLAUDE_NEEDED) => FollowUps::UpdateNeeded,
         Agent::Claude => claude_mod()?,
         // They need no preparation. Which of their sessions take follow-ups is known for each session.
         _ => FollowUps::Ready,
     };
     Ok(AgentState::Found { version, follow_ups })
+}
+
+/// False when one of the two cannot be read.
+fn older(version: &str, needed: &str) -> bool {
+    let parts = |version: &str| version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>();
+    parts(version).zip(parts(needed)).is_some_and(|(version, needed)| version < needed)
 }
 
 /// Whether Claude Code has the AgentMind mod, which its follow-ups need.
@@ -90,18 +99,23 @@ fn mod_in(listed: &str) -> Res<FollowUps> {
     })
 }
 
-/// Remembered for half a minute, because the dashboard asks for the live sessions every few seconds.
-fn plugin_installed() -> bool {
-    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+/// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
+/// sessions every few seconds.
+fn no_plugin() -> Blocked {
+    static LAST: Mutex<Option<(Instant, Blocked)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, installed)) = *last
+    if let Some((at, why)) = *last
         && at.elapsed() < Duration::from_secs(30)
     {
-        return installed;
+        return why;
     }
-    let installed = claude_mod().is_ok_and(|state| state == FollowUps::Ready);
-    *last = Some((Instant::now(), installed));
-    installed
+    let why = match ask_agent(Agent::Claude) {
+        Ok(AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. }) => Blocked::UpdateClaude,
+        Ok(AgentState::Found { follow_ups: FollowUps::Ready, .. }) => Blocked::RestartSession,
+        _ => Blocked::InstallPlugin,
+    };
+    *last = Some((Instant::now(), why));
+    why
 }
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
@@ -443,6 +457,18 @@ mod tests {
         assert_eq!(claude_session(&rows[0]).unwrap().started_at, Some(1798091000));
         assert_eq!(needs_you(&rows[2]).unwrap(), "It needs your permission to continue.");
         assert_eq!(needs_you(&rows[0]), None);
+    }
+
+    #[test]
+    fn a_claude_code_that_is_too_old_is_noticed() {
+        for old in ["2.1.332", "2.1.99", "2.0.400", "1.9.999", "2.1.332-beta.1"] {
+            assert!(older(old, CLAUDE_NEEDED), "{old}");
+        }
+        for new in ["2.1.333", "2.1.1000", "2.2.0-beta.1", "3.0.0", "", "what?"] {
+            assert!(!older(new, CLAUDE_NEEDED), "{new}");
+        }
+        assert!(include_str!("../claude-mod/.claude-plugin/plugin.json").contains(&format!(r#""claude-code": ">={CLAUDE_NEEDED}""#)));
+        assert!(include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {CLAUDE_NEEDED} or later")));
     }
 
     #[test]

@@ -46,8 +46,11 @@ const MAX_ROW_BYTES: usize = 1024 * 1024;
 const MAX_LINK_BYTES: usize = 256 * 1024;
 /// Most we keep from one computer. 126,000 messages take about 200 MB.
 const MAX_HELD: i64 = 4 << 30;
-/// Most computers a team can ever have had, so that a member cannot fill the disk with made-up ones.
+/// Most computers that are known only because a member named them: so many in the team, and so many removed from it. A
+/// member can make them up. One that joins with an invite always gets in, and a known one can always be removed.
 const MAX_COMPUTERS: i64 = 1000;
+/// So many requests of one computer are remembered for longer than a week.
+const KEPT_REQUESTS: i64 = 1000;
 const UNNAMED: &str = "Unnamed computer";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /// How AgentMind calls the computer it runs on, so nobody else can.
@@ -200,18 +203,32 @@ impl Store {
     /// order, so `removed` may also name one we have not heard of yet. Returns those that were still in it.
     pub fn update_team(&mut self, added: &[String], removed: &[String]) -> Result<Vec<String>> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for id in added.iter().chain(removed) {
-            tx.prepare_cached("INSERT INTO computer(id) SELECT ?1 WHERE (SELECT count(*) FROM computer) < ?2 ON CONFLICT DO NOTHING")?
-                .execute(params![id, MAX_COMPUTERS])?;
+        let count = "SELECT count(*) FILTER (WHERE NOT removed), count(*) FILTER (WHERE removed) FROM computer";
+        let (mut members, mut gone): (i64, i64) = tx.query_row(count, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let add = |id: &String| tx.prepare_cached("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING")?.execute([id]);
+        for id in added {
+            // Also all together, or naming and then removing them would make room for more.
+            if members < MAX_COMPUTERS && members + gone < 2 * MAX_COMPUTERS {
+                members += add(id)? as i64;
+            }
         }
         let mut dropped = Vec::new();
         for id in removed {
+            if gone < MAX_COMPUTERS {
+                add(id)?;
+            }
             if tx.prepare_cached("UPDATE computer SET removed = 1 WHERE id = ?1 AND NOT removed")?.execute([id])? > 0 {
+                gone += 1;
                 dropped.push(id.clone());
             }
         }
         tx.commit()?;
         Ok(dropped)
+    }
+
+    /// Takes in a computer that joined with an invite, which a person made.
+    pub fn admit(&self, id: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id]).map(drop)
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
@@ -340,7 +357,9 @@ impl Store {
     /// Records a request before it is carried out. Returns the earlier reply if it was already seen,
     /// which is empty when we stopped before knowing the outcome.
     pub fn begin_request(&self, peer: &str, id: &str) -> Result<Option<String>> {
-        self.conn.execute("DELETE FROM request WHERE at < unixepoch() - 7 * 86400", [])?;
+        // A clock that was behind when a request came makes it look old once it is put right, so few are never forgotten.
+        let old = "DELETE FROM request WHERE peer = ?1 AND at < unixepoch() - 7 * 86400 AND (SELECT count(*) FROM request WHERE peer = ?1) > ?2";
+        self.conn.execute(old, params![peer, KEPT_REQUESTS])?;
         if self.conn.execute("INSERT OR IGNORE INTO request(peer, id) VALUES (?1, ?2)", [peer, id])? == 1 {
             return Ok(None);
         }
@@ -366,7 +385,7 @@ impl Store {
 
     /// How many requests of a peer were carried out in the last week.
     pub fn requests(&self, peer: &str) -> Result<i64> {
-        self.conn.query_row("SELECT count(*) FROM request WHERE peer = ?1", [peer], |r| r.get(0))
+        self.conn.query_row("SELECT count(*) FROM request WHERE peer = ?1 AND at >= unixepoch() - 7 * 86400", [peer], |r| r.get(0))
     }
 }
 
@@ -740,6 +759,21 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_done_once_also_when_the_clock_was_put_right() {
+        let s = store();
+        assert_eq!(s.begin_request("a", "one").unwrap(), None);
+        s.end_request("a", "one", Some("done")).unwrap();
+        s.conn.execute("UPDATE request SET at = at - 400 * 86400", []).unwrap(); // The clock was a year behind when it came.
+        assert_eq!(s.begin_request("a", "one").unwrap().as_deref(), Some("done"));
+        assert_eq!(s.requests("a").unwrap(), 0, "not of this week");
+        let more = "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) INSERT INTO request(peer, id, at) SELECT 'a', i, 0 FROM n";
+        s.conn.execute(more, [KEPT_REQUESTS]).unwrap();
+        s.begin_request("a", "two").unwrap();
+        let left: i64 = s.conn.query_row("SELECT count(*) FROM request", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 1, "old ones do not pile up");
+    }
+
+    #[test]
     fn a_removal_wins_in_any_order() {
         let mut b = store();
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
@@ -747,10 +781,26 @@ mod tests {
         assert!(b.update_team(&ids(&["eve", "unknown"]), &ids(&["eve"])).unwrap().is_empty());
         assert_eq!(b.peers().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert!(b.cursor("eve").is_err() && b.apply("eve", &Batch::default()).is_err() && b.name_peer("eve", "ana").is_err());
-        // Made-up computers run into a limit, and removing a real one still works.
-        let many: Vec<String> = (0..2000).map(|i| format!("fake{i}")).collect();
-        b.update_team(&many, &many).unwrap();
-        b.update_team(&many, &ids(&["a"])).unwrap();
-        assert_eq!((b.peers().unwrap().len(), b.removed().unwrap().len()), (1, MAX_COMPUTERS as usize - 1));
+    }
+
+    #[test]
+    fn made_up_computers_keep_nobody_out_and_nobody_in() {
+        let mut b = store();
+        let many = |name: &str| (0..2000).map(|i| format!("{name}{i}")).collect::<Vec<_>>();
+        let count = |b: &Store| (b.peers().unwrap().len(), b.removed().unwrap().len());
+        b.update_team(&[], &many("removed")).unwrap();
+        assert_eq!(count(&b), (3, 1000));
+        b.update_team(&many("named"), &[]).unwrap();
+        assert_eq!(count(&b), (1000, 1000), "removed ones take no place from the others");
+        // Both lists are full. A known one can be removed all the same, for good, and an invite lets one in.
+        assert_eq!(b.update_team(&["a".into()], &["a".into()]).unwrap(), ["a"]);
+        b.admit("new").unwrap();
+        b.name_peer("new", "Cy").unwrap();
+        b.admit("a").unwrap();
+        assert!(b.cursor("new").is_ok() && b.cursor("a").is_err());
+        for _ in 0..3 {
+            b.update_team(&many("again"), &many("again")).unwrap();
+        }
+        assert_eq!(count(&b), (1000, 1001), "naming and removing them makes no room for more");
     }
 }

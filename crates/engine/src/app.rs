@@ -2,6 +2,7 @@
 //! so never make them on the window's thread.
 
 use crate::agents::{Agents, Folders};
+use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::Others;
@@ -11,7 +12,7 @@ use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, FollowUps, MAX_BYTES, RUNNING};
+pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{INVITE_LIFE, Invited, Link, MAX_NAME, Reach};
 use std::fs::{File, TryLockError};
@@ -215,6 +216,20 @@ impl App {
             complete: from_computer(session).is_some() || self.agents.caught_up(),
             agents: graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?,
         })
+    }
+
+    /// What was imported from the agents on this computer, how far the reading is, and what could not be read.
+    pub fn import(&self) -> Reply<Import> {
+        let graph = self.graph()?;
+        // Asked before the counts, which would else miss what was read between the two.
+        let import = self.agents.import();
+        let agents = import::agents(&self.folders, &graph.store().conn).map_err(text)?;
+        Ok(Import { agents, ..import })
+    }
+
+    /// Looks at every file once more, in the background. Stores nothing twice and removes nothing.
+    pub fn import_again(&self) {
+        self.agents.import_again();
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {

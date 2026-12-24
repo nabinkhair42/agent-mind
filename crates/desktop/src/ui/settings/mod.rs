@@ -5,6 +5,7 @@ mod computers;
 mod data;
 mod general;
 
+use super::session_menu::Asked;
 use super::sidebar::Go;
 use super::{Shared, folded, header, panel};
 use crate::theme;
@@ -45,7 +46,7 @@ impl Page {
             Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
             Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
             Self::General => "How AgentMind looks and behaves on this computer.",
-            Self::Data => "What AgentMind keeps on this computer, and the sessions you archived.",
+            Self::Data => "What AgentMind imports and keeps on this computer, and the sessions you archived.",
         }
     }
 
@@ -77,6 +78,7 @@ pub struct Settings {
 }
 
 impl EventEmitter<Go> for Settings {}
+impl EventEmitter<Asked> for Settings {}
 
 impl Focusable for Settings {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -106,6 +108,7 @@ impl Settings {
             Page::Data => {
                 let data = cx.new(|cx| Data::new(self.shared.clone(), self.sessions.clone(), window, cx));
                 cx.subscribe(&data, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();
+                cx.subscribe(&data, |_, _, asked: &Asked, cx| cx.emit(asked.clone())).detach();
                 View::Data(data)
             }
         };

@@ -34,7 +34,7 @@ fn agent(name: &str, args: &[String]) {
         ("claude", "plugin") => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
         ("claude", "--version") => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
-            println!("2.1.352 (Claude Code)");
+            println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
         }
         ("codex", "--version") => println!("codex-cli 0.178.0"),
         ("claude", "agents") => println!(
@@ -106,6 +106,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let long = "long \" ".repeat(1500);
 
     fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":true}]"#).unwrap();
+    fs::write(root.join("version"), "2.1.352").unwrap();
     let found = |version: &str, follow_ups| AgentState::Found { version: version.into(), follow_ups };
     assert_eq!(state_of(Agent::Codex, false), found("0.178.0", FollowUps::Ready));
     assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
@@ -136,7 +137,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     // OpenCode and VS Code are not running: their folders are empty.
     let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
-    assert_eq!(blocked(), [Some(Blocked::RestartSession), None]);
+    fs::write(root.join("version"), "2.1.332").unwrap();
+    assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
     assert_eq!(deliver(&store, &homes).unwrap(), 2);
