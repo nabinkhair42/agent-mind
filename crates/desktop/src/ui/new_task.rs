@@ -1,241 +1,417 @@
-//! Starting a task: on which computer, in which project, with which agent, and what to do.
+//! The New task page: what to do, on which computer, in which project and with which agent.
 
-use super::Shared;
+use super::composer::{field, known, problem, send_button, shelf, writing};
+use super::{Shared, header, icons};
 use crate::theme;
-use agentmind_desktop::app::{Computer, HERE};
+use agentmind_desktop::app::{Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::graph::{Agent, Folder};
-use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::form::{Field, Form};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::radio::{Radio, RadioGroup};
+use agentmind_desktop::{task, words};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::Cell;
+use std::time::Duration;
 
 const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
-#[derive(Clone)]
-struct Place(Computer);
+/// The key of an unsent task among the drafts. No session has it.
+const DRAFT: &str = "new-task";
 
-impl SelectItem for Place {
+/// How long to wait for the first words of a session that has started. Another computer sends them a little later.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A row of one of the three menus.
+#[derive(Clone)]
+struct Choice {
+    id: String,
+    name: SharedString,
+    /// Quiet words after the name.
+    note: Option<SharedString>,
+    disabled: bool,
+}
+
+impl SelectItem for Choice {
     type Value = String;
 
     fn title(&self) -> SharedString {
-        self.0.name.clone().into()
+        self.name.clone()
     }
 
     fn value(&self) -> &String {
-        &self.0.id
+        &self.id
+    }
+
+    fn disabled(&self) -> bool {
+        self.disabled
+    }
+
+    fn render(&self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let quiet = cx.theme().muted_foreground;
+        let note = self.note.clone().map(|note| div().flex_1().min_w_0().truncate().text_size(theme::SMALL).text_color(quiet).child(note));
+        h_flex().w_full().min_w_0().gap(theme::CLOSE).child(div().min_w_0().truncate().child(self.name.clone())).children(note)
     }
 }
 
-#[derive(Clone)]
-struct Project(Folder);
+type Menu = Entity<SelectState<SearchableVec<Choice>>>;
 
-impl SelectItem for Project {
-    type Value = String;
-
-    fn title(&self) -> SharedString {
-        words::project(&self.0.project).to_string().into()
-    }
-
-    fn value(&self) -> &String {
-        &self.0.project
-    }
+#[derive(PartialEq)]
+enum Stage {
+    Writing,
+    /// The agent is asked to start, which can take half a minute.
+    Starting,
+    /// It runs as this session, which nothing has been read from yet.
+    Started(String),
 }
 
-/// Lives as long as the window, so closing the dialog keeps what was typed.
+/// A task started, or did not. `NewTask::told` says why there is no session to open.
+pub struct Ended;
+
+/// Lives as long as the window, so leaving the page keeps what was typed and what is starting.
 pub struct NewTask {
     shared: Shared,
-    computer: Entity<SelectState<SearchableVec<Place>>>,
-    project: Entity<SelectState<SearchableVec<Project>>>,
+    computers: Vec<Computer>,
+    computer: Menu,
     /// None until they have been read.
-    folders: Option<Result<Vec<Folder>, String>>,
-    agent: usize,
-    task: Entity<TextareaState>,
-    starting: bool,
-    error: Option<String>,
+    folders: Option<Reply<Vec<Folder>>>,
+    project: Menu,
+    reading: Task<()>,
+    agent: Menu,
+    text: Entity<TextareaState>,
+    stage: Stage,
+    /// How the last start ended, when that did not lead to its session: an error, or good to know.
+    told: Option<Reply<String>>,
+    /// The keyboard brought the cursor here, as in the follow-up box.
+    ringed: bool,
     _watch: Vec<Subscription>,
 }
 
-pub fn open(form: &Entity<NewTask>, project: Option<String>, window: &mut Window, cx: &mut App) {
-    if window.has_active_dialog(cx) {
-        return;
-    }
-    form.update(cx, |form, cx| form.read_folders(project, window, cx));
-    let (form, first) = (form.clone(), Cell::new(true));
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if first.replace(false) {
-            form.read(cx).task.focus_handle(cx).focus(window, cx);
-        }
-        let (starting, ready) = (form.read(cx).starting, form.read(cx).ready(cx));
-        let start = form.clone();
-        dialog.title("New task").w(theme::DIALOG_WIDTH).child(form.clone()).footer(
-            DialogFooter::new()
-                .child(Button::new("cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
-                .child(
-                    Button::new("start")
-                        .primary()
-                        .label(if starting { "Starting" } else { "Start task" })
-                        .loading(starting)
-                        .disabled(!ready)
-                        .on_click(move |_, window, cx| start.update(cx, |form, cx| form.start(window, cx))),
-                ),
-        )
-    });
-}
+impl EventEmitter<Ended> for NewTask {}
 
 impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let computers = shared.backend.computers().into_iter().map(Place).collect::<Vec<_>>();
-        let computer = cx.new(|cx| SelectState::new(SearchableVec::new(computers), Some(IndexPath::new(0)), window, cx));
-        let project = cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true));
-        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10).placeholder("Fix the total on the checkout page and add a test").submit_on_enter(true));
+        let agents = AGENTS.map(|agent| Choice {
+            id: agent.name().into(),
+            name: words::agent(Some(agent)).unwrap_or_default().into(),
+            note: None,
+            disabled: false,
+        });
+        let last = AGENTS.iter().position(|agent| agent.name() == shared.last.borrow().agent).unwrap_or(0);
+        let agent = cx.new(|cx| SelectState::new(SearchableVec::new(agents), Some(IndexPath::new(last)), window, cx));
+        let mut empty = |search| cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(search));
+        let (computer, project) = (empty(false), empty(true));
+        let draft = shared.drafts.borrow().get(DRAFT).cloned().unwrap_or_default();
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true).default_value(draft)
+        });
         let watch = vec![
-            cx.subscribe_in(&task, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => cx.notify(),
+            cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let text = text.read(cx).value().to_string();
+                    if !text.is_empty() {
+                        this.told = None;
+                    }
+                    this.shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+                    cx.notify();
+                }
                 InputEvent::PressEnter { shift: false, .. } => this.start(window, cx),
                 _ => {}
             }),
-            cx.observe(&project, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&computer, window, |this, _, _: &SelectEvent<SearchableVec<Place>>, window, cx| this.read_folders(None, window, cx)),
-            // The buttons are drawn by the dialog, which only follows the window.
-            cx.observe_self(|_, cx| cx.refresh_windows()),
+            cx.on_focus(&text.focus_handle(cx), window, |this, window, cx| {
+                this.ringed = window.last_input_was_keyboard();
+                cx.notify();
+            }),
+            cx.subscribe_in(&computer, window, |this, _, _: &SelectEvent<SearchableVec<Choice>>, window, cx| {
+                this.folders = None;
+                this.read_folders(window, cx);
+                this.chose(window, cx);
+            }),
+            cx.subscribe_in(&project, window, |this, _, _: &SelectEvent<SearchableVec<Choice>>, window, cx| this.chose(window, cx)),
+            cx.subscribe_in(&agent, window, |this, _, _: &SelectEvent<SearchableVec<Choice>>, window, cx| this.chose(window, cx)),
         ];
-        Self { shared, computer, project, folders: None, agent: 0, task, starting: false, error: None, _watch: watch }
+        let reading = Task::ready(());
+        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, text, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
-    fn read_folders(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
+    fn chose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.told = None;
+        let mut last = self.shared.last.borrow_mut();
+        if let Some(agent) = self.agent.read(cx).selected_value() {
+            last.agent = agent.clone();
+        }
+        if let Some(computer) = self.computer.read(cx).selected_value() {
+            last.computer = computer.clone();
+            if let Some(folder) = self.folder(cx) {
+                last.folders.insert(computer.clone(), (folder.project.clone(), folder.path.clone()));
+            }
+        }
+        let keep = last.clone();
+        cx.background_spawn(async move { keep.save() }).detach();
+        // Later, because the menu takes the cursor first when it closes.
+        cx.defer_in(window, |this, window, cx| this.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Looks again at which computers and projects there are.
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let computers = self.shared.backend.computers();
+        let chosen = self.computer.read(cx).selected_value().cloned().unwrap_or_else(|| self.shared.last.borrow().computer.clone());
+        let id = if computers.iter().any(|c| c.id == chosen) { chosen } else { HERE.into() };
+        let online = |all: &[Computer]| all.iter().find(|c| c.id == id).map(|c| c.online);
+        // Asking another computer takes a while, so only when that can have a new answer.
+        let new = id == HERE || online(&computers) != online(&self.computers);
+        if computers != self.computers {
+            let row = |c: &Computer| Choice { id: c.id.clone(), name: c.name.clone().into(), note: (!c.online).then(|| "Offline".into()), disabled: !c.online };
+            let rows = computers.iter().map(row).collect::<Vec<_>>();
+            self.computer.update(cx, |menu, cx| {
+                menu.set_items(SearchableVec::new(rows), window, cx);
+                if menu.selected_value() != Some(&id) {
+                    menu.set_selected_value(&id, window, cx);
+                }
+            });
+            self.computers = computers;
+            cx.notify();
+        }
+        if new {
+            self.read_folders(window, cx);
+        }
+    }
+
+    fn read_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(computer) = self.computer.read(cx).selected_value().cloned() else { return };
         let backend = self.shared.backend.clone();
-        let computers = backend.computers().into_iter().map(Place).collect::<Vec<_>>();
-        let chosen = self.computer.read(cx).selected_value().filter(|id| computers.iter().any(|c| c.0.id == **id));
-        let computer = chosen.cloned().unwrap_or_else(|| HERE.into());
-        self.computer.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(computers), window, cx);
-            select.set_selected_value(&computer, window, cx);
-        });
-        cx.spawn_in(window, async move |this, cx| {
+        // This drops an earlier reading, which may be of another computer.
+        self.reading = cx.spawn_in(window, async move |this, cx| {
             let asked = computer.clone();
             let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.computer.read(cx).selected_value() != Some(&computer) {
-                    return; // Another one was chosen meanwhile, or this one left the team.
+                if this.folders.as_ref() == Some(&folders) {
+                    return;
                 }
                 let found = folders.as_deref().unwrap_or_default();
-                let known = |name: &String| found.iter().any(|f| f.project == *name);
-                let chosen = this.project.read(cx).selected_value().cloned();
-                let chosen = project.or(chosen).filter(known).or_else(|| Some(found.first()?.project.clone()));
-                let items = found.iter().cloned().map(Project).collect::<Vec<_>>();
-                this.project.update(cx, |select, cx| {
-                    select.set_items(SearchableVec::new(items), window, cx);
-                    if let Some(chosen) = &chosen {
-                        select.set_selected_value(chosen, window, cx);
+                let name = |f: &Folder| words::project(&f.project).to_string();
+                let rows = found.iter().map(|f| {
+                    let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
+                    Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), disabled: false }
+                });
+                let rows = rows.collect::<Vec<_>>();
+                let kept = this.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
+                let last = kept.or_else(|| this.shared.last.borrow().folders.get(&computer).cloned());
+                let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
+                this.project.update(cx, |menu, cx| {
+                    menu.set_items(SearchableVec::new(rows), window, cx);
+                    if menu.selected_value() != chosen.as_ref() {
+                        menu.set_selected_value(&chosen.unwrap_or_default(), window, cx);
                     }
                 });
                 this.folders = Some(folders);
                 cx.notify();
             });
-        })
-        .detach();
+        });
     }
 
-    fn folder(&self, cx: &App) -> Option<Folder> {
-        let chosen = self.project.read(cx).selected_value()?.clone();
-        self.folders.as_ref()?.as_ref().ok()?.iter().find(|f| f.project == chosen).cloned()
+    fn folder(&self, cx: &App) -> Option<&Folder> {
+        let chosen = self.project.read(cx).selected_value()?;
+        self.folders.as_ref()?.as_ref().ok()?.iter().find(|f| f.path == *chosen)
+    }
+
+    fn at(&self, cx: &App) -> Option<&Computer> {
+        let chosen = self.computer.read(cx).selected_value()?;
+        self.computers.iter().find(|c| c.id == *chosen)
+    }
+
+    fn with(&self, cx: &App) -> Option<Agent> {
+        self.agent.read(cx).selected_value().and_then(|name| Agent::named(name))
+    }
+
+    fn obstacle(&self, cx: &App) -> Option<String> {
+        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &self.text.read(cx).value())
     }
 
     fn ready(&self, cx: &App) -> bool {
-        !self.starting && self.folder(cx).is_some() && !self.task.read(cx).value().trim().is_empty()
+        let written = !self.text.read(cx).value().trim().is_empty();
+        self.stage == Stage::Writing && written && self.folder(cx).is_some() && self.obstacle(cx).is_none()
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (true, Some(folder)) = (self.ready(cx), self.folder(cx)) else { return };
-        let Some(computer) = self.computer.read(cx).selected_value().cloned() else { return };
-        let (backend, agent, text) = (self.shared.backend.clone(), AGENTS[self.agent], self.task.read(cx).value().to_string());
-        (self.starting, self.error) = (true, None);
+        if !self.ready(cx) {
+            return;
+        }
+        let (Some(computer), Some(folder), Some(agent)) = (self.at(cx), self.folder(cx), self.with(cx)) else { return };
+        let (computer, folder, text) = (computer.id.clone(), folder.clone(), self.text.read(cx).value().to_string());
+        (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
+        let shared = self.shared.clone();
+        // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
+        shared.drafts.borrow_mut().remove(DRAFT);
         cx.spawn_in(window, async move |this, cx| {
-            let (path, task) = (folder.path, text.clone());
+            let (backend, path, task) = (shared.backend.clone(), folder.path, text.clone());
             let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &task) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.starting = false;
-                let project = words::project(&folder.project).to_string();
+            let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
+            if !runs {
+                shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+            }
+            let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
+            let ended = this.update_in(cx, |this, window, cx| {
                 match started {
-                    Ok(_) => {
-                        // Words typed while it started belong to the next task.
-                        if this.task.read(cx).value() == text {
-                            this.task.update(cx, |task, cx| task.set_value("", window, cx));
-                            window.close_dialog(cx);
-                        }
-                        window.push_notification(Notification::success(format!("Task started in {project}. It appears on the board in a few seconds.")), cx);
-                    }
-                    Err(e) => {
-                        if !window.has_active_dialog(cx) {
-                            window.push_notification(Notification::error(format!("The task in {project} did not start. Open New task to try again.")), cx);
-                        }
-                        this.error = Some(e);
-                    }
+                    Ok(_) => this.stage = stage,
+                    Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
+                    Err(e) => (this.stage, this.told) = (stage, Some(Err(e))),
                 }
+                cx.emit(Ended);
                 cx.notify();
+                this.session().map(String::from)
+            });
+            let Ok(Some(id)) = ended else { return };
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.session() == Some(&id) {
+                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&folder.project));
+                    let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
+                    this.finish(Some(Ok(told)), window, cx);
+                    cx.emit(Ended);
+                }
             });
         })
         .detach();
     }
+
+    /// The session of the task that just started.
+    pub fn session(&self) -> Option<&str> {
+        if let Stage::Started(id) = &self.stage { Some(id) } else { None }
+    }
+
+    pub fn told(&self) -> Option<&Reply<String>> {
+        self.told.as_ref()
+    }
+
+    /// The task runs and no longer belongs to this page.
+    pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
+        (self.stage, self.told) = (Stage::Writing, told);
+        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// What the person should know now, in the line of the agent.
+    fn known(&self, cx: &App) -> Option<String> {
+        let agent = words::agent(self.with(cx)).unwrap_or_default();
+        match &self.stage {
+            Stage::Writing => self.obstacle(cx),
+            Stage::Starting => {
+                let there = self.at(cx).filter(|c| c.id != HERE).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                Some(format!("Starting {agent}{there}. This can take half a minute."))
+            }
+            Stage::Started(_) => Some(format!("{agent} started. Its session opens in a moment.")),
+        }
+    }
+
+    fn menu(&self, name: &'static str, menu: &Menu, icon: Icon, empty: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (busy, chosen) = (self.stage != Stage::Writing, menu.read(cx).selected_value().is_some());
+        let ringed = menu.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
+        let icon = icon.with_size(theme::SMALL_ICON).text_color(if chosen && !busy { theme.foreground } else { theme.muted_foreground });
+        div()
+            .id(name)
+            .relative()
+            .min_w_0()
+            .h(theme::CHIP)
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(if ringed { theme.ring } else { transparent_black() })
+            .when(!busy, |d| d.hover(|d| d.bg(theme.list_hover)))
+            .child(div().absolute().left(theme::CLOSE).h_full().flex().items_center().child(icon))
+            .child(
+                Select::new(menu)
+                    .accessibility_label(name)
+                    .placeholder(empty)
+                    .search_placeholder("Find a project")
+                    .appearance(false)
+                    .icon(Icon::empty())
+                    .disabled(busy)
+                    .menu_width(if *menu == self.project { theme::MENU } else { theme::SMALL_MENU })
+                    .h(theme::CHIP - px(2.))
+                    .pl(px(28.))
+                    .pr(px(0.))
+                    .py(px(0.))
+                    .text_size(if *menu == self.agent { theme::SMALL } else { theme::BODY }),
+            )
+    }
 }
 
 impl Render for NewTask {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let quiet = |text: String| div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(text);
-        let below = match &self.folders {
-            None => None,
-            Some(Err(e)) => Some(div().text_size(theme::SMALL).text_color(theme::danger(theme)).child(format!("The projects cannot be read. {e}"))),
-            Some(Ok(folders)) if folders.is_empty() => {
-                Some(quiet("There is no project on this computer yet. Run Claude Code or Codex in a folder once, then it appears here.".into()))
-            }
-            Some(Ok(_)) => self.folder(cx).map(|f| quiet(f.path).truncate()),
+        let empty = match &self.folders {
+            None => "Looking for projects",
+            Some(Ok(folders)) if folders.is_empty() => "No project yet",
+            Some(Ok(_)) => "Choose a project",
+            // The line below says why there is none to choose.
+            Some(Err(_)) => "Project",
         };
-        let agents = RadioGroup::horizontal("agent")
-            .selected_index(Some(self.agent))
-            .on_change(cx.listener(|this, ix: &usize, _, cx| {
-                this.agent = *ix;
-                cx.notify();
-            }))
-            .children(AGENTS.map(|agent| {
-                let name = words::agent(Some(agent)).unwrap_or_default();
-                Radio::new(name).label(name)
-            }));
-        v_flex()
-            .gap(theme::APART)
-            .text_size(theme::BODY)
+        let path = self.folder(cx).map(|f| SharedString::from(f.path.clone()));
+        let project = self
+            .menu("Project", &self.project, Icon::new(IconName::Folder), empty, window, cx)
+            .when_some(path, |d, path| d.tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)));
+        let menus = h_flex()
+            .p(theme::TIGHT)
+            .gap(theme::TIGHT)
+            .child(self.menu("Computer", &self.computer, Icon::new(assets::IconName::Laptop), "", window, cx))
+            .child(project);
+
+        let busy = self.stage != Stage::Writing;
+        let known_words = self.known(cx);
+        let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));
+        let told = self.told.as_ref().map(|told| match told {
+            Ok(good) => div().id("told").role(Role::Status).px(theme::ROW_SIDE).pt(theme::TIGHT).text_size(theme::SMALL).text_color(theme.muted_foreground).child(good.clone()),
+            Err(why) => problem(why.clone(), cx).max_h(theme::QUEUE).overflow_y_scroll(),
+        });
+        let line = h_flex()
+            .w_full()
+            .gap(theme::TIGHT)
+            // Its icon stands below the first letter of the text.
+            .child(self.menu("Agent", &self.agent, icons::agent(self.with(cx)), "", window, cx).flex_none().ml(theme::ROW_SIDE - theme::CLOSE - px(1.)))
             .child(
-                Form::new()
-                    .child(Field::new().label("Computer").child(Select::new(&self.computer).accessibility_label("Computer").disabled(self.starting)))
-                    .child(
-                        Field::new().label("Project").child(
-                            v_flex()
-                                .w_full()
-                                .gap(theme::TIGHT)
-                                .child(
-                                    Select::new(&self.project)
-                                        .accessibility_label("Project")
-                                        .placeholder("Choose a project")
-                                        .search_placeholder("Find a project")
-                                        .disabled(self.starting),
-                                )
-                                .children(below),
-                        ),
-                    )
-                    .child(Field::new().label("Agent").child(agents))
-                    .child(Field::new().label("Task").child(Textarea::new(&self.task).aria_label("Task").disabled(self.starting))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme::SMALL)
+                    .text_color(theme.muted_foreground)
+                    .children(known_words.map(|words| known(words.clone(), words))),
             )
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().id("task-error").role(Role::Alert).text_color(theme::danger(theme)).child(format!("The task did not start. {e}")))
-            })
+            .child(
+                send_button("Start the task", self.ready(cx), cx)
+                    .loading(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            );
+        let focused = self.text.focus_handle(cx).is_focused(window);
+        let field = field(focused && self.ringed, cx)
+            .children(told)
+            .child(writing(&self.text).aria_label(label).disabled(busy))
+            .child(line);
+
+        let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
+        v_flex()
+            .id("new-task")
+            .size_full()
+            .child(header(div(), &self.shared, window, cx))
+            .child(
+                // A share of the window and not the middle of what is left, so it stays where it is while the box grows.
+                v_flex().flex_1().min_h_0().overflow_hidden().child(div().h(window.viewport_size().height * 0.365)).child(heading.flex_none()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .px(theme::BESIDE)
+                    .pb(theme::APART)
+                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(menus)).child(field)),
+            )
     }
 }

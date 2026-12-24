@@ -1,6 +1,6 @@
 //! The composer: the box where a person writes to an agent. The follow-ups that wait or were not delivered stand on a
-//! tray behind its top edge, so the box itself is only for writing. `field`, `problem`, `known` and `send_button` are
-//! shared with the New task page.
+//! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
+//! `problem`, `known` and `send_button` are shared with the New task page.
 
 use super::icons::mark;
 use super::{Shared, StopEditing, secret};
@@ -391,7 +391,6 @@ impl Composer {
         }
         self.reached = reached;
         let rows: Vec<_> = self.queue.iter().zip(&self.rows).enumerate().map(|(ix, (f, row))| self.followup(f, row, format!("{} of {count}", ix + 1), cx).into_any_element()).collect();
-        let theme = cx.theme();
         let list = v_flex()
             .id("queue")
             .role(Role::List)
@@ -402,18 +401,23 @@ impl Composer {
             .p(theme::TIGHT)
             .track_scroll(&self.scroll)
             .children(rows);
-        let tray = v_flex()
-            .occlude()
-            .mx(theme::TRAY_INSET)
-            .pb(theme::OVERLAP)
-            .mb(-theme::OVERLAP)
-            .rounded_t(theme::BUBBLE_RADIUS)
-            .border_1()
-            .border_b_0()
-            .border_color(theme.border)
-            .bg(theme::tray(theme));
-        (count > 0).then(|| tray.child(list))
+        (count > 0).then(|| shelf(cx).child(list))
     }
+}
+
+/// The tray behind the top edge of the box.
+pub fn shelf(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .occlude()
+        .mx(theme::TRAY_INSET)
+        .pb(theme::OVERLAP)
+        .mb(-theme::OVERLAP)
+        .rounded_t(theme::BUBBLE_RADIUS)
+        .border_1()
+        .border_b_0()
+        .border_color(theme.border)
+        .bg(theme::tray(theme))
 }
 
 /// The box that a follow-up or a task is written in.
@@ -429,6 +433,11 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .rounded(theme::COMPOSER_RADIUS)
         .bg(theme::composer(theme))
         .when(ringed, |d| d.shadow(vec![ring]))
+}
+
+/// The text itself, as high as the words that stand there when nobody can write.
+pub fn writing(text: &Entity<TextareaState>) -> Textarea {
+    Textarea::new(text).appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
 /// Why something was not sent, above the text.
@@ -509,8 +518,7 @@ impl Render for Composer {
             None => "Follow-up".to_string(),
         };
         let text = if open || !empty {
-            let input = Textarea::new(&self.input).appearance(false).with_size(Size::XSmall).text_size(theme::READING).px(theme::TEXT_SIDE).py(theme::TIGHT);
-            input.aria_label(label).readonly(!open).into_any_element()
+            writing(&self.input).aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
             let why = div().id("closed").role(Role::Status).min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
