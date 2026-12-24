@@ -8,13 +8,13 @@ One page with everything that is open, for the owner and for whoever leads. The 
 |---|---|---|
 | Engine that connects computers | `settings-engine` | Last security check, then merge together with Settings |
 | Settings: Computers, Agents, General | `settings` | Joined with the engine, shows all five agents. Merge with it |
-| Right sidebar, step two: file column, full width | `side-panel` | Finished on its branch. Read, test and merge |
+| Right sidebar, step two: file column, full width | `side-panel` | Its helper finishes two files, then test and merge |
 | Marks along the conversation | `conversation-marks` | Works and looks right. Very long sessions, keyboard and tests are left |
-| Clear titles for tasks from a teammate, full project names | `task-names` | Finish, then merge |
+| Full names of projects on another computer | `settings-engine` | With the next change of the engine |
 | Agents that a session starts (issue 20) | `session-agents` | Join with `main`, drawings for the owner |
 | Follow-ups that wait for an offline computer, up to 7 days | `settings-engine` | After the merge of the engine |
-| Test with many separate computers | `many-computers` | Repeat on the newest engine, then merge the script |
-| Speed of a team of ten | `team-speed` | Measure, improve, then merge |
+| Test with many separate computers | `many-computers` | Passes with five. Ten computers are next, then merge the script |
+| Speed of a team of ten | `team-speed` | Built. Needs 30 minutes without other builds for its numbers |
 | Test between a Mac and a Windows PC | `windows-team` | Build both programs from the approved engine |
 
 ## Waits for the owner
