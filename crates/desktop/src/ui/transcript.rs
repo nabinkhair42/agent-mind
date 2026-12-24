@@ -457,15 +457,18 @@ impl Render for Transcript {
                     cx.defer(move |cx| this.update(cx, |_, cx| cx.emit(Moved)));
                 }
             })
-            // Opened from a search: the end of the conversation is not loaded, so the kit's own button cannot reach it.
+            // Someone jumped here: the end of the conversation is not loaded, so the kit's own button cannot reach it.
             .when(partial, |d| {
+                let look = theme::composer(cx.theme());
                 d.child(
-                    div().absolute().bottom(theme::OVERLAP + theme::NEAR).left_0().right_0().flex().justify_center().child(
+                    div().absolute().bottom(theme::OVERLAP + theme::APART).left_0().right_0().flex().justify_center().child(
                         Button::new("latest")
-                            .outline()
-                            .small()
+                            .secondary()
                             .icon(IconName::ArrowDown)
-                            .label("Go to the latest message")
+                            .tooltip("Go to the latest message")
+                            .accessibility_label("Go to the latest message")
+                            .rounded_full()
+                            .bg(look)
                             .on_click(cx.listener(|this, _, _, cx| this.latest(cx))),
                     ),
                 )

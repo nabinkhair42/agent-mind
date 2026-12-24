@@ -254,7 +254,8 @@ impl Render for Marks {
             // The keyboard stays where the person writes.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(count as f32 > fit, |d| {
-                d.on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                // It covers the conversation, which would take the wheel first. Without more marks the wheel goes on to it.
+                d.occlude().on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                     let by = event.delta.pixel_delta(theme::MARK_STEP).y / theme::MARK_STEP;
                     this.scroll = marks::within(this.scroll - by, fit, count);
                     cx.stop_propagation();
