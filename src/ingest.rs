@@ -262,7 +262,7 @@ impl Ingester {
             tail.clear();
             reader = open(path, 0)?;
         }
-        let start = src.offset;
+        let (start, homeless) = (src.offset, src.cwd.is_empty());
         if src.session.is_empty() {
             src.session = session_id(agent, plain);
         }
@@ -365,6 +365,10 @@ impl Ingester {
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
             put_node(&tx, &session, "session", title, "", &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
+            if homeless && !pass.src.cwd.is_empty() {
+                // It was filed under an unknown project until it told its folder.
+                tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
+            }
         }
         forget(&tx, &pass)?;
         let changed = pass.src.offset != start || rewritten;
@@ -738,7 +742,8 @@ fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
     let claude = claude.filter_map(|p| Some((p["id"].as_str()?, p["input"]["command"].as_str()?)));
     let p = &row["payload"];
     let codex = p["call_id"].as_str().zip(p["input"].as_str().or(p["arguments"].as_str()));
-    claude.chain(codex).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
+    let copilot = row["data"]["toolCallId"].as_str().zip(row["data"]["arguments"]["command"].as_str());
+    claude.chain(codex).chain(copilot).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
 }
 
 /// The text of a message or a tool's output, which is either a string or a list of parts.
@@ -830,27 +835,22 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 /// Copilot's log, from the terminal and from VS Code alike: `{"type", "timestamp", "data"}` rows.
 fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
+    let helper = row["agentId"].is_string(); // Its edits and commits belong to the session, its words do not.
     match row["type"].as_str() {
         Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
             pass.src.cwd = d["context"]["cwd"].as_str().or(d["cwd"].as_str()).unwrap_or_default().to_string();
         }
         // A `source` names the agent or automation that wrote it; a person's message has none, or `user`.
-        Some("user.message") if !pass.subagent => {
-            let typed = matches!(d["source"].as_str(), None | Some("user")) && d["agentAuthored"] != true;
+        Some("user.message") if !helper => {
+            let typed = matches!(d["source"].as_str(), None | Some("user")) && d["agentAuthored"] != true && d["isAutopilotContinuation"] != true;
             if typed {
                 out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
             }
         }
-        Some("assistant.message") if !pass.subagent => {
+        Some("assistant.message") if !helper => {
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
         }
-        Some("tool.execution_start") => {
-            if let (Some(id), Some(command)) = (d["toolCallId"].as_str(), d["arguments"]["command"].as_str())
-                && can_commit(command)
-            {
-                out.push(Event::Called(id.to_string()));
-            }
-        }
+        Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
             if !pass.src.calls.is_empty() {
@@ -864,13 +864,15 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 
 /// Antigravity's transcript rows are not documented. Each is one step: a person's words, the agent's, or tool calls.
 /// Steps can be written again or out of order, so `step_index` is the key.
+// shortcut: the names of the model's rows were never checked on a real file, so anything unknown is left out.
 fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     pass.key = row["step_index"].as_i64().map(|n| format!("s{n}"));
-    let source = row["source"].as_str().unwrap_or_default();
-    if let Some(text) = row["content"].as_str().filter(|_| !pass.subagent) {
-        let who = if source.starts_with("USER") { "user" } else { "assistant" };
-        out.extend(said(who, text, source == "USER_EXPLICIT"));
+    let text = row["content"].as_str().unwrap_or_default();
+    if row["source"] == "USER_EXPLICIT" {
+        out.extend(said("user", text, true));
+    } else if row["type"] == "PLANNER_RESPONSE" {
+        out.extend(said("assistant", text, false)); // Other rows hold what a tool printed.
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
         let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
@@ -880,6 +882,9 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         if let Some(command) = args["CommandLine"].as_str() {
             let cwd = args["Cwd"].as_str().or(row["cwd"].as_str()).unwrap_or_default();
             let output = texts(&call["output"]).chain(texts(&call["result"])).collect::<Vec<_>>().join("\n");
+            if pass.src.cwd.is_empty() {
+                pass.src.cwd = cwd.to_string(); // No row names the session's folder.
+            }
             out.push(Event::Ran(command.to_string(), cwd.to_string(), output));
         }
     }
@@ -1103,6 +1108,78 @@ mod tests {
             assert!(recent.contains(want), "missing {want} in {recent}");
         }
         drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copilot_sessions_keep_apart_what_a_person_typed() {
+        let (dir, mut store) = setup("copilot");
+        let at = now(&store);
+        let path = dir.join("session-state").join(A).join("events.jsonl");
+        let row = |kind: &str, data: Value| json!({"type":kind,"timestamp":at,"data":data});
+        let mut helper = row("assistant.message", json!({"content":"words of a helper"}));
+        helper["agentId"] = json!("h1");
+        write(&path, &[
+            row("session.start", json!({"sessionId":A,"context":{"cwd":"/none/shop"}})),
+            row("user.message", json!({"content":"Add coupon support","transformedContent":"hidden"})),
+            row("user.message", json!({"content":"from another agent","source":"agent-7"})),
+            row("user.message", json!({"content":"go on","isAutopilotContinuation":true})),
+            helper,
+            row("assistant.message", json!({"content":"Coupons work now"})),
+            row("tool.execution_start", json!({"toolCallId":"c1","toolName":"bash","arguments":{"command":"git commit -m x"}})),
+        ]);
+        assert_eq!(transcripts(&[(Agent::Copilot, &dir)]), [(Agent::Copilot, path.clone())]);
+        let mut ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Copilot, &path).unwrap();
+        let printed = "[main (root-commit) 1a2b3c4] Add coupons\n<exited with exit code 0>";
+        let done = [
+            row("tool.execution_complete", json!({"toolCallId":"c0","success":true,"fileEdits":[{"path":"/none/shop/src/cart.rs","kind":"edit"}]})),
+            row("tool.execution_complete", json!({"toolCallId":"c1","success":true,"result":{"content":printed}})),
+        ];
+        append(&path, done.map(|r| format!("{r}\n")).concat().as_bytes());
+        ingester.file(&mut store, Agent::Copilot, &path).unwrap();
+        assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
+        let session = column(&store, "SELECT DISTINCT src FROM edge WHERE rel IN ('committed', 'edited')");
+        assert_eq!(session, [format!("session:{A}")]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn antigravity_steps_can_repeat_and_the_uncut_log_is_preferred() {
+        let (dir, mut store) = setup("antigravity");
+        let logs = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs");
+        let (short, full) = (logs.join("transcript.jsonl"), logs.join("transcript_full.jsonl"));
+        let step = |n: u8, source: &str, kind: &str, content: &str| {
+            json!({"step_index":n,"source":source,"type":kind,"created_at":now(&store),"content":content})
+        };
+        let mut works = step(1, "MODEL", "PLANNER_RESPONSE", "Working on it");
+        works["tool_calls"] = json!([
+            {"name":"run_command","args":{"CommandLine":"git commit -m x","Cwd":"/none/shop"},"output":"[main 1a2b3c4] Add coupons"},
+            {"name":"write_file","args":{"Path":"/none/shop/src/cart.rs"}},
+        ]);
+        let rows = [
+            step(0, "USER_EXPLICIT", "USER_INPUT", "Add coupon support"),
+            works,
+            step(2, "MODEL", "VIEW_FILE", "text of a file"),
+            step(3, "SYSTEM", "NOTE", "text of the program"),
+            step(1, "MODEL", "PLANNER_RESPONSE", "Coupons work now"),
+        ];
+        write(&short, &rows[..1]);
+        assert_eq!(transcripts(&[(Agent::Antigravity, &dir)]), [(Agent::Antigravity, short)]);
+        write(&full, &rows[..1]);
+        assert_eq!(transcripts(&[(Agent::Antigravity, &dir)]), [(Agent::Antigravity, full.clone())]);
+        let mut ingester = Ingester::new();
+        let projects = |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in'");
+        ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
+        assert_eq!(projects(&store), ["local/unknown"]);
+        append(&full, rows[1..].iter().map(|r| format!("{r}\n")).collect::<String>().as_bytes());
+        ingester.file(&mut store, Agent::Antigravity, &full).unwrap();
+        assert_eq!(projects(&store), ["local/shop"]);
+        assert_eq!(messages(&store), ["Add coupon support", "Coupons work now"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
