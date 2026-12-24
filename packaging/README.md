@@ -8,7 +8,7 @@ These scripts turn the finished programs into something a person can install and
 | Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu |
 | Windows | `packaging/windows/build.ps1` | installer |
 
-Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. Each script must run on its own system.
+Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. Each script must run on its own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4 and Inno Setup.
 
 Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`. It needs one tool: `cargo install cargo-about --locked --features cli`. It stops when a dependency brings a license that is not in `about.toml`.
 
@@ -31,11 +31,16 @@ On macOS the path is right only after the app is moved to Applications. Do not s
 
 ## Check
 
-`packaging/macos/check.sh <disk image>` installs the app in a temporary folder, opens it like Finder does, waits for the window, and quits it. It uses empty data folders and stand-in agents.
+`packaging/macos/check.sh <disk image>` installs the app in a temporary folder, opens it like Finder does, waits for the window, waits until the app has asked a stand-in agent, quits it the way the Dock does, and checks that a graph was written. It uses empty data folders and stand-in agents, and fails if a real `claude` or `codex` is on Finder's short `PATH`.
 
 When you test by hand, know that `open` passes your terminal's environment to the app, including `PATH`. Finder does not. The script clears it.
 
-@STATUS@
+Two things only a person can check, because they need the window's close button and the script uses no screen scripting: close the window and see in the Dock that AgentMind still runs, then click it in the Dock and see the window come back.
+
+## Status
+
+On 24 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image and `check.sh` passed on it: the window showed 1.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no icon and no real signature.
+
 ## Icon
 
 There is no icon yet, so each system shows its default. These files are needed:
