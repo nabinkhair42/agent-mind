@@ -15,6 +15,7 @@ pub mod queue;
 pub mod settings;
 pub mod sidebar;
 pub mod task;
+pub mod tree;
 pub mod update;
 pub mod words;
 pub mod working;

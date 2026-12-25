@@ -3,9 +3,10 @@
 
 use super::{Chooser, Target, token};
 use crate::theme;
-use crate::ui::files::{LONGEST, enlarge};
+use crate::ui::files::enlarge;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
+use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::mention;
 use agentmind_desktop::pictures::{self, MOST, taken, with};
 use gpui_kit::component::button::{Button, ButtonVariants as _};

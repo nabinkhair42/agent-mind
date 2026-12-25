@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod changes_view;
+mod files_view;
 mod theme;
 mod ui;
 

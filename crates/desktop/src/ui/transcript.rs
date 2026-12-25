@@ -1,7 +1,7 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
-use super::files::{PictureRead, chip, in_line, sent_pictures};
+use super::files::{PictureRead, chip, in_line, leads, sent_pictures};
 use super::links::Rich;
 use super::preview::on_rest;
 use super::{Backend, OpenSession, Shared, icons, parts, secret};
@@ -121,7 +121,7 @@ pub struct Shown {
     took: SharedString,
     /// The last lines of a failed one.
     last: SharedString,
-    /// The path to show the changes of, as the graph has it.
+    /// The path of the file, as the graph has it.
     file: Option<String>,
     /// By which what came back is read when somebody opens the step.
     pub opens: Option<String>,
@@ -878,7 +878,8 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         rest: rest.into(),
         took: if thought { String::new() } else { words::took(step.ms) }.into(),
         last: if step.failed { step.more.clone() } else { String::new() }.into(),
-        file: (step.kind == Kind::Changed && !step.failed && !runs && !step.text.is_empty()).then(|| step.text.clone()),
+        // An agent also "reads" pages on the web.
+        file: (matches!(step.kind, Kind::Read | Kind::Changed) && !step.failed && !runs && !step.text.is_empty() && !step.text.contains("://")).then(|| step.text.clone()),
         opens: (step.opens() && !runs).then(|| step.id.clone()),
     }
 }
@@ -966,6 +967,10 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
             let label = [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ");
             let words = match &step.file {
                 _ if done.open.is_some() => button(label).child(words).into_any_element(),
+                Some(path) if step.kind == Kind::Read => {
+                    let named = div().id("read").min_w_0().child(button(format!("Show {}", step.text)).child(words));
+                    leads(&view.read(cx).rich.files, path.clone(), None, named).into_any_element()
+                }
                 Some(path) => {
                     let (view, path) = (view.clone(), path.clone());
                     let show = move |_: &ClickEvent, _: &mut Window, cx: &mut App| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone())));
@@ -1001,13 +1006,13 @@ fn icon(step: &Shown) -> Icon {
 /// The text of a row, which is ready near the view.
 fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
     match view.read(cx).texts.get(&row.id()) {
-        Some(ready) => prose(TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone())), view, cx),
-        None => prose(TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()), None, view, cx),
+        Some(ready) => prose(TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone())), view, &view.read(cx).rich, cx),
+        None => prose(TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()), None, view, &view.read(cx).rich, cx),
     }
 }
 
 /// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready.
-pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>, view: &Entity<Transcript>, cx: &App) -> TextView {
+pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>, view: &Entity<Transcript>, rich: &Rich, cx: &App) -> TextView {
     let theme = cx.theme();
     let mut wide = StyleRefinement::default();
     // One that is too wide scrolls in itself, after its cells have wrapped.
@@ -1058,7 +1063,7 @@ pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>
         })
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
-    view.read(cx).rich.show(text, from)
+    rich.show(text, from)
 }
 
 /// A session that a person named in a message.

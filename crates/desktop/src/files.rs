@@ -1,6 +1,17 @@
 //! The files that an agent names in its text. A text is not to be trusted, so a path counts only below the session's folder.
 
+use crate::app::{self, Diff};
+use crate::pictures;
+use gpui_kit::RenderImage;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+/// A larger file is not shown.
+const LARGEST: u64 = 4 << 20;
+/// The longest side of a picture in memory.
+pub const LONGEST: u32 = 1600;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -64,7 +75,7 @@ fn without_line(text: &str) -> (&str, Option<u32>) {
     found.map_or((text, None), |(path, line)| (path, Some(line)))
 }
 
-fn kind(name: &str) -> Option<Kind> {
+pub fn kind(name: &str) -> Option<Kind> {
     if matches!(name, "Dockerfile" | "Makefile" | ".gitignore" | ".npmrc") || name.starts_with(".env") {
         return Some(Kind::Data);
     }
@@ -97,6 +108,62 @@ pub fn find(folder: &Path, path: &str) -> Option<PathBuf> {
     let place = folder.join(below(folder, path)?);
     let real = place.canonicalize().ok()?;
     (folder.is_absolute() && real.starts_with(folder.canonicalize().ok()?) && real.is_file()).then_some(place)
+}
+
+/// What a file below the folder names, as the path of a file below the folder. That is beside itself, or else at the top.
+pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
+    let mut near: Vec<&str> = from.split('/').collect();
+    near.pop();
+    let stays = path.split('/').all(|part| match part {
+        "" | "." => true,
+        ".." => near.pop().is_some(),
+        part => {
+            near.push(part);
+            true
+        }
+    });
+    let near = (stays && !Path::new(path).has_root()).then(|| near.join("/"));
+    let found = near.iter().map(String::as_str).chain([path]).find_map(|path| find(folder, path))?;
+    let parts = below(folder, found.to_str()?)?;
+    Some(parts.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
+}
+
+/// What the side panel shows of a file.
+pub enum Shown {
+    Text(Diff),
+    Picture(Arc<RenderImage>),
+    /// Why there is nothing to see.
+    Nothing(&'static str),
+}
+
+/// By this one knows whether a file changed since it was read.
+pub fn stamp(folder: &Path, path: &str) -> Option<(SystemTime, u64)> {
+    let about = find(folder, path)?.metadata().ok()?;
+    Some((about.modified().ok()?, about.len()))
+}
+
+/// Reads the disk, and the filter for secrets takes its time.
+pub fn read(folder: &Path, path: &str) -> Shown {
+    let Some(file) = find(folder, path) else {
+        let there = below(folder, path).is_some_and(|path| folder.join(path).symlink_metadata().is_ok());
+        return Shown::Nothing(if there { "This file cannot be shown." } else { "This file is no longer there." });
+    };
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if kind(name) == Some(Kind::Picture)
+        && let Some(picture) = pictures::read(&file, LONGEST)
+    {
+        return Shown::Picture(picture);
+    }
+    let mut bytes = Vec::new();
+    match std::fs::File::open(file).and_then(|file| file.take(LARGEST + 1).read_to_end(&mut bytes)) {
+        Err(_) => return Shown::Nothing("This file cannot be read."),
+        Ok(0) => return Shown::Nothing("This file is empty."),
+        Ok(_) if bytes.len() as u64 > LARGEST => return Shown::Nothing("This file is too large to show."),
+        Ok(_) => {}
+    }
+    // Only its ending says something here, and a diff cannot name every file.
+    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    app::whole(&plain, &bytes).map_or(Shown::Nothing("This file is binary."), Shown::Text)
 }
 
 /// The changed file that a text means. A name alone counts when only one file has it.
@@ -172,6 +239,42 @@ mod tests {
         {
             std::os::unix::fs::symlink(root.join("secret.rs"), folder.join("link.rs")).unwrap();
             assert_eq!(find(&folder, "link.rs"), None, "a link leads out of the folder");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_read_with_limits_and_without_its_secrets() {
+        let root = std::env::temp_dir().join(format!("agentmind-read-{}", std::process::id()));
+        let folder = root.join("shop");
+        std::fs::create_dir_all(folder.join("docs")).unwrap();
+        let put = |path: &str, bytes: &[u8]| std::fs::write(folder.join(path), bytes).unwrap();
+        put("docs/a b.rs", b"let a = 1;\r\npassword = abcdefgh\r\n\xe2\x80\xaeb");
+        put("a.bin", b"a\0b");
+        put("none.txt", b"");
+        put("large.txt", &vec![b'a'; LARGEST as usize + 1]);
+        put("logo.svg", b"<svg/>");
+        put("bad.png", b"\x89PNG\0");
+        image::RgbaImage::new(40, 20).save(folder.join("logo.png")).unwrap();
+        std::fs::write(root.join("out.rs"), "out").unwrap();
+        let text = |path: &str| match read(&folder, path) {
+            Shown::Text(diff) => diff.text,
+            Shown::Picture(picture) => format!("{} wide", picture.size(0).width.0),
+            Shown::Nothing(why) => why.into(),
+        };
+        assert_eq!(text("docs/a b.rs"), "--- a/a_b.rs\n+++ b/a_b.rs\n@@ -1,3 +1,3 @@\n let a = 1;\n password = [secret removed: password]\n <U+202E>b\n");
+        assert_eq!(text("logo.svg"), "--- a/logo.svg\n+++ b/logo.svg\n@@ -1,1 +1,1 @@\n <svg/>\n");
+        assert_eq!([text("logo.png"), text("a.bin"), text("bad.png")], ["40 wide", "This file is binary.", "This file is binary."]);
+        assert_eq!([text("none.txt"), text("large.txt")], ["This file is empty.", "This file is too large to show."]);
+        assert_eq!([text("gone.rs"), text("../out.rs"), text("docs")], ["This file is no longer there.", "This file is no longer there.", "This file cannot be shown."]);
+        // A document names files beside itself, or from the top.
+        let named = |path: &str| find_from(&folder, "docs/guide.md", path);
+        assert_eq!([named("a b.rs"), named("../a.bin"), named("a.bin")], [Some("docs/a b.rs".into()), Some("a.bin".into()), Some("a.bin".into())]);
+        assert_eq!([named("../../out.rs"), named("none.rs"), named("/a.bin")], [None, None, None]);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("out.rs"), folder.join("link.rs")).unwrap();
+            assert_eq!(text("link.rs"), "This file cannot be shown.", "a link leads out of the folder");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

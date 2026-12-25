@@ -65,7 +65,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Copy an answer of the agent with a button below it | Built |
 | A ring in the prompt box that fills with the context window, and a card with the tokens of the session | Built for Claude Code, Codex, OpenCode and GitHub Copilot. Only Codex writes down how large the window is; for the others the ring is dashed and the card has the number alone. Tested with made-up transcripts, never with a real one |
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
-| Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
+| Files that an agent names open in the side panel at the line: a changed one under Changes, any other under Files | Built. Seen in the window with made-up sessions |
+| All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Not for a session on another computer | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot. They stay on the computer of the session | Built. Seen in the window with a made-up Claude Code session, the others only in tests |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
