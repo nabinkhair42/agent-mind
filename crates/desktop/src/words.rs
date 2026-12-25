@@ -26,6 +26,21 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     })
 }
 
+/// How hard a model thinks, from the agent's own word for it.
+pub fn effort(name: &str) -> String {
+    let mut letters = name.chars();
+    match name {
+        "xhigh" => "Extra high".into(),
+        _ => letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default(),
+    }
+}
+
+/// The agent of a session with the model and the effort it last used: "Claude Code · Opus · High".
+pub fn doer(session: &Session) -> String {
+    let parts = [agent(session.agent).map(String::from), session.model.clone(), session.effort.as_deref().map(effort)];
+    parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 /// None for this computer, which needs no mention.
 pub fn computer(session: &Session) -> Option<&str> {
     session.computer.as_deref()
@@ -64,6 +79,8 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (State::Working, _) => Ok(Some("Working. It gets your follow-up when it finishes.".into())),
         (State::Ready, _) => Ok(None),
         (State::Open, _) => Ok(Some("It gets your follow-up as soon as it is free.".into())),
+        (State::Looking, _) => Ok(Some("Looking for this session. Your follow-up waits for it.".into())),
+        (State::Unknown, _) => Ok(Some("Its agent did not answer. Your follow-up waits until it does.".into())),
     }
 }
 
@@ -76,6 +93,8 @@ pub fn brief(session: &Session) -> String {
         _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
         (State::Working, _) => "Working".into(),
         (State::Ready | State::Open, _) => "Ready".into(),
+        (State::Looking, _) => "Looking".into(),
+        (State::Unknown, _) => "Unknown".into(),
     }
 }
 
@@ -140,7 +159,7 @@ pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
 
 /// Whether a failed follow-up may be with its agent all the same. Every reason that leaves it open says so in these words.
 pub fn unsure(why: &str) -> bool {
-    why.contains("may have arrived") || why.contains("can still arrive")
+    agentmind_engine::app::unsure(why)
 }
 
 /// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
@@ -225,6 +244,8 @@ pub fn state(session: &Session) -> &'static str {
     match Column::of(session) {
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
+        Column::Finished if session.state == State::Looking => "Looking",
+        Column::Ready | Column::Finished if session.state == State::Unknown => "Unknown",
         column => column.name(),
     }
 }
@@ -358,6 +379,9 @@ mod tests {
             from: None,
             failed: None,
             sending: way == Way::Leaving,
+            given: None,
+            unsure: false,
+            hidden: false,
             editable: way == Way::Here,
             to: Some(("Ben".into(), way)),
             at: None,

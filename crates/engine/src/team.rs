@@ -333,7 +333,7 @@ impl Handler for Here {
             *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents });
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
-        Live { sessions, folders, projects, agents, chooses: true }
+        Live { sessions, folders, projects, agents, chooses: true, ..Default::default() }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {
@@ -348,6 +348,15 @@ impl Handler for Here {
             Some(Err(_)) => Fate::Waits,
             _ => Fate::Gone,
         }
+    }
+
+    fn files(&self, folder: &str) -> Reply<Vec<String>> {
+        changes::files(folder.as_ref()).map_err(text)
+    }
+
+    fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {
+        let id = |queued: &str| queued.parse().map_err(|_| "it does not know this follow-up".to_string());
+        messaging::move_from(&held(&self.store), id(queued)?, before.map(id).transpose()?, &sender.id).map_err(text)
     }
 
     fn unanswered(&self, computer: &str) -> Vec<String> {

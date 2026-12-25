@@ -36,6 +36,19 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
     found
 }
 
+/// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
+/// or change what the agent may do.
+const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
+
+/// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
+pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
+    let listed = std::fs::read(crate::signal(data, session, "commands")).ok().filter(|_| crate::plugin_alive(data, session));
+    let listed: Vec<Value> = listed.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let offered = |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
+    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    listed.iter().filter(offered).filter_map(command).collect()
+}
+
 /// Codex keeps its own queue per session and starts the message when the current turn ends. The process
 /// that has the session open does the writing, so there is never a second writer.
 // shortcut: other users of this computer can see the text in the process list for a moment, switch to

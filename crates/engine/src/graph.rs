@@ -34,6 +34,21 @@ pub enum State {
     Finished,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
+    /// AgentMind has just started, and its agent was not asked yet.
+    Looking,
+    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    Unknown,
+}
+
+/// Why the queue of a session waits although the session is free. `App::go_on` ends it, and so does an answer of the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paused {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
+    Credit { until: Option<String> },
 }
 
 /// Open sessions by node id.
@@ -67,6 +82,15 @@ pub struct Session {
     pub model: Option<String>,
     /// How hard that model thinks, as its agent calls it, such as `high`.
     pub effort: Option<String>,
+    /// With `State::Unknown`: it was open when its agent last answered.
+    pub was_open: bool,
+    /// It is finished, and a follow-up starts it again.
+    pub goes_on: bool,
+    /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
+    pub needs_app: bool,
+    /// `App::send_now` is possible at this moment. Never for a teammate's session.
+    pub joinable: bool,
+    pub paused: Option<Paused>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -287,6 +311,11 @@ impl Graph {
                     followup: None,
                     model: used.model.as_deref().map(models::name),
                     effort: used.effort.clone(),
+                    was_open: false,
+                    goes_on: false,
+                    needs_app: false,
+                    joinable: false,
+                    paused: None,
                 });
             }
         }
