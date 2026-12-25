@@ -60,8 +60,11 @@ pub struct Live {
     pub waited: i64,
 }
 
+/// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
+pub const LONGEST_TOOL: i64 = 60 * 60;
+
 /// How long whole words are kept for the conversation to get them from the transcript, in seconds.
-const KEPT: i64 = 5;
+const KEPT: i64 = 30;
 
 #[derive(PartialEq)]
 enum What {
@@ -152,6 +155,13 @@ impl Turn {
     }
 
     fn write(&mut self, id: String, what: What, text: String, more: bool, at: i64) {
+        // The end of a turn can come before the end of its last words, and a finished text can be said again.
+        let (runs, words) = (self.runs, what == What::Words);
+        let again = |part: &Part| !more && part.done.is_some() && !id.is_empty() && text.starts_with(&part.text);
+        if let Some(part) = self.parts.iter_mut().find(|part| words && part.what == What::Words && part.id == id && (!runs || again(part))) {
+            part.text = text;
+            return;
+        }
         if !self.runs {
             // It goes on by itself, or its beginning was missed.
             (self.runs, self.since) = (true, self.since.or(Some(at)));
@@ -207,12 +217,12 @@ pub fn seconds(at: &str) -> Option<i64> {
     CLOCK.with(|clock| clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?)
 }
 
-/// The first line of what a tool is about, and only the name of a file.
+/// What a tool is about on one line, and of files only the names.
 fn about(kind: Kind, text: &str) -> String {
-    let clean = clean(text);
-    let line = clean.lines().next().unwrap_or_default().trim();
-    let file = matches!(kind, Kind::Read | Kind::Changed);
-    clip(if file { line.rsplit(['/', '\\']).next().unwrap_or(line) } else { line }, 80)
+    let line = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let files = matches!(kind, Kind::Read | Kind::Changed);
+    clip(&if files { line.split(", ").map(name).collect::<Vec<_>>().join(", ") } else { line }, 80)
 }
 
 /// The use of a tool, or a question when that is what the tool is for.
@@ -405,7 +415,9 @@ mod tests {
         turn.take(says("w", " three.", true), 14);
         turn.take(Did::Ends("w".into()), 14);
         assert_eq!((turn.said, turn.live(18).words), (1, vec!["There are three.".to_string()]));
-        assert!(turn.live(19).words.is_empty(), "by then the conversation has it, or never gets it");
+        turn.take(says("w", "There are three.", false), 18);
+        assert_eq!((turn.said, turn.live(18).words), (1, vec!["There are three.".to_string()]), "it is said again");
+        assert!(turn.live(14 + KEPT).words.is_empty(), "by then the conversation has it, or never gets it");
         // The time in which it waits for the person is not its own.
         turn.take(uses("q", "AskUserQuestion", json!({})), 20);
         assert_eq!(turn.live(25).doing, Some(Doing::Asks));
@@ -415,7 +427,11 @@ mod tests {
         turn.take(says("x", "Done. ghp_a1B2a1B2", false), 28);
         turn.take(Did::Over, 28);
         let live = turn.live(29);
-        assert_eq!((live.doing, live.words, live.since, turn.said), (None, vec!["Done.".to_string()], None, 2));
+        assert_eq!((live.doing, live.words.last().cloned(), live.since, turn.said), (None, Some("Done.".to_string()), None, 2));
+        turn.take(says("x", "Done. Bye.", false), 29);
+        turn.take(Did::Ends("x".into()), 29);
+        let live = turn.live(29);
+        assert_eq!((live.doing, &live.words[..], turn.said), (None, &["There are three.".to_string(), "Done. Bye.".into()][..], 2));
         turn.take(uses("r", "Read", json!({ "file_path": "C:\\shop\\cart.rs" })), 30);
         assert_eq!((turn.live(30).doing, turn.live(30).since), (Some(Doing::Uses(Kind::Read, "cart.rs".into())), Some(30)));
         turn.take(Did::Rested, 31);

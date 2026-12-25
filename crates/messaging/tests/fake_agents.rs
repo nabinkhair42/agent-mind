@@ -408,7 +408,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         assert_eq!(deliver(), 1);
         let first = queued(&store, &id).unwrap().remove(0);
         assert_eq!((first.status == refused, read("codex-start").ends_with("from Sam")), (rights != Some("write"), rights == Some("write")), "{rights:?}");
-        assert!(read("codex-start").contains(&id) && turns::paused(&store.conn).unwrap().get(&id).is_none());
+        assert!(read("codex-start").contains(&id) && !turns::paused(&store.conn).unwrap().contains_key(&id));
     }
 
     // What a finished one wrote down since the last reading counts: a stop, and the rights of its last turn.

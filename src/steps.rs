@@ -226,8 +226,8 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
 }
 
 /// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
-/// that of a sub-agent.
-fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
+/// that of a sub-agent. For OpenCode it is `<its database>#<the session>`.
+pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
     // A sub-agent is `<its session>/<its own id>`.
     let (lead, own) = match owner.strip_prefix("subagent:").and_then(|id| id.split_once('/')) {
         Some(ids) => ids,
@@ -244,7 +244,7 @@ fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> 
 }
 
 /// The file of a transcript. Codex compresses old ones.
-fn file(path: &str) -> Option<PathBuf> {
+pub fn file(path: &str) -> Option<PathBuf> {
     [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
 }
 
@@ -257,8 +257,8 @@ pub struct Unnoted {
 /// What is missing of a session or a sub-agent. None when nothing is, or when its transcript is not on this computer.
 pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
     let Some(path) = transcript(conn, owner)?.0 else { return Ok(None) };
-    let old = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
-    Ok(Some(Unnoted { path, owner: owner.into() }).filter(|_| old))
+    let old: bool = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
+    Ok(old.then(|| Unnoted { path, owner: owner.into() }))
 }
 
 /// The notes of one transcript, in a graph of their own in memory.

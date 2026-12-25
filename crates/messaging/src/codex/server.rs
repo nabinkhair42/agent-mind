@@ -136,7 +136,7 @@ pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let turns = json!({ "limit": 1, "sortDirection": "desc", "itemsView": "full" });
     let got = host.call("thread/resume", json!({ "threadId": session, "excludeTurns": true, "initialTurnsPage": turns }))?;
     let mut told = Told::default();
-    let mut new = told.joined(&got["initialTurnsPage"]["data"][0]);
+    let (mut new, mut text) = (told.joined(&got["initialTurnsPage"]["data"][0]), Vec::new());
     loop {
         // Not all that comes tells something, so it asks after that too.
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
@@ -145,7 +145,8 @@ pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
             let _ = host.call("thread/unsubscribe", json!({ "threadId": session }));
             return Ok(true);
         }
-        let message = host.read()?;
+        // A ping wakes it too, and after that there can be silence again.
+        let Some(message) = host.next(&mut text)? else { continue };
         if message["params"]["threadId"] == session {
             if message["method"] == "thread/closed" {
                 return Err("Codex closed the session".into());
@@ -163,12 +164,13 @@ struct Told {
 }
 
 impl Told {
-    /// The last turn so far. Each of its items keeps its time, so what it said long ago does not show again.
+    /// The last turn so far. What it said to its end is in its transcript.
     fn joined(&mut self, turn: &Value) -> Vec<(Did, i64)> {
         let mut out = vec![(Did::Rested, now())];
         if turn["status"] == "inProgress" {
             out.push((Did::Began, turn["startedAt"].as_i64().unwrap_or_else(now)));
-            for item in turn["items"].as_array().into_iter().flatten() {
+            let said = |item: &&Value| item["type"] == "agentMessage" && !item["completedAtMs"].is_null();
+            for item in turn["items"].as_array().into_iter().flatten().filter(|item| !said(item)) {
                 out.extend(at(self.began(item), &item["startedAtMs"]));
                 if !item["completedAtMs"].is_null() {
                     out.extend(at(self.ended(item), &item["completedAtMs"]));

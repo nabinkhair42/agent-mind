@@ -47,6 +47,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
+| While the agent works: its thought or step, the time, and its unfinished answer at the end of the conversation; also for an open sub-agent, and the step in the list of agents | Built. Seen in the window: a session with a stand-in for OpenCode, and a sub-agent of a made-up Claude Code session. Word by word only for OpenCode and for Copilot in VS Code; the others write whole blocks. For a teammate's session only "Working" and the time |
 | Copy an answer of the agent with a button below it | Written, not tried yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |
@@ -67,8 +68,8 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
 | Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
-| A teammate's follow-up starts a finished session only where AgentMind knows that it then has no full access: in Claude Code, and in Codex when its rights are known. In OpenCode and Copilot never. A person's own second computer counts as a teammate too, so this limit holds there as well | Built in the engine; tested with stand-in agents |
-| A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
+| A teammate's follow-up starts a finished session only where AgentMind knows that it then has no full access: in Claude Code, and in Codex when its rights are known. In OpenCode and Copilot never. The teammate's window says so before they write. A person's own second computer counts as a teammate too, so this limit holds there as well | Built in the engine; tested with stand-in agents |
+| A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check. A teammate's goes on in the mode that asks, where it asked less | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through an add-on that one click in the box or in Settings adds, and one in Settings removes | Built; the click was tried with a stand-in only |
 | Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
@@ -77,7 +78,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again | Built |
 | Send one waiting follow-up into the running turn, for Claude Code, OpenCode and for Copilot in VS Code | Built; tried with stand-in models on macOS |
 | Say that nobody knows what a session does while its agent does not answer | Built |
-| Follow what a Claude Code session with the mod thinks, writes and does at this moment, piece by piece | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
+| Follow what a Claude Code session with the add-on thinks, writes and does at this moment, piece by piece, also when a follow-up started it again. A finished Codex session shows whole thoughts and messages | Built; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Built, by dragging or with the keyboard |
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |

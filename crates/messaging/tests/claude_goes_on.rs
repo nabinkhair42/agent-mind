@@ -178,6 +178,15 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue_from(&store, IDS[4], &sam, "one").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"][4], "default");
+    // Where it asked less, it asks a teammate again. The stricter ones stay.
+    for (n, (had, gets)) in [("acceptEdits", "default"), ("auto", "default"), ("plan", "plan"), ("dontAsk", "dontAsk")].into_iter().enumerate() {
+        again();
+        let id = format!("88888888-0000-4000-8000-00000000000{n}");
+        fs::write(transcript(&id), row(had, "Fix the cart")).unwrap();
+        reader.file(&mut store, Agent::Claude, &transcript(&id)).unwrap();
+        enqueue_from(&store, &id, &sam, "one").unwrap();
+        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), &started().unwrap()["args"][4]), (1, &json!(gets)), "{had}");
+    }
     // In the background without a mode of its own it gets the person's present one. Nobody knows here which that is.
     again();
     let old = "66666666-0000-4000-8000-000000000006";

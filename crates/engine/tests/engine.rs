@@ -5,6 +5,7 @@ use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
 use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
+use agentmind_engine::live::Doing;
 use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -34,6 +35,11 @@ write_down() {
     {
       printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
       printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"text":"%s"}]}}\n' "$at" "$text"
+      [ -z "$3" ] || {
+        printf '{"type":"response_item","timestamp":"%s","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"**Counting apples**\\n\\nI look."}]}}\n' "$at"
+        sleep 2
+        printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"assistant","content":[{"text":"Three apples."}]}}\n' "$at"
+      }
       printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}\n' "$at"
     } >> "$file"
   done
@@ -45,8 +51,9 @@ login) ;;
 exec)
   id=44444444-4444-4444-4444-444444444444
   cat > "$FAKE/codex-task"
-  [ "$2" != resume ] || { id=$4; write_down "$id" "$(cat "$FAKE/codex-task")"; }
-  echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}" ;;
+  [ "$2" != resume ] || id=$4
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
+  [ "$2" != resume ] || write_down "$id" "$(cat "$FAKE/codex-task")" slowly ;;
 *) printf '%s|' "$@" >> "$FAKE/codex-got"; write_down "$3" "${4#--message=}" ;;
 esac
 "#;
@@ -356,7 +363,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let their_lock = fs::File::create(locks.join(format!("{THEIRS}.lock"))).unwrap();
     their_lock.lock().unwrap();
     let start = || {
-        let other = App::open_on(ben.clone(), network.clone()).unwrap();
+        let other = Arc::new(App::open_on(ben.clone(), network.clone()).unwrap());
         let (changed, changes) = channel();
         other.start(move || changed.send(()).unwrap_or_default());
         (other, changes)
@@ -468,9 +475,28 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send(&there, "Too late?").unwrap();
     their_lock.unlock().unwrap();
     let (other, their_changes) = start();
+    // The page shows what it does from this first turn on, although nobody listed it as open yet.
+    let (tell, told_live) = channel();
+    let page = other.follow(&format!("session:{THEIRS}"), move |live| drop(tell.send(live)));
+    let thinks = Some(Doing::Thinks("Counting apples".into()));
+    let begun = Instant::now();
+    while !told_live.recv_timeout(Duration::from_secs(20)).is_ok_and(|live| live.doing == thinks && live.thought == "I look.") {
+        assert!(begun.elapsed() < Duration::from_secs(40));
+    }
+    let said = || other.messages(&format!("session:{THEIRS}"), Place::Latest).unwrap().messages.last().unwrap().body == "Three apples.";
+    assert!(until_true(10, &said), "the conversation has the words as soon as they are whole");
+    drop(page);
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none()));
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
     assert!(!got().contains("Too late?"));
+    // With full access only ben goes on with it, and ana hears that before she writes.
+    let theirs_file = day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl"));
+    let note = |rights: &str| fs::write(&theirs_file, fs::read_to_string(&theirs_file).unwrap() + &turn.replace("workspace-write", rights) + "\n").unwrap();
+    note("danger-full-access");
+    let refused = "Only the person at that computer can go on with this session.";
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && !s.goes_on && s.blocked.as_deref() == Some(refused)));
+    note("workspace-write");
+    until(40, &|find| find(&theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
     their_lock.lock().unwrap();
     until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");

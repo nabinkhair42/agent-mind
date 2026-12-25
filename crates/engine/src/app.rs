@@ -3,7 +3,7 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 use agentmind::steps;
@@ -30,9 +30,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub type Reply<T> = Result<T, String>;
 
 pub struct App {
-    folders: Folders,
+    pub(crate) folders: Folders,
     graph: OnceLock<Graph>,
-    agents: Arc<Agents>,
+    pub(crate) agents: Arc<Agents>,
     team: Arc<Others>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
@@ -179,7 +179,7 @@ impl App {
     }
 
     /// Opened by the first call that works rather than at launch, so a locked file cannot freeze the window.
-    fn graph(&self) -> Reply<&Graph> {
+    pub(crate) fn graph(&self) -> Reply<&Graph> {
         if self.graph.get().is_none() {
             let _ = self.graph.set(Graph::open(&self.folders.graph()).map_err(text)?);
         }
@@ -193,7 +193,7 @@ impl App {
     }
 
     /// The open sessions of the whole team, and what is known about each computer.
-    fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
+    pub(crate) fn live(&self) -> Reply<(LiveMap, Vec<Near>)> {
         let graph = self.graph()?;
         let mut live = self.agents.live();
         let near = self.team.near();
@@ -229,6 +229,10 @@ impl App {
                     session.state = State::Finished;
                     let agent = session.agent.or(numbered(&session.id));
                     session.goes_on = near.zip(agent).is_some_and(|(near, agent)| near.live.goes_on.iter().any(|name| name == agent.name()));
+                    let there = session.id.split_once('/').map_or("", |(_, there)| there);
+                    if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == there)) {
+                        (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
+                    }
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
                         _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
@@ -276,13 +280,18 @@ impl App {
 
     /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
     pub fn sub_agents(&self, session: &str) -> Reply<SubAgents> {
+        // Asked before the list, which would else miss what was read between the two.
+        let complete = from_computer(session).is_some() || self.agents.caught_up();
         let (live, _) = self.live()?;
         let store = self.graph()?.store();
+        let mut agents = graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?;
+        for agent in agents.iter_mut().filter(|agent| agent.state == SubAgentState::Working) {
+            agent.doing = self.agents.doing(&agent.id);
+        }
         Ok(SubAgents {
             today: graph::today(&store.conn).map_err(text)?,
-            // Asked before the list, which would else miss what was read between the two.
-            complete: from_computer(session).is_some() || self.agents.caught_up(),
-            agents: graph::sub_agents(&store.conn, session, live.get(session)).map_err(text)?,
+            complete,
+            agents,
         })
     }
 

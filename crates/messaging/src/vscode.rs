@@ -385,50 +385,58 @@ impl Host {
     pub fn read(&mut self) -> Res<Value> {
         let mut text = Vec::new();
         loop {
-            let mut head = [0; 2];
-            self.stream.read_exact(&mut head)?;
-            let (fin, opcode, masked) = (head[0] & 0x80 != 0, head[0] & 0x0f, head[1] & 0x80 != 0);
-            let length = match head[1] & 0x7f {
-                126 => {
-                    let mut n = [0; 2];
-                    self.stream.read_exact(&mut n)?;
-                    u16::from_be_bytes(n) as usize
-                }
-                127 => {
-                    let mut n = [0; 8];
-                    self.stream.read_exact(&mut n)?;
-                    u64::from_be_bytes(n) as usize
-                }
-                n => n as usize,
-            };
-            if length > LARGEST - text.len() {
-                return Err(format!("{} sent more than fits in memory", self.app).into());
-            }
-            let mut mask = [0; 4];
-            if masked {
-                self.stream.read_exact(&mut mask)?;
-            }
-            let mut payload = vec![0; length];
-            self.stream.read_exact(&mut payload)?;
-            if masked {
-                payload.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i % 4]);
-            }
-            match opcode {
-                0x8 => return Err(format!("{} closed the connection", self.app).into()),
-                0x9 => {
-                    let mut pong = vec![0x8a, 0x80 | payload.len() as u8, 0, 0, 0, 0];
-                    pong.extend(&payload);
-                    self.stream.get_mut().write_all(&pong)?;
-                }
-                0x1 | 0x0 => {
-                    text.extend(payload);
-                    if fin {
-                        return Ok(serde_json::from_slice(&text)?);
-                    }
-                }
-                _ => {}
+            if let Some(message) = self.next(&mut text)? {
+                return Ok(message);
             }
         }
+    }
+
+    /// One piece of what the host sends. `text` keeps a message until its last piece is there.
+    pub fn next(&mut self, text: &mut Vec<u8>) -> Res<Option<Value>> {
+        let mut head = [0; 2];
+        self.stream.read_exact(&mut head)?;
+        let (fin, opcode, masked) = (head[0] & 0x80 != 0, head[0] & 0x0f, head[1] & 0x80 != 0);
+        let length = match head[1] & 0x7f {
+            126 => {
+                let mut n = [0; 2];
+                self.stream.read_exact(&mut n)?;
+                u16::from_be_bytes(n) as usize
+            }
+            127 => {
+                let mut n = [0; 8];
+                self.stream.read_exact(&mut n)?;
+                u64::from_be_bytes(n) as usize
+            }
+            n => n as usize,
+        };
+        if length > LARGEST - text.len() {
+            return Err(format!("{} sent more than fits in memory", self.app).into());
+        }
+        let mut mask = [0; 4];
+        if masked {
+            self.stream.read_exact(&mut mask)?;
+        }
+        let mut payload = vec![0; length];
+        self.stream.read_exact(&mut payload)?;
+        if masked {
+            payload.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i % 4]);
+        }
+        match opcode {
+            0x8 => return Err(format!("{} closed the connection", self.app).into()),
+            0x9 => {
+                let mut pong = vec![0x8a, 0x80 | payload.len() as u8, 0, 0, 0, 0];
+                pong.extend(&payload);
+                self.stream.get_mut().write_all(&pong)?;
+            }
+            0x1 | 0x0 => {
+                text.extend(payload);
+                if fin {
+                    return Ok(Some(serde_json::from_slice(&std::mem::take(text))?));
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
     }
 }
 
@@ -481,7 +489,7 @@ mod tests {
                     let mut frame = vec![0x81, 126];
                     frame.extend((text.len() as u16).to_be_bytes());
                     frame.extend(text.as_bytes());
-                    stream.get_mut().write_all(&frame).unwrap();
+                    let _ = stream.get_mut().write_all(&frame); // Whoever left is noticed at the next read.
                 };
                 loop {
                     let mut head = [0; 2];
@@ -536,7 +544,7 @@ mod tests {
                             } else if request["params"]["view"] == json!({ "turns": 1 }) {
                                 let end = json!([{ "kind": "markdown" }, { "kind": "error", "resumable": name == "broke" }]);
                                 let message = json!({ "text": "before", "agent": { "uri": "made-up:/reviewer" } });
-                                state = json!({ "turns": [{ "id": "t9", "message": message, "responseParts": end }], "queuedMessages": [] });
+                                state = json!({ "turns": [{ "id": "t9", "message": message, "responseParts": end }], "queuedMessages": [], "activeTurn": (name == "sdk").then(live::tests::turn) });
                                 // What it took although nobody heard so.
                                 let calls = calls.lock().unwrap();
                                 let taken = calls.iter().map(|c| &c["params"]["action"]).find(|a| a["message"]["text"] == "lost there");
@@ -544,6 +552,7 @@ mod tests {
                             }
                             json!({ "id": id, "result": { "snapshot": { "state": state } } })
                         }
+                        "unsubscribe" => continue, // It has no answer.
                         "completions" => {
                             assert_eq!(request["params"], json!({ "channel": "ahp-chat:/1", "kind": "userMessage", "text": "/", "offset": 1 }));
                             let item = |text: &str, meta: Value| json!({ "insertText": text, "attachment": { "type": "simple", "_meta": meta } });
@@ -552,7 +561,6 @@ mod tests {
                                 item("/yolo ", json!({ "action": { "applyConfig": {} } })), item("/notes ", json!({ "isSkill": true })),
                             ] } })
                         }
-                        "unsubscribe" => continue, // It has no answer.
                         "dispatchAction" if request["params"]["action"]["message"]["text"].as_str().is_some_and(|text| text.starts_with("lost")) => break,
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
@@ -561,6 +569,8 @@ mod tests {
                         for (chat, action) in [("ahp-chat:/9", json!({ "type": "chat/turnComplete" }))].into_iter().chain(live::tests::actions().into_iter().map(|a| ("ahp-chat:/1", a))) {
                             write(&mut stream, &json!({ "method": "action", "params": { "channel": chat, "action": action } }).to_string());
                         }
+                        // In the silence after that it only asks whether somebody is there.
+                        let _ = stream.get_mut().write_all(&[0x89, 0]);
                     }
                 }
             }
@@ -644,7 +654,7 @@ mod tests {
         assert!(left.unwrap());
         let live = turn.live(now());
         assert_eq!((first, live.thought.as_str(), live.since), (Some(Did::Rested), "Three so", Some(1767323045)));
-        assert_eq!(live.words, ["I look."]);
+        assert!(live.words.is_empty(), "what was said to its end before is in the transcript");
         let left = || calls.lock().unwrap().iter().any(|c: &Value| c["method"] == "unsubscribe" && c["params"]["channel"] == "ahp-chat:/1");
         let began = Instant::now();
         while !left() {

@@ -14,6 +14,7 @@ use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
+use agentmind::steps;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use agentmind::turns::{self, Rights, Why};
@@ -785,7 +786,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
 }
 
 /// What a teammate gets for a finished session that only its person may start again.
-const REFUSED: &str = "Only the person at that computer can go on with this session.";
+pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
 
 /// Whether a teammate's follow-up may start a finished session again: only where it is known that the session then has no
 /// full access, because nobody is beside it. An open session takes what teammates write.
@@ -793,9 +794,23 @@ fn may_start(store: &Store, agent: Agent, session: &str) -> Res<bool> {
     Ok(match agent {
         // It goes on in a mode that AgentMind chose or knows, see `claude::go_on`.
         Agent::Claude => true,
-        Agent::Codex => turns::rights(&store.conn)?.get(session).is_some_and(|rights| *rights != Rights::Full),
+        Agent::Codex => held_back(turns::rights(&store.conn)?.get(session)),
         _ => false,
     })
+}
+
+fn held_back(rights: Option<&Rights>) -> bool {
+    rights.is_some_and(|rights| *rights != Rights::Full)
+}
+
+/// The sessions of Codex that no teammate starts again, the newest first, so that nobody writes to one in vain.
+// shortcut: only 200, because every teammate asks every few seconds. An older one refuses after the sending.
+pub fn refuses(store: &Store) -> Res<Vec<String>> {
+    let rights = turns::rights(&store.conn)?;
+    let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
+    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let refused = all.into_iter().filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
+    Ok(refused.map(|(session, _)| session).take(200).collect())
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
@@ -916,8 +931,8 @@ fn catch_up(store: &Store, session: &str) -> Res<()> {
             if let Some(session) = db.sessions.iter().find(|s| s.id == id) {
                 db.read(&mut ingester, &mut own, session)?;
             }
-        } else if Path::new(path).exists() {
-            ingester.file(&mut own, agent, Path::new(path))?;
+        } else if let Some(file) = steps::file(path) {
+            ingester.file(&mut own, agent, &file)?;
         }
     }
     spoke(store, session)
@@ -1257,23 +1272,32 @@ pub(crate) mod tests {
     fn a_transcript_is_read_before_its_follow_up_goes() {
         let dir = std::env::temp_dir().join(format!("agentmind-messaging-behind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let id = "22222222-2222-2222-2222-222222222222";
-        let file = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
-        let write = |kinds: &[&str]| {
-            let row = |kind: &&str| serde_json::json!({ "timestamp": "2099-01-01T00:00:00.000Z", "type": "event_msg", "payload": { "type": kind, "reason": "interrupted" } });
-            std::fs::write(&file, kinds.iter().map(|kind| format!("{}\n", row(kind))).collect::<String>()).unwrap();
-        };
-        write(&["task_started"]);
         let mut store = Store::open(&dir.join("graph.db")).unwrap();
         store.conn.execute_batch(SCHEMA).unwrap();
-        agentmind::ingest::Ingester::new().file(&mut store, Agent::Codex, &file).unwrap();
-        write(&["task_started", "turn_aborted"]);
-        assert!(catch_up(&store, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
-        enqueue(&store, id, "hi").unwrap();
-        catch_up(&store, id).unwrap();
-        assert!(turns::stopped(&store.conn, id).unwrap());
-        std::fs::remove_file(&file).unwrap();
-        assert!(catch_up(&store, id).is_ok(), "one that is gone says nothing more");
+        // Codex compresses an old one, and the graph keeps its plain name.
+        for (id, compressed) in [("22222222-2222-2222-2222-222222222222", false), ("33333333-3333-3333-3333-333333333333", true)] {
+            let file = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
+            let write = |kinds: &[&str]| {
+                let row = |kind: &&str| serde_json::json!({ "timestamp": "2099-01-01T00:00:00.000Z", "type": "event_msg", "payload": { "type": kind, "reason": "interrupted" } });
+                std::fs::write(&file, kinds.iter().map(|kind| format!("{}\n", row(kind))).collect::<String>()).unwrap();
+            };
+            write(&["task_started"]);
+            Ingester::new().file(&mut store, Agent::Codex, &file).unwrap();
+            write(&["task_started", "turn_aborted"]);
+            let mut now = file.clone();
+            if compressed {
+                now = file.with_extension("jsonl.zst");
+                let packed = ruzstd::encoding::compress_to_vec(&std::fs::read(&file).unwrap()[..], ruzstd::encoding::CompressionLevel::Fastest);
+                std::fs::write(&now, packed).unwrap();
+                std::fs::remove_file(&file).unwrap();
+            }
+            assert!(catch_up(&store, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
+            enqueue(&store, id, "hi").unwrap();
+            catch_up(&store, id).unwrap();
+            assert!(turns::stopped(&store.conn, id).unwrap(), "compressed: {compressed}");
+            std::fs::remove_file(now).unwrap();
+            assert!(catch_up(&store, id).is_ok(), "one that is gone says nothing more");
+        }
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

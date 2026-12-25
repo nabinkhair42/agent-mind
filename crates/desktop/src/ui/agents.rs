@@ -5,7 +5,7 @@ use super::{Back, Down, Open, Shared, Up, now, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
-use agentmind_desktop::app::SubAgents;
+use agentmind_desktop::app::{SubAgents, shown_path};
 use agentmind_desktop::graph::{SubAgentState, Session, State, SubAgent};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
@@ -78,6 +78,7 @@ impl Agents {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
             (self.found, self.lines, self.folds) = (unread(), Vec::new(), HashMap::new());
             (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
+            self.watch(false, cx);
             cx.notify();
         }
         self.no_end = if session.state == State::Elsewhere { ELSEWHERE } else { NO_END };
@@ -92,12 +93,8 @@ impl Agents {
     }
 
     fn take(&mut self, found: SubAgents, cx: &mut Context<Self>) {
-        let of = |found: &SubAgents, id: &str| found.agents.iter().find(|agent| agent.id == id).map(|agent| (agent.at, agent.state));
-        if let Some(open) = &self.open
-            && let (new, old) = (of(&found, open), of(&self.found, open))
-            // The last message of a working one may have grown.
-            && (new != old || new.is_some_and(|(_, state)| state == SubAgentState::Working))
-        {
+        // Not only when the agent in the list looks new: its time is in seconds, and two messages can have the same one.
+        if self.open.is_some() {
             self.transcript.update(cx, |transcript, cx| transcript.refresh(cx));
         }
         let chosen = self.lines.get(self.selected).and_then(|line| self.agent(line)).map(|agent| agent.id.clone());
@@ -164,8 +161,15 @@ impl Agents {
         }
     }
 
+    /// Whether somebody sees the conversation of the open agent.
+    pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
+        let seen = seen && self.open.is_some();
+        self.transcript.update(cx, |transcript, cx| transcript.watch(seen, cx));
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
+            self.watch(false, cx);
             self.focus.focus(window, cx);
             cx.notify();
         }
@@ -215,15 +219,21 @@ impl Agents {
                 let time = words::agent_time(agent, &self.found.today, now());
                 let facts = |short| [words::agent_facts(agent, short), time.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
                 let lead = agent.parent.as_ref().and_then(|id| self.found.agents.iter().find(|agent| agent.id == *id)).map(|lead| format!("Started by: {}", lead.task));
-                let whole = [Some(agent.task.clone()), Some(format!("{} · {}", words::agent_state(agent.state), facts(false))), lead].into_iter().flatten();
+                let doing = agent.doing.as_ref().map(|doing| shown_path(&words::doing(doing)));
+                let whole = [Some(agent.task.clone()), Some(format!("{} · {}", words::agent_state(agent.state), facts(false))), doing.clone(), lead].into_iter().flatten();
                 let whole = SharedString::from(whole.collect::<Vec<_>>().join("\n"));
                 let row = button(row, whole.replace('\n', ", ").replace(" · ", ", "), cx).ml(theme::AGENT_INDENT * depth.min(DEEPEST) as f32);
                 let row = row.w_auto().tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::MENU_WIDTH).build(window, cx));
-                let beside = div().flex_none().max_w(relative(0.5)).truncate().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+                let beside = h_flex().flex_none().max_w(relative(0.5)).gap(theme::TIGHT).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+                // What it does now says more than what it did, and its time is never cut off.
+                let beside = match doing {
+                    Some(doing) => beside.child(div().min_w_0().child(secret::line("doing", &doing, cx))).child(div().flex_none().child(format!("· {time}"))),
+                    None => beside.child(div().min_w_0().truncate().child(facts(self.width < theme::WITH_KIND))),
+                };
                 side(
                     row.child(state(agent.state, cx))
                         .child(div().flex_1().min_w_0().child(secret::line("task", &agent.task, cx)))
-                        .child(beside.child(facts(self.width < theme::WITH_KIND)))
+                        .child(beside)
                         .into_any_element(),
                 )
             }

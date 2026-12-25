@@ -24,8 +24,16 @@ type Stream = BufReader<Timed<TcpStream>>;
 
 /// Follows an open session. It has no stream without the mod, and neither has a sub-agent.
 pub fn listen(data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
-    if !plugin_alive(data, session) {
-        return Ok(false);
+    let ends = Instant::now() + LIMIT;
+    // A session that was just started is open before its mod is there.
+    while !plugin_alive(data, session) {
+        if !tell(None) {
+            return Ok(true);
+        }
+        if Instant::now() > ends {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
     let door = Door::open(signal(data, session, "live"))?;
     let ends = Instant::now() + LIMIT;
@@ -273,7 +281,12 @@ mod tests {
         let data = std::env::temp_dir().join(format!("agentmind-claude-live-{}", std::process::id()));
         std::fs::create_dir_all(data.join("claude")).unwrap();
         assert!(!listen(&data, "s1", &mut |_| true).unwrap(), "without the mod there is no stream");
-        std::fs::write(signal(&data, "s1", "alive"), "").unwrap();
+        // The session was just started again, and its mod comes a moment after the page began to listen.
+        let alive = signal(&data, "s1", "alive");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            std::fs::write(alive, "").unwrap();
+        });
         let page = Page::new(signal(&data, "s1", "live"));
         // One that was killed left its file, and somebody else listens there now.
         let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

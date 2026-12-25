@@ -99,6 +99,27 @@ Kiro, **not tried with a real Kiro**. Its maker documents no format. This is wha
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
 | Copilot in the terminal, Antigravity, Kiro | nothing is read | they show as Finished |
 
+### The open page
+
+The page on screen, and nothing else, also follows what its agent does at this moment. It stays in memory: `src/live.rs` has the few things that every source tells, `crates/engine/src/live.rs` chooses the source.
+
+| Agent | Source | Thinking | Words while they are written | Steps |
+|---|---|---|---|---|
+| Claude Code with the add-on | the add-on in the session | while it thinks, where Claude Code has the text | yes | yes |
+| Claude Code without it, and its sub-agents | the end of the transcript | when a thought is over | no, whole messages | yes |
+| Codex, in its shared server | that server | the summary, while it is written | yes | yes |
+| Codex elsewhere, also a finished session that a follow-up started again | the end of the transcript | the summary, when it is over | no, whole messages | yes |
+| Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
+| Copilot in the terminal, Antigravity | the end of the transcript | when it is over | no | yes |
+| OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
+| A teammate's session | that computer's list of open sessions | no | no | only that it works |
+
+- **VS Code:** `subscribe` with `view: {turns: 1}` gives the running turn so far, and then an `action` for each piece. The first piece of a text comes in `chat/responsePart`, the others as deltas. While somebody is subscribed, the host keeps the session loaded and warns whoever opens it in a terminal, so AgentMind unsubscribes when the page closes or another one covers it. A host may ping while a chat rests, and that is no message. The input of a tool with the status `streaming` is only half of it and is not shown. Each connection needs a `clientId` of its own. The first turn of a new chat has no stream, because the host names Copilot's id only after the first answer. The same host also runs Claude and Codex chats. They have no stream here, because their ids are not known to be those of the transcripts.
+- **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
+- **After a lost stream** AgentMind connects anew and starts with all that runs. VS Code's `reconnect` is not needed for that.
+- **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
+- **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
+
 The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind. A server keeps the lock for 60 seconds after the last window left the session, so a closed one shows as Ready until then.
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
@@ -226,6 +247,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - **Pass no flags once the session has a row in `claude agents --json --all`**, because flags make a copy. It then gets the mode it was started with, which Claude Code keeps as `respawnFlags` in `jobs/<short id>/state.json` of its folder. That file is not documented. When it allows more than the session had last, or cannot be read, AgentMind does not start the session and says so.
 - An old background session that was started without a mode wakes in today's default mode, not in the one from then (tried: begun in Manual, and in Accept edits after the setting was changed). That is accepted: the person chose this default for their sessions.
 - **Limits given as options of a start are lost for a session from a terminal.** After `--disallowedTools Bash` or `--tools Read`, the session that goes on has Bash again (tried); the mode still decides whether it asks first. AgentMind cannot say so, because the transcript has no documented place for such options. Rules in a settings file stay, and a session that ran in the background keeps its options.
+- For a teammate's follow-up, a session from a terminal goes on in `default` when it was in `acceptEdits` or `auto`, because of those lost limits. `plan` and `dontAsk` stay.
 - A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/lib.rs`): in Claude Code, because the mode is always given and never `bypassPermissions`, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does. The same goes for a Claude Code session that would wake in today's default mode.
 - When Claude Code gave the words to a copy and the copy cannot be stopped, the follow-up says that it may have arrived.
 - If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. AgentMind compares the id it prints with the session's, and stops the copy.

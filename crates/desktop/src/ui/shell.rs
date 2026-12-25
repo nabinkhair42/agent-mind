@@ -344,7 +344,14 @@ impl Shell {
         self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
+        self.watch(cx);
         cx.notify();
+    }
+
+    /// Settings and a new task cover the open session, and then nobody sees what its agent does.
+    fn watch(&self, cx: &mut Context<Self>) {
+        let seen = !self.writing && self.settings.is_none();
+        self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, cx)));
     }
 
     /// A session that comes on screen is read.
@@ -367,6 +374,7 @@ impl Shell {
                 self.settings = Some(settings);
             }
         }
+        self.watch(cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Settings(page), cx));
         match &self.settings {
             Some(settings) if folded(&self.shared, window) => settings.focus_handle(cx).focus(window, cx),
@@ -392,6 +400,7 @@ impl Shell {
             let page = Go::Session(id);
             self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             view.update(cx, |view, cx| view.focus(window, cx));
+            self.watch(cx);
             return cx.notify();
         }
         let project = self.project.clone().filter(|_| self.session.is_some());
@@ -403,6 +412,7 @@ impl Shell {
             return;
         }
         (self.writing, self.settings) = (true, None);
+        self.watch(cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
         self.task.update(cx, |task, cx| {
             task.refresh(window, cx);

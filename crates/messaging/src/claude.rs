@@ -147,7 +147,11 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
     }
     signed_in()?;
     let modes = modes(&quiet.transcript)?;
-    let mode = mode(&modes);
+    let mode = match mode(&modes) {
+        // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
+        "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
+        mode => mode,
+    };
     let (plugin, settings) = (mod_copy(data)?, settings());
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {

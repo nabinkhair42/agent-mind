@@ -48,7 +48,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()] }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()] }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -975,7 +975,7 @@ async fn requests_reach_one_computer_once() {
     assert!(cat.move_follow_up(&id, "r8", Some("unknown")).await.unwrap_err().to_string().contains("does not know"));
     assert!(cat.move_follow_up(&id, "unknown", None).await.unwrap_err().to_string().contains("does not know"));
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert!(!older.lists_and_moves && older.goes_on.is_empty());
+    assert!(!older.lists_and_moves && older.goes_on.is_empty() && older.refuses.is_empty());
 
     stop(a, running).await;
     assert_eq!(cat.follow_up(&id, "r7", "s", "hi").await, Delivery::NotSent(Link::Offline));
