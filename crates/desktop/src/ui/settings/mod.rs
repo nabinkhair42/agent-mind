@@ -54,14 +54,9 @@ impl Page {
         }
     }
 
-    fn about(self) -> &'static str {
-        match self {
-            Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
-            Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
-            Self::General => "How AgentMind looks and behaves on this computer.",
-            Self::Import => "The sessions AgentMind found on this computer, and where it keeps them.",
-            Self::Archived => "They are not in the sidebar or on the board. Search still finds them.",
-        }
+    /// Only where the name does not say what it is for.
+    fn about(self) -> Option<&'static str> {
+        (self == Self::Computers).then_some("Your computers, and those of your team, share their sessions with each other.")
     }
 
     pub fn icon(self) -> Icon {
@@ -183,11 +178,11 @@ fn column(content: impl IntoElement) -> Div {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
-/// The name of a page, and what it is for.
+/// The name of a page, and what it is for where that needs a word.
 fn heading(page: Page, cx: &App) -> Div {
     let name = div().id("title").role(Role::Heading).text_size(theme::HEADING).line_height(theme::SETTING_TITLE).child(page.name());
-    let about = div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(page.about());
-    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).child(about)
+    let about = page.about().map(|about| div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(about));
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).children(about)
 }
 
 /// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.

@@ -35,8 +35,7 @@ enum Row {
 #[derive(Clone, Copy, PartialEq)]
 enum Does {
     NewTask,
-    Settings,
-    Computers,
+    Settings(Page),
     Look(Look),
 }
 
@@ -47,10 +46,14 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 6] = [
+static COMMANDS: [Command; 9] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
-    Command { name: "Settings", also: "preferences", does: Does::Settings },
-    Command { name: "Look for computers", also: "connect", does: Does::Computers },
+    // Looking for computers shows this one to the network, so that is left to the button on the page.
+    Command { name: "Settings: Computers", also: "preferences connect look for", does: Does::Settings(Page::Computers) },
+    Command { name: "Settings: Agents", also: "preferences add-on", does: Does::Settings(Page::Agents) },
+    Command { name: "Settings: General", also: "preferences version updates", does: Does::Settings(Page::General) },
+    Command { name: "Settings: Import", also: "preferences data folder", does: Does::Settings(Page::Import) },
+    Command { name: "Settings: Archived sessions", also: "preferences", does: Does::Settings(Page::Archived) },
     Command { name: "Light look", also: "theme", does: Does::Look(Look::Light) },
     Command { name: "Dark look", also: "theme", does: Does::Look(Look::Dark) },
     Command { name: "System look", also: "theme", does: Does::Look(Look::System) },
@@ -213,8 +216,7 @@ impl Results {
             Some(Row::Hit(hit, s)) => cx.emit(OpenSession { id: s.id.clone(), hit: Some(hit.clone()) }),
             Some(Row::Command(command)) => match command.does {
                 Does::NewTask => cx.emit(Go::NewTask),
-                // Looking shows this computer to the network, so that is left to the button on the page.
-                Does::Settings | Does::Computers => cx.emit(Go::Settings(Page::Computers)),
+                Does::Settings(page) => cx.emit(Go::Settings(page)),
                 Does::Look(look) => {
                     self.shared.look(look, window, cx);
                     window.close_dialog(cx);
@@ -256,8 +258,7 @@ impl Results {
             Row::Command(command) => {
                 let icon = match command.does {
                     Does::NewTask => Icon::new(IconName::Plus),
-                    Does::Settings => Icon::new(IconName::Settings),
-                    Does::Computers => Page::Computers.icon(),
+                    Does::Settings(page) => page.icon(),
                     Does::Look(Look::Light) => Icon::new(IconName::Sun),
                     Does::Look(Look::Dark) => Icon::new(IconName::Moon),
                     Does::Look(Look::System) => Icon::new(Lucide::Monitor),
@@ -398,8 +399,10 @@ mod tests {
     fn commands_appear_when_their_words_are_typed() {
         let named = |query: &str| commands(query).map(|c| c.name).collect::<Vec<_>>();
         assert_eq!(named("New ta"), ["New task"]);
-        assert_eq!(named("look"), ["Look for computers", "Light look", "Dark look", "System look"]);
+        assert_eq!(named("look"), ["Settings: Computers", "Light look", "Dark look", "System look"]);
         assert_eq!(named("theme d"), ["Dark look"]);
+        assert_eq!(named("settings").len(), Page::ALL.len());
+        assert_eq!(named("archived"), ["Settings: Archived sessions"]);
         for nothing in ["", "s", "ook", "new cart"] {
             assert!(named(nothing).is_empty(), "{nothing}");
         }

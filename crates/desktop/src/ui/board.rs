@@ -2,11 +2,12 @@
 
 use super::icons::{self, mark};
 use super::parts::{self, Tone, sign};
+use super::sidebar::Go;
 use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
-use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
+use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
@@ -43,6 +44,7 @@ pub struct Board {
 }
 
 impl EventEmitter<OpenSession> for Board {}
+impl EventEmitter<Go> for Board {}
 impl EventEmitter<Asked> for Board {}
 
 impl Focusable for Board {
@@ -201,7 +203,7 @@ impl Board {
     }
 
     fn column(&self, ix: usize, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (column, count) = (COLUMNS[ix], self.columns[ix].len());
+        let (column, count, older) = (COLUMNS[ix], self.columns[ix].len(), ix == FINISHED && older(&self.sessions, self.project.as_deref(), now()));
         let theme = cx.theme();
         let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
         let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));
@@ -223,17 +225,16 @@ impl Board {
                     .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
                     .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::number(count))),
             )
-            .child(if count == 0 {
-                let text = match column {
-                    Column::Finished if self.project.is_some() => "No finished sessions in this project.",
-                    _ => column.empty(),
-                };
-                div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
-            } else if ix == FINISHED {
+            .child(if ix == FINISHED && (count > 0 || older) {
                 // As high as its rows, until the column ends.
-                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2.;
-                let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
-                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
+                let rows = if count > 0 { theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. } else { px(0.) };
+                let surface = (count > 0).then(|| panel::surface(cx).flex_1().min_h_0().child(scrolled));
+                let button = older.then(|| {
+                    let button = parts::quiet("older", "Older sessions").w_full().h(theme::NAV_ROW).text_color(theme.muted_foreground);
+                    button.on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Search)))
+                });
+                let high = rows + if older { theme::NAV_ROW } else { px(0.) };
+                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(high).max_h_full().children(surface).children(button)).into_any_element()
             } else {
                 div().flex_1().min_h_0().child(scrolled).into_any_element()
             })
@@ -422,9 +423,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
         // Nobody else says that it waits for a session that is closed or offline.
         _ if session.queued > 0 => waiting(session),
         _ if words::broke(session) => words::BROKE.into(),
-        // Another computer's commits may simply not be known here.
-        0 if session.state == State::Elsewhere => String::new(),
-        0 => "No commits".into(),
+        0 => String::new(),
         n => words::count(n, "commit"),
     };
     let follow_ups = if session.queued > 0 { "Follow-ups" } else { "" };
