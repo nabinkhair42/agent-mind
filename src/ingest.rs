@@ -898,8 +898,17 @@ fn tidy(path: &str) -> String {
     parts.join("/")
 }
 
+/// Git Bash, which Claude Code uses on Windows, writes `C:\Users` as `/c/Users`.
+fn from_git_bash(path: &str) -> Option<String> {
+    let (drive, rest) = path.strip_prefix('/')?.split_at_checked(1)?;
+    (drive.as_bytes()[0].is_ascii_alphabetic() && rest.starts_with('/')).then(|| format!("{drive}:{rest}"))
+}
+
 /// `path` as seen from `folder`.
 fn join(folder: &str, path: &str) -> String {
+    if let Some(path) = from_git_bash(path).filter(|_| cfg!(windows)) {
+        return tidy(&path);
+    }
     let home = path.strip_prefix("~/").and_then(|rest| Some((std::env::home_dir()?, rest)));
     if let Some((home, rest)) = home {
         return tidy(&format!("{}/{rest}", home.to_string_lossy()));
@@ -2050,6 +2059,15 @@ mod tests {
         assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_of_git_bash_is_the_one_that_windows_means() {
+        let known = |path| from_git_bash(path).map(|path| tidy(&path));
+        assert_eq!(known("/C/Users/me/shop"), Some("c:/Users/me/shop".into()));
+        assert_eq!(["/cart/shop", "c/shop", "/", "/é/shop", "../c/shop"].map(known), [None, None, None, None, None]);
+        let joined = if cfg!(windows) { "c:/work/shop" } else { "/c/work/shop" };
+        assert_eq!(join("c:/work", "/c/work/shop"), joined);
     }
 
     #[test]
