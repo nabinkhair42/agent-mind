@@ -41,7 +41,7 @@ OpenCode:
 - The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
 - Version 2 has `session_v2`, `session_message` and `session_part`. Version 1 has `session`, `message` and `part`, and version 2 copies them when it first starts. AgentMind reads version 2 when its tables exist, otherwise version 1. Version 1 was checked against OpenCode's source, not by running it.
 - Version 1 can change a part without moving its session, so the reader looks at every part. With 3,000 sessions that takes a fifth of a second. The slower the answer, the longer the engine rests before it asks again, up to half a minute.
-- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished.
+- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished. Its words grow for as long: its session takes the time at which the message was completed, so the board looks at the last line again.
 - A message that changes twice in the same millisecond, or while the clock is set back, can be missed until it changes again.
 - Reading can leave `opencode.db-shm` and `opencode.db-wal` beside the database. SQLite needs them for a database of this kind, OpenCode uses the same two, and the database itself is not changed.
 - A message's parts can be in `session_part`, in the message itself, or in both.
@@ -373,7 +373,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
 - What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
-- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses.
+- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
 
@@ -381,6 +381,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 - npm installs Codex as `codex.cmd`, a script for cmd.exe. That refuses line breaks, stops at 8,191 characters and, when Node is not in npm's own folder, runs a `node.exe` that lies in the project. AgentMind reads which file the script starts and starts that itself. Any other kind of `.cmd` is refused.
 - The Claude Code mod asks for `USERPROFILE` before `HOME`, because Git Bash can set `HOME` to a folder that `agentmind` does not use.
+- Claude Code runs its commands in Git Bash there, which writes `C:\Users` as `/c/Users`. The reader turns that back to find the repository of a commit.
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 

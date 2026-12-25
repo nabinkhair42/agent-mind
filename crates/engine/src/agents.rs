@@ -446,6 +446,10 @@ enum Source<'a> {
 fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut new) = (Ingester::new(), HashSet::new());
+    if let Err(e) = safely(|| ingester.move_quiet(&mut store)) {
+        eprintln!("agentmind: sessions stay under the old names of their projects until the next start: {e}");
+        ingester = Ingester::new();
+    }
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
     loop {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
