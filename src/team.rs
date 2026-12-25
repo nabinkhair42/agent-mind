@@ -228,14 +228,17 @@ impl Store {
         Ok(dropped)
     }
 
-    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over.
+    /// Takes in a computer that joined with an invite, which a person made. Whatever it refused before is over. If it is
+    /// called before it has stored this one too, it refuses once more, and that must not count.
     pub fn admit(&self, id: &str) -> Result<()> {
         if !self.team()?.iter().any(|peer| peer.id == id) {
             let now = "INSERT INTO meta VALUES ('joined', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
             self.conn.execute(now, [])?;
         }
         self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id])?;
-        self.note_refusal(id, false).map(drop)
+        // One that knew this computer until now is left as it is, because its next refusal would be a real one.
+        self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND value <> '0' AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
+        self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value <> '0'", [id]).map(drop)
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
@@ -266,10 +269,11 @@ impl Store {
         Ok(self.conn.prepare_cached(sql)?.execute([key, value])? > 0)
     }
 
-    /// Notes whether a computer still knows this one. Returns whether that is new.
+    /// Notes whether a computer still knows this one. Returns whether that is another answer than before.
     pub fn note_refusal(&self, peer: &str, refused: bool) -> Result<bool> {
         let key = format!("refused:{peer}");
-        Ok((refused || self.meta(&key)?.is_some()) && self.set_meta(&key, if refused { "1" } else { "0" })?)
+        let first = self.meta(&key)?.is_none();
+        Ok(self.set_meta(&key, if refused { "1" } else { "0" })? && (refused || !first))
     }
 
     /// Notes that this computer has a new key, so that nobody has refused it yet. Those that refused the old one stay out
@@ -278,12 +282,14 @@ impl Store {
         self.conn.execute("UPDATE meta SET value = 'old key' WHERE key GLOB 'refused:*' AND value = '1'", []).map(drop)
     }
 
-    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never met, or not since this
-    /// one has a new key. The next `note_refusal` ends that.
+    /// Notes that a computer does not know this one. It has only not heard of it yet, if the two never talked, or not since
+    /// this one has a new key. The next `note_refusal` ends that.
     pub fn note_unknown(&self, peer: &str) -> Result<()> {
         let key = format!("refused:{peer}");
-        let met = self.peers()?.iter().any(|other| other.id == peer && !other.synced_at.is_empty());
-        let unheard = !met || self.meta(&key)?.as_deref() == Some("unheard");
+        let unheard = match self.meta(&key)? {
+            Some(note) => note == "unheard",
+            None => !self.peers()?.iter().any(|other| other.id == peer && !other.synced_at.is_empty()),
+        };
         self.set_meta(&key, if unheard { "unheard" } else { "1" }).map(drop)
     }
 
@@ -319,6 +325,13 @@ impl Store {
     pub fn other_team(&self, inviter: &str) -> Result<usize> {
         let met = self.peers()?.iter().any(|peer| peer.id == inviter && !peer.synced_at.is_empty());
         if met && !self.refused_by(inviter)? { Ok(0) } else { self.teammates(inviter) }
+    }
+
+    /// Whether this computer can only connect again with a new key: one that it removed shuts out the present key too, as
+    /// far as this one knows. Never while somebody in its team counts on that key.
+    pub fn needs_new_key(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM computer c JOIN meta m ON m.key = 'refused:' || c.id WHERE c.removed AND m.value = '1')";
+        Ok(self.teammates("")? == 0 && self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
     /// Whether a computer removed this one from the team, as far as this one knows.
@@ -720,6 +733,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_counts_unless_it_comes_just_after_an_invite_ended_an_earlier_one() {
+        let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        s.admit("ben").unwrap();
+        s.conn.execute("UPDATE computer SET synced_at = 'now'", []).unwrap();
+        let refuses = || {
+            s.note_unknown("ben").unwrap();
+            s.refused_by("ben").unwrap()
+        };
+        assert!(refuses());
+        // He is called before he has stored this computer.
+        s.admit("ben").unwrap();
+        assert!(!refuses() && s.teammates("").unwrap() == 1);
+        // They talk. A second invite between them changes nothing, so a removal right after it counts.
+        s.note_refusal("ben", false).unwrap();
+        s.admit("ben").unwrap();
+        assert!(refuses() && s.teammates("").unwrap() == 0);
+    }
+
+    #[test]
     fn a_former_team_stays_out_until_somebody_vouches_for_it() {
         let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
         let team = |s: &Store| s.team().unwrap().into_iter().map(|peer| peer.id).collect::<Vec<_>>();
@@ -747,6 +779,22 @@ mod tests {
         s.admit("ben").unwrap();
         assert!(s.former().unwrap().is_empty() && team(&s).len() == 4);
         assert!(s.removed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_new_key_is_needed_only_without_a_team_and_after_two_removed_each_other() {
+        let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        s.admit("ben").unwrap();
+        s.update_team(&[], &["ben".into()]).unwrap();
+        assert!(!s.needs_new_key().unwrap(), "he may still know this one");
+        s.note_refusal("ben", true).unwrap();
+        assert!(s.needs_new_key().unwrap());
+        s.admit("amy").unwrap();
+        assert!(!s.needs_new_key().unwrap(), "amy knows only the present key");
+        s.update_team(&[], &["amy".into()]).unwrap();
+        assert!(s.needs_new_key().unwrap());
+        s.note_new_key().unwrap();
+        assert!(!s.needs_new_key().unwrap(), "once is enough");
     }
 
     #[test]
