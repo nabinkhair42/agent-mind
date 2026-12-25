@@ -231,6 +231,9 @@ impl App {
             {
                 session.state = if last.is_some() { State::Unknown } else { State::Looking };
                 session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
+            } else if session.state == State::Finished && matches!(session.agent, Some(Agent::OpenCode | Agent::Copilot)) {
+                session.goes_on = messaging::starts_again(&store, session.id.trim_start_matches("session:")).map_err(text)?;
+                session.needs_app = session.goes_on && session.agent == Some(Agent::Copilot) && !self.agents.vscode_runs();
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();

@@ -59,8 +59,12 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Change the order of waiting follow-ups | Not planned yet |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
-| Send to an OpenCode session while its background server runs | Built |
-| Send to a GitHub Copilot session that is open in VS Code | Built |
+| Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
+| Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it | Built; the window does not offer to open VS Code yet |
+| One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
+| After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again | Built in the engine, not yet in the window |
+| Send one waiting follow-up into the running turn, for OpenCode and for Copilot in VS Code | Built in the engine, not yet in the window |
+| Say that nobody knows what a session does while its agent does not answer | Built |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written in the engine; its tests have not run yet |
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Written in the engine; its tests have not run yet |
 | List the files of a project for `@`, here and on another computer | Written in the engine; its tests have not run yet |

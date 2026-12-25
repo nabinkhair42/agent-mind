@@ -60,7 +60,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 
 - **One for each data folder.** A lock file keeps a second one from starting.
 - **It runs without a window.** On a Mac it keeps running when the window is closed, and the Dock opens the window again. On Windows and Linux there would be no way back to the window, so closing it quits. On every system, `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
-- **The parts fail separately.** Reading, watching agents, sending follow-ups and team sync each have their own thread and their own connection to the graph, and start again after a failure.
+- **The parts fail separately.** Reading, watching agents, sending follow-ups and team sync each have their own thread and their own connection to the graph, and start again after a failure. Every agent has two of its own, one that watches and one that sends, so one that is slow or silent holds up no other.
 - **It hides where a session lives.** The window names a session, never a folder or a computer. `App::elsewhere` in `crates/engine/src/app.rs` finds out whose it is, and the engine asks that computer when it is not this one.
 - **A teammate that is offline holds up nothing.** The engine keeps a connection to each one, asks what its sessions do whenever that computer calls, and every 30 seconds in case a call was missed. It remembers the answer. The overview only reads that, and a request to a computer known to be offline fails at once. Which sessions were open there, and why one took no follow-ups, is also kept in the graph (`meta`, `open:<computer>`), so that the window can say after a restart that a follow-up would reach nobody.
 - **Two computers sync only when one of them has something new.** Whoever has news calls the others at once. For each teammate the engine remembers, in memory only, what that computer was last told: the last own change, the name, the address, the members and the removals. After a sleep or a lost connection it syncs only when one of these is different now. A sync every five minutes finds whatever was missed.
@@ -72,12 +72,16 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 
 ## Follow-ups
 
-A follow-up is a row in the queue with the status waiting, sending, sent or failed.
+A follow-up is a row in the queue with the status waiting, sending, given, sent or failed.
 
-- Only one process can claim a row, and a session never has two in progress, so order is kept.
+- Only one process can claim a row, and a session never has two in progress, so order is kept. The next one goes only when the agent started on the one before and is free again.
 - If AgentMind stops in the middle of sending, the row becomes failed, not waiting. The message may have arrived, and sending it twice could make an agent do the work twice. The person decides.
 - A person can change or remove a row while it waits. That is one statement which also checks that the row still waits and still has the text the person saw, so it wins against a send at the same moment completely or not at all.
-- "Sent" means the agent accepted the message, not that it answered.
+- "Given" means that the agent took the message. "Sent" means that its own transcript shows that it started on it, not that it answered. [What shows that a follow-up arrived](agents.md#what-shows-that-a-follow-up-arrived) has the details.
+- After a stop by the person, an error, used-up credit or a follow-up that failed, the queue of that session pauses (`turn`, written by `src/turns.rs`) and keeps its order. It goes on when the person says so or writes something new, and after used-up credit by itself once the time has passed that the agent named. New words bring no credit, and a teammate's never end a pause.
+- While a person edits a waiting row, it and those behind it are held (`held`). That ends by itself 30 seconds after the window last said so.
+- "Send now" (`now`) puts one row before the others and into the running turn, for the person at this computer only: [decision 0007](adr/0007-send-now.md). When the turn has ended by then, it goes as a normal one.
+- What waits for 7 days fails, here as on another computer.
 - A person can give a waiting row another place (`place`, or else its id). Only rows that wait in the same queue change places, in one transaction, so an agent that takes one at that moment gets the first of the old or of the new order. A teammate can only move their own rows among themselves.
 - A row whose text begins with `/` is a command. The engine takes one only when the session's own agent lists it, and never from or for another computer: a follow-up from there begins with who sent it.
 - A follow-up for another computer waits here until that computer can be reached, for 7 days at most. If it stays away longer, the follow-up fails. Else it goes to the queue there, once: each try carries the same request id, which that computer remembers for 7 days. When an answer was lost, it goes again with that id, and it can no longer be changed.

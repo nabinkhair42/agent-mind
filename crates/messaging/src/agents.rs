@@ -152,6 +152,13 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+
+/// OpenCode's window starts the same server, and uses this one when it is opened later.
+pub fn start_opencode() -> Res<()> {
+    if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
+}
+
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
