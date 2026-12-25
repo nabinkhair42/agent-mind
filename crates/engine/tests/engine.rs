@@ -523,7 +523,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let page = other.follow(&format!("session:{THEIRS}"), move |live| drop(tell.send(live)));
     let thinks = Some(Doing::Thinks("Counting apples".into()));
     let begun = Instant::now();
-    while !told_live.recv_timeout(Duration::from_secs(20)).is_ok_and(|live| live.doing == thinks && live.thought == "I look.") {
+    while !told_live.recv_timeout(Duration::from_secs(20)).is_ok_and(|live| live.doing == thinks && live.steps.iter().any(|now| now.step.more == "I look.")) {
         assert!(begun.elapsed() < Duration::from_secs(40));
     }
     let said = || other.messages(&format!("session:{THEIRS}"), Place::Latest).unwrap().messages.last().unwrap().body == "Three apples.";

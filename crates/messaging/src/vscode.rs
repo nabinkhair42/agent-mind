@@ -649,11 +649,11 @@ mod tests {
                 first.get_or_insert(did.clone());
                 turn.take(did, at);
             }
-            silent < 2 || turn.live(now()).thought.is_empty()
+            silent < 2 || !turn.live(now()).steps.iter().any(|now| now.step.more == "Three so")
         });
         assert!(left.unwrap());
         let live = turn.live(now());
-        assert_eq!((first, live.thought.as_str(), live.since), (Some(Did::Rested), "Three so", Some(1767323045)));
+        assert_eq!((first, live.since), (Some(Did::Rested), Some(1767323045)));
         assert!(live.words.is_empty(), "what was said to its end before is in the transcript");
         let left = || calls.lock().unwrap().iter().any(|c: &Value| c["method"] == "unsubscribe" && c["params"]["channel"] == "ahp-chat:/1");
         let began = Instant::now();

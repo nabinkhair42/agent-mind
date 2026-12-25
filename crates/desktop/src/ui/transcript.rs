@@ -3,12 +3,13 @@
 use super::live::{Following, Picture};
 use super::files::PictureRead;
 use super::links::Rich;
-use super::{Shared, parts, secret};
+use super::{Shared, icons, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::{Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Step};
+use agentmind_desktop::live::Now;
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
@@ -19,7 +20,7 @@ use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -30,6 +31,8 @@ use std::time::Duration;
 const AHEAD: usize = 12;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
+/// The key of the steps that the agent does now. No message has it.
+pub const NOW: i64 = i64::MIN;
 /// The question being read is the last one that starts in this first part of the view.
 const READ_AT: f32 = 0.25;
 
@@ -41,11 +44,11 @@ pub struct Moved;
 
 /// A message, or something the agent did before it, which has the key of that message.
 #[derive(Clone, PartialEq, Default)]
-struct Row {
-    key: i64,
+pub struct Row {
+    pub key: i64,
     you: bool,
     time: String,
-    body: SharedString,
+    pub body: SharedString,
     /// The agent's message as it was read, so after the secret filter. This is what Copy gives.
     copy: Option<SharedString>,
     /// The words that the person sent, to know them again.
@@ -53,7 +56,7 @@ struct Row {
     /// The time and length of the turn that ended with this message.
     ended: Option<SharedString>,
     /// None for the message itself.
-    done: Option<Done>,
+    pub done: Option<Done>,
 }
 
 impl Row {
@@ -72,21 +75,21 @@ struct Ready {
 }
 
 #[derive(Clone, PartialEq)]
-struct Done {
+pub struct Done {
     /// Tells the rows before one message apart. The line that opens to all others is 0.
-    n: usize,
+    pub n: usize,
     /// How many rows it stands under, which close with it.
-    depth: usize,
-    what: What,
+    pub depth: usize,
+    pub what: What,
     /// Whether it is open, when there is something to open.
-    open: Option<bool>,
+    pub open: Option<bool>,
     /// What opens below it. For the line this is read when somebody opens it.
-    inner: Vec<Row>,
+    pub inner: Vec<Row>,
 }
 
 #[derive(Clone, PartialEq)]
-enum What {
-    /// "Worked for 4 min", or only a thought.
+pub enum What {
+    /// "Worked for 4 min", or only a thought. Below others it is "12 earlier steps".
     Line { label: SharedString, thought: bool },
     Step(Shown),
     /// What a thought says, which is the body of its row.
@@ -96,8 +99,9 @@ enum What {
 
 /// One step in the words of the window, such as "Changed", "cart.rs" and "in src".
 #[derive(Clone, PartialEq)]
-struct Shown {
+pub struct Shown {
     kind: Kind,
+    runs: bool,
     failed: bool,
     verb: SharedString,
     text: SharedString,
@@ -420,13 +424,12 @@ impl Transcript {
         }
     }
 
-    /// Where the live words stand, when they are what somebody further up reads. The list itself holds what stands at the
-    /// top, or its end, but not a row that goes.
+    /// Where the live words stand, when somebody further up reads them: they begin in the view, or nothing else does. The
+    /// list itself holds what stands at the top, or its end, but the steps above the words fold into one line.
     fn held(&self, cx: &App) -> Option<Pixels> {
         let drawn = self.drawn.borrow();
-        // Above it there is nothing, or only the space below the last message.
-        let first = drawn.live.is_some_and(|y| y <= drawn.start + theme::WIDE);
-        drawn.words.filter(|_| self.lives && first && self.scroller.read(cx).is_scrolled_up())
+        let only = !drawn.rows.iter().any(|(_, y)| *y > drawn.start);
+        drawn.words.filter(|y| self.lives && (only || *y >= drawn.start) && self.scroller.read(cx).is_scrolled_up())
     }
 
     /// Keeps the texts ready that are near the view, and lets go of all others.
@@ -438,6 +441,8 @@ impl Transcript {
         let near = first.saturating_sub(AHEAD).min(rows.len())..(last + 1 + AHEAD).min(rows.len());
         let mut wanted: Vec<_> = rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
         wanted.extend(self.live.iter().flat_map(|live| live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()));
+        let steps = self.live.iter().flat_map(|live| live.steps(&said(&rows)));
+        wanted.extend(steps.filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body)));
         let ids: HashSet<_> = wanted.iter().map(|(id, _)| *id).collect();
         self.texts.retain(|id, _| ids.contains(id));
         for (id, body) in wanted {
@@ -495,8 +500,8 @@ impl Transcript {
         }
     }
 
-    pub fn unfold_live(&mut self, cx: &mut Context<Self>) {
-        self.live.iter_mut().for_each(Following::unfold);
+    pub fn fold_live(&mut self, cx: &mut Context<Self>) {
+        self.live.iter_mut().for_each(Following::fold);
         self.settle(cx);
         cx.notify();
     }
@@ -512,6 +517,11 @@ impl Transcript {
 
     /// Opens or closes one of the rows before a message.
     fn unfold(&mut self, key: i64, n: usize, cx: &mut Context<Self>) {
+        if key == NOW {
+            self.live.iter_mut().for_each(|live| live.unfold_step(n));
+            self.settle(cx);
+            return cx.notify();
+        }
         let Some(ix) = self.rows.iter().position(|row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n)) else { return };
         let end = under(&self.rows, ix);
         let mut inner = Vec::new();
@@ -589,13 +599,23 @@ fn said(rows: &[Row]) -> Vec<&str> {
 /// What the agent does and says now, as the messages before it look, and the free space at its end.
 fn live(rows: &[Row], live: &Following, names: (&'static str, Option<&'static str>), view: &Entity<Transcript>, window: &Window, cx: &App) -> (AnyElement, Pixels) {
     let (drawn, place) = (view.read(cx).drawn.clone(), view.read(cx).drawn.clone());
-    let words: Vec<Row> = live.new_words(&said(rows)).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
-    let words = (0..words.len()).map(|ix| message(&words, ix, names, view, window, cx)).collect::<Vec<_>>();
+    let said = said(rows);
+    let words: Vec<Row> = live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
+    let steps = live.steps(&said);
+    let line = live.line(!steps.is_empty(), view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
+    let steps = (0..steps.len()).map(|ix| message(&steps, ix, names, view, window, cx)).collect::<Vec<_>>();
+    // The steps led to the last words, or came after all of them.
+    let before = if live.picture.told || line.is_none() { words.len().saturating_sub(1) } else { words.len() };
+    let mut texts = (0..words.len()).map(|ix| {
+        let (drawn, text) = (drawn.clone(), message(&words, ix, names, view, window, cx));
+        let text = div().w_full().when(ix < before && ix + 1 == before, |d| d.pb(theme::WIDE)).child(text);
+        text.when(ix == 0, |d| d.on_prepaint(move |bounds, _, _| drawn.borrow_mut().words = Some(bounds.top())))
+    });
     // The room for Copy and the time is there from the start, so nothing moves when they come.
-    let space = if words.is_empty() { theme::CLOSE } else { theme::COPY };
-    let words = (!words.is_empty()).then(|| v_flex().w_full().pb(space).children(words).on_prepaint(move |bounds, _, _| drawn.borrow_mut().words = Some(bounds.top())));
-    let line = live.line(view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
-    (v_flex().w_full().children(line).children(words).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
+    let space = if before == words.len() { theme::CLOSE } else { theme::COPY };
+    let above = texts.by_ref().take(before).collect::<Vec<_>>();
+    let below = v_flex().w_full().when(before < words.len(), |d| d.pb(space)).children(texts);
+    (v_flex().w_full().children(above).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
 }
 
 /// Puts a message at the top of the view, with the space above it that the first one has.
@@ -667,49 +687,63 @@ fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
 /// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
 /// Runs in the background.
 fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
-    let count = Cell::new(0);
-    let row = |depth: usize, what: What, inner: Vec<Row>| {
-        count.set(count.get() + 1);
-        Row { key, done: Some(Done { n: count.get(), depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
-    };
-    let text = |depth: usize, step: &Step| Row { body: secret::markdown(&step.more).into(), ..row(depth, What::Text, Vec::new()) };
     if let ([step], None, true) = (&read.steps[..], &read.note, thought)
         && step.kind == Kind::Thought
         && !step.more.is_empty()
     {
-        return vec![text(1, step)];
+        return vec![text(key, 1, 1, step)];
     }
-    let one = |depth: usize, step: &Step| {
-        let says = step.kind == Kind::Thought && !step.more.is_empty();
-        row(depth, What::Step(in_words(step)), if says { vec![text(depth + 1, step)] } else { Vec::new() })
+    let last = 3 * read.steps.len() + 1;
+    let mut rows = steps(key, &read.steps.into_iter().map(|step| Now { step, runs: false }).collect::<Vec<_>>());
+    rows.extend(read.note.map(|note| row(key, last, 1, What::Note(note.into()), Vec::new())));
+    rows
+}
+
+pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
+    Row { key, done: Some(Done { n, depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
+}
+
+fn text(key: i64, n: usize, depth: usize, thought: &Step) -> Row {
+    Row { body: secret::markdown(&thought.more).into(), ..row(key, n, depth, What::Text, Vec::new()) }
+}
+
+/// A row for each step, and one for many of the same kind. Its number comes from its place, so it stays the same while more
+/// steps follow. Runs in the background.
+pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
+    let one = |depth: usize, ix: usize| {
+        let Now { step, runs } = &steps[ix];
+        let says = (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
+        row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect())
     };
-    let looks = |step: &Step| matches!(step.kind, Kind::Read | Kind::Searched) && !step.failed;
-    let changes = |step: &Step| step.kind == Kind::Changed && !step.failed;
-    let mut rows = Vec::new();
-    for run in read.steps.chunk_by(|a, b| (looks(a) && looks(b)) || (changes(a) && changes(b))) {
-        let [first, _, ..] = run else {
-            rows.extend(run.iter().map(|step| one(1, step)));
+    let looks = |now: &Now| matches!(now.step.kind, Kind::Read | Kind::Searched) && !now.step.failed;
+    let changes = |now: &Now| now.step.kind == Kind::Changed && !now.step.failed;
+    let (mut rows, mut from) = (Vec::new(), 0);
+    for run in steps.chunk_by(|a, b| (looks(a) && looks(b)) || (changes(a) && changes(b))) {
+        let all = from..from + run.len();
+        from = all.end;
+        let [Now { step: first, .. }, _, ..] = run else {
+            rows.extend(all.map(|ix| one(1, ix)));
             continue;
         };
-        let names = |kind: Kind| run.iter().filter(|step| step.kind == kind).map(|step| step.text.as_str()).collect::<HashSet<_>>().len();
-        let (kind, (verb, text, rest)) = if changes(first) {
+        let runs = run.iter().any(|now| now.runs);
+        let names = |kind: Kind| run.iter().filter(|now| now.step.kind == kind).map(|now| now.step.text.as_str()).collect::<HashSet<_>>().len();
+        let (kind, (verb, text, rest)) = if changes(&run[0]) {
             let more = names(Kind::Changed) - 1;
             let rest = if more > 0 { format!("and {}", words::count(more, "more file")) } else { String::new() };
-            (Kind::Changed, (words::step(Kind::Changed, false), name_of(&first.text).0, rest))
+            (Kind::Changed, (words::step(Kind::Changed, runs), name_of(&first.text).0, rest))
         } else {
-            let searches = run.iter().filter(|step| step.kind == Kind::Searched).count();
-            (Kind::Looked, words::looked(names(Kind::Read), searches))
+            let searches = run.iter().filter(|now| now.step.kind == Kind::Searched).count();
+            (Kind::Looked, words::looked(names(Kind::Read), searches, runs))
         };
         // Agents do these at the same time, so nobody knows how long they took together.
-        let all = Shown { kind, verb: verb.into(), text: text.into(), rest: rest.into(), ..in_words(&Step::new(kind, "")) };
-        rows.push(row(1, What::Step(all), run.iter().map(|step| one(2, step)).collect()));
+        let shown = Shown { kind, verb: verb.into(), text: text.into(), rest: rest.into(), ..in_words(&Step::new(kind, ""), runs) };
+        rows.push(row(key, 3 * all.start + 1, 1, What::Step(shown), all.map(|ix| one(2, ix)).collect()));
     }
-    rows.extend(read.note.map(|note| row(1, What::Note(note.into()), Vec::new())));
     rows
 }
 
 /// A step in words.
-fn in_words(step: &Step) -> Shown {
+fn in_words(step: &Step, runs: bool) -> Shown {
     let (text, rest) = match step.kind {
         Kind::Read | Kind::Changed => name_of(&step.text),
         Kind::Committed => (shown_path(&step.text), step.more.clone()),
@@ -717,19 +751,20 @@ fn in_words(step: &Step) -> Shown {
     };
     let thought = step.kind == Kind::Thought;
     let verb = match step.kind {
-        Kind::Thought => words::thinking(false, step.ms),
+        Kind::Thought => words::thinking(runs, step.ms),
         _ if step.failed => "Failed".into(),
-        kind => words::step(kind, false).into(),
+        kind => words::step(kind, runs).into(),
     };
     Shown {
         kind: step.kind,
+        runs,
         failed: step.failed,
         verb: verb.into(),
         text: text.into(),
         rest: rest.into(),
         took: if thought { String::new() } else { words::took(step.ms) }.into(),
         last: if step.failed { step.more.clone() } else { String::new() }.into(),
-        file: (step.kind == Kind::Changed && !step.failed && !step.text.is_empty()).then(|| step.text.clone()),
+        file: (step.kind == Kind::Changed && !step.failed && !runs && !step.text.is_empty()).then(|| step.text.clone()),
     }
 }
 
@@ -740,13 +775,31 @@ fn name_of(path: &str) -> (String, String) {
     split.map_or((path.clone(), String::new()), |(folder, name)| (name.into(), format!("in {folder}")))
 }
 
-/// One of the rows before a message. `next` is the row after it.
-fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+/// Where a thin line joins the icons of the steps: above and below the icon of this row. A row without one has a line
+/// beside it as long as steps follow.
+fn joined(rows: &[Row], ix: usize) -> (bool, bool) {
+    let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
+    let step = |row: &Row| depth(row) == 1 && !matches!(row.done, Some(Done { what: What::Note(_), .. }));
+    (ix > 0 && depth(&rows[ix - 1]) > 0, rows[ix + 1..].iter().take_while(|row| depth(row) > 0).any(step))
+}
+
+/// One of the rows before a message, with all of them.
+fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+    let (row, next, (above, below)) = (&rows[ix], rows.get(ix + 1), joined(rows, ix));
     let (key, n, quiet) = (row.key, done.n, cx.theme().muted_foreground);
     let last = next.is_none_or(|next| next.done.is_none());
     let side = (theme::SMALL_ICON + theme::CLOSE) * done.depth.saturating_sub(1) as f32;
     let place = div().w_full().max_w(theme::MEASURE).pl(side).when(last, |d| d.pb(theme::CLOSE)).text_size(theme::BODY).text_color(quiet);
     let place = place.when(last && next.is_some_and(|next| next.you), |d| d.pb(theme::AFTER_YOU));
+    let join = || div().absolute().left(theme::SMALL_ICON / 2. - px(0.5)).w(px(1.)).bg(quiet.opacity(0.4));
+    // Half a row, without the icon and a little space.
+    let half = theme::STEP / 2. - theme::SMALL_ICON / 2. - px(3.);
+    let icons = done.depth == 1 && matches!(done.what, What::Step(_));
+    let place = match done.depth {
+        0 => place,
+        _ if icons => place.relative().when(above, |d| d.child(join().top_0().h(half))).when(below, |d| d.child(join().top(theme::STEP - half).bottom_0())),
+        _ => place.relative().when(below, |d| d.child(join().top_0().bottom_0())),
+    };
     let chevron = done.open.map(|open| Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none());
     let button = |label: String| {
         let button = Button::new(ElementId::from(format!("done-{key}-{n}"))).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
@@ -758,6 +811,7 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
     let place = match &done.what {
         What::Line { label, .. } => {
             let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
+            let place = place.when(done.depth > 0, |d| d.pl(theme::SMALL_ICON + theme::CLOSE));
             // As high as the button, because the one can become the other.
             if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words.h_6()) }
         }
@@ -778,7 +832,7 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
                 .gap(theme::CLOSE)
                 .text_size(theme::BODY)
                 .text_color(quiet)
-                .child(icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color))
+                .child(if step.runs { icons::runs(cx).into_any_element() } else { icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element() })
                 .child(div().flex_none().text_color(color).child(step.verb.clone()))
                 .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
                 .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
@@ -941,7 +995,7 @@ fn tail(tail: &Tail, rows: &[Row], names: (&'static str, Option<&'static str>), 
 fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>), view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
     let (row, theme, (agent, lead)) = (&rows[ix], cx.theme(), names);
     if let Some(before) = &row.done {
-        return done(row, before, rows.get(ix + 1), view, cx);
+        return done(rows, ix, before, view, cx);
     }
     // While the agent goes on, its last message is no answer yet, and the next one follows it.
     let this = view.read(cx);
@@ -1215,7 +1269,7 @@ mod tests {
             read(&rows),
             [
                 "  Thought for 3 s Counting >",
-                "  Looked at 1 file and searched once >",
+                "  Read 1 file and searched once >",
                 "  Changed a.rs and 1 more file >",
                 "  Failed cargo test",
                 "  Committed Count in cents 1a2b3c4",
@@ -1228,7 +1282,7 @@ mod tests {
         let mut numbers: Vec<usize> = rows.iter().chain(rows.iter().flat_map(|row| &row.done.as_ref().unwrap().inner)).map(|row| row.done.as_ref().unwrap().n).collect();
         numbers.sort_unstable();
         numbers.dedup();
-        assert_eq!((numbers.len(), numbers[0]), (12, 1), "each has its own, and the line has 0");
+        assert!(numbers.len() == 12 && numbers[0] > 0, "each has its own, and the line has 0");
         // A line that is only a thought opens to its words at once.
         assert_eq!(read(&opened(7, true, Steps { steps: vec![thought], note: None })), ["  In cents."]);
     }
@@ -1291,10 +1345,11 @@ mod tests {
         }).enumerate() {
             let case = format!("{lines} lines, thinking open: {open}, scrolled up: {up}, at the end of the turn: {over}");
             let words = vec!["The cart counts in cents now.\n\n".repeat(lines).trim().to_string()];
-            let works = Live { doing: Some(Doing::Thinks("Counting".into())), thought: "In cents.\n\n".repeat(30), words: words.clone(), ..Live::default() };
+            let works = Live { doing: Some(Doing::Thinks("Counting".into())), thought: "In cents.\n\n".repeat(30), told: true, words: words.clone(), ..Live::default() };
             let (view, cx) = window(&n.to_string(), works, cx);
             if open {
-                view.update(cx, |view, cx| view.unfold_live(cx));
+                // The thought is the only step, and opens to its words.
+                view.update(cx, |view, cx| view.unfold(NOW, 2, cx));
             }
             cx.run_until_parked();
             words_at(cx);

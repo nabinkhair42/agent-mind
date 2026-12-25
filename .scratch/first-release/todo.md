@@ -12,7 +12,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | What | Branch | Next step |
 |---|---|---|
 | Finding, disconnecting and reconnecting computers (issue 39) | none, merged | Built: AgentMind looks on every network in two ways at once, and one open firewall should be enough. Not proven between the real Mac and PC. When it fails, `finding.log` from both computers says why |
-| A running session as it happens, thinking and steps (issue 39) | `live-session` | Being built |
+| A running session as it happens, thinking and steps (issue 39) | none, merged | Finished. Every step shows within half a second, also without the add-on. Left, by hand: real agents, the moving star, less motion. The owner decides whether a teammate's session shows its steps too |
 | Link cards, files, tables and pictures in a session (issue 39) | none, merged | Finished. Tried with a stand-in for `gh` only. Left: one real pull request, and opening a file in VS Code |
 | Buttons, badges, toasts and skeletons (issue 39) | none, merged | Finished. Left, by hand: a toast that closes by itself, less motion, a screen reader, Windows |
 | Menu bar, version and updates (issue 39) | none, merged | Finished. Left: every menu by hand, also with the window closed; a new version over a running one; Windows. The owner decides where new versions come from and who keeps the key; until then nothing is looked for |

@@ -4,14 +4,17 @@ use crate::theme;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::words;
 use gpui_kit::assets::Assets;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable as _, tooltip::Tooltip};
 use gpui_kit::*;
 use std::borrow::Cow;
+use std::f32::consts::FRAC_PI_4;
+use std::time::Duration;
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
 #[include = "agentmind.svg"]
+#[include = "working-*.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
@@ -38,6 +41,25 @@ impl AssetSource for Icons {
 /// The mark of AgentMind itself, in the color of the text around it.
 pub fn agentmind() -> Icon {
     Icon::empty().path("agentmind.svg")
+}
+
+/// Turns while something runs. The graphics card moves the picture that is there, so nothing is drawn again. It stands
+/// still for somebody who wants less motion, and in a window that nobody sees.
+pub fn runs(cx: &App) -> impl IntoElement + use<> {
+    let turns = TimedTransformation::rotation(Duration::from_millis(1200), Transformation::default());
+    svg().path(IconName::LoaderCircle.path()).size(theme::SMALL_ICON).flex_none().text_color(cx.theme().foreground).with_timed_transformation(turns)
+}
+
+/// The sign of an agent that works: a small star of ours whose long and short rays change places. `moves` is false while it
+/// waits. See `runs` for what the motion costs.
+pub fn works(moves: bool, cx: &App) -> impl IntoElement + use<> {
+    let ray = |path: &'static str, from: f32, to: f32| {
+        let pose = |size_of: f32, turn: f32| Transformation::scale(size(size_of, size_of)).with_rotation(radians(turn));
+        let changes = TimedTransformation::new(Duration::from_millis(2400)).from(pose(from, 0.)).to(pose(to, FRAC_PI_4)).with_easing(Easing::EaseInOut).alternate();
+        let color = if moves { cx.theme().link } else { cx.theme().muted_foreground };
+        svg().path(path).absolute().size_full().text_color(color).with_timed_transformation(if moves { changes } else { pose(from, 0.).into() })
+    };
+    div().relative().flex_none().size(theme::SMALL_ICON).child(ray("working-long.svg", 1., 0.55)).child(ray("working-short.svg", 0.55, 1.))
 }
 
 /// This computer, or another one.
