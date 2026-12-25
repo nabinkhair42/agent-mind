@@ -155,6 +155,14 @@ _Avoid_: Link, key
 What a computer proves with that it is the same one as before. One that comes back after it was removed gets a new key, so it counts as a new computer.
 _Avoid_: Identity, certificate
 
+**Disconnect**:
+To break the connection to a computer of the team, on this computer, until a person presses Reconnect here. It stays in the list, and its sessions leave every list but stay stored.
+_Avoid_: Block, pause, sign out
+
+**Remove**:
+To take a computer out of the whole team for good. It comes back only with an invite or a comparison, as a new computer.
+_Avoid_: Delete, disconnect, forget
+
 **Look for computers**:
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.
 _Avoid_: Scan, discover, pair

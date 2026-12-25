@@ -374,12 +374,12 @@ silent() { local kinds=$1 n; shift; for n in "$@"; do c "$n" iptables -A OUTPUT 
 astray() { docker network create --internal "$p-b" >/dev/null; docker network connect "$p-b" "$p-c2"; c 2 ip route add 224.0.0.0/4 dev eth1; }
 # meet <what> <command...>: c1 and c2 are new, with nothing that helps them from outside. After the command, c1 calls c2.
 meet() {
-    local what=$1 said other; shift
+    local what=$1 said there other; shift
     team=2 servers=none; begin; computers 1 2 a; up 1; up 2; "$@"
     c 2 computer ask find c1 wait "$limit" >"/tmp/$p-found" 2>&1 & other=$!
-    said=$(c 1 computer ask find c2 call "$limit" 2>&1); wait $other
-    if [ "${said%% *}" = "$(cut -d' ' -f1 "/tmp/$p-found")" ] && [[ $said == *connected* ]]; then say "ok     $what: ${said#* }"
-    else say "FAULT  $what: c1 $said; c2 $(cat "/tmp/$p-found")"; failed=1; fi
+    said=$(c 1 computer ask find c2 call "$limit" 2>&1); wait $other; there=$(cat "/tmp/$p-found")
+    if [ "${said%% *}" = "${there%% *}" ] && [[ $said == *connected* ]]; then say "ok     $what: ${said#* }"
+    else say "FAULT  $what: c1 $said; c2 $there"; failed=1; fi
     since=$(now); step "$what, then sync" "$limit" 1 2
 }
 nearby() {

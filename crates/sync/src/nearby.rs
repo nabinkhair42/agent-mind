@@ -1,7 +1,7 @@
 //! Finds computers on the same network, and lets two people connect theirs by comparing six digits.
 
 use crate::contact::{address, closed_with, other_version, possible, receive, send};
-use crate::hello::{self, Greeter};
+use crate::hello::{self, Greeter, Log};
 use crate::invites::Whole;
 use crate::{CONNECT_WAIT, Error, HELLO_WAIT, Invited, MAX_ADDRESSES, MAX_SHORT, MESSAGE_WAIT, Res, Team, clean_name, limits};
 use agentmind::store::held;
@@ -206,14 +206,16 @@ impl Team {
     pub async fn look_nearby(self: &Arc<Self>) -> Res<Looking> {
         let endpoint = way()?.bind().await?;
         let name = shown_name(&self.name().await?);
-        let finder = find(endpoint.clone(), name.clone());
+        let path = self.data.join("finding.log");
+        let log = tokio::task::spawn_blocking(move || Log::new(&path)).await?;
+        let finder = find(endpoint.clone(), name.clone(), log);
         Ok(self.look(endpoint, name, finder, TIMES))
     }
 
     pub(crate) fn look(self: &Arc<Self>, endpoint: Endpoint, name: String, finder: Finder, times: Times) -> Looking {
         let (presses, pressed) = mpsc::unbounded_channel();
         let shown = Arc::new(Shown::default());
-        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), name, times, rows: Vec::new(), joined: Vec::new(), crowded: false, blocked: false, tries: 0, team_names: Vec::new() };
+        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), name, times, rows: Vec::new(), joined: Vec::new(), crowded: false, blocked: false, log: finder.log.clone(), tries: 0, team_names: Vec::new() };
         tokio::spawn(look.run(finder, pressed));
         Looking { team: self.clone(), shown, presses }
     }
@@ -251,27 +253,28 @@ pub(crate) struct Finder {
     pub(crate) seen: mpsc::Receiver<Seen>,
     /// The computer that is called now. It hears that, and opens its firewall.
     pub(crate) calling: watch::Sender<Option<EndpointId>>,
+    pub(crate) log: Log,
     /// Ends with this.
     pub(crate) _task: JoinSet<()>,
 }
 
 /// Announces this computer and finds others in two ways at once, because many networks and firewalls let only one through.
-fn find(endpoint: Endpoint, name: String) -> Finder {
+fn find(endpoint: Endpoint, name: String, log: Log) -> Finder {
     let ((tell, seen), mut _task) = (mpsc::channel(64), JoinSet::new());
     let (calling, called) = watch::channel(None);
-    let (at, says, said) = (endpoint.clone(), name.clone(), tell.clone());
+    let (at, says, said, notes) = (endpoint.clone(), name.clone(), tell.clone(), log.clone());
     _task.spawn(async move {
-        match hello::socket().await {
-            Ok(socket) => drop(Greeter { endpoint: at, name: says, socket, port: hello::PORT, calling: called, tell: said }.run(hello::networks).await),
+        match hello::socket(&notes).await {
+            Ok(socket) => drop(Greeter { endpoint: at, name: says, socket, port: hello::PORT, calling: called, tell: said, log: notes }.run(hello::networks).await),
             Err(e) => drop(said.send(Seen::Broken(format!("The system does not let it: {e}."))).await),
         }
     });
-    _task.spawn(announce(endpoint, name, tell));
-    Finder { seen, calling, _task }
+    _task.spawn(announce(endpoint, name, tell, log.clone()));
+    Finder { seen, calling, log, _task }
 }
 
 /// With small messages to everyone on the network (mDNS).
-async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>) {
+async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>, log: Log) {
     let mut addrs = endpoint.watch_addr();
     loop {
         let here = addrs.get();
@@ -284,7 +287,7 @@ async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>) {
                 held(&running).take();
             }
         };
-        let nets = hello::networks().await.iter().map(|net| net.addr()).collect();
+        let nets = hello::networks(log.clone()).await.iter().map(|net| net.at.addr()).collect();
         // A key as it is usually written is too long for a name on the network.
         let me = BASE32_NOPAD.encode(endpoint.id().as_bytes()).to_ascii_lowercase();
         let start = || {
@@ -297,10 +300,13 @@ async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>) {
             Ok::<_, Error>(finder.spawn(&Handle::current())?)
         };
         match start() {
-            Ok(guard) => *held(&running) = Some(guard),
+            Ok(guard) => {
+                *held(&running) = Some(guard);
+                log.say("mDNS: started".into());
+            }
             Err(e) => {
                 // The other way goes on.
-                eprintln!("agentmind: mDNS does not work here: {e}");
+                log.say(format!("mDNS does not work here: {e}"));
                 sleep(Duration::from_secs(30)).await;
                 continue;
             }
@@ -460,6 +466,7 @@ struct Look {
     joined: Vec<EndpointId>,
     crowded: bool,
     blocked: bool,
+    log: Log,
     /// Comparisons that did not end in a match.
     tries: usize,
     team_names: Vec<String>,
@@ -487,7 +494,12 @@ impl Look {
                     None => attempt = None,
                 },
                 Some(seen) = async { finder.as_mut()?.seen.recv().await }, if finder.is_some() => match seen {
-                    Seen::There(addr, name) => self.found(addr, &name, false),
+                    Seen::There(addr, name) => {
+                        if addr.id != self.endpoint.id() {
+                            self.log.say("mDNS: heard a computer".into());
+                        }
+                        self.found(addr, &name, false);
+                    }
                     Seen::Heard(addr, name) => self.found(addr, &name, true),
                     Seen::Silent(id) => self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| row.heard = None),
                     Seen::Blocked(blocked) => self.blocked = blocked,
@@ -652,6 +664,13 @@ impl Look {
 
     fn ended(&mut self, step: Step) {
         self.tries += usize::from(self.shown.spent.swap(false, Ordering::SeqCst));
+        match &step {
+            Step::Connected { .. } => self.log.say("Connecting: done".into()),
+            // Its text can have names.
+            Step::Failed(Why::NotJoined(_)) => self.log.say("Connecting: the digits were the same, but it did not join".into()),
+            Step::Failed(why) => self.log.say(format!("Connecting: {why:?}")),
+            _ => {}
+        }
         self.shown.step(step);
     }
 }

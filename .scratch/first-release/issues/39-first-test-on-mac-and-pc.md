@@ -11,10 +11,22 @@ The list comes from a call, so single words can be misheard. Where a point is un
 ## Computers (`connections`)
 
 - [ ] "Look for computers" finds the PC on the same network. It found nothing, while the invite worked at once
-- [ ] The text shown when nothing is found is short
-- [ ] Two separate actions: "Disconnect" breaks the connection and can be undone with "Reconnect"; "Remove" deletes the computer from the list
-- [ ] The board and the sidebar follow at once when a computer is disconnected, connected again or removed
-- [ ] The changes of a session on such a computer say in few words why they cannot be read, and no button there does nothing
+- [x] The text shown when nothing is found is short
+- [x] Two separate actions: "Disconnect" breaks the connection and can be undone with "Reconnect"; "Remove" deletes the computer from the list
+- [x] The board and the sidebar follow at once when a computer is disconnected, connected again or removed
+- [x] The changes of a session on such a computer say in few words why they cannot be read, and no button there does nothing
+
+**Finding, 25 December 2026.** Why both sides found nothing is not proved. The old code sent only on the one network that the system chose. On a PC with virtual machines or a VPN that can be the wrong one, and then neither side sees the other. A firewall alone does not explain it, because the Mac would still have heard the PC. Now AgentMind looks on every network and in a second way, and one open firewall is enough: [ADR 0004](../../../docs/adr/0004-direct-team-sync.md#computers-on-the-same-network).
+
+To try by hand, with the same new version on both:
+
+1. **Look for computers** on both. Each shows the other within 20 seconds. If Windows Firewall asks, choose **Allow**, and write down whether it asked.
+2. **Connect** on the Mac, **Compare** on the PC, compare the digits, **They match** on both.
+3. On the Mac: **…** > **Disconnect** beside the PC. Its sessions leave the board and the sidebar on both. Then **Reconnect**: they come back without an invite.
+4. Open a session of the PC on the Mac, disconnect the PC in Settings and go back: Changes says why, with **Reconnect**.
+5. **…** > **Remove**. The PC leaves the list. Then rows 1 and 2 again, but press **Connect** on the PC.
+
+If row 1 finds nothing: wait 20 seconds, then send `finding.log` from both computers. Settings > Import shows the folder it is in. It names the networks, such as "Wi-Fi", and has no names of computers and no keys. The next look replaces it.
 
 ## A running session (`live-session`)
 

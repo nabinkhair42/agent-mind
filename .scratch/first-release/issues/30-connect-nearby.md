@@ -80,7 +80,7 @@ Two computers that **both** removed each other can connect again, nearby and wit
 
 [The first test](../../../docs/first-team-test.md) already tries a team with the firewall closed and on a Public network, with the `agentmind` command. That command cannot look for computers, so all rows below are still to do.
 
-Nobody has tried this on Windows. It needs the packaged app of the same version on a PC and on a Mac, both on one Wi-Fi, and best without a team on either. Use made-up sessions as in [the first test](../../../docs/first-team-test.md), because connected computers share everything.
+The first try on 25 December 2026 found nothing on either side. [Issue 39](39-first-test-on-mac-and-pc.md) has what changed and a shorter list to try first. The table needs the packaged app of the same version on a PC and on a Mac, both on one Wi-Fi, and best without a team on either. Use made-up sessions as in [the first test](../../../docs/first-team-test.md), because connected computers share everything.
 
 | | Where | Do this | You should see |
 |---|---|---|---|

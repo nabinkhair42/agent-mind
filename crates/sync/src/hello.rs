@@ -4,12 +4,16 @@
 
 use crate::contact::possible;
 use crate::nearby::{MAX_CALLS, MAX_SEEN, Seen};
+use agentmind::store::held;
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use netdev::ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
@@ -48,20 +52,68 @@ fn read(message: &[u8]) -> Option<Hello> {
     serde_json::from_slice(message.strip_prefix(MARK)?).ok()
 }
 
+/// What the last looking tried and heard, for a person to send when it finds nothing. It has no names of computers, no keys
+/// and no whole addresses. Each line stands in it once, so nobody on the network can make it grow.
+#[derive(Clone, Default)]
+pub(crate) struct Log(Option<Arc<Mutex<Written>>>, Option<Instant>);
+
+/// The file, and the lines that stand in it.
+type Written = (File, HashSet<String>);
+
+impl Log {
+    /// The one before is replaced. Without a file, looking still works.
+    pub(crate) fn new(path: &Path) -> Self {
+        let log = Self(File::create(path).ok().map(|file| Arc::new(Mutex::new((file, HashSet::new())))), Some(Instant::now()));
+        log.say(format!("AgentMind {} on {} looks for computers", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
+        log
+    }
+
+    pub(crate) fn say(&self, line: String) {
+        let (Some(log), Some(begun)) = (&self.0, self.1) else { return };
+        let (file, said) = &mut *held(log);
+        if said.len() < 300 && !said.contains(&line) {
+            let _ = writeln!(file, "{:6.1} s  {line}", begun.elapsed().as_secs_f32());
+            said.insert(line);
+        }
+    }
+}
+
+/// A network that this computer is in.
+#[derive(Clone)]
+pub(crate) struct Net {
+    /// What the system calls the way to it, such as "Wi-Fi" or "en0".
+    on: String,
+    pub(crate) at: Ipv4Net,
+}
+
 /// The IPv4 networks that this computer is in, without tunnels. Asks the system, which can take a moment.
 // shortcut: IPv4 only, as mDNS here. Send to ff02::1 as well when a network without IPv4 needs it.
-pub(crate) async fn networks() -> Vec<Ipv4Net> {
-    let ask = || {
-        let all = netdev::get_interfaces().into_iter().filter(|one| one.is_up() && !one.is_loopback() && !one.is_point_to_point());
-        all.flat_map(|one| one.ipv4).filter(|net| net.prefix_len() < 31).take(MAX_NETWORKS).collect()
+pub(crate) async fn networks(log: Log) -> Vec<Net> {
+    let ask = move || {
+        let mut nets = Vec::new();
+        for one in netdev::get_interfaces().into_iter().filter(|one| one.is_up() && !one.is_loopback()) {
+            let on = one.friendly_name.clone().unwrap_or_else(|| one.name.clone());
+            for at in one.ipv4.iter().copied() {
+                let used = !one.is_point_to_point() && at.prefix_len() < 31 && nets.len() < MAX_NETWORKS;
+                let place = if at.addr().is_private() || at.addr().is_link_local() { at.trunc().to_string() } else { "public addresses".into() };
+                log.say(format!("{on}: {place}{}", if used { "" } else { ", not used" }));
+                if used {
+                    nets.push(Net { on: on.clone(), at });
+                }
+            }
+        }
+        if nets.is_empty() {
+            log.say("No network to look in".into());
+        }
+        nets
     };
     spawn_blocking(ask).await.unwrap_or_default()
 }
 
 /// The addresses to ask one by one: the 256 around this computer, or its whole network when that is smaller. Only at home
 /// or at work: a network with public addresses belongs to strangers.
-fn around(nets: &[Ipv4Net]) -> VecDeque<Ipv4Addr> {
-    let own = nets.iter().filter(|net| net.addr().is_private() || net.addr().is_link_local());
+fn around(nets: &[Net]) -> VecDeque<Ipv4Addr> {
+    let own = nets.iter().map(|net| net.at).filter(|net| net.addr().is_private() || net.addr().is_link_local());
     let near = own.filter_map(|net| Some(Ipv4Net::new(net.addr(), net.prefix_len().max(24)).ok()?.hosts()));
     let mut near: Vec<_> = near.collect();
     // In turns, so that no network waits for another.
@@ -69,7 +121,7 @@ fn around(nets: &[Ipv4Net]) -> VecDeque<Ipv4Addr> {
 }
 
 /// The usual port. Without it, because AgentMind runs twice here, this one still hears the answers to what it asks.
-pub(crate) async fn socket() -> std::io::Result<UdpSocket> {
+pub(crate) async fn socket(log: &Log) -> std::io::Result<UdpSocket> {
     let bind = async |port| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).await;
     let mut bound = bind(PORT).await;
     for _ in 0..10 {
@@ -81,6 +133,7 @@ pub(crate) async fn socket() -> std::io::Result<UdpSocket> {
         bound = bind(PORT).await;
     }
     let socket = if bound.is_ok() { bound } else { bind(0).await }?;
+    log.say(format!("Messages of our own: {}", if socket.local_addr()?.port() == PORT { "port 28463" } else { "another port, because 28463 is taken" }));
     socket.set_broadcast(true)?;
     Ok(socket)
 }
@@ -93,19 +146,23 @@ pub(crate) struct Greeter {
     pub(crate) port: u16,
     pub(crate) calling: watch::Receiver<Option<EndpointId>>,
     pub(crate) tell: mpsc::Sender<Seen>,
+    pub(crate) log: Log,
 }
 
 impl Greeter {
     /// Until nobody wants to know any more.
-    pub(crate) async fn run<N: Future<Output = Vec<Ipv4Net>>>(self, networks: impl Fn() -> N) -> Option<()> {
+    pub(crate) async fn run<N: Future<Output = Vec<Net>>>(self, networks: impl Fn(Log) -> N) -> Option<()> {
         let (me, port) = (self.endpoint.id(), self.endpoint.bound_sockets().iter().find(|at| at.is_ipv4())?.port());
-        let (mut nets, mut to_ask) = (Vec::new(), VecDeque::new());
+        let (mut nets, mut to_ask) = (Vec::<Net>::new(), VecDeque::new());
         let mut heard: HashMap<EndpointId, (SocketAddr, Instant)> = HashMap::new();
         let (mut opening, mut opened) = (JoinSet::new(), HashSet::new());
         let (mut next, mut buffer) = (0, [0; LONGEST]);
         let mut clock = interval(BEAT);
         clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut blocked = system_blocks().await;
+        if blocked {
+            self.log.say("Windows Firewall lets nothing in for AgentMind. It can still find others".into());
+        }
         self.tell.send(Seen::Blocked(blocked)).await.ok()?;
         loop {
             let calling = *self.calling.borrow();
@@ -118,14 +175,18 @@ impl Greeter {
                     let beat = next;
                     next += 1;
                     if beat % SWEEP == 0 {
-                        nets = networks().await;
+                        nets = networks(self.log.clone()).await;
                         if to_ask.is_empty() {
                             to_ask = around(&nets);
                         }
                     }
                     if beat % AGAIN == 0 {
-                        let all = nets.iter().map(|net| self.socket.try_send_to(&hello(None, true), (net.broadcast(), self.port).into()));
-                        let denied = all.map(|sent| sent.is_err_and(|e| e.kind() == ErrorKind::HostUnreachable)).collect::<Vec<_>>();
+                        let all = nets.iter().map(|net| {
+                            let sent = self.socket.try_send_to(&hello(None, true), (net.at.broadcast(), self.port).into());
+                            self.log.say(format!("{}: a message to everyone: {}", net.on, sent.as_ref().map_or_else(|e| e.to_string(), |_| "sent".into())));
+                            sent.is_err_and(|e| e.kind() == ErrorKind::HostUnreachable)
+                        });
+                        let denied = all.collect::<Vec<_>>();
                         // A message to everyone looks for nobody, so only the missing permission can make it fail this way.
                         let now = denied.iter().all(|denied| *denied) && !denied.is_empty();
                         if cfg!(target_os = "macos") && now != blocked {
@@ -143,7 +204,9 @@ impl Greeter {
                         }
                     }
                     for ip in to_ask.drain(..AT_ONCE.min(to_ask.len())) {
-                        let _ = self.socket.try_send_to(&hello(None, true), (ip, self.port).into());
+                        let sent = self.socket.try_send_to(&hello(None, true), (ip, self.port).into());
+                        let on = nets.iter().find(|net| net.at.contains(&ip)).map_or("", |net| &net.on);
+                        self.log.say(format!("{on}: messages to single addresses: {}", sent.map_or_else(|e| e.to_string(), |_| "sent".into())));
                     }
                 }
                 got = self.socket.recv_from(&mut buffer) => {
@@ -155,9 +218,14 @@ impl Greeter {
                     let SocketAddr::V4(at) = from else { continue };
                     let Some(there) = read(&buffer[..length]).filter(|there| there.id != me) else { continue };
                     let known = heard.contains_key(&there.id);
-                    if !nets.iter().any(|net| net.contains(at.ip())) || !known && heard.len() >= MAX_SEEN {
+                    let Some(net) = nets.iter().find(|net| net.at.contains(at.ip())) else {
+                        self.log.say("A computer in no network of this one was heard and left out".into());
+                        continue;
+                    };
+                    if !known && heard.len() >= MAX_SEEN {
                         continue;
                     }
+                    self.log.say(format!("{}: heard a computer that {}", net.on, if there.asks { "asks" } else { "answers" }));
                     let addr = EndpointAddr::from_parts(there.id, [TransportAddr::Ip((*at.ip(), there.port).into())]);
                     let addr = possible(addr, &HashSet::new(), 1);
                     if addr.addrs.is_empty() {
@@ -168,6 +236,7 @@ impl Greeter {
                         let _ = self.socket.try_send_to(&hello(Some(there.id), false), from);
                     }
                     if there.calls == Some(me) && opening.len() < MAX_CALLS && opened.insert(there.id) {
+                        self.log.say(format!("{}: called, and lets the caller through the firewall", net.on));
                         opening.spawn(open(self.endpoint.clone(), addr.clone()));
                     }
                     self.tell.send(Seen::Heard(addr, there.name)).await.ok()?;
@@ -226,8 +295,22 @@ mod tests {
     use super::*;
     use crate::nearby::way;
 
-    fn net(text: &str) -> Ipv4Net {
-        text.parse().unwrap()
+    fn net(text: &str) -> Net {
+        Net { on: "Made up".into(), at: text.parse().unwrap() }
+    }
+
+    #[tokio::test]
+    async fn the_log_has_each_line_once_and_an_end() {
+        let path = std::env::temp_dir().join(format!("agentmind-finding-{}.log", std::process::id()));
+        let log = Log::new(&path);
+        for i in 0..1000 {
+            log.say("the same".into());
+            log.say(format!("line {i}"));
+        }
+        let all = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((all.lines().count(), all.matches("the same").count()), (300, 1));
+        Log::default().say("no file".into());
     }
 
     #[test]
@@ -262,14 +345,14 @@ mod tests {
     /// One asks the other, and the answer is enough for both. The name and the key of nobody else are told.
     #[tokio::test]
     async fn one_question_makes_both_known_and_a_call_opens_the_way() {
-        let here = async || vec![net("127.0.0.1/32")];
+        let here = async |_| vec![net("127.0.0.1/32")];
         let start = async |port: Option<u16>| {
             let endpoint = way().unwrap().clear_ip_transports().bind_addr("127.0.0.1:0").unwrap().bind().await.unwrap();
             let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let at = socket.local_addr().unwrap().port();
             let ((tell, seen), (call, calling)) = (mpsc::channel(64), watch::channel(None));
             // Without a port it asks nobody, as behind a firewall that keeps everything in.
-            let greeter = Greeter { endpoint: endpoint.clone(), name: "Made up".into(), socket, port: port.unwrap_or(9), calling, tell };
+            let greeter = Greeter { endpoint: endpoint.clone(), name: "Made up".into(), socket, port: port.unwrap_or(9), calling, tell, log: Log::default() };
             tokio::spawn(async move { greeter.run(here).await });
             (endpoint, at, seen, call)
         };
@@ -294,6 +377,7 @@ mod tests {
         let other = tokio::spawn(async move { while by_ben.recv().await.is_some() {} });
         let opened = timeout(Duration::from_secs(20), ben.accept()).await.unwrap().unwrap();
         assert!(opened.await.is_err(), "nothing answers to it");
-        (keep.abort(), other.abort());
+        keep.abort();
+        other.abort();
     }
 }

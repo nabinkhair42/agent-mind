@@ -174,7 +174,7 @@ fn on_the_same_network(root: &Path) {
 
     let invite = timed("invite, where there is no relay", || ana.app.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Nearby);
-    assert!(only_nearby(&invite).unwrap().contains("same network"));
+    assert!(only_nearby(&invite).unwrap().contains("only works on this network"));
     let pasted = format!("Hi! Paste this:\n> {}\n> {}\nAna", &invite[..90], &invite[90..]);
     let begun = Instant::now();
     assert_eq!(timed("join", || ben.app.join(&pasted).unwrap()), "Ana");
