@@ -166,6 +166,8 @@ pub const CARD_RADIUS: Pixels = px(14.);
 pub const LINK_CARD_WIDTH: Pixels = px(360.);
 pub const LINK_CARD: Pixels = px(124.);
 pub const LINK_STATE: Pixels = px(24.);
+/// The icon of a site on the card of a link.
+pub const SITE_ICON: Pixels = px(16.);
 /// In the light and the dark look.
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// The most height of a picture in a conversation.

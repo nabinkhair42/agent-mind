@@ -152,8 +152,8 @@ _Avoid_: Input, prompt box
 ### Team
 
 **Computer**:
-A machine that runs agents and AgentMind. Every session belongs to exactly one computer.
-_Avoid_: Device, node, host
+A machine that runs agents and AgentMind. Every session belongs to exactly one computer. The window calls it a device.
+_Avoid_: Node, host
 
 **Team**:
 The computers that share one knowledge graph. Everyone in a team sees all of it.
@@ -175,7 +175,7 @@ _Avoid_: Block, pause, sign out
 To take a computer out of the whole team for good. It comes back only with an invite or a comparison, as a new computer.
 _Avoid_: Delete, disconnect, forget
 
-**Look for computers**:
+**Look for devices**:
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.
 _Avoid_: Scan, discover, pair
 

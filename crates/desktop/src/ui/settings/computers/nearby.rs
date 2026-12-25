@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 const TICK: Duration = Duration::from_millis(500);
 /// The code is read from one screen to the other, so it is larger than any other text.
 const DIGITS: Pixels = px(32.);
-const CALLING: &str = "Waiting for that computer.";
-const TITLE: &str = "Computers on this network";
+const CALLING: &str = "Waiting for that device.";
+const TITLE: &str = "Devices on this network";
 
 enum Look {
     Off,
@@ -151,7 +151,7 @@ impl Finder {
     /// Before looking, and once it has ended.
     fn before(&self, note: Note, cx: &mut Context<Self>) -> AnyElement {
         let starting = matches!(self.look, Look::Starting { .. });
-        let button = parts::starts(parts::main("look", "Look for computers"), IconName::Search, starting)
+        let button = parts::starts(parts::main("look", "Look for devices"), IconName::Search, starting)
             .track_focus(&self.button)
             .disabled(!matches!(self.name, Some(Ok(_))))
             .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)));
@@ -179,7 +179,7 @@ impl Finder {
             }
             None => {
                 let looking = parts::badge(Tone::Busy, "Looking", cx);
-                let stop = quiet_button("look", "Stop", cx).track_focus(&self.button).accessibility_label("Stop looking for computers").on_click(cx.listener(|this, _, window, cx| {
+                let stop = quiet_button("look", "Stop", cx).track_focus(&self.button).accessibility_label("Stop looking for devices").on_click(cx.listener(|this, _, window, cx| {
                     this.stop(cx);
                     this.button.focus(window, cx);
                 }));
@@ -195,10 +195,10 @@ impl Finder {
         // It left the list, but may still answer.
         if calling.is_some_and(|id| !found.iter().any(|one| one.id == id)) {
             let cancel = self.cancel("cancel-call", cx);
-            rows.push(row("calling", "The other computer", Ok(CALLING.into()), cancel, cx).into_any_element());
+            rows.push(row("calling", "The other device", Ok(CALLING.into()), cancel, cx).into_any_element());
         }
         if self.now.full && shown {
-            let full = say("nearby-full", Ok("The list is full. If the computer is missing, use an invite.".into()), cx);
+            let full = say("nearby-full", Ok("The list is full. If the device is missing, use an invite.".into()), cx);
             rows.push(full.py(theme::NEAR).into_any_element());
         }
         // The lines between them reach the edges of the surface, as between the other rows.
@@ -219,7 +219,7 @@ impl Finder {
             button.on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.connect(&id), window, cx)))
         };
         let button = button.disabled(calling.is_some() && !called);
-        let note: Vec<&str> = called.then_some(CALLING).into_iter().chain(one.same_name.then_some("Your team already has a computer with this name.")).collect();
+        let note: Vec<&str> = called.then_some(CALLING).into_iter().chain(one.same_name.then_some("Your team already has a device with this name.")).collect();
         let name = div().truncate().child(format!("\"{}\"", one.name));
         let note = (!note.is_empty()).then(|| say("act-note", Ok(note.join(" ").into()), cx));
         computer(line(name, div().children(note), button), assets::IconName::Monitor, true, cx).id(SharedString::from(one.id.clone()))
@@ -241,11 +241,11 @@ impl Finder {
                     .text_size(DIGITS)
                     .line_height(relative(1.25))
                     .child(drawn);
-                ("Type this code on the other computer", number.into_any_element(), Ok(sharing(*here, *there, *removed)))
+                ("Type this code on the other device", number.into_any_element(), Ok(sharing(*here, *there, *removed)))
             }
             Step::Typing { here, there, removed, wrong } => {
                 let note = if *wrong == 0 { Ok(sharing(*here, *there, *removed)) } else { Err("That is not the code. Type it once more.".into()) };
-                ("Type the code that the other computer shows", OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
+                ("Type the code that the other device shows", OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
             }
             step => ("Connecting", parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(), outcome(step).unwrap_or(Ok(String::new()))),
         };
@@ -293,9 +293,9 @@ impl Render for Finder {
             Look::Off | Look::Starting { .. } => {
                 let note = match (&self.failed, &self.name) {
                     (Some(why), _) => over(&Over::Broken(why.clone())).map(SharedString::from).map_err(SharedString::from),
-                    (None, None) => Ok("Reading the name of this computer.".into()),
-                    (None, Some(Ok(name))) => Ok(format!("Everyone on this network will see this computer as \"{name}\" for ten minutes.").into()),
-                    (None, Some(Err(why))) => Err(format!("The name of this computer cannot be read. {why}").into()),
+                    (None, None) => Ok("Reading the name of this device.".into()),
+                    (None, Some(Ok(name))) => Ok(format!("Everyone on this network will see this device as \"{name}\" for ten minutes.").into()),
+                    (None, Some(Err(why))) => Err(format!("The name of this device cannot be read. {why}").into()),
                 };
                 self.before(note, cx)
             }

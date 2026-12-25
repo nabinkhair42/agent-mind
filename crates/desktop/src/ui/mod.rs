@@ -18,6 +18,7 @@ mod new_task;
 pub mod panel;
 pub mod parts;
 mod picker;
+mod preview;
 mod results;
 pub mod secret;
 mod session_menu;

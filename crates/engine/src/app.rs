@@ -165,7 +165,7 @@ pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
 } else if cfg!(windows) {
     "This PC"
 } else {
-    "This computer"
+    "This device"
 };
 
 /// One file's changes as text the diff view can read.

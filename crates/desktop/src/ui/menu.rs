@@ -172,7 +172,7 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
     let open = ask.clone();
     cx.on_action(move |_: &Search, cx| open(to(Go::Search), cx));
     let open = ask.clone();
-    cx.on_action(move |_: &OpenSettings, cx| open(to(Go::Settings(Page::Computers)), cx));
+    cx.on_action(move |_: &OpenSettings, cx| open(to(Go::Settings(Page::General)), cx));
     let open = ask.clone();
     cx.on_action(move |_: &CheckForUpdates, cx| {
         updates.update(cx, |updates, cx| updates.look(false, cx));

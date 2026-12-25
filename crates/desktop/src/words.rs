@@ -184,7 +184,7 @@ fn rights(rights: Rights) -> &'static str {
     match rights {
         Rights::Read => "It can only read files",
         Rights::Write => "It can write in this folder",
-        Rights::Full => "It has full access to this computer",
+        Rights::Full => "It has full access to this device",
     }
 }
 
@@ -209,9 +209,9 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
             let change = if why == ADD_ON_MISSING { " Adding it changes your Claude Code settings, and you can remove it in Settings." } else { "" };
             format!("{why}{change} Your follow-up waits {until}.")
         }
-        (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("The add-on is missing on {}. It can be added to Claude Code there.", computer(session).unwrap_or("that computer"))),
+        (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("The add-on is missing on {}. It can be added to Claude Code there.", computer(session).unwrap_or("that device"))),
         (_, Some(why)) => return Err(why.clone()),
-        (State::Elsewhere, _) => format!("{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.", computer(session).unwrap_or("Its computer")),
+        (State::Elsewhere, _) => format!("{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.", computer(session).unwrap_or("Its device")),
         _ if session.needs_you.is_some() => format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), program(session), there(session)),
         (State::Working, _) => format!("{who} works. Your follow-up waits until it is done."),
         _ if session.agents_working > 0 => format!("{who} waits for its agents. Your follow-up waits too."),
@@ -328,7 +328,7 @@ pub fn brief(why: &str) -> String {
         Some(Blocked::OpenElsewhere) => "It is open somewhere else".into(),
         Some(Blocked::BackgroundOff) => "Background sessions are switched off".into(),
         Some(Blocked::OtherRights) => "Open it in Claude Code".into(),
-        _ if why == REFUSED => "Only possible at that computer".into(),
+        _ if why == REFUSED => "Only possible at that device".into(),
         _ => why.split_once(". ").map_or(why.trim_end_matches('.'), |(first, _)| first).into(),
     }
 }
@@ -849,7 +849,7 @@ mod tests {
     fn a_reason_is_a_few_words_long() {
         let short = |why: Blocked| brief(&why.to_string());
         assert_eq!([short(Blocked::UpdateClaude), short(Blocked::FolderGone)], ["Update Claude Code first", "Its folder is gone"]);
-        assert_eq!([brief(KIRO_ONLY_READ), brief("Ben is offline."), brief(REFUSED)], ["Kiro takes no follow-ups yet", "Ben is offline", "Only possible at that computer"]);
+        assert_eq!([brief(KIRO_ONLY_READ), brief("Ben is offline."), brief(REFUSED)], ["Kiro takes no follow-ups yet", "Ben is offline", "Only possible at that device"]);
     }
 
     #[test]

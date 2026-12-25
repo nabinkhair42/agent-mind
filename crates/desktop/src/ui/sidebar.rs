@@ -4,14 +4,15 @@ use super::session_menu::{self, Asked, What};
 use super::settings::Page;
 use super::menu::{CheckForUpdates, RestartToUpdate, Shortcuts};
 use super::parts::{self, Tone, sign};
+use super::preview::{card, here};
 use super::updates::{self, State};
-use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, now, secret, toggle_at};
+use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::sidebar::{Line, Unfolded, hold, lines};
-use agentmind_desktop::{app, words};
+use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, DropdownMenu as _, PopupMenuItem, ShowContextMenu};
@@ -419,7 +420,7 @@ impl Sidebar {
                 let card = (self.card.as_ref() == Some(&session.id)).then(|| {
                     // Beside the sidebar. Near the bottom of the window it moves up.
                     let place = div().absolute().top_0().left(theme::SIDEBAR + theme::TIGHT);
-                    place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(&session, self.computer(), window, cx))))
+                    place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(&session, &self.shared, window, cx))))
                 });
                 row.relative().children(card).child(button.context_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx))).into_any_element()
             }
@@ -450,7 +451,7 @@ impl Sidebar {
 
     /// The name of this computer.
     fn computer(&self) -> String {
-        self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
+        here(&self.shared)
     }
 
     /// This computer, by its name, because AgentMind has no accounts. Beside its menu stand Settings and new versions.
@@ -469,7 +470,7 @@ impl Sidebar {
             });
             let item = |name: &'static str, icon: Icon| PopupMenuItem::new(name).icon(session_menu::roomy(icon));
             let (this, archived) = (this.clone(), Page::Archived);
-            menu.accessibility_label("This computer")
+            menu.accessibility_label("This device")
                 .min_w(theme::SIDEBAR - theme::CLOSE * 2. - px(1.))
                 .item(about.icon(session_menu::roomy(Icon::new(assets::IconName::Laptop))).disabled(true))
                 .separator()
@@ -503,66 +504,6 @@ impl Sidebar {
         let dot = found.then(|| div().absolute().top(px(4.)).right(px(4.)).child(sign(Tone::You, cx)));
         div().relative().flex_none().child(button).children(dot)
     }
-}
-
-/// What a session is about, beside its row. It holds nothing to click, so the pointer goes through it.
-fn card(session: &Session, here: String, window: &Window, cx: &App) -> Div {
-    let theme = cx.theme();
-    let quiet = theme.muted_foreground;
-    let said = words::gist(session).map(|(text, asks)| {
-        let text = secret::lines("gist", text, 2, cx);
-        if !asks {
-            return div().text_color(quiet).child(text);
-        }
-        let tone = Tone::of(session);
-        // The dot stands beside the first line.
-        let dot = div().flex_none().h(px(18.)).flex().items_center().child(sign(tone, cx));
-        div().flex().gap(px(7.)).text_color(tone.color(theme)).child(dot).child(div().min_w_0().child(text))
-    });
-    let fact = |icon: Icon, name: &str| {
-        let icon = icon.with_size(theme::SMALL_ICON).flex_none();
-        h_flex().h(px(28.)).min_w_0().gap(theme::CLOSE).child(icon).child(div().min_w_0().truncate().child(name.to_string()))
-    };
-    let computer = match words::computer(session) {
-        Some(theirs) => fact(Icon::new(assets::IconName::Monitor), theirs),
-        None => fact(Icon::new(assets::IconName::Laptop), &here),
-    };
-    v_flex()
-        .w(theme::CARD)
-        .max_w(window.viewport_size().width - theme::SIDEBAR - theme::TIGHT - theme::CLOSE)
-        .rounded(theme::CARD_RADIUS)
-        .border_1()
-        .border_color(theme.foreground.opacity(0.08))
-        .bg(theme.popover)
-        .shadow_lg()
-        .text_size(theme::BODY)
-        .line_height(px(18.))
-        .text_color(theme.foreground)
-        .child(
-            v_flex()
-                .p(px(14.))
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .gap(theme::NEAR)
-                        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::lines("whole-title", &session.title, 3, cx)))
-                        .child(div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(words::ago(session.at, now()))),
-                )
-                .children(said),
-        )
-        .child(
-            v_flex()
-                .px(px(14.))
-                .py(px(6.))
-                .border_t_1()
-                .border_color(theme.sidebar_accent)
-                .text_color(quiet)
-                .child(fact(Icon::new(IconName::Folder), words::project(&session.project)))
-                .children(words::worktree(session).map(|words| fact(Icon::new(assets::IconName::FolderGit2), &words)))
-                .child(computer)
-                .children(words::agent(session.agent).map(|name| fact(icons::agent(session.agent), name))),
-        )
 }
 
 /// The whole text beside the row, where it covers no other row.

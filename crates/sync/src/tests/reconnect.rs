@@ -4,7 +4,7 @@ use super::two_teams::{hears_of_it, knock, met, size};
 use super::*;
 use crate::invites::Knock;
 
-const REMOVED_HERE: &str = "The computer that made this invite was removed from the team. Make the invite on this computer instead.";
+const REMOVED_HERE: &str = "The device that made this invite was removed from the team. Make the invite on this device instead.";
 
 /// A real invite, which can come with a new key.
 async fn new_invite(net: &Net, team: &Team) -> String {
@@ -137,7 +137,7 @@ async fn a_computer_with_a_team_keeps_its_key_and_is_told_how_to_get_a_new_one()
     assert_eq!(ana.id(), key, "cy knows no other key");
     is_told(&ben, &from_ana, REMOVED_HERE).await;
     let from_ben = new_invite(&net, &ben).await;
-    is_told(&ana, &from_ben, "The computer that made this invite once removed this one, so this one needs a new key.").await;
+    is_told(&ana, &from_ben, "The device that made this invite once removed this one, so this one needs a new key.").await;
     assert!(ana.id() == key && size(&ana).await == 2);
 
     // What the sentence says: another one of the team removes it and takes it in again.
@@ -294,7 +294,7 @@ async fn one_that_missed_the_answer_does_not_bring_the_team_that_it_found_meanwh
     let (cy, _) = net.start("cy").await;
     ana.join(&invite(&cy)).await.unwrap();
     met(&ana, &cy).await;
-    is_told(&ana, &invite(&ben), "Both computers already have a team").await;
+    is_told(&ana, &invite(&ben), "Both devices already have a team").await;
     assert!(!knows(&ana, &ben.id()).await && !knows(&cy, &ben.id()).await && !knows(&bob, &cy.id()).await);
     assert_eq!((size(&ana).await, size(&ben).await), (2, 2));
 }
@@ -323,6 +323,6 @@ async fn one_that_gets_a_team_between_two_tries_does_not_bring_it() {
         cy.join(&from_ana).await.unwrap();
     });
     let error = joined.unwrap_err().to_string();
-    assert!(error.starts_with("Both computers already have a team"), "{error}");
+    assert!(error.starts_with("Both devices already have a team"), "{error}");
     assert!(!knows(&ana, &ben.id()).await && !knows(&cy, &ben.id()).await);
 }

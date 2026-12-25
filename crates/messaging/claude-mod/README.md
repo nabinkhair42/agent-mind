@@ -10,7 +10,7 @@ It needs Claude Code 2.1.333 or later: older versions do not tell a plugin wheth
 
 ## Install
 
-In the installed app, click "Add it" in the box of an open Claude Code session or in Settings > Agents. "Remove the add-on" there takes it away. By hand:
+In the installed app, click "Add it" in the box of an open Claude Code session or in Settings > Providers. "Remove the add-on" there takes it away. By hand:
 
 Use the full path of your `agentmind` command, because apps opened from the Dock do not see your shell's PATH.
 
