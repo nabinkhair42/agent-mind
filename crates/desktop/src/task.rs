@@ -15,6 +15,13 @@ pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Opt
     same.or_else(|| only(folders.iter()))
 }
 
+/// The projects, and the folders that the person opened for a task, until an agent has worked in them.
+pub fn with_opened(mut folders: Vec<Folder>, opened: &[Folder]) -> Vec<Folder> {
+    let new: Vec<_> = opened.iter().filter(|new| folders.iter().all(|known| known.path != new.path)).cloned().collect();
+    folders.extend(new);
+    folders
+}
+
 fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
     all.next().filter(|_| all.next().is_none())
 }
@@ -68,7 +75,7 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
     Some(match folders {
         Err(why) if here => format!("The projects cannot be read. {why}"),
         Err(why) => why.clone(),
-        Ok(folders) if folders.is_empty() && here => "No project yet. A folder appears here once an agent has worked in it.".into(),
+        Ok(folders) if folders.is_empty() && here => "Choose a folder to start in.".into(),
         Ok(folders) if folders.is_empty() => format!("No project on {} yet. A folder appears here once an agent has worked in it there.", computer.name),
         _ if too_long(task).is_some() => return too_long(task),
         _ if !chosen && !task.trim().is_empty() => "Choose a project first.".into(),
@@ -146,6 +153,14 @@ mod tests {
     }
 
     #[test]
+    fn an_opened_folder_stands_once_and_can_be_recalled() {
+        let (all, opened) = (vec![folder("shop", "/a/shop")], [folder("shop", "/a/shop"), folder("new", "/a/new")]);
+        let both = with_opened(all, &opened);
+        assert_eq!(both, [folder("shop", "/a/shop"), folder("new", "/a/new")]);
+        assert_eq!(recall(&both, Some(&("new".into(), "/a/new".into()))), Some(&both[1]));
+    }
+
+    #[test]
     fn only_what_is_certain_to_work_can_be_forked() {
         let with = |agent, state| Session { agent, ..crate::kept::tests::session("a", 1, state) };
         assert!(forks(&with(Some(Agent::Claude), State::Finished)) && forks(&with(Some(Agent::Codex), State::Working)));
@@ -185,7 +200,7 @@ mod tests {
         assert_eq!(obstacle(&here, &some, false, " "), None);
         assert_eq!(obstacle(&here, &some, false, "Fix it").unwrap(), "Choose a project first.");
         assert!(obstacle(&here, &some, true, &"x".repeat(MAX_BYTES + 1)).unwrap().contains("too long"));
-        assert!(obstacle(&here, &Ok(vec![]), false, "").unwrap().starts_with("No project yet"));
+        assert!(obstacle(&here, &Ok(vec![]), false, "").unwrap().starts_with("Choose a folder"));
         assert!(obstacle(&there, &Ok(vec![]), false, "").unwrap().contains("on Studio"));
         assert_eq!(obstacle(&there, &Err("Studio is offline.".into()), false, "").unwrap(), "Studio is offline.");
     }

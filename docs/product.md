@@ -23,6 +23,7 @@ People run several agents at once, on several computers. They lose track of whic
 | One card for each session, in the columns Needs you, Working, Ready and Finished | Built on macOS |
 | Cards move by themselves when the session's state changes; they cannot be dragged | Built on macOS |
 | Finished shows the last 7 days | Built on macOS |
+| The first start says how far the reading of old sessions is, and the board fills meanwhile | Built; looked at on macOS |
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
@@ -42,7 +43,9 @@ People run several agents at once, on several computers. They lose track of whic
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
+| A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
+| The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
 ### Session view
@@ -66,6 +69,7 @@ People run several agents at once, on several computers. They lose track of whic
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
+| Changes and commits of a session whose worktree was removed, read from the main checkout; without one, the files it edited | Built; the reading is tested, and the page without a checkout was looked at on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 
@@ -104,6 +108,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
+| Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
 | Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along | Built; tested with real git and stand-in agents on macOS |
 | Bring the work of a worktree into the main checkout, all of it or nothing, and remove a worktree that AgentMind made after saying what would be lost | Built; tested with real git on macOS |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |

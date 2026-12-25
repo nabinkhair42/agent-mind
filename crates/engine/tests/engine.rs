@@ -3,7 +3,7 @@
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
-use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, HERE, Link, Way};
+use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, GONE, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::live::Doing;
 use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
@@ -322,6 +322,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.go_on(&open).unwrap();
     assert_eq!(paused(&app, OPEN), None);
 
+    // The person can start one in any folder, also where no agent has worked.
+    let new = root.join("new");
+    let task = || app.start_task(HERE, Agent::Codex, new.to_str().unwrap(), "Begin a shop", &Default::default());
+    assert!(task().is_err_and(|e| e.contains("no longer there")));
+    fs::create_dir(&new).unwrap();
+    task().unwrap();
+    assert_eq!(fs::canonicalize(fs::read_to_string(root.join("codex-in")).unwrap().trim()).unwrap(), new.canonicalize().unwrap());
+
     // A task in a worktree of its own, which the team never hears of.
     fs::write(shop.join("draft.rs"), "draft\n").unwrap();
     let starts = app.starts(cwd).unwrap();
@@ -360,7 +368,29 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     git("worktree add -q -b own ../own");
     graph.conn.execute("UPDATE source SET cwd = ?1 WHERE session = ?2", [root.join("own").to_str().unwrap(), id]).unwrap();
     assert!(app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap_err().contains("did not make"));
+    // Its commits outlast the worktree. What lies in the project now is not its own.
+    fs::write(root.join("own/page.rs"), "page\n").unwrap();
+    let in_own = |args: &str| String::from_utf8(Command::new("git").args(args.split(' ')).current_dir(root.join("own")).output().unwrap().stdout).unwrap();
+    in_own("add page.rs");
+    in_own("-c user.name=a -c user.email=a -c commit.gpgsign=false commit -q -m page");
+    let hash = in_own("rev-parse --short HEAD").trim().to_string();
     git("worktree remove ../own");
+    let of_worker = |compare: &Compare| app.changed_files(&worker, compare).map(|files| files.into_iter().map(|file| file.path).collect::<Vec<_>>());
+    let commit = Compare::Commit(hash.clone());
+    assert_eq!(of_worker(&commit).unwrap_err(), GONE, "nobody knows where it was");
+    let own = root.join("own").to_string_lossy().replace('\\', "/");
+    graph.conn.execute("INSERT INTO meta VALUES ('worktree:' || ?1, ?2)", [own.as_str(), cwd]).unwrap();
+    assert_eq!((of_worker(&commit).unwrap(), of_worker(&Compare::Session).unwrap_err().as_str()), (vec!["page.rs".to_string()], GONE));
+    let tx = graph.conn.unchecked_transaction().unwrap();
+    for (rel, id, label) in [("committed", "commit:page", format!("{hash} page")), ("edited", "file:page", "page.rs".into())] {
+        put_node(&tx, id, id.split(':').next().unwrap(), &label, "", "2026-01-02T03:08:06Z").unwrap();
+        put_edge(&tx, &worker, rel, id, "2026-01-02T03:08:06Z").unwrap();
+    }
+    tx.commit().unwrap();
+    let files = app.changed_files(&worker, &Compare::Session).unwrap();
+    assert_eq!(files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["page.rs"]);
+    assert!(app.diffs(&worker, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+page"));
+    assert_eq!([Compare::Uncommitted, Compare::Branch].map(|compare| of_worker(&compare).unwrap_err()), [GONE, GONE]);
     fs::remove_file(&written).unwrap();
     fs::remove_file(root.join("codex-task")).unwrap();
 
@@ -482,6 +512,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(app.send(&forged, "hello").is_err() || until_true(10, &|| refused(&app)), "{id}");
         assert!(app.changed_files(&forged, &Compare::Uncommitted).is_err(), "{id}");
     }
+
+    fs::rename(&blog, root.join("away")).unwrap();
+    assert!(app.changed_files(&there, &Compare::Session).unwrap_err().ends_with(GONE), "a teammate's computer says it too");
+    fs::rename(root.join("away"), &blog).unwrap();
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));

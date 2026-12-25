@@ -84,7 +84,7 @@ impl Imports {
     }
 
     fn imports(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let foot = Some("AgentMind finds and imports all sessions by itself. Secrets it recognizes are removed before anything is stored.");
+        let foot = Some("Secrets are removed before anything is stored. Your agents' files are never changed.");
         let import = match &self.import {
             Some(Ok(import)) => import,
             Some(Err(why)) => {
@@ -136,7 +136,7 @@ impl Imports {
             note = note.whitespace_nowrap().text_ellipsis_middle().overflow_hidden().tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
         }
         let row = line("Data folder", note, div().children(open));
-        card("On this computer", None, [row.into_any_element()], Some("AgentMind reads the files of your agents. It never changes or deletes them."), cx)
+        card("On this computer", None, [row.into_any_element()], None, cx)
     }
 }
 

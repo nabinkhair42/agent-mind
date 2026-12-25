@@ -60,8 +60,9 @@ fn main() {
         let options = WindowOptions { window_bounds: Some(bounds), ..Default::default() };
         let open = move |window: &mut Window, cx: &mut App| {
             let panel = cx.new(|cx| {
+                let edited = ["cart.rs".to_string()];
                 let mut panel = Changes::new(backend, Layout::default(), window, cx);
-                panel.remember(lost, lost, cx);
+                panel.remember(if lost { &edited } else { &[] }, lost, cx);
                 panel.show(source, window, cx);
                 panel
             });

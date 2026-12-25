@@ -41,15 +41,6 @@ impl Column {
             Self::Finished => "Finished",
         }
     }
-
-    pub fn empty(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "Nothing is waiting for you.",
-            Self::Working => "No agent is working right now.",
-            Self::Ready => "No open session is free.",
-            Self::Finished => "Nothing finished in the last 7 days.",
-        }
-    }
 }
 
 /// The sessions of each column, latest activity first. Finished shows a week, or everything once a project is chosen.
@@ -61,6 +52,11 @@ pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> [V
         let recent = |s: &Session| column != Column::Finished || project.is_some() || now - s.at < RECENT;
         shown.iter().filter(|s| Column::of(s) == column && recent(s)).map(|s| Arc::clone(s)).collect()
     })
+}
+
+/// Whether sessions are left out of Finished because they are older than a week.
+pub fn older(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> bool {
+    project.is_none() && sessions.iter().any(|s| Column::of(s) == Column::Finished && now - s.at >= RECENT)
 }
 
 /// Which of `new` belongs at the top of the view, so that what is on screen stays there. None when nothing of it is left.
@@ -149,6 +145,7 @@ mod tests {
         assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop", "unknown", "looking"]);
         let shop = columns(&sessions, Some("shop"), NOW);
         assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "old"], "a chosen project shows older sessions");
+        assert_eq!([older(&sessions, None, NOW), older(&sessions, Some("shop"), NOW), older(&sessions[..3], None, NOW)], [true, false, false]);
         assert_eq!(ids(&shop[0]), ["asked"]);
     }
 
