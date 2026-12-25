@@ -5,6 +5,7 @@ use crate::exchange::last_change;
 use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
+use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
@@ -67,6 +68,10 @@ pub struct Live {
     /// would send the words without it.
     #[serde(default)]
     pub switches: bool,
+    /// It takes the choice of a mode from the computer that asks: it calls that one its own. An older AgentMind would leave
+    /// the mode out.
+    #[serde(default)]
+    pub modes: bool,
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
@@ -150,6 +155,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The models that a follow-up can choose from for one session, or why it can choose none.
     fn session_models(&self, _session: &str) -> Result<Vec<Model>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The mode of one session, and those that a follow-up can choose. Only asked for a computer that this one `trusts`.
+    fn session_modes(&self, _session: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {
@@ -247,6 +256,8 @@ pub(crate) enum Ask {
     /// Only for a computer that `chooses`.
     Models { agent: String },
     SessionModels { session: String },
+    /// Only for a computer that says `modes`.
+    SessionModes { session: String },
     /// Only for a computer whose `Live` says `lists_and_moves`, like the next one.
     Files { folder: String },
     /// Both are requests of `FollowUp`.
@@ -273,6 +284,10 @@ pub enum Delivery {
     Unsure,
 }
 
+fn no_mode(name: &str) -> String {
+    format!("{name} takes no mode from this device. Choose “My device” for this one there, or send it without a mode.")
+}
+
 impl Team {
     /// Asks one computer which sessions are running and where a new task could start.
     pub async fn live(&self, computer: &str) -> Res<Live> {
@@ -292,7 +307,8 @@ impl Team {
         if *choice != Choice::default() {
             // An older one would leave the choice out without a word. Nothing has left yet.
             match question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() }).await {
-                Ok((live, ..)) if live.switches => {}
+                Ok((live, ..)) if live.switches && (live.modes || choice.mode.is_none()) => {}
+                Ok(_) if choice.mode.is_some() => return Delivery::Refused(no_mode(&peer.name)),
                 Ok(_) => return Delivery::Refused(format!("{} has an older AgentMind that cannot change the model. Update it there, or send this without choosing one.", peer.name)),
                 Err(e) => return Delivery::NotSent(why_not(e)),
             }
@@ -310,8 +326,12 @@ impl Team {
 
     /// Starts a task on one computer and returns the new session id. `request` works as in `follow_up`.
     pub async fn new_task(&self, computer: &str, request: &str, agent: &str, folder: &str, text: &str, choice: &Choice) -> Res<String> {
-        if *choice != Choice::default() && !self.live(computer).await?.chooses {
+        let live = if *choice == Choice::default() { None } else { Some(self.live(computer).await?) };
+        if let Some(live) = live.filter(|live| !live.chooses || !live.modes && choice.mode.is_some()) {
             let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            if live.chooses {
+                return Err(no_mode(&name).into());
+            }
             return Err(format!("{name} has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing.").into());
         }
         let (request, agent, folder, text, choice) = (request.into(), agent.into(), folder.into(), text.into(), choice.clone());
@@ -324,6 +344,14 @@ impl Team {
             return Ok(Vec::new());
         }
         self.ask(computer, &Ask::Models { agent: agent.into() }).await
+    }
+
+    /// The modes of a session on one computer. None from one that takes no mode from here.
+    pub async fn session_modes(&self, computer: &str, session: &str) -> Res<Modes> {
+        if !self.live(computer).await?.modes {
+            return Ok(Modes::default());
+        }
+        self.ask(computer, &Ask::SessionModes { session: session.into() }).await
     }
 
     /// The models that a session on one computer can go on with. An error also says why there are none.
@@ -415,7 +443,7 @@ impl Team {
         self.ask(computer, &Ask::Work { id: id.into(), from: from.into() }).await
     }
 
-    async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
+    pub(crate) async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
         check(ask)?;
         let (conn, peer) = self.connect(computer, ASK).await?;
         let reply = question(&conn, &peer, ask).await;
@@ -546,13 +574,16 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 (request, fate)
             });
             let live = handler.live();
-            let refuses = if handler.trusts(peer) { Vec::new() } else { live.refuses };
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, refuses, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
+            let mine = handler.trusts(peer);
+            let refuses = if mine { Vec::new() } else { live.refuses };
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, refuses, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
+        Ask::SessionModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -635,7 +666,7 @@ fn clean(message: &impl Serialize) -> Res<Value> {
 
 fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } => return Ok(()),
+        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),

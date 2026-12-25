@@ -4,6 +4,7 @@ use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::graph;
 use agentmind::models::{Choice, Model};
+use agentmind::modes::Modes;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
@@ -396,6 +397,10 @@ impl Handler for Here {
         session_models(&self.folders, session)
     }
 
+    fn session_modes(&self, session: &str) -> Reply<Modes> {
+        session_modes(&self.folders, session)
+    }
+
     fn live(&self) -> Live {
         let store = held(&self.store);
         let live = self.agents.live();
@@ -415,7 +420,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -519,6 +524,12 @@ impl Handler for Here {
 pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for its modes.
+pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

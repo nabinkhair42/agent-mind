@@ -28,6 +28,8 @@ pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
+use agentmind::modes;
+pub use agentmind::modes::{Mode, Modes};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
@@ -841,6 +843,22 @@ impl App {
             return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
         }
         Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+    }
+
+    /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
+    /// memory, so the window's thread can call it.
+    pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
+        let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
+        if takes { modes::offered(agent) } else { Vec::new() }
+    }
+
+    /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.
+    pub fn session_modes(&self, session: &str) -> Reply<Modes> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
+            return Ok(modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect()));
+        }
+        crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
     }
 
     /// The models that a session can go on with, or a sentence that says why it keeps its own. Can take ten seconds.
