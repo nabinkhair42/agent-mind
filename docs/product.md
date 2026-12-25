@@ -45,6 +45,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A session that stopped with an error says so in red on its card and on its page | Built, not looked at yet |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
+| The window opens where it was and as large as it was, also when its screen is gone | Built, not looked at yet. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
 ### Session view

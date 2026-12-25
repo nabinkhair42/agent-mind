@@ -8,7 +8,7 @@ mod ui;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{LastTask, Layout};
+use agentmind_desktop::layout::{LastTask, Layout, Place};
 use agentmind_engine::Folders;
 use agentmind_engine::start::{Start, VERSION, start};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
@@ -181,8 +181,8 @@ impl Main {
 
     fn open(self: &Rc<Self>, ask: Option<Ask>, cx: &mut App) {
         let main = self.clone();
-        let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return open(cx, |_, cx| cx.new(|_| Refused(main))) };
-        open(cx, move |window, cx| {
+        let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return open(None, cx, |_, cx| cx.new(|_| Refused(main))) };
+        open(shared.layout.get().window, cx, move |window, cx| {
             let shell = cx.new(|cx| ui::Shell::new(shared, main.changes.clone(), window, cx));
             main.front.replace(Some((window.window_handle(), shell.downgrade())));
             if let Some(ask) = ask {
@@ -194,9 +194,25 @@ impl Main {
     }
 }
 
-fn open<V: Render>(cx: &mut App, build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static) {
+/// Where it was. When its screen is gone, it comes to the middle of the first one, as large as it was.
+fn bounds(was: Option<Place>, cx: &App) -> (Option<DisplayId>, WindowBounds) {
+    let Some(was) = was else { return (None, WindowBounds::centered(None, theme::WINDOW, cx)) };
+    let place = |place: Place| Bounds::new(point(px(place.x), px(place.y)), size(px(place.width), px(place.height)));
+    let screen = cx.displays().into_iter().find(|screen| was.screen.is_some_and(|id| screen.uuid().is_ok_and(|uuid| uuid.into_bytes() == id)));
+    let (id, bounds) = match screen {
+        Some(screen) => {
+            let room = screen.visible_bounds();
+            (Some(screen.id()), place(was.within((room.origin.x.into(), room.origin.y.into()), (room.size.width.into(), room.size.height.into()))))
+        }
+        None => (None, Bounds::centered(None, place(was).size, cx)),
+    };
+    (id, if was.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) })
+}
+
+fn open<V: Render>(was: Option<Place>, cx: &mut App, build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static) {
     let mut options = TitleBar::window_options();
-    options.window_bounds = Some(WindowBounds::centered(None, theme::WINDOW, cx));
+    let (screen, bounds) = bounds(was, cx);
+    (options.display_id, options.window_bounds) = (screen, Some(bounds));
     options.window_min_size = Some(theme::SMALLEST_WINDOW);
     // On Linux the taskbar finds the name and the icon by it, in packaging/linux/agentmind.desktop.
     options.app_id = Some("agentmind".into());

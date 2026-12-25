@@ -16,7 +16,7 @@ use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::import::Import;
-use agentmind_desktop::layout::Look;
+use agentmind_desktop::layout::{Look, Place};
 use agentmind_desktop::settings::look;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -37,6 +37,9 @@ const CLOCK: Duration = Duration::from_secs(30);
 
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
+
+/// How long the window stays where it is before its place is kept.
+const RESTS: Duration = Duration::from_millis(500);
 
 pub struct Shell {
     shared: Shared,
@@ -72,6 +75,7 @@ pub struct Shell {
     told: Option<String>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
+    placing: Task<()>,
     /// The person asked to read it again.
     trying: bool,
     _watch: Vec<Subscription>,
@@ -146,6 +150,11 @@ impl Shell {
                 _ => {}
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
+                // Once it rests, because it says so for every step while it is dragged.
+                this.placing = cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(RESTS).await;
+                    let _ = this.update_in(cx, |this, window, cx| this.keep_place(window, cx));
+                });
                 this.over &= window.viewport_size().width < theme::ROOMY;
                 this.leave_sidebar(window, cx);
             }),
@@ -195,7 +204,17 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, trying: false, _watch: watch }
+        Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), trying: false, _watch: watch }
+    }
+
+    /// The window opens there again.
+    fn keep_place(&self, window: &Window, cx: &App) {
+        let now = window.inner_window_bounds();
+        let Bounds { origin, size } = now.get_bounds();
+        let screen = window.display(cx).and_then(|screen| screen.uuid().ok()).map(|id| id.into_bytes());
+        let maximized = matches!(now, WindowBounds::Maximized(_));
+        let place = Place { screen, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into(), maximized };
+        self.shared.keep_layout(|layout| layout.window = Some(place), cx);
     }
 
     fn refresh(&self) {
