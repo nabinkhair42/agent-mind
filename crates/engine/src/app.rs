@@ -13,7 +13,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, Given, MAX_BYTES, RUNNING, unsure};
+pub use agentmind_messaging::{AgentState, Blocked, CLAUDE_NEEDED, Command, FollowUps, Given, MAX_BYTES, RUNNING, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -193,6 +193,7 @@ impl App {
 
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
+        let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
@@ -225,9 +226,16 @@ impl App {
                 }
                 session.computer = Some(name.clone());
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
-                match self.agents.goes_on(agent) {
-                    Ok(goes_on) => session.goes_on = goes_on,
-                    Err(why) => session.blocked = Some(why.to_string()),
+                match (silent.get(agent.name()), self.agents.goes_on(agent)) {
+                    (Some(last), _) => {
+                        session.state = if last.is_some() { State::Unknown } else { State::Looking };
+                        session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
+                    }
+                    (None, Ok(true)) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                        session.blocked = Some(Blocked::FolderGone.to_string());
+                    }
+                    (None, Ok(goes_on)) => session.goes_on = goes_on,
+                    (None, Err(why)) => session.blocked = Some(why.to_string()),
                 }
                 session.rights = rights.get(session.id.trim_start_matches("session:")).copied().filter(|_| session.goes_on);
             }

@@ -1,6 +1,8 @@
 # AgentMind plugin for Claude Code
 
-AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. It never interrupts a turn. Every two seconds it looks for one small file in `~/.agentmind/claude`, and it starts a program only when a follow-up is in the queue.
+AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. It never interrupts a turn. One `agentmind` program runs beside each session and says when a follow-up is in the queue. Where that is not possible, before Claude Code 2.1.336, the plugin looks for one small file in `~/.agentmind/claude` every two seconds.
+
+A finished session needs no installation: AgentMind gives it a copy of this plugin when a follow-up starts it again.
 
 It needs Claude Code 2.1.333 or later: older versions do not tell a plugin whether the session is idle, so nothing would ever be sent. From version 2.1.323 on, Claude Code itself refuses to load the plugin when it is too old for it. Claude Code's documentation says that plugins like this one also run in the Code tab of the Claude desktop app, except in WSL and SSH sessions, and in the VS Code extension.
 
@@ -12,7 +14,7 @@ Use the full path of your `agentmind` command, because apps opened from the Dock
 claude plugin install agentmind --marketplace /path/to/agentmind/crates/messaging/claude-mod --config program=/full/path/to/agentmind
 ```
 
-This changes your Claude Code settings (`~/.claude/settings.json`). Sessions that are already open load the plugin after you type `/reload-plugins` in them.
+This changes your Claude Code settings (`~/.claude/settings.json`). Sessions that are already open load the plugin by themselves within ten seconds. Before Claude Code 2.1.339, type `/reload-plugins` in them.
 
 ## Uninstall
 

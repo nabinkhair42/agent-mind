@@ -22,8 +22,9 @@ const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
-    let mut found = claude_rows(&[]).unwrap_or_default().iter().filter_map(claude_session).collect::<Vec<_>>();
+pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
+    let rows = claude_rows(&[]).or_else(|e| if e.is::<NotFound>() { Ok(Vec::new()) } else { Err(e) })?;
+    let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
@@ -31,7 +32,7 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
             false => Some(no_plugin()),
         };
     }
-    found
+    Ok(found)
 }
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,

@@ -104,7 +104,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     let text = "--resume \"$(id)\" %PATH%\nsecond line";
     enqueue(&store, IDS[0], text).unwrap();
     enqueue(&store, IDS[0], "for the mod to collect").unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     let (did, plugin) = (started().unwrap(), homes.data.join("claude-mod"));
     assert_eq!(Path::new(did["in"].as_str().unwrap()).canonicalize().unwrap(), project.canonicalize().unwrap());
     let args: Vec<&str> = did["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
@@ -116,27 +116,27 @@ fn a_finished_session_goes_on_once_as_itself() {
     reader.file(&mut store, Agent::Claude, &transcript(IDS[0])).unwrap();
     again();
     write("rows", &json!([{ "id": "11111111", "sessionId": IDS[0], "pid": 1, "kind": "background", "status": "busy" }]).to_string());
-    assert_eq!(deliver(&store, &homes).unwrap(), 0);
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
     let statuses: Vec<_> = queued(&store, IDS[0]).unwrap().into_iter().map(|q| q.status).collect();
     assert_eq!(statuses, ["sent", "waiting"], "it is open now, so its mod takes the other one");
     let asked = || fs::read_to_string(root.join("asked")).unwrap().len();
     let before = asked();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert!(started().is_none() && asked() == before, "asking again at once starts no program");
 
     // It was open after all: Claude Code gave the words to a copy, which is stopped.
     write("rows", "[]");
     write("answer", "copy");
     enqueue(&store, IDS[1], "one").unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 0);
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
     assert_eq!((why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()), (Some(Blocked::OpenElsewhere), "99999999"));
     write("answer", "untrusted");
     enqueue(&store, IDS[1], "two").unwrap();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!(why(&store, IDS[1]), Some(Blocked::FolderNotTrusted));
     write("answer", "silent");
     enqueue(&store, IDS[1], "three").unwrap();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert!(agentmind_messaging::unsure(&last(&store, IDS[1]).status));
 
     // One that ran in the background before takes no options, and does not go on with other rights.
@@ -144,23 +144,23 @@ fn a_finished_session_goes_on_once_as_itself() {
     write("rows", &json!([{ "id": "33333333", "sessionId": IDS[2], "kind": "background", "state": "stopped" }]).to_string());
     again();
     enqueue(&store, IDS[2], "one").unwrap();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[2]), started()), (Some(Blocked::OtherRights), None));
     fs::create_dir_all(root.join("jobs/33333333")).unwrap();
     write("jobs/33333333/state.json", &json!({ "respawnFlags": ["--permission-mode", "acceptEdits"] }).to_string());
     enqueue(&store, IDS[2], "two").unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"], json!(["--resume", IDS[2], "--bg", "--", "two"]));
 
     again();
     write("off", "");
     enqueue(&store, IDS[3], "one").unwrap();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!(why(&store, IDS[3]), Some(Blocked::BackgroundOff));
     fs::remove_file(root.join("off")).unwrap();
     fs::remove_dir_all(&project).unwrap();
     enqueue(&store, IDS[3], "two").unwrap();
-    deliver(&store, &homes).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::FolderGone), None));
     drop(store); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();

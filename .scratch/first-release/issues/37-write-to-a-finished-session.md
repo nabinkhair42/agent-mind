@@ -15,7 +15,9 @@ On 25 December 2026 the owner opened a Codex session in the installed app and re
 - [ ] The same for a finished session on a teammate's computer
 - [ ] Where an agent cannot do it, the box says so in one true sentence and offers "Open in"
 
-Codex, on branch `codex-sessions` (25 December 2026): the first four points and the fifth are written in the engine and tested with a stand-in agent. The box of `prompt-window` shows `goes_on`, `rights` and `blocked`. A teammate's session does not say its rights yet. Claude Code comes from `claude-sessions`; OpenCode and VS Code are open.
+Codex, on branch `codex-sessions` (25 December 2026): the first four points and the fifth are written in the engine and tested with a stand-in agent. The box of `prompt-window` shows `goes_on`, `rights` and `blocked`. A teammate's session does not say its rights yet. OpenCode and VS Code are open.
+
+Claude Code, on branch `claude-sessions` (25 December 2026): the same points, tested with a stand-in agent and tried with Claude Code 2.1.352 and a stand-in model. It goes on in the mode it had last, and the next follow-ups go through a copy of the mod that comes along. It does not go on, and says why, when its folder is gone or not trusted, when it is open somewhere else, when background sessions are switched off, or when Claude Code would give it more rights than it had. `rights` is empty for the modes that are neither "only read" nor "change files": Manual, Auto and "don't ask".
 
 ## Facts
 

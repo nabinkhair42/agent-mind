@@ -1,7 +1,7 @@
 //! GitHub Copilot sessions inside VS Code, through VS Code's own Agent Host Protocol: a JSON-RPC conversation over a
 //! WebSocket to the editor. The editor publishes where to connect and a token in its user data folder.
 
-use crate::local::{LIMIT, Limited, Timed, connect};
+use crate::local::{LIMIT, Limited, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -52,10 +52,19 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     found
 }
 
-/// The Copilot sessions every running editor lists, with what they are doing.
-pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
-    let listed = ask(user_data, Instant::now() + LIMIT, |mut host| host.sessions().ok());
-    let live = listed.flatten().map(|(item, session, _)| {
+/// The Copilot sessions every running editor lists, with what they are doing. An error when none of those that run answers.
+// shortcut: the sessions of one that does not answer count as finished while another one answers.
+pub fn sessions(user_data: &Path) -> Res<Vec<LiveSession>> {
+    let hosts = endpoints(user_data).len();
+    let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, |host| match host {
+        Ok(mut host) => Some(host.sessions().ok()),
+        Err(e) => Some(gone(&*e).then(Vec::new)),
+    })
+    .collect();
+    if hosts > 0 && !answers.iter().flatten().any(|listed| !listed.is_empty()) && answers.iter().flatten().count() < hosts {
+        return Err("VS Code does not answer.".into());
+    }
+    let live = answers.into_iter().flatten().flatten().map(|(item, session, _)| {
         let status = item["status"].as_u64().unwrap_or(0);
         LiveSession {
             agent: Agent::Copilot,
@@ -68,16 +77,16 @@ pub fn sessions(user_data: &Path) -> Vec<LiveSession> {
             blocked: None,
         }
     });
-    live.collect()
+    Ok(live.collect())
 }
 
 /// Asks every host at the same time and gives the answers as they come. They share one limit, so one that hangs neither
 /// uses up the time of another nor makes the round longer.
-fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Host) -> Option<T> + Clone + Send + 'static) -> impl Iterator<Item = T> {
+fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Res<Host>) -> Option<T> + Clone + Send + 'static) -> impl Iterator<Item = T> {
     let (tell, told) = channel();
     for endpoint in endpoints(user_data) {
         let (tell, question) = (tell.clone(), question.clone());
-        std::thread::spawn(move || tell.send(question(Host::connect(&endpoint, ends).ok()?)?).ok());
+        std::thread::spawn(move || tell.send(question(Host::connect(&endpoint, ends))?).ok());
     }
     std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
 }
@@ -85,7 +94,8 @@ fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Hos
 /// What the editor offers after a `/` in the session's chat. It runs a follow-up that begins with one like a typed one.
 pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
     let wanted = session.to_string();
-    let listed = ask(user_data, Instant::now() + LIMIT, move |mut host| {
+    let listed = ask(user_data, Instant::now() + LIMIT, move |host| {
+        let mut host = host.ok()?;
         let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
         host.call("completions", json!({ "channel": chat, "kind": "userMessage", "text": "/", "offset": 1 })).ok()
     });
@@ -102,7 +112,8 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
 /// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     let wanted = session.to_string();
-    let find = move |mut host: Host| {
+    let find = move |host: Res<Host>| {
+        let mut host = host.ok()?;
         let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
         Some((host, chat))
     };
@@ -441,7 +452,7 @@ mod tests {
         std::fs::write(entries.join("stale.json"), entry(1).to_string()).unwrap();
         std::fs::write(entries.join("old.json"), json!({ "schemaVersion": 1, "endpoint": { "type": "tcp", "host": "127.0.0.1", "port": port } }).to_string()).unwrap();
 
-        let mut got: Vec<_> = sessions(&dir).into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you.is_some())).collect();
+        let mut got: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you.is_some())).collect();
         got.sort();
         assert_eq!(got, [
             ("sdk-1".into(), "/Users/me/my shop".into(), Some(false), false),
@@ -481,7 +492,7 @@ mod tests {
             let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host(name, calls.clone()) });
             std::fs::write(file.unwrap().path(), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         }
-        let mut found: Vec<_> = sessions(&dir).into_iter().map(|s| s.session).collect();
+        let mut found: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| s.session).collect();
         found.sort();
         assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
         send(&dir, "two-1", "k", "hello").unwrap();
@@ -508,9 +519,13 @@ mod tests {
         send(&dir, "sdk-1", "k", "hello").unwrap();
         assert!(began.elapsed() < LIMIT, "the host that answers is enough");
         let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
-        assert_eq!(ask(&dir, began + limit, |mut host| host.sessions().ok()).flatten().count(), 2);
+        assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions().ok()).flatten().count(), 2);
         let took = began.elapsed();
         assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
+        std::fs::remove_file(entries.join("4.json")).unwrap();
+        assert!(sessions(&dir).is_err(), "nobody says what the sessions do");
+        drop(hanging);
+        assert_eq!(sessions(&dir).unwrap(), [], "all of them have quit");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
