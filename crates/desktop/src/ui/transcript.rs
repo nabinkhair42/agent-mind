@@ -791,7 +791,7 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
     let side = (theme::SMALL_ICON + theme::CLOSE) * done.depth.saturating_sub(1) as f32;
     let place = div().w_full().max_w(theme::MEASURE).pl(side).when(last, |d| d.pb(theme::CLOSE)).text_size(theme::BODY).text_color(quiet);
     let place = place.when(last && next.is_some_and(|next| next.you), |d| d.pb(theme::AFTER_YOU));
-    let join = || div().absolute().left(theme::SMALL_ICON / 2. - px(0.5)).w(px(1.)).bg(cx.theme().border);
+    let join = || div().absolute().left(theme::SMALL_ICON / 2. - px(0.5)).w(px(1.)).bg(quiet.opacity(0.4));
     // Half a row, without the icon and a little space.
     let half = theme::STEP / 2. - theme::SMALL_ICON / 2. - px(3.);
     let icons = done.depth == 1 && matches!(done.what, What::Step(_));

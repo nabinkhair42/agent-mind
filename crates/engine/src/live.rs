@@ -451,7 +451,8 @@ mod tests {
         let words = |live: &Live| live.words == ["I look closer."];
         let shown = |live: &Live| live.steps.iter().map(|now| (now.step.text.clone(), now.runs, now.step.failed)).collect::<Vec<_>>();
         let step = |text: &str, runs, failed| (text.to_string(), runs, failed);
-        let rows: [(&str, Value, &dyn Fn(&Live) -> bool); 4] = [
+        type Shows<'a> = &'a dyn Fn(&Live) -> bool;
+        let rows: [(&str, Value, Shows); 4] = [
             ("user", answer("a", true, "No such basket"), &|live| shown(live) == [step("ls basket", false, true)] && live.steps[0].step.more == "No such basket"),
             ("assistant", json!({ "type": "thinking", "thinking": "It has another name." }), &|live| live.steps.len() == 2 && live.doing == Some(Doing::Works)),
             ("assistant", says("I look closer."), &|live| words(live) && live.told && live.steps.len() == 2),

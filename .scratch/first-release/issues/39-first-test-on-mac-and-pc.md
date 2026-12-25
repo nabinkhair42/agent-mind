@@ -18,9 +18,11 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## A running session (`live-session`)
 
-- [ ] A running Claude Code session shows what it does as it happens. The owner saw only "Working · 1 min"
-- [ ] While the agent thinks, an animated mark and the changing words stand at the top of the steps, as in Claude
-- [ ] The steps learn from the traces of Tallwatch and from Claude, which the owner likes better than those of Codex
+- [x] A running Claude Code session shows what it does as it happens. The owner saw only "Working · 1 min"
+- [x] While the agent thinks, an animated mark and the changing words stand at the top of the steps, as in Claude
+- [x] The steps learn from the traces of Tallwatch and from Claude, which the owner likes better than those of Codex
+
+Tried with made-up transcripts and stand-in agents on macOS only. That the mark moves was read in the code and not seen on a screen.
 
 ## What is written in a session (`rich-text`)
 
