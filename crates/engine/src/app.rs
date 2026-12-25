@@ -96,6 +96,8 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+    /// The id of the teammate's computer it is on. None for this one.
+    pub computer: Option<String>,
 }
 
 /// What an agent did between a message and the one before it.
@@ -317,12 +319,14 @@ impl App {
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {
+        let computer = self.elsewhere(session)?.map(|(computer, _)| computer);
         let store = self.graph()?.store();
         Ok(Detail {
             today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
+            computer,
         })
     }
 

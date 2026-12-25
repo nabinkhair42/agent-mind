@@ -386,7 +386,7 @@ pub(crate) fn write_invite(addr: &EndpointAddr, secret: &str) -> Res<String> {
 /// A sentence for the user when an invite does not work from everywhere.
 pub fn only_nearby(invite: &str) -> Option<&'static str> {
     let (addr, _) = read_invite(invite).ok()?;
-    let limit = "The internet could not be reached, so this invite only works for a computer on the same network.";
+    let limit = "Without internet, this invite only works on this network.";
     addr.relay_urls().next().is_none().then_some(limit)
 }
 
