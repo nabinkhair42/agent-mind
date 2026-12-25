@@ -329,7 +329,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let cwd = blog.to_str().unwrap();
     let meta = format!(r#"{{"type":"session_meta","payload":{{"cwd":"{cwd}","source":"cli"}}}}"#);
     let patch = r#"{"type":"response_item","timestamp":"2026-01-02T03:05:05Z","payload":{"type":"custom_tool_call","call_id":"c","input":"*** Begin Patch\n*** Update File: post.md\n+x"}}"#;
-    fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl")), format!("{meta}\n{}{patch}\n", said("03:04:05", "Write a post"))).unwrap();
+    // With rights that are known, so that a teammate can start it again.
+    let turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}"#;
+    fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl")), format!("{meta}\n{turn}\n{}{patch}\n", said("03:04:05", "Write a post"))).unwrap();
     let their_lock = fs::File::create(locks.join(format!("{THEIRS}.lock"))).unwrap();
     their_lock.lock().unwrap();
     let start = || {

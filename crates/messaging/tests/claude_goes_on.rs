@@ -171,17 +171,31 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue_command(&store, IDS[3], "/made-up").unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
 
-    // A teammate does not start a session with full access, and the person does. The reader never says that of Claude Code,
-    // because such a session goes on in the mode that asks.
-    store.conn.execute("UPDATE turn SET rights = 'full' WHERE session = ?1", [IDS[4]]).unwrap();
+    // One in which nothing was asked goes on in the mode that asks, for a teammate too.
+    fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     enqueue_from(&store, IDS[4], &sam, "one").unwrap();
-    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
-    assert_eq!(last(&store, IDS[4]).status, "failed: This session has full access. Only the person at that computer can go on with it.");
-    enqueue(&store, IDS[4], "two").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
-    assert_eq!(started().unwrap()["args"][1], IDS[4]);
+    assert_eq!(started().unwrap()["args"][4], "default");
+    // In the background without a mode of its own it gets the person's present one. Nobody knows here which that is.
+    again();
+    let old = "66666666-0000-4000-8000-000000000006";
+    let mut prompt: serde_json::Value = serde_json::from_str(&row("default", "Fix the cart")).unwrap();
+    prompt["sessionKind"] = json!("bg");
+    fs::write(transcript(old), format!("{prompt}\n")).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(old)).unwrap();
+    write("rows", &json!([{ "id": "66666666", "sessionId": old, "kind": "background", "state": "stopped" }]).to_string());
+    fs::create_dir_all(root.join("jobs/66666666")).unwrap();
+    write("jobs/66666666/state.json", &json!({ "respawnFlags": [] }).to_string());
+    enqueue_from(&store, old, &sam, "one").unwrap();
+    enqueue(&store, old, "two").unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+    let statuses: Vec<_> = queued(&store, old).unwrap().into_iter().map(|q| q.status).collect();
+    assert_eq!(statuses, ["failed: Only the person at that computer can go on with this session.", "waiting"]);
+    enqueue(&store, old, "three").unwrap(); // A new one is not kept waiting for 15 seconds.
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1, "the person's own was not held up");
+    assert_eq!(started().unwrap()["args"], json!(["--resume", old, "--bg", "--", "two"]));
     again();
 
     write("off", "");

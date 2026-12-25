@@ -339,15 +339,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let finished = "00000000-0000-7000-8000-000000000002";
     let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)";
     store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{finished}.jsonl"), finished, cwd]).unwrap();
-    store.conn.execute("INSERT INTO turn(session, paused, why, rights) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped', 'full')", [finished]).unwrap();
-    // One with full access goes on for the person here, and not for a teammate.
-    let full = "00000000-0000-7000-8000-000000000003";
-    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{full}.jsonl"), full, cwd]).unwrap();
-    store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, 'full')", [full]).unwrap();
-    let before = read("codex-start");
-    enqueue_from(&store, full, &Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() }, "one").unwrap();
-    assert_eq!((deliver(), read("codex-start")), (0, before));
-    assert_eq!(queued(&store, full).unwrap()[0].status, "failed: This session has full access. Only the person at that computer can go on with it.");
+    store.conn.execute("INSERT INTO turn(session, paused, why) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped')", [finished]).unwrap();
     fs::remove_file(root.join("finished")).unwrap();
     enqueue(&store, finished, text).unwrap();
     assert_eq!(deliver(), 1);
@@ -363,6 +355,24 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("opened"), "").unwrap();
     assert_eq!(deliver(), 1);
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{finished}|--message=the next|")));
+    fs::remove_file(root.join("opened")).unwrap();
+
+    // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    let refused = "failed: Only the person at that computer can go on with this session.";
+    for (n, rights) in [(4, Some("full")), (5, Some("")), (6, None), (7, Some("write"))] {
+        let id = format!("00000000-0000-7000-8000-00000000000{n}");
+        store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), &id, cwd]).unwrap();
+        if let Some(rights) = rights {
+            store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, ?2)", [&id, rights]).unwrap();
+        }
+        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        enqueue(&store, &id, "from here").unwrap();
+        assert_eq!(deliver(), 1);
+        let first = queued(&store, &id).unwrap().remove(0);
+        assert_eq!((first.status == refused, read("codex-start").ends_with("from Sam")), (rights != Some("write"), rights == Some("write")), "{rights:?}");
+        assert!(read("codex-start").contains(&id) && turns::paused(&store.conn).unwrap().get(&id).is_none());
+    }
 
     fs::write(root.join("broken"), "").unwrap();
     assert!(error(Agent::Codex, cwd).contains("not a git repository"));

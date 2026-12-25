@@ -62,6 +62,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
 | Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
+| A teammate's follow-up starts a finished session only where AgentMind knows that it then has no full access: in Claude Code, and in Codex when its rights are known. In OpenCode and Copilot never. A person's own second computer counts as a teammate too, so this limit holds there as well | Built in the engine; tested with stand-in agents |
 | A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
@@ -115,7 +116,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |
-| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they wait on that computer until it is open again, and the window says so. Tried between two engines on one computer |
+| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they start it again there, wait until it is open, or fail with the reason, depending on its agent and its rights. Tried between two engines on one computer |
 
 ## Platforms
 

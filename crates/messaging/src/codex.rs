@@ -5,7 +5,7 @@ mod server;
 pub use server::{join, listen, note_joins};
 
 use crate::agents::{self, codex_exec, older};
-use crate::{Agent, AgentState, Blocked, LiveSession, Res};
+use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};
 use agentmind::{ingest, models::Choice, store::Store, turns};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -128,10 +128,12 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// An open session gets the text through Codex's own queue, and the program that has it open does the writing. A finished
 /// one goes on in the background as the same session, with the rights it had. Codex sees to it that only one program
 /// writes in a session: when somebody opens it at this moment, it says so and sends nothing.
-/// `may_start` is an error when this follow-up may not start a finished session.
-pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: Res<()>) -> Res<()> {
+/// `may_start` says whether this follow-up may start a finished session.
+pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool) -> Res<()> {
     if !is_open(home, &session.session) {
-        may_start?;
+        if !may_start {
+            return Err(REFUSED.into());
+        }
         return go_on(goes_on(), session, text);
     }
     agents::send(session, text)

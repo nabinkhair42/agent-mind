@@ -715,9 +715,13 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     }
     let mut live = Vec::new();
     if any {
+        let mut stmt = store.conn.prepare_cached("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND sender IS NOT NULL")?;
+        let theirs = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        let refused: Vec<_> = wanted.iter().filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false)).cloned().collect();
+        let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
         let listed = match agent {
-            Agent::OpenCode => opencode::sessions(&homes.opencode, &wanted),
-            Agent::Copilot => vscode::sessions(&homes.vscode, &wanted),
+            Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
+            Agent::Copilot => vscode::sessions(&homes.vscode, &start),
             _ => live_sessions(store, homes, agent),
         };
         // Without an answer nothing can be sent, and nothing is late.
@@ -725,6 +729,10 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         live = open;
         late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
         give_up(store, &live, &late)?;
+        for (session, _) in refused.iter().filter(|(session, _)| live.iter().all(|open| open.session != *session)) {
+            let sql = "UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND sender IS NOT NULL";
+            change(store, session, |db| db.execute(sql, params![session, format!("failed: {REFUSED}")]))?;
+        }
     }
     match agent {
         Agent::Claude => return claude::deliver(store, homes),
@@ -738,7 +746,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     }
     deliver_to(store, &live, |session, followup @ Claimed { key, text, now, .. }| match session.agent {
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
-        Agent::Codex => codex::send(&homes.codex, session, text, may_start(store, &session.session, followup)),
+        Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
             match session.agent {
@@ -750,13 +758,18 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     })
 }
 
-/// Whether a follow-up may start a finished session again. With full access nobody is asked before anything runs, and a
-/// teammate does not see that. An open session has its person beside it.
-fn may_start(store: &Store, session: &str, followup: &Claimed) -> Res<()> {
-    if followup.sender.is_some() && turns::rights(&store.conn)?.get(session) == Some(&Rights::Full) {
-        return Err("This session has full access. Only the person at that computer can go on with it.".into());
-    }
-    Ok(())
+/// What a teammate gets for a finished session that only its person may start again.
+const REFUSED: &str = "Only the person at that computer can go on with this session.";
+
+/// Whether a teammate's follow-up may start a finished session again: only where it is known that the session then has no
+/// full access, because nobody is beside it. An open session takes what teammates write.
+fn may_start(store: &Store, agent: Agent, session: &str) -> Res<bool> {
+    Ok(match agent {
+        // It goes on in a mode that AgentMind chose or knows, see `claude::go_on`.
+        Agent::Claude => true,
+        Agent::Codex => turns::rights(&store.conn)?.get(session).is_some_and(|rights| *rights != Rights::Full),
+        _ => false,
+    })
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
@@ -997,7 +1010,9 @@ fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
             params![id, status],
         )?;
         let others = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'waiting')";
-        if changed > 0 && status.starts_with("failed") && db.query_row(others, [session], |r| r.get(0))? {
+        // What a teammate may not do says nothing about the next one.
+        let stops = status.starts_with("failed") && !status.ends_with(REFUSED);
+        if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
         }
         Ok(())
@@ -1525,6 +1540,22 @@ pub(crate) mod tests {
         set(&store, "at = unixepoch() - 7 * 86400 - 1");
         tend(&store).unwrap();
         assert_eq!(statuses(&store, "a"), ["failed: This session could not take it for 7 days."]);
+    }
+
+    #[test]
+    fn a_teammate_does_not_start_a_finished_session_whose_rights_nobody_knows() {
+        let dir = std::env::temp_dir().join(format!("agentmind-refused-{}", std::process::id()));
+        let homes = Homes { data: dir.clone(), codex: dir.clone(), opencode: dir.clone(), vscode: dir.clone() };
+        let mut store = memory();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        for (agent, id, path) in [(Agent::OpenCode, "a", "opencode.db#a"), (Agent::Copilot, "b", "/b/events.jsonl")] {
+            store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)", [path, id]).unwrap();
+            enqueue_from(&store, id, &sam("Sam"), "from outside").unwrap();
+            enqueue(&store, id, "from here").unwrap();
+            assert_eq!(deliver(&store, &homes, agent).unwrap(), 0);
+            assert_eq!(statuses(&store, id), [format!("failed: {REFUSED}"), "waiting".into()]);
+            assert!(turns::paused(&store.conn).unwrap().is_empty());
+        }
     }
 
     #[test]
