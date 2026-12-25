@@ -2,7 +2,7 @@
 
 use crate::app::{Followup, Way};
 use crate::board::Column;
-use crate::graph::{Agent, Ended, Kind, Session, State, SubAgent, SubAgentState};
+use crate::graph::{Agent, Doing, Ended, Kind, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -262,7 +262,7 @@ pub fn ago(at: i64, now: i64) -> String {
 }
 
 /// "40 s", "4 min" or "1 h 5 min".
-fn lasted(seconds: i64) -> String {
+pub fn lasted(seconds: i64) -> String {
     match (seconds / 3600, seconds % 3600 / 60) {
         (0, 0) => format!("{seconds} s"),
         (0, minutes) => format!("{minutes} min"),
@@ -307,6 +307,21 @@ pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -
     let done = [(files, "file"), (commits, "commit")].into_iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(n, thing));
     let all: Vec<String> = time.into_iter().chain(done).collect();
     (!all.is_empty()).then(|| all.join(" · "))
+}
+
+/// What an agent does at this moment: "Running cargo test", the title of its thought, or "Waiting for 3 agents".
+pub fn doing(doing: &Doing) -> String {
+    match doing {
+        Doing::Works => "Working".into(),
+        Doing::Thinks(title) if title.is_empty() => thinking(true, None),
+        Doing::Thinks(title) => title.clone(),
+        Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
+        Doing::Asks => "Needs you".into(),
+        Doing::Uses(kind, about) => {
+            let between = if *kind == Kind::Asked && !about.is_empty() { ": " } else { " " };
+            [step(*kind, true), about].join(between).trim().into()
+        }
+    }
 }
 
 /// What the agent does or did in one step. The command, file or task comes after it. A thought has `thinking`.

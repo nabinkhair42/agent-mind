@@ -1,5 +1,6 @@
 //! The conversation of one session, newest message at the bottom.
 
+use super::live::{Following, Picture};
 use super::{Shared, secret};
 use crate::theme;
 use agentmind_desktop::app::{Steps, shown_path};
@@ -126,6 +127,10 @@ pub struct Transcript {
     scroller: Entity<MessageScrollerState>,
     drawn: Rc<RefCell<Drawn>>,
     task: Option<Task<()>>,
+    /// What the agent does now, for as long as the page is open.
+    live: Option<Following>,
+    /// The list has one more row than `rows`, for `live`.
+    lives: bool,
     /// New messages were announced while a page was being read.
     again: bool,
     _watch: Subscription,
@@ -154,13 +159,16 @@ impl Transcript {
             scroller,
             drawn: Rc::default(),
             task: None,
+            live: None,
+            lives: false,
             again: false,
             _watch: watch,
         }
     }
 
     pub fn open(&mut self, session: String, agent: &'static str, message: Option<i64>, cx: &mut Context<Self>) {
-        (self.session, self.agent) = (Some(session), agent);
+        self.live = Some(Following::new(&self.shared, session.clone(), cx));
+        (self.session, self.agent, self.lives) = (Some(session), agent, false);
         (self.rows, self.answer, self.again) = (Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
         *self.drawn.borrow_mut() = Drawn::default();
@@ -173,6 +181,11 @@ impl Transcript {
     pub fn open_agent(&mut self, id: String, agent: &'static str, lead: &'static str, cx: &mut Context<Self>) {
         self.open(id, agent, None, cx);
         self.lead = Some(lead);
+    }
+
+    /// Nobody sees this conversation any more.
+    pub fn rest(&mut self) {
+        self.live = None;
     }
 
     /// Adds what was said since, and shows the last message as it is now: some agents write it bit by bit, and its turn may
@@ -252,12 +265,20 @@ impl Transcript {
                 kept.splice(range.clone(), last);
                 let up = self.scroller.read(cx).is_scrolled_up();
                 self.resize(range, count, up, cx);
+                self.live.iter_mut().for_each(Following::arrived);
             }
         }
         let count = new.len();
+        if count > 0 && !matches!(place, Place::Before(_)) {
+            self.live.iter_mut().for_each(Following::arrived);
+        }
+        let read = self.scroller.read(cx);
+        // Whoever reads the live row further up goes on in the message that takes its place.
+        let within = Some(read.logical_scroll_top()).filter(|top| self.lives && read.is_scrolled_up() && top.item_ix == kept.len());
         self.scroller.update(cx, |scroller, cx| match place {
             Place::Latest | Place::Around(_) => {
                 (self.older, self.newer) = (older, newer);
+                self.lives = false;
                 scroller.reset(count, cx);
                 if let Place::Around(key) = place
                     && let Some(ix) = new.iter().position(|row| row.key == key)
@@ -273,13 +294,53 @@ impl Transcript {
             Place::After(_) | Place::From(_) => {
                 self.newer = newer;
                 let added = std::mem::replace(&mut new, kept);
+                let end = new.len();
                 new.extend(added);
                 if count > 0 {
-                    scroller.append(count, cx);
+                    // Before the live row.
+                    scroller.splice(end..end, count, cx);
+                    if let Some(within) = within {
+                        // The line above the words is a row of its own now.
+                        let offset_in_item = (within.offset_in_item - theme::STEP).max(px(0.));
+                        scroller.scroll_to_offset(ListOffset { item_ix: end + count - 1, offset_in_item }, cx);
+                    }
                 }
             }
         });
         self.rows = Rc::new(new);
+        self.settle(cx);
+    }
+
+    /// Another picture of what the agent does.
+    pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
+        self.live.iter_mut().for_each(|live| live.show(picture.clone()));
+        self.settle(cx);
+        cx.notify();
+    }
+
+    /// Another second is over.
+    pub fn second(&mut self, cx: &mut Context<Self>) {
+        if self.live.as_mut().is_some_and(Following::second) {
+            self.settle(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn unfold_live(&mut self, cx: &mut Context<Self>) {
+        self.live.iter_mut().for_each(Following::unfold);
+        self.settle(cx);
+        cx.notify();
+    }
+
+    /// Gives the live part its row at the end of the list, or takes it away.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let wants = !self.newer && matches!(self.answer, Some(Ok(()))) && self.live.as_ref().is_some_and(|live| live.there(&said(&self.rows)));
+        let (has, end) = (std::mem::replace(&mut self.lives, wants), self.rows.len());
+        self.scroller.update(cx, |scroller, cx| match (has, wants) {
+            (false, false) => {}
+            (true, true) => drop(scroller.remeasure_items(end..end + 1, cx)),
+            _ => drop(scroller.splice(end..end + has as usize, wants as usize, cx)),
+        });
     }
 
     /// Opens or closes one of the rows before a message.
@@ -349,6 +410,21 @@ impl Transcript {
     fn latest(&mut self, cx: &mut Context<Self>) {
         self.read(Place::Latest, cx);
     }
+}
+
+/// What the agent said last, since the person did.
+fn said(rows: &[Row]) -> Vec<&str> {
+    rows.iter().rev().filter(|row| row.done.is_none()).take_while(|row| !row.you).take(3).map(|row| row.body.as_str()).collect()
+}
+
+/// What the agent does and says now, as the messages before it look.
+fn live(rows: &[Row], live: &Following, agent: &'static str, lead: Option<&'static str>, view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
+    // The space that the message before it leaves once another one follows.
+    let above = rows.last().map_or(px(0.), |row| if row.you { theme::AFTER_YOU } else { theme::WIDE });
+    let words: Vec<Row> = live.new_words(&said(rows)).enumerate().map(|(ix, body)| Row { key: -1 - ix as i64, body: body.clone(), ..Row::default() }).collect();
+    let words = (0..words.len()).map(|ix| message(&words, ix, agent, lead, view, window, cx)).collect::<Vec<_>>();
+    let line = live.line(view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
+    v_flex().w_full().pt(above).children(line).children(words).into_any_element()
 }
 
 /// Puts a message at the top of the view, with the space above it that the first one has.
@@ -566,7 +642,7 @@ fn icon(step: &Shown) -> Icon {
 }
 
 /// Markdown as the conversation shows it.
-fn prose(id: ElementId, body: SharedString, cx: &App) -> TextView {
+pub fn prose(id: ElementId, body: SharedString, cx: &App) -> TextView {
     let theme = cx.theme();
     TextView::markdown(id, body)
         .plugin(secret::InMarkdown::Sentence)
@@ -684,7 +760,7 @@ impl Render for Transcript {
                 .child(div().max_w(theme::NOTE_WIDTH).text_center().child(text))
                 .into_any_element()
         };
-        let empty = self.rows.is_empty();
+        let empty = self.rows.is_empty() && !self.lives;
         match &self.answer {
             None => return div().into_any_element(),
             Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
@@ -709,7 +785,10 @@ impl Render for Transcript {
                         let row = div().child(message(&rows, ix, agent, lead, &view, window, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
-                    None => div().into_any_element(),
+                    None => match view.read(cx).live.as_ref() {
+                        Some(now) => live(&rows, now, agent, lead, &view, window, cx),
+                        None => div().into_any_element(),
+                    },
                 })
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")

@@ -7,6 +7,7 @@ mod commits;
 mod composer;
 pub mod folder;
 mod icons;
+mod live;
 mod marks;
 mod new_task;
 pub mod panel;

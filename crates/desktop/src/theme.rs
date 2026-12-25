@@ -144,6 +144,8 @@ pub const BUBBLE_RADIUS: Pixels = px(18.);
 pub const UNDER: Pixels = px(28.);
 /// One of the steps in an opened line of work.
 pub const STEP: Pixels = px(28.);
+/// What the agent thinks at this moment, which scrolls in this height.
+pub const THOUGHT: Pixels = px(160.);
 /// The composer's corners share their center with those of its round button: half a button and the space around it.
 pub const COMPOSER_RADIUS: Pixels = px(22.);
 /// How far the composer lies over what is above it, so that this goes on behind its round corners.
