@@ -397,14 +397,18 @@ fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
+/// Who sent something, for a person to read. The id of an agent session tells them nothing, and there is little room.
+pub fn sender(name: &str) -> String {
+    let name = secrets::clean(name).to_string();
+    name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40)))
+}
+
 fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Option<Followup> {
     if q.status == "sent" {
         return None;
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
-    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
-    // The id of an agent session tells a person nothing, and there is little room.
-    let from = from.map(|name| name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40))));
+    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(sender(name)), words));
     // The lines of its pictures stay for the person who edits it, and the window shows none of them.
     let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);

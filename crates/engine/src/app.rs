@@ -17,6 +17,7 @@ pub use agentmind::store::{QUOTED, clip};
 use agentmind::store::{Store, held};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
+pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
 pub use agentmind::usage::{Tokens, Totals, Usage, Window};
@@ -149,6 +150,8 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
+    /// This one, or one that the person said is theirs too.
+    pub mine: bool,
 }
 
 fn lock_file(folders: &Folders) -> Reply<File> {
@@ -709,13 +712,14 @@ impl App {
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, mine: true };
         let team = self.team.near().into_iter();
-        let team = team.map(|Near { peer, link, .. }| Computer {
+        let team = team.map(|Near { peer, link, mine, .. }| Computer {
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
             online: link.online(),
+            mine,
         });
         std::iter::once(here).chain(team).collect()
     }
@@ -777,6 +781,11 @@ impl App {
 
     pub fn reconnect(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.reconnect(computer).await)
+    }
+
+    /// Says that another computer belongs to the person here, or not any more. What it sends then counts as typed here.
+    pub fn set_mine(&self, computer: &str, mine: bool) -> Reply<()> {
+        self.team.change(async |team| team.set_mine(computer, mine).await)
     }
 
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
@@ -1125,7 +1134,7 @@ mod tests {
     fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
         let near = |link, lists_and_moves| {
             let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-            too_old(&Near { peer, link, live: sync::Live { lists_and_moves, ..Default::default() } })
+            too_old(&Near { peer, mine: false, link, live: sync::Live { lists_and_moves, ..Default::default() } })
         };
         assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
         assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
@@ -1135,7 +1144,7 @@ mod tests {
     fn a_computer_with_an_older_version_says_so() {
         let near = |version: &str, lists_and_moves| {
             let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-            older(&Near { peer, link: Link::Online, live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() } })
+            older(&Near { peer, mine: false, link: Link::Online, live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() } })
         };
         assert_eq!(near("0.0.9", true).unwrap(), "It has the older AgentMind 0.0.9");
         assert_eq!([near(VERSION, true), near("99.0.0", true), near("", false)], [None, None, None], "the last one has not answered yet");

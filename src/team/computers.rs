@@ -161,6 +161,19 @@ impl Store {
         Ok(self.meta(&format!("apart:{peer}"))?.map(|who| if who == "here" { Apart::Here } else { Apart::There }))
     }
 
+    /// Notes that the person here says another computer is theirs too. What it sends then counts as typed here. Only this
+    /// computer knows that, and nothing that arrives can change it.
+    pub fn set_mine(&self, peer: &str, mine: bool) -> Result<()> {
+        if mine {
+            return self.set_meta(&format!("mine:{peer}"), "1").map(drop);
+        }
+        self.conn.execute("DELETE FROM meta WHERE key = 'mine:' || ?1", [peer]).map(drop)
+    }
+
+    pub fn is_mine(&self, peer: &str) -> Result<bool> {
+        Ok(self.meta(&format!("mine:{peer}"))?.is_some())
+    }
+
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         put_node(&tx, &format!("teammate:@{}", number(&tx, peer)?), "teammate", name, "", "")?;
