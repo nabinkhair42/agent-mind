@@ -1,4 +1,4 @@
-//! Connecting to a computer on the same network: look for it, then compare six digits on both.
+//! Connecting to a computer on the same network: press Connect, and type the code that the other computer shows.
 
 use super::super::super::Shared;
 use super::super::super::parts::{self, Tone};
@@ -8,18 +8,16 @@ use crate::theme;
 use agentmind_desktop::app::{Found, HERE, Looking, Nearby, Over, Step};
 use agentmind_desktop::settings::{digits, outcome, over, searching, sharing};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{OtpEvent, OtpInput, OtpState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(500);
-/// Until "They match" can be pressed, so that a double click on Compare does not confirm.
-const READ_FIRST: Duration = Duration::from_secs(2);
-/// The digits are read from one screen to the other, so they are larger than any other text.
+/// The code is read from one screen to the other, so it is larger than any other text.
 const DIGITS: Pixels = px(32.);
+const CALLING: &str = "Waiting for that computer.";
 const TITLE: &str = "Computers on this network";
-const QUESTION: &str = "Do both computers show the same number?";
 
 enum Look {
     Off,
@@ -36,20 +34,28 @@ pub struct Finder {
     /// Why looking did not begin.
     failed: Option<String>,
     now: Nearby,
-    /// The digits on both screens, and since when. They stay until both confirmed, because the other person reads them here.
-    digits: Option<(String, Instant)>,
+    /// Where the code of the other computer is typed.
+    code: Entity<OtpState>,
     /// Around everything here.
     focus: FocusHandle,
-    /// Around the digits. Not one of the buttons, so that Enter confirms nothing.
-    comparing: FocusHandle,
+    /// Around the code that this computer shows.
+    showing: FocusHandle,
     /// The button to look or to stop, which gets the focus when the others go away.
     button: FocusHandle,
+    _typed: Subscription,
 }
 
 impl Finder {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let (focus, comparing, button) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
-        Self { shared, name: None, look: Look::Off, failed: None, now: Nearby::default(), digits: None, focus, comparing, button }
+    pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (focus, showing, button) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
+        let code = cx.new(|cx| OtpState::new(6, window, cx));
+        let typed = cx.subscribe_in(&code, window, |this, code, event: &OtpEvent, window, cx| {
+            if matches!(event, OtpEvent::Complete) {
+                let code = code.read(cx).value().clone();
+                this.act(|looking| looking.code(&code), window, cx);
+            }
+        });
+        Self { shared, name: None, look: Look::Off, failed: None, now: Nearby::default(), code, focus, showing, button, _typed: typed }
     }
 
     pub fn read_name(&mut self, cx: &mut Context<Self>) {
@@ -83,7 +89,7 @@ impl Finder {
             });
         });
         self.look = Look::Starting { _task: task };
-        // A click with the mouse gives no focus. With it, the comparison gets the focus when it appears.
+        // A click with the mouse gives no focus. With it, the field for the code gets the focus when it appears.
         self.button.focus(window, cx);
     }
 
@@ -100,25 +106,28 @@ impl Finder {
         self.read(window, cx);
     }
 
-    /// Hides this computer, and ends an attempt that not both have confirmed.
+    /// Hides this computer, and ends an attempt before the code was right.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        (self.look, self.failed, self.now, self.digits) = (Look::Off, None, Nearby::default(), None);
+        (self.look, self.failed, self.now) = (Look::Off, None, Nearby::default());
         cx.notify();
     }
 
     /// Takes over how far it is. It is in memory, so this costs nothing.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Look::On { looking, .. } = &self.look else { return };
-        let was = busy(&self.now.step);
-        self.now = looking.now();
-        match &self.now.step {
-            Step::Comparing { digits, .. } if self.digits.as_ref().is_none_or(|(old, _)| old != digits) => self.digits = Some((digits.clone(), Instant::now())),
-            Step::Comparing { .. } | Step::Confirmed => {}
-            _ => self.digits = None,
-        }
-        // The button that had the focus goes away. Someone who writes elsewhere on the page stays there.
-        if busy(&self.now.step) != was && self.focus.contains_focused(window, cx) {
-            if was { &self.button } else { &self.comparing }.focus(window, cx);
+        let was = std::mem::replace(&mut self.now, looking.now()).step;
+        let (is, before) = (place(&self.now.step), place(&was));
+        if is != before {
+            // For another computer, or after a wrong code.
+            self.code.update(cx, |code, cx| code.set_value("", window, cx));
+            // What had the focus goes away. Someone who writes elsewhere on the page stays there.
+            if self.focus.contains_focused(window, cx) {
+                match is {
+                    Place::List => self.button.focus(window, cx),
+                    Place::Field(_) => self.code.focus_handle(cx).focus(window, cx),
+                    Place::Code => self.showing.focus(window, cx),
+                }
+            }
         }
         cx.notify();
     }
@@ -128,19 +137,6 @@ impl Finder {
             act(looking);
         }
         self.read(window, cx);
-    }
-
-    fn can_confirm(&self) -> bool {
-        matches!(self.now.step, Step::Comparing { .. }) && self.digits.as_ref().is_some_and(|(_, since)| since.elapsed() >= READ_FIRST)
-    }
-
-    fn answer(&mut self, same: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !same || self.can_confirm() {
-            self.act(|looking| looking.answer(same), window, cx);
-            if busy(&self.now.step) {
-                self.comparing.focus(window, cx);
-            }
-        }
     }
 
     fn cancel(&self, id: impl Into<ElementId>, cx: &mut Context<Self>) -> Button {
@@ -199,7 +195,7 @@ impl Finder {
         // It left the list, but may still answer.
         if calling.is_some_and(|id| !found.iter().any(|one| one.id == id)) {
             let cancel = self.cancel("cancel-call", cx);
-            rows.push(row("calling", "The other computer", Ok("Press Compare on that computer.".into()), cancel, cx).into_any_element());
+            rows.push(row("calling", "The other computer", Ok(CALLING.into()), cancel, cx).into_any_element());
         }
         if self.now.full && shown {
             let full = say("nearby-full", Ok("The list is full. If the computer is missing, use an invite.".into()), cx);
@@ -218,85 +214,87 @@ impl Finder {
         // The same id for each, so that the focus stays.
         let button = if called {
             self.cancel("act", cx)
-        } else if one.calls {
-            let button = parts::main("act", "Compare").accessibility_label(format!("Compare with {}", one.name));
-            button.on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.compare(&id), window, cx)))
         } else {
             let button = quiet_button("act", "Connect", cx).accessibility_label(format!("Connect {}", one.name));
             button.on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.connect(&id), window, cx)))
         };
         let button = button.disabled(calling.is_some() && !called);
-        let state = if called { Some("Press Compare on that computer.") } else { one.calls.then_some("Wants to connect.") };
-        let twice = one.same_name.then_some("Your team already has a computer with this name.");
-        let note: Vec<&str> = state.into_iter().chain(twice).collect();
+        let note: Vec<&str> = called.then_some(CALLING).into_iter().chain(one.same_name.then_some("Your team already has a computer with this name.")).collect();
         let name = div().truncate().child(format!("\"{}\"", one.name));
         let note = (!note.is_empty()).then(|| say("act-note", Ok(note.join(" ").into()), cx));
         computer(line(name, div().children(note), button), assets::IconName::Monitor, true, cx).id(SharedString::from(one.id.clone()))
     }
 
-    /// Nothing in here was written by the other side, because it could carry the digits that the person expects.
-    fn compare(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The code to type on the other computer, the field for the one that it shows, or that it connects.
+    fn attempt(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (drawn, read) = self.digits.as_ref().map(|(all, _)| digits(all)).unwrap_or_default();
-        let number = div()
-            .id("digits")
-            .test_support()
-            .role(Role::Alert)
-            .aria_label(read.clone())
-            .font_family(theme.mono_font_family.clone())
-            .font_weight(FontWeight::MEDIUM)
-            .text_size(DIGITS)
-            .line_height(relative(1.25))
-            .child(drawn);
-        let (text, buttons) = match &self.now.step {
-            Step::Comparing { here, there, removed, .. } => {
-                // Neither is blue: whoever has not compared should not be led to one of them.
-                let yes = quiet_button("match", "They match", cx).disabled(!self.can_confirm()).on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx)));
-                let no = quiet_button("differ", "They don't match", cx).on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx)));
-                (sharing(*here, *there, *removed), h_flex().gap(theme::CLOSE).child(yes).child(no))
+        let (title, middle, note) = match &self.now.step {
+            Step::Showing { code, here, there, removed } => {
+                let (drawn, read) = digits(code);
+                let number = div()
+                    .id("digits")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(read)
+                    .font_family(theme.mono_font_family.clone())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(DIGITS)
+                    .line_height(relative(1.25))
+                    .child(drawn);
+                ("Type this code on the other computer", number.into_any_element(), Ok(sharing(*here, *there, *removed)))
             }
-            step => {
-                let text = outcome(step).and_then(Result::ok).unwrap_or_default();
-                (text, h_flex().when(*step == Step::Confirmed, |d| d.child(self.cancel("cancel-match", cx))))
+            Step::Typing { here, there, removed, wrong } => {
+                let note = if *wrong == 0 { Ok(sharing(*here, *there, *removed)) } else { Err("That is not the code. Type it once more.".into()) };
+                ("Type the code that the other computer shows", OtpInput::new(&self.code).with_size(Size::Large).into_any_element(), note)
             }
+            step => ("Connecting", parts::spinner(theme::ICON, theme.muted_foreground).into_any_element(), outcome(step).unwrap_or(Ok(String::new()))),
         };
-        let connecting = self.now.step == Step::Connecting;
-        let wait = connecting.then(|| parts::spinner(theme::ICON, cx.theme().muted_foreground));
-        let title = (!connecting).then(|| div().font_weight(FontWeight::MEDIUM).child(QUESTION));
-        let label = if connecting { "Connecting".into() } else { format!("{QUESTION} {read}") };
+        let cancel = (self.now.step != Step::Connecting).then(|| self.cancel("cancel-code", cx));
+        let note = note.map(SharedString::from).map_err(SharedString::from);
         v_flex()
-            .id("comparing")
+            .id("attempt")
             .test_support()
-            .track_focus(&self.comparing)
+            .track_focus(&self.showing)
             .role(Role::Group)
-            .aria_label(label)
+            .aria_label(title)
             .items_center()
             .py(theme::WIDE)
             .gap(theme::NEAR)
-            .children(title)
-            .when(!connecting, |d| d.child(number))
-            .children(wait)
-            .child(say("sharing", Ok(text.into()), cx).max_w(theme::DIALOG_WIDTH).text_center())
-            .child(buttons)
+            .child(div().font_weight(FontWeight::MEDIUM).child(title))
+            .child(middle)
+            .child(say("sharing", note, cx).max_w(theme::DIALOG_WIDTH).text_center())
+            .children(cancel)
             .into_any_element()
     }
 }
 
-/// From the digits until both are in one team, which takes the place of the list.
-fn busy(step: &Step) -> bool {
-    matches!(step, Step::Comparing { .. } | Step::Confirmed | Step::Connecting)
+/// What stands here. An attempt takes the place of the list until both are in one team.
+#[derive(PartialEq)]
+enum Place {
+    List,
+    /// After so many wrong codes.
+    Field(usize),
+    Code,
+}
+
+fn place(step: &Step) -> Place {
+    match step {
+        Step::Typing { wrong, .. } => Place::Field(*wrong),
+        Step::Showing { .. } | Step::Connecting => Place::Code,
+        Step::Looking | Step::Calling(_) | Step::Connected { .. } | Step::Failed(_) => Place::List,
+    }
 }
 
 impl Render for Finder {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = match &self.look {
-            Look::On { .. } if busy(&self.now.step) => self.compare(cx),
+            Look::On { .. } if place(&self.now.step) != Place::List => self.attempt(cx),
             Look::On { since, .. } => self.list(*since, cx),
             Look::Off | Look::Starting { .. } => {
                 let note = match (&self.failed, &self.name) {
                     (Some(why), _) => over(&Over::Broken(why.clone())).map(SharedString::from).map_err(SharedString::from),
                     (None, None) => Ok("Reading the name of this computer.".into()),
-                    (None, Some(Ok(name))) => Ok(format!("Everyone on this network will see the name \"{name}\" for ten minutes.").into()),
+                    (None, Some(Ok(name))) => Ok(format!("Everyone on this network will see this computer as \"{name}\" for ten minutes.").into()),
                     (None, Some(Err(why))) => Err(format!("The name of this computer cannot be read. {why}").into()),
                 };
                 self.before(note, cx)

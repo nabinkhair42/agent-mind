@@ -62,7 +62,7 @@ impl Updates {
 
     /// Looks for a newer version. By itself it also downloads it, and says nothing when it fails.
     pub fn look(&mut self, by_itself: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else { return };
+        let Some(source) = self.source.clone() else { return self.turn(State::Failed("AgentMind has no public release yet, so there is nothing to look for.".into()), cx) };
         if matches!(self.state, State::Checking | State::Loading(..)) || self.waiting().is_some() {
             return;
         }
@@ -134,7 +134,6 @@ impl Updates {
     pub fn words(&self) -> Result<String, String> {
         Ok(match &self.state {
             State::Replaced(version) | State::Ready(Ready { version, .. }) => format!("AgentMind {version} is ready. It starts when AgentMind starts again."),
-            _ if self.source.is_none() => "A newer version comes as a new package for now.".into(),
             State::Unknown => String::new(),
             State::Checking => "Looking for a newer version.".into(),
             State::Newest => "This is the newest version.".into(),

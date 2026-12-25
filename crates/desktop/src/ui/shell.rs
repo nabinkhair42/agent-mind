@@ -9,7 +9,7 @@ use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
 use super::menu::{self, ShowBoard};
-use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, now, still, toggle_at};
+use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, in_bar, now, still, toggle_at};
 use crate::theme;
 use agentmind_desktop::app::{Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
@@ -654,8 +654,7 @@ impl Shell {
             .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(of(&self.project)))
             .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
             .children(self.project.is_some().then(|| {
-                parts::icon("all-projects", IconName::Close, "Show all projects")
-                    .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx)))
+                in_bar(parts::icon("all-projects", IconName::Close, "Show all projects").on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx))))
             }));
         header(content, &self.shared, window, cx).into_any_element()
     }

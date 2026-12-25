@@ -10,6 +10,8 @@ How sure each statement is:
 
 The text is written for the answers I recommend to the two [decisions for the owner](#decisions-for-the-owner). The alternatives stand there.
 
+> **Changed on 25 December 2026:** nobody compares digits any more. After Connect, the other computer shows a code, and the person types it on the first one. The owner found Compare and "They match" confusing. [ADR 0004](../../docs/adr/0004-direct-team-sync.md) has the reasons and the protocol. What this design says about finding, names and the invite still holds. No longer true: that a guess and the size of the team need a click on the computer that is called.
+
 ## Recommendation
 
 Build it, close to what was proposed. Two people press "Look for computers" in Settings and see each other's computer by name. One presses Connect, the other Compare. Both compare six digits and press "They match" on both computers. The existing invite then travels by itself over that checked connection, and the existing `join` runs. The text to copy disappears for computers in the same room.

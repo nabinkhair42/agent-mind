@@ -184,6 +184,11 @@ fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
+/// A button in a title bar. On Windows a press there moves the window, unless something is in the way.
+fn in_bar(button: impl IntoElement) -> Div {
+    div().flex_none().occlude().child(button)
+}
+
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let left = header_side(shared, window, cx);

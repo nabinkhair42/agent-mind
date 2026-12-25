@@ -10,7 +10,7 @@ use super::marks::Marks;
 use super::parts::{self, Tone};
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, header_side, now, secret, still, window_buttons};
+use super::{Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::{Detail, Link};
@@ -396,7 +396,7 @@ impl SessionView {
         let one_line = SharedString::from(title.replace('\n', " "));
         let whole = window.text_system().shape_line(one_line, theme::READING, &[run], None).width().ceil() + theme::NEAR * 2. + gap + theme::MARK;
         let cut = whole > theme::TITLE;
-        let menu = div().id("title-menu").w(whole.min(theme::TITLE)).min_w_0().when(cut, |d| {
+        let menu = div().id("title-menu").occlude().w(whole.min(theme::TITLE)).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {
                 // Over the open menu it would hide the first rows.
                 if super::in_menu(window) {
@@ -418,7 +418,7 @@ impl SessionView {
             .child(self.title(window, cx))
             .child(self.state(window, cx))
             .children(self.worktree(cx))
-            .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
+            .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(in_bar(self.toggle(window, cx))))
             // The title is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));
         header(content, &self.shared, window, cx).into_any_element()
@@ -429,7 +429,7 @@ impl SessionView {
         let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
             let (here, theme) = (self.tab == tab, cx.theme());
             let quiet = theme.muted_foreground;
-            Button::new(name)
+            let button = Button::new(name)
                 .ghost()
                 .h(theme::TAB)
                 .px(px(10.))
@@ -462,7 +462,8 @@ impl SessionView {
                         Tab::Changes => {}
                     }
                     cx.notify();
-                }))
+                }));
+            in_bar(button)
         };
         let tabs = h_flex()
             .id("tabs")
@@ -477,8 +478,8 @@ impl SessionView {
             .gap(theme::TIGHT)
             // The space around the tabs is for the focus ring.
             .child(tabs.flex_1().min_w_0().ml(-theme::TIGHT).p(theme::TIGHT).overflow_hidden())
-            .children((!self.narrow(window)).then(|| self.widen(cx)))
-            .child(self.toggle(window, cx).flex_none())
+            .children((!self.narrow(window)).then(|| in_bar(self.widen(cx))))
+            .child(in_bar(self.toggle(window, cx)))
     }
 
     /// The changes, the commits and the agents, each behind a tab.

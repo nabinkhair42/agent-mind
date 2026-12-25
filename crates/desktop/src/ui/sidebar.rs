@@ -5,7 +5,7 @@ use super::settings::Page;
 use super::menu::{CheckForUpdates, RestartToUpdate, Shortcuts};
 use super::parts::{self, Tone, sign};
 use super::updates::{self, State};
-use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_menu, now, secret, toggle_at};
+use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, now, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -444,15 +444,14 @@ impl Sidebar {
         let (name, quiet) = (self.computer(), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(laptop()).child(div().flex_1().min_w_0().truncate().child(name.clone()));
-        let (this, backend, title) = (cx.entity(), self.shared.backend.clone(), name.clone());
+        let (this, title) = (cx.entity(), name.clone());
         let user = Button::new("user").ghost().w_full().h(theme::NAV_ROW).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
         let user = user.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-            let team: Vec<_> = backend.computers().into_iter().filter(|computer| computer.id != app::HERE).collect();
-            let (title, team) = (title.clone(), words::team(team.len(), team.iter().filter(|computer| computer.online).count()));
+            let title = title.clone();
             let about = PopupMenuItem::element(move |_, cx| {
-                let line = |text: String| div().truncate().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(text);
+                let version = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(format!("AgentMind {}", updates::VERSION));
                 let name = div().truncate().font_weight(FontWeight::MEDIUM).text_color(cx.theme().foreground).child(title.clone());
-                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(line(team.clone())).child(line(format!("AgentMind {}", updates::VERSION)))
+                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(version)
             });
             let item = |name: &'static str, icon: Icon| PopupMenuItem::new(name).icon(session_menu::roomy(icon));
             let (this, archived) = (this.clone(), Page::Archived);
@@ -658,7 +657,7 @@ impl Render for Sidebar {
 
         let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
         let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON).flex_none()).map(|d| match &self.menu {
-            Some(menu) => d.child(menu.clone()),
+            Some(menu) => d.child(in_bar(menu.clone())),
             None => d.child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind")),
         });
         let view = view

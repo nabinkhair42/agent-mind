@@ -11,6 +11,8 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 
 | What | Branch | Next step |
 |---|---|---|
+| Steps and agents of a session on another computer (issue 39) | `remote-steps` | In work. The owner decided: they are shown |
+| Tokens used (issue 39) | `usage` | In work: research for each agent, then a first page |
 | Finding, disconnecting and reconnecting computers (issue 39) | none, merged | Built: AgentMind looks on every network in two ways at once, and one open firewall should be enough. Not proven between the real Mac and PC. When it fails, `finding.log` from both computers says why |
 | A running session as it happens, thinking and steps (issue 39) | none, merged | Finished. Every step shows within half a second, also without the add-on. Left, by hand: real agents, the moving star, less motion. The owner decides whether a teammate's session shows its steps too |
 | Link cards, files, tables and pictures in a session (issue 39) | none, merged | Finished. Tried with a stand-in for `gh` only. Left: one real pull request, and opening a file in VS Code |
@@ -21,7 +23,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | The window that installs the Mac app (issue 39) | none, merged | Finished: app at the left, an arrow, Applications at the right. Looked at in Finder in dark; the picture is light in both looks, because Finder writes the names in black |
 | Notices out of the prompt box, and worktrees (issue 39) | none, merged | Finished. Left: a real agent in a new worktree, above all whether Codex may write there, and both dialogs by hand. The owner decides whether "Bring work back" stays as uncommitted changes |
 | `#` names a session, with a search, and a better list (issue 39) | none, merged | Finished. Left, by hand: a real paste, typing speed with very many messages, Windows. The agent of a teammate's finished session is now sent along, so both computers need 0.2.0 for the right icon |
-| Connecting computers nearby (issue 30) | none, merged | Built: "Look for computers" on Settings > Computers, tried between windows on one Mac. A security review found five points, and all are fixed. Next: the test on the real PC with its firewall, and the cases with many computers once more |
+| Connecting computers nearby (issue 30) | none, merged | Built: "Look for computers" on Settings > Computers, tried between windows on one Mac. A security review found five points, and all are fixed. Since 25 December a typed code replaces comparing digits: it works in the tests, and was not tried between the real computers. Next: the test on the real PC with its firewall, and the cases with many computers once more |
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |

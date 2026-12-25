@@ -1,7 +1,8 @@
 //! Tries on a real network what "Look for computers" does, without a window and with nobody in it: one of two computers
-//! runs `near ana`, the other one `near ben call`. They find, compare and join each other, and print how long each step took.
+//! runs `near ana`, the other one `near ben call`. The first one prints a code, and the other one
+//! asks for it. They print how long each step took.
 //!
-//! It says "They match" by itself, so it is for a test network only. Everything it keeps is made up, in a temporary folder.
+//! Everything it keeps is made up, in a temporary folder.
 
 use agentmind::store::Store;
 use agentmind_sync::{Network, Res, Step, Team, set_name};
@@ -31,15 +32,19 @@ async fn main() -> Res<()> {
     let done = loop {
         let now = look.now();
         if last.as_ref() != Some(&now) {
-            println!("{:>6.2} s  {:?}  sees {:?}  {:?}", begun.elapsed().as_secs_f32(), now.step, now.found.iter().map(|row| (&row.name, row.calls)).collect::<Vec<_>>(), now.over);
+            println!("{:>6.2} s  {:?}  sees {:?}  {:?}", begun.elapsed().as_secs_f32(), now.step, now.found.iter().map(|row| &row.name).collect::<Vec<_>>(), now.over);
         }
         match &now.step {
             Step::Looking => match now.found.first() {
-                Some(row) if row.calls => look.compare(&row.id),
                 Some(row) if calls => look.connect(&row.id),
                 _ => {}
             },
-            Step::Comparing { .. } => look.answer(true),
+            Step::Typing { .. } if last.as_ref().is_none_or(|last| last.step != now.step) => {
+                println!("The code that the other computer shows:");
+                let mut code = String::new();
+                std::io::stdin().read_line(&mut code)?;
+                look.code(&code);
+            }
             Step::Connected { .. } => break true,
             Step::Failed(_) => break false,
             _ => {}

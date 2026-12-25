@@ -10,7 +10,8 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## Computers (`connections`)
 
-- [ ] "Look for computers" finds the PC on the same network. It found nothing, while the invite worked at once
+- [x] "Look for computers" finds the PC on the same network. It found nothing, while the invite worked at once. With 0.2.0 the owner sees the other computer
+- [x] The words for connecting say what to do. "Compare" and "They match" were not understood. Now one computer shows a code, and it is typed on the other
 - [x] The text shown when nothing is found is short
 - [x] Two separate actions: "Disconnect" breaks the connection and can be undone with "Reconnect"; "Remove" deletes the computer from the list
 - [x] The board and the sidebar follow at once when a computer is disconnected, connected again or removed
@@ -21,7 +22,7 @@ The list comes from a call, so single words can be misheard. Where a point is un
 To try by hand, with the same new version on both:
 
 1. **Look for computers** on both. Each shows the other within 20 seconds. If Windows Firewall asks, choose **Allow**, and write down whether it asked.
-2. **Connect** on the Mac, **Compare** on the PC, compare the digits, **They match** on both.
+2. **Connect** on the Mac, then type the code that the PC shows.
 3. On the Mac: **…** > **Disconnect** beside the PC. Its sessions leave the board and the sidebar on both. Then **Reconnect**: they come back without an invite.
 4. Open a session of the PC on the Mac, disconnect the PC in Settings and go back: Changes says why, with **Reconnect**.
 5. **…** > **Remove**. The PC leaves the list. Then rows 1 and 2 again, but press **Connect** on the PC.
@@ -88,5 +89,14 @@ Tried with made-up transcripts and stand-in agents on macOS only. That the mark 
 ## The title of an open session (`next`)
 
 - [x] Its box is as wide as the title, up to a largest width. A short title left an empty space in a box of a fixed width
+
+## Second test, with 0.2.0
+
+- [x] The tabs Commits and Agents did not open on the PC. On Windows every button in a title bar was affected, because a press there moved the window
+- [ ] A running session of another computer shows its steps and its agents (`remote-steps`)
+- [ ] Tokens that a session used, and a page with totals (`usage`). The owner likes how T3 shows them
+- [x] The menu of this computer says less: its name, the version and three commands
+- [x] General always has "Check for updates". Until there is a public release it says that there is none
+- [ ] A session whose folder is gone shows its commits instead of an error
 
 Linux is not tested for now. It must still build.
