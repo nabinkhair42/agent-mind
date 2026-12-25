@@ -2,7 +2,7 @@
 
 mod server;
 
-pub use server::listen;
+pub use server::{join, listen, note_joins};
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, Res};

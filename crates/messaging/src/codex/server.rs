@@ -1,16 +1,17 @@
-//! Codex's shared server, in which most terminals run their sessions: what such a session does at this moment. It speaks
-//! JSON-RPC over a WebSocket, and `codex app-server proxy` leads there on every system. AgentMind never starts this server,
-//! and asks only for sessions that are open in it.
+//! Codex's shared server, in which most terminals run their sessions: what such a session does at this moment, and the way
+//! into its running turn. It speaks JSON-RPC over a WebSocket, and `codex app-server proxy` leads there on every system.
+//! AgentMind never starts this server, and asks only for sessions that are open in it.
 
 use crate::agents::{launch, read};
 use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
-use crate::{Res, Tell};
+use crate::{LiveSession, Res, Tell};
 use agentmind::live::{Did, now, uses};
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -89,6 +90,40 @@ fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     let Some(mut host) = connect(home)? else { return Ok(None) };
     let read = host.call("thread/read", json!({ "threadId": session, "includeTurns": false }));
     Ok(read.is_ok_and(|read| read["thread"]["status"]["type"] != "notLoaded").then_some(host))
+}
+
+/// Notes which open sessions are in this server, and so take words into a running turn.
+pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
+    static LAST: Mutex<(Option<Instant>, Vec<String>)> = Mutex::new((None, Vec::new()));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.1.retain(|known| live.iter().any(|session| session.session == *known));
+    // A session stays where it was opened. Each question starts a program, so one that is elsewhere is not asked for all the time.
+    let new = live.iter().any(|session| session.busy == Some(true) && !last.1.contains(&session.session));
+    if new && last.0.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+        let listed = connect(home).ok().flatten().and_then(|mut host| host.call("thread/loaded/list", json!({})).ok()).unwrap_or_default();
+        *last = (Some(Instant::now()), listed["data"].as_array().into_iter().flatten().filter_map(|id| Some(id.as_str()?.into())).collect());
+    }
+    live.iter_mut().for_each(|session| session.joins = last.1.contains(&session.session));
+}
+
+/// Sends words into the turn that runs: the model reads them after its present step. A command
+/// runs to its end, but what the model is writing it begins again. False means that nothing was sent,
+/// because no turn runs in this server or it takes none.
+pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
+    let Some(mut host) = with(home, session)? else { return Ok(false) };
+    let last = host.call("thread/turns/list", json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }))?;
+    let turn = &last["data"][0];
+    if turn["status"] != "inProgress" {
+        return Ok(false);
+    }
+    // Codex refuses when another turn runs by then, so the words cannot get into a turn they were not meant for.
+    let words = json!({
+        "threadId": session, "expectedTurnId": turn["id"], "clientUserMessageId": format!("agentmind-{key}"),
+        "input": [{ "type": "text", "text": text }]
+    });
+    let answer = host.ask("turn/steer", words);
+    let answer = answer.map_err(|_| "Codex did not answer in time, so this may have arrived. Check before you try again.")?;
+    Ok(answer.get("error").is_none())
 }
 
 /// Only the page on screen may listen: for as long as somebody does, the server keeps the session open, and no other program

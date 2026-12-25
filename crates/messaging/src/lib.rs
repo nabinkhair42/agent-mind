@@ -249,6 +249,7 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         Agent::Codex => {
             let mut live = codex::sessions(&homes.codex);
             codex::note_busy(store, &mut live)?;
+            codex::note_joins(&homes.codex, &mut live);
             Ok(live)
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode),
@@ -665,6 +666,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         live.extend(finished);
     }
     deliver_to(store, &live, |session, Claimed { key, text, now, .. }| match session.agent {
+        Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => codex::send(&homes.codex, session, text),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;

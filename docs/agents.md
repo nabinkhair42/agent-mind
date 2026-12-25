@@ -114,6 +114,7 @@ OpenCode and VS Code never close a session: they can continue any of them. VS Co
   - A question to the person comes to every program that follows the session, as a request with an id of the server's own, which can be the same as one of ours. AgentMind leaves it to the terminal. `serverRequest/resolved` says that it was answered.
   - What is cut off by a message that joins the turn gets no `item/completed`.
   - Until `thread/unsubscribe`, the session stays open there, and no other program can write in it.
+- **"Send now"** ([decision 0007](adr/0007-send-now.md)) is `turn/steer` in that server, without resuming the session first: the model reads the words after its present step. A command runs to its end first, but a thought or an answer that the model is writing is cut off and begun again (both tried with 0.178.0). Codex refuses when another turn runs than `expectedTurnId`, or none; the follow-up then goes into the queue as usual. The same `clientUserMessageId` sent twice arrives twice, so when the answer is lost the follow-up says that it may have arrived. `thread/loaded/list` tells which sessions are in the server; a working one that is not there is looked for again every 30 seconds.
 - The transcript keeps thinking as summaries, the time of each thought, and `duration_ms` for a turn.
 
 **Claude Code:** a mod in `crates/messaging/claude-mod/` runs inside each session. It is JavaScript because Claude Code requires that, and it only passes messages along; the Rust code decides everything.

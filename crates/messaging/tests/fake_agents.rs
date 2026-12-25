@@ -4,7 +4,7 @@ use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, start};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, send_now, start};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -295,6 +295,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Asks("ask/0".into())]));
     assert!(root.join("left").exists(), "it left, so Codex can close the session");
     assert_eq!(listened("another"), (false, vec![]));
+
+    // It takes words into the turn that runs. When that is over by then, they go the normal way.
+    let now = |text: &str| {
+        let row = enqueue(&store, id, text).unwrap();
+        send_now(&store, id, row).unwrap();
+        deliver()
+    };
+    store.conn.execute("INSERT INTO turn(session, started, ended) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), '')", [id]).unwrap();
+    let before = read("codex-queue");
+    assert_eq!((now("only the first one"), read("steered"), read("codex-queue")), (1, "only the first one".into(), before));
+    fs::remove_file(root.join("turn")).unwrap();
+    assert_eq!((now("too late"), read("steered")), (1, "only the first one".into()));
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=too late|")));
     fs::remove_file(&socket).unwrap();
     assert_eq!(listened(id), (false, vec![]));
 

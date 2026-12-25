@@ -60,6 +60,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
 | Choose the model and the effort of a new task | Written in the window, not tried yet; the engine lists no models yet |
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
+| Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
