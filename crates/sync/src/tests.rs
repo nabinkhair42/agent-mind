@@ -63,7 +63,7 @@ impl Handler for App {
     fn changed_files(&self, session: &str, scope: &Scope) -> Result<Changed, String> {
         self.0.lock().unwrap().push(format!("the changes of {session}"));
         if session != "s" {
-            return Err("that session is not on this computer".into());
+            return Err("that session is not on this device".into());
         }
         let file = |path: &str| FileChange { path: path.into(), old_path: None, kind: Kind::Modified, added: 1, removed: 0, binary: false };
         Ok(Changed { folder: "/work/shop".into(), scope: scope.clone(), files: vec![file("small.rs"), file("huge.rs"), file("key.pem")] })
@@ -335,7 +335,7 @@ async fn a_member_introduces_a_new_computer_to_the_others() {
     c.join(&invite(&b)).await.unwrap();
     eventually("c to know a", async || c.peers().await.unwrap().len() == 2).await;
     c.sync_with(&b.id()).await.unwrap();
-    assert_eq!(messages(&c, "one").await, 0, "only its own computer sends a session");
+    assert_eq!(messages(&c, "one").await, 0, "only its own device sends a session");
     let (_a, _ra) = net.start("ana").await;
     while messages(&c, "one").await == 0 {
         sleep(Duration::from_millis(1)).await;
@@ -635,15 +635,15 @@ async fn an_uninvited_computer_gets_nothing() {
     stranger.add_peer(a.id(), "ana".into(), addr(&a)).await.unwrap();
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
-    assert!(error.contains("has not heard of this computer yet"), "{error}");
+    assert!(error.contains("has not heard of this device yet"), "{error}");
     let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this", &Choice::default()).await;
-    assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this computer yet")), "{sent:?}");
+    assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this device yet")), "{sent:?}");
     for error in [
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this", &Choice::default()).await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
     ] {
-        assert!(error.to_string().contains("has not heard of this computer yet"), "{error}");
+        assert!(error.to_string().contains("has not heard of this device yet"), "{error}");
     }
     assert_eq!((messages(&stranger, "secret").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty() && a.peers().await.unwrap().is_empty());
@@ -683,7 +683,7 @@ async fn an_invite_works_once_and_every_failure_says_what_to_do() {
     held(&a.invites).values_mut().for_each(|made| made.at -= INVITE_LIFE);
     assert_eq!(a.invited(&old).await.unwrap(), Invited::Ended);
     refused(&c, &old, "ran out").await;
-    refused(&a, &invite(&a), "made on this computer").await;
+    refused(&a, &invite(&a), "made on this device").await;
 
     // The answer to a computer that joined was lost, so only ana knows of it.
     let lost = invite(&a);
@@ -1011,7 +1011,7 @@ async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
 
     for (error, want) in [
         (outside, "no changes in this session"),
-        (b.changed_files(&id, "other", Scope::Branch).await.unwrap_err(), "not on this computer"),
+        (b.changed_files(&id, "other", Scope::Branch).await.unwrap_err(), "not on this device"),
         (b.changed_files(&id, "s", Scope::Commit("--output=x".into())).await.unwrap_err(), "not a commit"),
     ] {
         assert!(error.to_string().contains(want), "{error}");
@@ -1045,7 +1045,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     timeout(Duration::from_secs(2), open.closed()).await.expect("the open connection must close at once");
     write(&a, "later", 3).await;
     write(&x, "planted", 3).await;
-    assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this computer"));
+    assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this device"));
     assert!(x.follow_up(&a.id(), "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
@@ -1055,7 +1055,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
 
     let old = x.id();
     x.join(&invite(&a)).await.unwrap();
-    assert!(x.id() != old && knows(&a, &x.id()).await && !knows(&a, &old).await, "it is a new computer now");
+    assert!(x.id() != old && knows(&a, &x.id()).await && !knows(&a, &old).await, "it is a new device now");
     x.sync_with(&a.id()).await.unwrap();
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (3, 3));
     assert_eq!(x.follow_up(&a.id(), "r3", "s", "hi", &Choice::default()).await, Delivery::Done);
@@ -1083,8 +1083,8 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     let b = net.open("ben", app.clone()).await;
     assert!(knows(&b, &id).await);
     let running = tokio::spawn(b.clone().run());
-    eventually("b to drop the removed computer", async || !knows(&b, &id).await).await;
-    assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this computer"));
+    eventually("b to drop the removed device", async || !knows(&b, &id).await).await;
+    assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this device"));
     assert!(x.follow_up(&b_id, "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
     // Nor does it get anywhere by naming one computer as the target while calling another.
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
@@ -1140,7 +1140,7 @@ async fn nothing_is_open_without_a_team_and_problems_do_not_end_it() {
 
     let a = net.quiet("ana", ());
     let running = tokio::spawn(a.clone().run());
-    eventually("a computer with a team to go online", async || a.net.lock().await.is_some()).await;
+    eventually("a device with a team to go online", async || a.net.lock().await.is_some()).await;
     assert_eq!(a.id(), id);
     a.close().await;
     timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
@@ -1171,7 +1171,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     b.join(&invite(&a)).await.unwrap();
     x.join(&invite(&a)).await.unwrap();
     x.sync_with(&a.id()).await.unwrap();
-    eventually("ben to know the third computer", async || knows(&b, &x.id()).await).await;
+    eventually("ben to know the third device", async || knows(&b, &x.id()).await).await;
     // It removes ana at ben, in the way any member can, before ana's own removal gets there.
     x.sync_with(&b.id()).await.unwrap();
     let (conn, _) = x.connect(&b.id(), SYNC).await.unwrap();
@@ -1184,7 +1184,7 @@ async fn a_removed_computer_that_struck_first_is_out_once_its_victim_is_back() {
     a.join(&invite(&b)).await.unwrap();
     net.moved(&a);
     a.wake.send_replace(());
-    eventually("ben to drop the stolen computer", async || !knows(&b, &x.id()).await).await;
+    eventually("ben to drop the stolen device", async || !knows(&b, &x.id()).await).await;
     assert!(knows(&b, &a.id()).await && knows(&a, &b.id()).await);
     // It cannot come back through what it says about others, nor through a member who has not heard yet.
     let gone = x.id();
@@ -1685,7 +1685,7 @@ impl Handler for Tells {
     fn follow(&self, id: &str) -> Result<watch::Receiver<Picture>, String> {
         let mut news = self.0.subscribe();
         news.mark_changed();
-        (id == "session:s").then_some(news).ok_or("that is not on this computer".into())
+        (id == "session:s").then_some(news).ok_or("that is not on this device".into())
     }
     fn steps(&self, message: &str) -> Result<Option<Vec<agentmind::steps::Step>>, String> {
         Ok((message == "message:s/1").then(|| vec![ran("ls password=zebrafish1")]))
@@ -1741,7 +1741,7 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(1));
 
     let why = c.follow_page(&a.id(), "session:other", |_| ()).await.unwrap_err().to_string();
-    assert!(why.contains("not on this computer"), "{why}");
+    assert!(why.contains("not on this device"), "{why}");
     assert_eq!(c.steps(&a.id(), "message:s/1").await.unwrap().unwrap()[0].text, "ls password=[secret removed: password]");
     assert!(c.steps(&a.id(), "message:s/2").await.unwrap().is_none());
     assert_eq!(c.work(&a.id(), "session:s", "message:s/1").await.unwrap()[0].message, "message:s/1");

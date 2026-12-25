@@ -5,9 +5,9 @@ mod pictures;
 
 pub use pictures::{boxed, page, pasted, row as pictures_row};
 
-use super::{Field, looks, outside, tipped};
+use super::{looks, outside, tipped};
 use crate::theme;
-use crate::ui::{Shared, command, icons, parts::Tone};
+use crate::ui::{Shared, command, icons, parts::Tone, preview::on_rest};
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
 use agentmind_desktop::drafts::{Named, Sessions};
 use agentmind_desktop::graph::{Found, Hit, Session};
@@ -430,7 +430,7 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                let picture = Row::Add(Add::Picture, self.away().then(|| "Only this computer".into()));
+                let picture = Row::Add(Add::Picture, self.away().then(|| "Only this device".into()));
                 vec![picture, Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
@@ -809,12 +809,11 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     let body = on(body, chooser, |c, _: &Escape, _, cx| c.escape(cx));
     let place = chooser.clone();
     body.child(field.on_prepaint(move |bounds, _, cx| {
-        cx.set_global(Field(bounds));
         place.update(cx, |chooser, _| chooser.around = bounds);
     })).child(chooser.clone())
 }
 
-const ADDS: &str = "Add a picture, a file, a session or a command";
+const ADDS: &str = "Add pictures, files and more";
 
 /// The button at the start of the line below the text.
 pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElement {
@@ -850,21 +849,24 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     let chooser = chooser.clone();
     text.token(move |token, _, cx| {
         let name = token.token().id().clone();
-        // The pointer shows what is sent.
         let shared = &chooser.read(cx).shared;
-        let (icon, whole) = match shared.drafts().named.get(name.as_ref()) {
-            Some(Named::File(path)) => (icon(path), path.clone().into()),
-            Some(Named::Session { id, about }) => {
-                let agent = shared.sessions.borrow().iter().find(|session| session.id == *id).and_then(|session| session.agent);
-                (icons::agent(agent), about.as_ref().map_or(name.clone(), |about| format!("Your text ends with:\n{about}").into()))
+        let (icon, whole, session) = match shared.drafts().named.get(name.as_ref()) {
+            Some(Named::File(path)) => (icon(path), path.clone().into(), None),
+            Some(Named::Session { id, .. }) => {
+                let session = shared.sessions.borrow().iter().find(|session| session.id == *id).cloned();
+                (icons::agent(session.as_ref().and_then(|session| session.agent)), name.clone(), session)
             }
-            None => (Icon::new(Lucide::File), name.clone()),
+            None => (Icon::new(Lucide::File), name.clone(), None),
         };
         let blue = Tone::You.color(cx.theme());
         let words = theme::on_tint(blue, cx.theme());
         let chip = InputToken::new(token).icon(icon.text_color(words)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY).text_color(words);
         let chip = if token.is_selected() { chip } else { chip.bg(theme::tint(blue)) };
-        div().id("named").h(token.line_height()).flex().items_center().child(chip).tooltip(outside(whole))
+        let chip = div().id("named").h(token.line_height()).flex().items_center().child(chip);
+        match session {
+            Some(session) => on_rest(chip, session, shared.clone(), true),
+            None => outside(chip, whole),
+        }
     })
 }
 

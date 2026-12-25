@@ -95,8 +95,8 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
-    if matches!(agent, Agent::Antigravity | Agent::Kiro) {
-        // Nothing says how to ask Antigravity for its version, `kiro` opens an editor, and their sessions are only read.
+    if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor) {
+        // Nothing says how to ask Antigravity for its version, `kiro` and `cursor` open an editor, and their sessions are only read.
         return Ok(AgentState::NotFound);
     }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;

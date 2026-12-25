@@ -73,6 +73,8 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         copilot: folder("copilot"),
         gemini: folder("gemini"),
         kiro: folder("kiro"),
+        cursor: folder("cursor"),
+        cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };
     fs::create_dir_all(&folders.data).unwrap();
@@ -354,7 +356,7 @@ fn follow_ups_wait(root: &Path) {
     agentmind::store::Store::open(&folders.graph()).unwrap().update_team(&[other], &[id]).unwrap();
     let ben = open(root, "ben", &network);
     until("ana hears that she was removed", 10, || ana.link() == Some(Link::Removed));
-    assert!(blocked(&ana).contains("no longer knows this computer"), "{}", blocked(&ana));
+    assert!(blocked(&ana).contains("no longer knows this device"), "{}", blocked(&ana));
     until("nothing waits for ben any more", 10, || ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.queue(2, true).last().unwrap().2.as_deref().unwrap().contains("needs a new invite"));
     // Taken back, she sends it again at once. What she knows of ben can still be from before.

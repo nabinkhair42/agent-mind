@@ -4,11 +4,12 @@ Everything needed to carry on is in this repository, so a new person or a new ag
 
 ## Read first
 
-1. [Product](product.md): what AgentMind is, and what exists.
-2. [Glossary](../GLOSSARY.md): the words to use.
-3. [How it is built](architecture.md) and the [decisions](adr/).
-4. [Working with the agents](agents.md), before touching the reader or follow-ups.
-5. [The rules for changing code](../AGENTS.md).
+1. [Vision](vision.md): what the owner wants it to be. Check every plan against it.
+2. [Product](product.md): what AgentMind is, and what exists.
+3. [Glossary](../GLOSSARY.md): the words to use.
+4. [How it is built](architecture.md) and the [decisions](adr/).
+5. [Working with the agents](agents.md), before touching the reader or follow-ups.
+6. [The rules for changing code](../AGENTS.md).
 
 The to-do list and the issues are notes in `.scratch/`. They are not in git: they stay on the owner's Mac, so take that folder along when you work on another computer.
 

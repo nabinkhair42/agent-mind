@@ -102,6 +102,8 @@ pub struct Picker {
     name: &'static str,
     /// What the field in the list says. Without it there is no field.
     search: Option<&'static str>,
+    /// It stands at the top of a page: its list opens below it, and it looks like the buttons there.
+    top: bool,
     list: Entity<ListState<Choices>>,
     button: FocusHandle,
     open: bool,
@@ -125,7 +127,11 @@ impl Picker {
             ListEvent::Cancel => this.show(false, window, cx),
             ListEvent::Select(_) => {}
         });
-        Self { name, search, list, button: cx.focus_handle(), open: false, _watch: watch }
+        Self { name, search, top: false, list, button: cx.focus_handle(), open: false, _watch: watch }
+    }
+
+    pub fn at_top(self) -> Self {
+        Self { top: true, ..self }
     }
 
     pub fn chosen<'a>(&self, cx: &'a App) -> Option<&'a String> {
@@ -166,19 +172,22 @@ impl Picker {
     /// `empty` stands on the button while nothing is chosen, and `whole` is for the pointer.
     pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> impl IntoElement + use<> {
         let picker = this.read(cx);
-        let (list, search, open) = (picker.list.clone(), picker.search, picker.open);
+        let (list, search, open, top) = (picker.list.clone(), picker.search, picker.open, picker.top);
         let choices = list.read(cx).delegate();
         let chosen = choices.all.iter().find(|choice| Some(&choice.id) == choices.chosen.as_ref()).map(|choice| choice.name.clone());
         let bright = chosen.is_some() && !disabled;
         let name = chosen.unwrap_or(empty.into());
-        let button = button(picker.name, icon, div().min_w_0().truncate().child(name.clone()), bright, false, open, disabled, cx)
+        let words = h_flex().min_w_0().gap(px(6.)).child(div().min_w_0().truncate().child(name.clone()));
+        let words = words.when(top, |d| d.child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground)));
+        let button = button(picker.name, icon, words, bright, false, open, disabled, cx)
+            .when(top && !open, |b| b.bg(theme::idle(cx.theme())))
             .track_focus(&picker.button)
             .accessibility_label(format!("{}: {name}", picker.name))
             .when_some(whole.filter(|_| !open), |b, whole| b.tooltip(whole));
         let (view, width) = (this.clone(), if search.is_some() { theme::MENU } else { theme::SMALL_MENU });
         Popover::new((picker.name, 1usize))
-            // Above its button: this box stands at the end of the window.
-            .anchor(Anchor::BottomLeft)
+            // Else above its button: the box of a new task stands at the end of the window.
+            .anchor(if top { Anchor::TopLeft } else { Anchor::BottomLeft })
             .offset(theme::TIGHT)
             .appearance(false)
             .open(open)

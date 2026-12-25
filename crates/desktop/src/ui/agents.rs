@@ -18,7 +18,7 @@ use std::collections::HashMap;
 /// Deeper ones stand no further to the right, so that their names keep some room.
 const DEEPEST: usize = 4;
 const NO_END: &str = "No end was recorded. The work was cut off, or an older version of the agent did not write one.";
-const ELSEWHERE: &str = "The session's computer cannot be reached, so its agents may have ended or still work.";
+const ELSEWHERE: &str = "The session's device cannot be reached, so its agents may have ended or still work.";
 
 pub struct Agents {
     shared: Shared,

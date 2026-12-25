@@ -57,14 +57,14 @@ People run several agents at once, on several computers. They lose track of whic
 | Files and sessions are blue chips in the box and chips in the sent message; Markdown and code have their colors while they are written, and pasted code becomes a block of code | Built and seen in the window with made-up sessions |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
-| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
-| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex and Copilot; tested with made-up transcripts. Steps of OpenCode, Antigravity and Kiro do not open |
+| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all seven agents, and seen in the window with made-up sessions of Claude Code and Codex |
+| A step opens to the whole command and the last lines of what came back, also while the agent goes on, and for a teammate's session. It is read from the agent's transcript at that moment and never stored | Built for Claude Code, Codex and Copilot; tested with made-up transcripts. Steps of OpenCode, Antigravity, Kiro and Cursor do not open |
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
 | While the agent works: its thought or step, the time, and its unfinished answer at the end of the conversation; also for an open sub-agent, and the step in the list of agents | Built. Seen in the window: a session with a stand-in for OpenCode, and a sub-agent of a made-up Claude Code session. Word by word only for OpenCode and for Copilot in VS Code; the others write whole blocks. A teammate's session and its sub-agents show the same, read on the computer where the agent runs; tested with two engines on one Mac, not yet between two computers |
 | Open the thoughts and steps of a teammate's finished message. They are asked from that computer at that moment and never stored here. When it is offline or has an AgentMind up to 0.2.0, one sentence says so | Built; tested with two engines on one Mac |
 | Copy an answer of the agent with a button below it | Built |
 | A ring in the prompt box that fills with the context window, and a card with the tokens of the session | Built for Claude Code, Codex, OpenCode and GitHub Copilot. Only Codex writes down how large the window is; for the others the ring is dashed and the card has the number alone. Tested with made-up transcripts, never with a real one |
-| A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
+| A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot. They stay on the computer of the session | Built. Seen in the window with a made-up Claude Code session, the others only in tests |
@@ -138,6 +138,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
 | Reads Antigravity sessions | Built, not tried on a real conversation |
 | Reads Kiro sessions, from its editor and the command line | Built, not tried with a real Kiro |
+| Reads Cursor sessions, from its editor and the command line | Built, not tried with a real Cursor. New chats of Grok Build, as Cursor is called now, may be missing |
 
 ### Team
 
@@ -170,13 +171,13 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
-- **Copilot sessions in a terminal, and Antigravity and Kiro sessions, are read only.** They always show as Finished.
+- **Copilot sessions in a terminal, and Antigravity, Kiro and Cursor sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
 - **New tasks start in Claude Code or Codex only.**
-- **Tokens are only what the agents write down.** Antigravity and Kiro show none, and nothing is estimated. A teammate's session tells its latest 200 days and models. [Working with the agents](agents.md#tokens) has the rest.
+- **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. A teammate's session tells its latest 200 days and models. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
 ## Quality targets

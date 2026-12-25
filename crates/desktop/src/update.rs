@@ -140,7 +140,7 @@ impl Source {
         // It must start on this computer, and be what the list says.
         let program = ready.inside().map(|new| if cfg!(target_os = "macos") { new.join("Contents/MacOS") } else { new });
         let program = program.ok_or("The new version cannot be unpacked.")?.join(PROGRAM);
-        let said = finish(Command::new(program).arg("--version"), TRY_TIME, || {}).map_err(|_| "The new version does not start on this computer.")?;
+        let said = finish(Command::new(program).arg("--version"), TRY_TIME, || {}).map_err(|_| "The new version does not start on this device.")?;
         if String::from_utf8_lossy(&said.stdout).trim() != new.version {
             return Err("The package holds another version than it says.".into());
         }

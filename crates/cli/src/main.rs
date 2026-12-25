@@ -1,4 +1,4 @@
-use agentmind::{ingest, mcp, store};
+use agentmind::{mcp, store};
 use agentmind_engine::Folders;
 use agentmind_engine::app::{App, only_nearby};
 use agentmind_messaging as messaging;
@@ -75,7 +75,7 @@ fn run() -> Res<()> {
 
     match command {
         "scan" => {
-            let (mut ingester, mut updated) = (ingest::Ingester::new(), 0);
+            let (mut ingester, mut updated) = (folders.reader(), 0);
             let db = folders.opencode.join("opencode.db");
             match agentmind::opencode::read(&mut ingester, &mut store, &db) {
                 Ok(changed) => updated += changed as u32,

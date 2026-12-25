@@ -36,12 +36,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 6] = [Self::Computers, Self::Agents, Self::General, Self::Usage, Self::Import, Self::Archived];
+    pub const ALL: [Self; 6] = [Self::General, Self::Usage, Self::Computers, Self::Agents, Self::Import, Self::Archived];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Computers => "Computers",
-            Self::Agents => "Agents",
+            Self::Computers => "Devices",
+            Self::Agents => "Providers",
             Self::General => "General",
             Self::Usage => "Usage",
             Self::Import => "Import",
@@ -60,7 +60,7 @@ impl Page {
 
     /// Only where the name does not say what it is for.
     fn about(self) -> Option<&'static str> {
-        (self == Self::Computers).then_some("Your computers, and those of your team, share their sessions with each other.")
+        (self == Self::Computers).then_some("Your devices, and those of your team, share their sessions with each other.")
     }
 
     pub fn icon(self) -> Icon {

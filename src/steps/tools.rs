@@ -29,13 +29,13 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
             (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
         }
-        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query"])),
+        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query", "glob_pattern", "search_term"])),
         "applypatch" | "patch" => {
             let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" => {
-            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile", "target_file", "target_notebook"]))
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
         "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),

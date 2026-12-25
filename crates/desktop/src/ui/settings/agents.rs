@@ -14,13 +14,13 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_fl
 use gpui_kit::*;
 use std::sync::Arc;
 
-const AGENTS: [Agent; 6] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro];
+const AGENTS: [Agent; 7] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
 
 pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
-    found: [Option<AgentState>; 6],
+    found: [Option<AgentState>; 7],
     checking: bool,
     /// The add-on is being added or removed, and why that did not work the last time.
     changing: bool,
@@ -146,10 +146,10 @@ impl Render for Agents {
         }
         // Those who have not answered yet have no panel, so none jumps from one place to another.
         let last = if self.found.contains(&None) {
-            Some(card("Agents", None, [still_loading("agents", "Looking for agents on this computer", window, cx)], None, cx))
+            Some(card("Providers", None, [still_loading("agents", "Looking for providers on this device", window, cx)], None, cx))
         } else {
             let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
-            (!others.is_empty()).then(|| card("Not found on this computer", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
+            (!others.is_empty()).then(|| card("Not found on this device", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
         };
         v_flex().w_full().child(heading(Page::Agents, cx)).child(v_flex().gap(theme::NEAR).children(here).children(last))
     }

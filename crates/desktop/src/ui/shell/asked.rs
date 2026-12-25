@@ -86,7 +86,7 @@ impl Shell {
                 });
             }
             let (this, session, written) = (this.clone(), session.clone(), name.clone());
-            let alert = alert.title("Rename session").description("Only on this computer. Without a name, it has the title from its agent.");
+            let alert = alert.title("Rename session").description("Only on this device. Without a name, it has the title from its agent.");
             alert.child(Input::new(&name).aria_label("Name")).confirm().ok_text("Rename").on_ok(move |_, window, cx| {
                 let name = written.read(cx).value();
                 let _ = this.update(cx, |this, cx| {

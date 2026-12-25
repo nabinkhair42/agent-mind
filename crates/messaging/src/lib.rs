@@ -334,7 +334,7 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
-        Agent::Antigravity | Agent::Kiro => Ok(Vec::new()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Vec::new()),
     }
 }
 
@@ -502,7 +502,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
-        Agent::Codex | Agent::Antigravity | Agent::Kiro => Vec::new(),
+        Agent::Codex | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
     }
 }
 
@@ -711,8 +711,14 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;
-        let now = if r.get::<_, Option<bool>>(9)? == Some(true) { Given::Now } else { Given::NotStarted };
-        let (given, there) = ((status == "given").then_some(now), status == "there");
+        let now = r.get::<_, Option<bool>>(9)? == Some(true);
+        // An agent takes one for its running turn at once, but can say so only when it has read it.
+        let given = match status.as_str() {
+            "given" | "sending" if now => Some(Given::Now),
+            "given" => Some(Given::NotStarted),
+            _ => None,
+        };
+        let there = status == "there";
         let sending = status == "sending" || given.is_some();
         let status = if sending || there { "waiting".into() } else { status };
         Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status, sending, given, theirs: r.get(4)?, computer: r.get(5)?, there, at: r.get(6)?, until: r.get(7)?, again: r.get(8)? })
@@ -824,7 +830,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
                 _ => vscode::send(&homes.vscode, &session.session, key, &text, *now, turns::went_on(&store.conn, &session.session)?, &pictures, choice),
             }
         }
-        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
@@ -908,7 +914,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
             enqueue(store, &copy, text)?;
             Ok(copy)
         }
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot fork a session of this agent.".into()),
     }
 }
 
@@ -1141,7 +1147,9 @@ fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)]) -> Res<(
 pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<String>> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| {
-        db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
+        db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])?;
+        // The turn that it went into is over, also when nobody reads the transcripts now.
+        if busy { Ok(0) } else { db.execute("UPDATE follow_up SET status = 'sent' WHERE session = ?1 AND status = 'given' AND now = 1", [session]) }
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
@@ -1156,7 +1164,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
 }
 
 /// Why nothing can change the model of a Claude Code session that is open: `/model` there also changes it for every new one.
-pub const CLAUDE_KEEPS: &str = "The model of an open Claude Code session can only be changed there, with /model.";
+pub const CLAUDE_KEEPS: &str = "Change its model in Claude Code, with /model.";
 
 /// The choice that the session was started with. Then what waits behind that follow-up, for the same model, may go too.
 // shortcut: a `/model` that somebody types there in between is not seen, use the session's own record when it is quick enough.
@@ -1189,11 +1197,15 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
         "--max-turns limit",
         "--max-budget-usd limit",
     ];
-    let session = store.conn.query_row("SELECT session FROM follow_up WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional()?;
+    // The reader never finds a text that begins with `<`, see `arrived`.
+    let sql = "SELECT session, now IS NOT NULL AND trim(text) NOT LIKE '<%' FROM follow_up WHERE id = ?1";
+    let row = store.conn.query_row(sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))).optional()?;
     // It was given up on, and then the person removed it.
-    let Some(session) = session else { return Ok(false) };
+    let Some((session, joins)) = row else { return Ok(false) };
     let later = outcome == "dropped" && LATER.iter().any(|known| reason.contains(known));
     let status = match outcome {
+        // Claude reads it only after its present step, which can take minutes. Its transcript shows when.
+        "sent" if joins => "given".into(),
         "sent" => "sent".into(),
         "dropped" if later => "waiting".into(),
         "dropped" => format!("failed: Claude Code did not accept this follow-up: {reason}"),
@@ -2029,10 +2041,13 @@ pub(crate) mod tests {
         send_now(&store, "a", two).unwrap();
         let now = next(true).unwrap();
         assert_eq!((now["text"].as_str(), now["now"].as_bool()), (Some("two"), Some(true)));
-        claude_done(&store, two, "sent", "").unwrap();
-        assert!(next(true).is_none());
+        let two = || queued(&store, "a").unwrap()[1].clone();
+        assert_eq!(two().given, Some(Given::Now));
+        claude_done(&store, two().id, "sent", "").unwrap();
+        assert_eq!((next(true).is_none(), two().given), (true, Some(Given::Now)), "Claude reads it only after its present step");
         let one = next(false).unwrap();
         assert_eq!((one["text"].as_str(), one["now"].as_bool()), (Some("one"), Some(false)));
+        assert_eq!(two().status, "sent", "its turn is over");
     }
 
     #[test]

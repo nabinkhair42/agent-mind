@@ -1,6 +1,7 @@
 //! Reads the steps between two messages from the agent's transcript.
 
 use super::{Kind, Res, Step, codex_item, copilot_end, exits_badly, file, inside, nothing, shown, texts, thought, thought_id, tool, transcript};
+use crate::cursor;
 use crate::ingest::{Agent, open};
 use crate::kiro;
 use crate::opencode;
@@ -154,6 +155,12 @@ impl Found {
             // Whether one failed is known from a single source only, see `docs/agents.md`, and its row comes when it has ended.
             Agent::Kiro => {
                 for (name, input) in kiro::tools(row) {
+                    self.begin(&Value::Null, at, Some(name), input);
+                }
+            }
+            // Its rows never say what came back.
+            Agent::Cursor => {
+                for (_, name, input) in cursor::tools(row) {
                     self.begin(&Value::Null, at, Some(name), input);
                 }
             }

@@ -354,6 +354,23 @@ fn kiro_steps_are_read_from_both_of_its_forms() {
 }
 
 #[test]
+fn cursors_steps_are_read() {
+    let (dir, mut store) = setup("cursor");
+    let row = |role: &str, content: Value| json!({"role":role,"message":{"content":content}});
+    let uses = |name: &str, input: Value| json!({"type":"tool_use","id":null,"name":name,"input":input});
+    let path = dir.join("agent-transcripts").join("a").join("a.jsonl");
+    let rows = [
+        row("user", json!([{"type":"text","text":"<user_query>Test it</user_query>"}])),
+        row("assistant", json!([uses("Shell", json!({"command":"cargo test"})), uses("Glob", json!({"glob_pattern":"*.rs"})), uses("Delete", json!({"path":"src/old.rs"}))])),
+        row("assistant", json!([{"type":"text","text":"It works."}])),
+    ];
+    read(&mut store, Agent::Cursor, &path, &rows);
+    assert_eq!(words(&before(&store, "It works.").unwrap()), ["Ran cargo test", "Searched *.rs", "Changed src/old.rs"]);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn files_and_commits_of_the_graph_stand_where_they_were_made() {
     let steps = vec![
         Step::new(Kind::Changed, "/none/shop/src/a.rs"),

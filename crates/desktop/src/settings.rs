@@ -1,6 +1,6 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone};
+use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, AddOn, ago, count};
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// What the window's close button does, which `main.rs` decides. Not on a Mac, where AgentMind goes on.
-pub const CLOSING: &str = "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again.";
+pub const CLOSING: &str = "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again.";
 
 /// How many bytes the files in a folder have. It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
@@ -37,7 +37,7 @@ pub fn room(bytes: u64) -> String {
 /// Why this cannot be the name of a computer.
 pub fn name_problem(name: &str) -> Option<String> {
     match name.trim().chars().count() {
-        0 => Some("Write a name, so that your team can tell the computers apart.".into()),
+        0 => Some("Write a name, so that your team can tell the devices apart.".into()),
         n if n > MAX_NAME => Some(format!("A name can have {MAX_NAME} characters. This one has {n}.")),
         _ => None,
     }
@@ -54,7 +54,7 @@ pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, Stri
         Link::Online => ("Online", synced),
         Link::Offline => ("Offline", synced),
         Link::Disconnected => ("Disconnected", synced),
-        Link::DisconnectedThere => ("Disconnected", "Press Reconnect on that computer.".into()),
+        Link::DisconnectedThere => ("Disconnected", "Press Reconnect on that device.".into()),
         Link::Removed => ("Removed", wrong()),
         Link::Stopped(_) => ("Not syncing", wrong()),
     }
@@ -96,10 +96,25 @@ pub fn unread(all: &[Unread]) -> Option<(String, Vec<String>)> {
     (files > 0).then(|| (format!("{} could not be read", count(files, "file")), lines))
 }
 
+/// Which archived sessions the person wants to see.
+#[derive(Default)]
+pub struct Wanted<'a> {
+    pub words: &'a str,
+    pub project: Option<&'a str>,
+    /// `HERE` or the name of another computer.
+    pub computer: Option<&'a str>,
+}
+
+/// The computer of a session, as `Wanted` names it.
+pub fn place(session: &Session) -> &str {
+    words::computer(session).unwrap_or(HERE)
+}
+
 /// The archived sessions that match, the latest archived first. `when` says by the id of each when it was archived.
-pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, query: &str) -> Vec<(Arc<Session>, i64)> {
-    let wanted = words::matches(query);
-    let mut found: Vec<_> = sessions.iter().filter_map(|s| when.get(&s.id).filter(|_| wanted(s)).map(|at| (s.clone(), *at))).collect();
+pub fn archived(sessions: &[Arc<Session>], when: &BTreeMap<String, i64>, wanted: &Wanted) -> Vec<(Arc<Session>, i64)> {
+    let matches = words::matches(wanted.words);
+    let fits = |s: &Session| wanted.project.is_none_or(|project| project == s.project) && wanted.computer.is_none_or(|computer| computer == place(s)) && matches(s);
+    let mut found: Vec<_> = sessions.iter().filter_map(|s| when.get(&s.id).filter(|_| fits(s)).map(|at| (s.clone(), *at))).collect();
     found.sort_by(|(a, x), (b, y)| (Reverse(x), &a.id).cmp(&(Reverse(y), &b.id)));
     found
 }
@@ -132,11 +147,11 @@ pub fn beginning(invite: &str) -> String {
 /// What to do while this computer looks for others on the network. `blocked` says that the system itself is in the way.
 pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
     match blocked {
-        _ if found => "Press Connect. The other computer then shows a code to type here.",
-        _ if waited < Duration::from_secs(15) => r#"Press "Look for computers" on the other computer too."#,
+        _ if found => "Press Connect. The other device then shows a code to type here.",
+        _ if waited < Duration::from_secs(15) => r#"Press "Look for devices" on the other device too."#,
         true if cfg!(target_os = "macos") => "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite.",
         true => "Allow AgentMind in Windows Firewall, or use an invite.",
-        false => "No computer found yet. Use an invite instead.",
+        false => "No device found yet. Use an invite instead.",
     }
 }
 
@@ -144,12 +159,12 @@ pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
 /// `removed` is how many computers this one ever removed.
 pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     let joins = match (here > 1, there > 1) {
-        (false, false) => "The two computers will see each other's sessions.".into(),
-        (false, true) => format!("This computer joins a team of {}. All of them will see each other's sessions.", words::number(there)),
-        (true, false) => format!("The other computer joins your team of {}. All of them will see each other's sessions.", words::number(here)),
-        (true, true) => "Both computers already have a team. Two different teams cannot be connected.".into(),
+        (false, false) => "The two devices will see each other's sessions.".into(),
+        (false, true) => format!("This device joins a team of {}. All of them will see each other's sessions.", words::number(there)),
+        (true, false) => format!("The other device joins your team of {}. All of them will see each other's sessions.", words::number(here)),
+        (true, true) => "Both devices already have a team. Two different teams cannot be connected.".into(),
     };
-    if removed > 0 && there > 1 { format!("{joins} Computers that you removed before will be out of that team.") } else { joins }
+    if removed > 0 && there > 1 { format!("{joins} Devices that you removed before will be out of that team.") } else { joins }
 }
 
 /// The digits of a code: as they are drawn, and as a screen reader says them, one by one.
@@ -165,18 +180,18 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
         Step::Connecting => Ok("Connecting. This can take up to a minute.".into()),
         Step::Connected { dropped } => Ok(match &dropped[..] {
             [] => "Connected.".into(),
-            [one] => format!("Connected. {one} is out of the team, because another computer had removed it."),
-            [most @ .., last] => format!("Connected. {} and {last} are out of the team, because another computer had removed them.", most.join(", ")),
+            [one] => format!("Connected. {one} is out of the team, because another device had removed it."),
+            [most @ .., last] => format!("Connected. {} and {last} are out of the team, because another device had removed them.", most.join(", ")),
         }),
         Step::Failed(why) => Err(match why {
             Why::WrongCode => "That was not the code. Nothing was shared.".into(),
-            Why::NoAnswer => "The other computer does not answer. Press Connect there, or use an invite.".into(),
-            Why::Busy => "The other computer is busy. Try again in a moment.".into(),
-            Why::Stopped => "The other computer stopped. Nothing was shared.".into(),
+            Why::NoAnswer => "The other device does not answer. Press Connect there, or use an invite.".into(),
+            Why::Busy => "The other device is busy. Try again in a moment.".into(),
+            Why::Stopped => "The other device stopped. Nothing was shared.".into(),
             Why::TooLong => "This took too long. Press Connect again.".into(),
-            Why::OtherVersion => "The other computer has another version. Update AgentMind on both.".into(),
-            Why::NotJoinedThere => "The other computer did not join. Its screen says why.".into(),
-            Why::NotJoined(why) => format!("The computers did not connect. {why}"),
+            Why::OtherVersion => "The other device has another version. Update AgentMind on both.".into(),
+            Why::NotJoinedThere => "The other device did not join. Its screen says why.".into(),
+            Why::NotJoined(why) => format!("The devices did not connect. {why}"),
         }),
     })
 }
@@ -186,7 +201,7 @@ pub fn over(over: &Over) -> Result<String, String> {
     match over {
         Over::Time => Ok("AgentMind stopped looking after ten minutes.".into()),
         Over::Attempts => Err("AgentMind stopped looking after three wrong codes. Look again to get a new one.".into()),
-        Over::Broken(why) => Err(format!("This computer cannot look for others. Use an invite. {why}")),
+        Over::Broken(why) => Err(format!("This device cannot look for others. Use an invite. {why}")),
     }
 }
 
@@ -225,9 +240,9 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into), add_on: None };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
-        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro) => ("", &FollowUps::Ready),
+        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor) => ("", &FollowUps::Ready),
         AgentState::NotFound => {
-            let line = format!("The {program} command was not found on this computer.");
+            let line = format!("The {program} command was not found on this device.");
             return step("Not found", &line, &install(name), Some(&format!("{program} --version")))
         }
         AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
@@ -257,6 +272,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
             match agent {
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
                 Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
+                Agent::Cursor => Standing { line: format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ), ..Standing::default() },
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
                     let (needs, how, command) = match loads_alone(version) {
@@ -336,8 +352,8 @@ mod tests {
                 ("Online", "Getting its sessions, 40%"),
                 ("Offline", "Synced 3 h ago"),
                 ("Disconnected", "Synced 3 h ago"),
-                ("Disconnected", "Press Reconnect on that computer."),
-                ("Removed", "Studio Mac no longer knows this computer. Ask for a new invite."),
+                ("Disconnected", "Press Reconnect on that device."),
+                ("Removed", "Studio Mac no longer knows this device. Ask for a new invite."),
             ]
         );
         assert_eq!([seconds("1970-01-01T00:00:01.000Z"), seconds("2024-02-29T12:00:00.000Z"), seconds("soon")], [Some(1), Some(1_709_208_000), None]);
@@ -371,23 +387,23 @@ mod tests {
             assert!(all.starts_with(start) && all.ends_with(end), "{here} and {there}: {all}");
         };
         let gone = "see each other's sessions.";
-        says(1, 1, 0, "The two computers will", gone);
-        says(1, 4, 0, "This computer joins a team of 4. All", gone);
-        says(3, 1, 0, "The other computer joins your team of 3. All", gone);
-        says(3, 4, 0, "Both computers already have a team.", "Two different teams cannot be connected.");
+        says(1, 1, 0, "The two devices will", gone);
+        says(1, 4, 0, "This device joins a team of 4. All", gone);
+        says(3, 1, 0, "The other device joins your team of 3. All", gone);
+        says(3, 4, 0, "Both devices already have a team.", "Two different teams cannot be connected.");
         // Removals come along, and matter only to a team.
-        says(1, 1, 2, "The two computers will", gone);
-        says(3, 1, 2, "The other computer joins", gone);
-        says(1, 4, 1, "This computer joins", "Computers that you removed before will be out of that team.");
-        says(3, 4, 2, "Both computers already", "Computers that you removed before will be out of that team.");
+        says(1, 1, 2, "The two devices will", gone);
+        says(3, 1, 2, "The other device joins", gone);
+        says(1, 4, 1, "This device joins", "Devices that you removed before will be out of that team.");
+        says(3, 4, 2, "Both devices already", "Devices that you removed before will be out of that team.");
     }
 
     #[test]
     fn looking_and_connecting_say_what_to_do_next() {
         let secs = Duration::from_secs;
-        let there = |text: &str| text.starts_with("Press \"Look for computers\"");
+        let there = |text: &str| text.starts_with("Press \"Look for devices\"");
         assert!(there(searching(false, secs(14), true)) && searching(true, secs(60), true).starts_with("Press Connect"));
-        assert_eq!(searching(false, secs(15), false), "No computer found yet. Use an invite instead.");
+        assert_eq!(searching(false, secs(15), false), "No device found yet. Use an invite instead.");
         assert!(searching(false, secs(15), true).starts_with("Allow AgentMind in "));
         assert_eq!(digits("482913"), ("482 913".into(), "4, 8, 2, 9, 1, 3".into()));
         assert_eq!(digits("482 913").0, "482 913");
@@ -396,8 +412,8 @@ mod tests {
         assert!(before.iter().all(|step| outcome(step).is_none()));
         let connected = |names: &[&str]| outcome(&Step::Connected { dropped: names.iter().map(|name| name.to_string()).collect() }).unwrap().unwrap();
         assert_eq!(connected(&[]), "Connected.");
-        assert_eq!(connected(&["Cy's laptop"]), "Connected. Cy's laptop is out of the team, because another computer had removed it.");
-        assert_eq!(connected(&["A", "B", "C"]), "Connected. A, B and C are out of the team, because another computer had removed them.");
+        assert_eq!(connected(&["Cy's laptop"]), "Connected. Cy's laptop is out of the team, because another device had removed it.");
+        assert_eq!(connected(&["A", "B", "C"]), "Connected. A, B and C are out of the team, because another device had removed them.");
         assert!(outcome(&Step::Failed(Why::WrongCode)).unwrap().is_err_and(|why| why.contains("Nothing was shared")));
         assert!(over(&Over::Time).is_ok() && over(&Over::Attempts).is_err() && over(&Over::Broken("Made up.".into())).unwrap_err().ends_with("Made up."));
     }
@@ -433,9 +449,16 @@ mod tests {
 
     #[test]
     fn the_latest_archived_session_is_first() {
-        let sessions = ["a", "b", "c", "d"].map(|id| session(id, false));
+        let mut sessions = ["a", "b", "c", "d"].map(|id| session(id, false));
+        let far = Arc::get_mut(&mut sessions[0]).unwrap();
+        (far.computer, far.project) = (Some("Ben's PC".into()), "local/blog".into());
+        let here = sessions[1].project.clone();
         let when = BTreeMap::from([("a".into(), 5), ("b".into(), 9), ("d".into(), 5), ("gone".into(), 7)]);
-        let ids = |query| archived(&sessions, &when, query).iter().map(|(s, at)| format!("{} {at}", s.id)).collect::<Vec<_>>();
+        let show = |wanted: Wanted| archived(&sessions, &when, &wanted).iter().map(|(s, at)| format!("{} {at}", s.id)).collect::<Vec<_>>();
+        let ids = |words| show(Wanted { words, ..Wanted::default() });
+        assert_eq!(show(Wanted { project: Some(&here), ..Wanted::default() }), ["b 9", "d 5"]);
+        assert_eq!(show(Wanted { computer: Some("Ben's PC"), ..Wanted::default() }), ["a 5"]);
+        assert!(show(Wanted { computer: Some(HERE), project: Some("local/blog"), ..Wanted::default() }).is_empty());
         assert_eq!(ids(""), ["b 9", "a 5", "d 5"]);
         assert_eq!(ids(" SHOP  fix d "), ["d 5"]);
         assert!(ids("shop cart").is_empty(), "every word must match");
@@ -475,6 +498,7 @@ mod tests {
         let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
+        assert_eq!(line(Agent::Cursor), format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ));
         assert_eq!(line(Agent::Copilot), "Ready");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));

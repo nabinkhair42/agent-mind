@@ -20,7 +20,7 @@ const KEPT: usize = 12;
 /// What is on the screen was drawn within this time of anything new.
 const DRAWN: Duration = Duration::from_secs(1);
 /// The longest side of a picture in memory.
-const LONGEST: u32 = 1600;
+pub const LONGEST: u32 = 1600;
 /// The same for a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
 const SMALL: u32 = 320;
 
@@ -86,7 +86,7 @@ impl Files {
     /// What a click does, in words.
     fn says(&self, path: &str) -> String {
         match self.there.get(path) {
-            _ if self.folder.is_none() => "On another computer".into(),
+            _ if self.folder.is_none() => "On another device".into(),
             _ if self.changes_of(path).is_some() => "Show its changes".into(),
             Some(true) if folder::has_code() => "Open in VS Code".into(),
             Some(true) => format!("Show in {}", folder::FILES),
@@ -240,7 +240,7 @@ pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64
             Some(None) => {
                 let quiet = cx.theme().muted_foreground;
                 let tile = tile.aria_label(format!("{label}, cannot be shown")).text_size(theme::SMALL).text_color(quiet);
-                let why = tip("This picture cannot be shown".into(), |_| "It is no longer on this computer, or is of a kind that AgentMind cannot read".into());
+                let why = tip("This picture cannot be shown".into(), |_| "It is no longer on this device, or is of a kind that AgentMind cannot read".into());
                 tile.tooltip(why).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON)).child("Not shown")
             }
         }
@@ -253,7 +253,7 @@ fn enlarge_sent(files: &Entity<Files>, backend: &Arc<Backend>, (message, ix): (i
     let read = cx.background_spawn(async move { load(backend.pictures(message).ok()??.get(ix)?, LONGEST) });
     let task = window.spawn(cx, async move |cx| {
         if let Some(image) = read.await {
-            let _ = cx.update(|window, cx| enlarge(image.clone(), image.size(0).map(|side| px(side.0 as f32)), name, window, cx));
+            let _ = cx.update(|window, cx| enlarge(image, name, window, cx));
         }
     });
     files.update(cx, |files, _| files.larger = Some(task));
@@ -411,7 +411,7 @@ impl PictureNode {
         let place = place.w(fits.width).max_w_full().aspect_ratio(size.width / size.height);
         let Some(image) = image else { return place.bg(cx.theme().muted).into_any_element() };
         let larger = image.clone();
-        let place = place.cursor_pointer().on_click(move |_, window, cx| enlarge(larger.clone(), size, name.clone(), window, cx));
+        let place = place.cursor_pointer().on_click(move |_, window, cx| enlarge(larger.clone(), name.clone(), window, cx));
         place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)).into_any_element()
     }
 }
@@ -422,7 +422,8 @@ fn fit(size: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
     size.map(|side| side * part)
 }
 
-fn enlarge(image: Arc<RenderImage>, size: Size<Pixels>, name: SharedString, window: &mut Window, cx: &mut App) {
+pub fn enlarge(image: Arc<RenderImage>, name: SharedString, window: &mut Window, cx: &mut App) {
+    let size = image.size(0).map(|side| px(side.0 as f32));
     window.open_dialog(cx, move |dialog, window, _| {
         let around = theme::HEADER * 2.;
         let fits = fit(size, window.viewport_size().map(|side| (side - around).max(px(1.))));
@@ -487,7 +488,7 @@ mod tests {
             files.update(cx, |files, cx| files.picture(url, cx).map(|(size, _)| size))
         };
         assert_eq!(shown(Some(folder.clone()), "in.png"), Some(size(px(40.), px(20.))));
-        assert_eq!(shown(None, "in.png"), None, "on another computer");
+        assert_eq!(shown(None, "in.png"), None, "on another device");
         for url in ["../out.png", "https://a.example/in.png", "file:///in.png", "data:image/png;base64,AA==", "none.png"] {
             assert_eq!(shown(Some(folder.clone()), url), None, "{url}");
         }

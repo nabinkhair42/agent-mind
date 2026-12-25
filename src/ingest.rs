@@ -1,6 +1,7 @@
 //! Reads the transcripts agents already write to disk and turns them into graph nodes.
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
+use crate::cursor;
 use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::models::Choice;
@@ -36,6 +37,7 @@ pub enum Agent {
     Copilot,
     Antigravity,
     Kiro,
+    Cursor,
 }
 
 impl Agent {
@@ -48,20 +50,22 @@ impl Agent {
             Self::Copilot => "copilot",
             Self::Antigravity => "antigravity",
             Self::Kiro => "kiro",
+            Self::Cursor => "cursor",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro].into_iter().find(|agent| agent.name() == name)
+        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro, Self::Cursor].into_iter().find(|agent| agent.name() == name)
     }
 
-    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro is known by its
-    /// folders, the others have one file name each, and OpenCode's rows name its database.
+    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro and Cursor are
+    /// known by their folders, the others have one file name each, and OpenCode's rows name its database.
     pub fn of_source(path: &str) -> Self {
         let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
         match file {
             _ if file.starts_with("rollout-") => Self::Codex,
             _ if kiro::owns(path) => Self::Kiro,
+            _ if cursor::owns(path) => Self::Cursor,
             "events.jsonl" => Self::Copilot,
             "transcript.jsonl" | "transcript_full.jsonl" => Self::Antigravity,
             _ if file.starts_with("opencode.db") => Self::OpenCode,
@@ -89,6 +93,7 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
                 }
             }
             Agent::Kiro => collect(&home.join("sessions"), agent, 0, &mut found),
+            Agent::Cursor => cursor::logs(home).for_each(|logs| collect(&logs, agent, 0, &mut found)),
             Agent::OpenCode => {} // A database, read by `crate::opencode`.
         }
     }
@@ -127,6 +132,7 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
                 && (name == "transcript_full.jsonl" || (name == "transcript.jsonl" && !path.with_file_name("transcript_full.jsonl").exists()))
         }
         Agent::Kiro => kiro::wanted_file(path, depth),
+        Agent::Cursor => cursor::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
 }
@@ -205,7 +211,7 @@ pub(crate) struct Pass {
     worked: bool,
     /// Where Claude Code was at the last row that says it.
     now_in: Option<String>,
-    /// Set for Kiro, whose rows do not say everything.
+    /// Set for Kiro and Cursor, whose rows do not say everything.
     beside: Option<kiro::Beside>,
 }
 
@@ -264,6 +270,8 @@ pub struct Ingester {
     pub(crate) turns: HashMap<String, live::Turn>,
     /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
     pub(crate) only_notes: bool,
+    /// The database of Cursor's editor, which knows the titles and folders of its sessions. Empty where nobody named it.
+    pub cursor: PathBuf,
 }
 
 impl Ingester {
@@ -327,6 +335,7 @@ impl Ingester {
         let parent = match agent {
             Agent::Claude => parent_session(path),
             Agent::Kiro => kiro::parent(path),
+            Agent::Cursor => cursor::parent(path),
             _ => None,
         };
         let mut subagent = parent.as_ref().filter(|_| agent == Agent::Claude).and_then(|session| Subagent::claude(plain, session));
@@ -360,7 +369,11 @@ impl Ingester {
         }
         if rewritten && !pass.subagent {
             // Forgetting the subagents' files has them read again, so their edits come back.
-            let below = if agent == Agent::Kiro { kiro::helpers(plain) } else { plain.with_extension("") };
+            let below = match agent {
+                Agent::Kiro => kiro::helpers(plain),
+                Agent::Cursor => cursor::helpers(plain),
+                _ => plain.with_extension(""),
+            };
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
             self.seen.clear();
@@ -377,6 +390,11 @@ impl Ingester {
         });
         if agent == Agent::Kiro {
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
+        }
+        if agent == Agent::Cursor {
+            let (beside, now) = cursor::beside(&tx, plain, state.1, &self.cursor, &mut pass)?;
+            pass.beside = Some(beside);
+            used = if now.model.is_some() { now } else { used };
         }
         // One from before tokens were counted waits for `usage::fill`, which begins at its start.
         pass.src.counted |= start == 0;
@@ -400,7 +418,10 @@ impl Ingester {
             if !wanted(agent, &line) {
                 continue;
             }
-            let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
+            let Ok(mut row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
+            if agent == Agent::Cursor {
+                cursor::complete(&tx, &mut row)?;
+            }
             pass.key = None;
             if let Some(agent) = &mut pass.agent {
                 let at = row["timestamp"].as_str().unwrap_or_default();
@@ -420,6 +441,7 @@ impl Ingester {
                 Agent::Copilot => copilot_events(&row, &mut pass),
                 Agent::Antigravity => antigravity_events(&row, &mut pass),
                 Agent::Kiro => kiro::events(&row),
+                Agent::Cursor => cursor::events(&row, &pass.src.calls),
                 Agent::OpenCode => Vec::new(),
             };
             if events.is_empty() {
@@ -571,10 +593,13 @@ impl Ingester {
     /// Another agent can commit in the same seconds, so a commit counts only when git printed it for this
     /// command, or when its first line is in the command itself.
     fn commits(&mut self, tx: &Transaction, pass: &mut Pass, row: &[u8], id: &str, output: &str, at: &str) -> Res<()> {
-        let row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
+        let mut row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
+        if row["role"].is_string() {
+            cursor::complete(tx, &mut row)?;
+        }
         let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
-        let cwd = match row["payload"]["args"]["cwd"].as_str() {
-            Some(folder) => join(&pass.src.cwd, folder), // Kiro's.
+        let cwd = match row["payload"]["args"]["cwd"].as_str().or(cursor::folder(&row, id)) {
+            Some(folder) => join(&pass.src.cwd, folder), // Kiro's and Cursor's.
             None => row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string(),
         };
         // Kiro writes this row when the command has ended, or without a time. It began after the last message.
@@ -592,7 +617,7 @@ impl Ingester {
             return Ok(());
         }
         let cwd = tidy(cwd);
-        let to = seconds(tx, at)? + 1;
+        let to = seconds(tx, pass.beside.as_ref().and_then(|beside| beside.until.as_deref()).unwrap_or(at))? + 1;
 
         let mut printed: Vec<(String, String)> =
             PRINTED.captures_iter(output).map(|c| (c[1].to_string(), c[2].trim().to_string())).collect();
@@ -982,7 +1007,7 @@ fn wanted(agent: Agent, line: &[u8]) -> bool {
         Agent::Claude => CLAUDE.is_match(line),
         Agent::Codex => CODEX.is_match(line),
         Agent::Copilot => COPILOT.is_match(line),
-        Agent::Antigravity => true,
+        Agent::Antigravity | Agent::Cursor => true,
         Agent::Kiro => kiro::wanted(line),
         Agent::OpenCode => false,
     }

@@ -146,9 +146,9 @@ impl Computers {
         let ran_out = time_left(made.elapsed().unwrap_or_default()).is_none();
         self.invite_note = Some(match state {
             Invited::Waiting | Invited::Member if !ran_out => return,
-            Invited::Used => Ok("The invite was used. The new computer is in the list.".into()),
+            Invited::Used => Ok("The invite was used. The new device is in the list.".into()),
             _ if ran_out => Err("The invite ran out after ten minutes. Make a new one.".into()),
-            _ => Err("The invite no longer works, because a computer was removed. Make a new one.".into()),
+            _ => Err("The invite no longer works, because a device was removed. Make a new one.".into()),
         });
         // Without a team until now, the way to connect would close and take this news with it.
         self.connecting = true;
@@ -248,7 +248,7 @@ impl Computers {
             let became = cx.background_spawn(async move { backend.cancel_invite(&asked) });
             let note: Note = match became.await {
                 Ok(Invited::Ended | Invited::Member) => Ok("The invite was cancelled. Nobody can join with it.".into()),
-                Ok(Invited::Used) => Ok("A computer already joined with it.".into()),
+                Ok(Invited::Used) => Ok("A device already joined with it.".into()),
                 Ok(Invited::Waiting) => Err("The invite was not cancelled. Try again.".into()),
                 Err(why) => Err(format!("The invite was not cancelled. {why}").into()),
             };
@@ -295,7 +295,7 @@ impl Computers {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let joined = cx.background_spawn(async move { backend.join(&code) }).await;
-            let failed = joined.as_ref().err().map(|e| format!("This computer did not join. {e}"));
+            let failed = joined.as_ref().err().map(|e| format!("This device did not join. {e}"));
             finish(&this, failed, cx, |this, window, cx| {
                 this.joining = false;
                 this.join_note = Some(match joined {
@@ -361,7 +361,7 @@ impl Computers {
 
     fn here(&self, cx: &mut Context<Self>) -> Div {
         if self.renaming {
-            let field = Input::new(&self.name_field).id("name").aria_label("Name of this computer").small();
+            let field = Input::new(&self.name_field).id("name").aria_label("Name of this device").small();
             let note = self.name_problem.clone().map_or(Ok("Your team sees this name.".into()), |why| Err(why.into()));
             let done = h_flex()
                 .gap(theme::CLOSE)
@@ -434,11 +434,11 @@ impl Computers {
             rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, state, cx), assets::IconName::Monitor, link.online(), cx).into_any_element());
         }
         if self.team.is_empty() {
-            return card("This computer", None, rows, None, cx);
+            return card("This device", None, rows, None, cx);
         }
         let button = match self.connecting {
             true => quiet_button("connect", "Done", cx),
-            false => parts::main("connect", "Connect a computer"),
+            false => parts::main("connect", "Connect a device"),
         };
         let button = parts::small(button).on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;
@@ -480,13 +480,13 @@ impl Computers {
                     (Some(limit), _) => limit,
                     // Sooner it may only not be connected yet.
                     (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
-                    _ => "Paste it on the other computer. It works once.",
+                    _ => "Paste it on the other device. It works once.",
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok("For a computer on another network. Paste it there.".into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok("For a device on another network. Paste it there.".into())), None),
         };
-        let invite = v_flex().child(row("invite-note", "Invite another computer", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
+        let invite = v_flex().child(row("invite-note", "Invite another device", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
 
         let empty = self.code.read(cx).value().trim().is_empty();
         let paste = h_flex()
@@ -499,12 +499,12 @@ impl Computers {
                     .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
             );
         let note = match self.joining {
-            true => Ok("Connecting to the other computer.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("Paste the invite that was made on the other computer.".into())),
+            true => Ok("Connecting to the other device.".into()),
+            false => self.join_note.clone().unwrap_or(Ok("Paste the invite that was made on the other device.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
-        let shares = "Connected computers see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
-        card("Connect a computer", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
+        let shares = "Connected devices see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
+        card("Connect a device", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
     }
 }
 

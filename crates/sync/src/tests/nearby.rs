@@ -596,7 +596,7 @@ async fn the_sizes_of_the_teams_are_read_when_it_calls() {
     assert!(connected(&a) && connected(&b));
     let (a, b) = both(&eve, &ben).await;
     let Step::Failed(Why::NotJoined(text)) = a else { panic!("{a:?}") };
-    assert!(text.starts_with("Both computers already have a team, and two teams cannot be connected. To join"), "{text}");
+    assert!(text.starts_with("Both devices already have a team, and two teams cannot be connected. To join"), "{text}");
     assert_eq!(b, Step::Failed(Why::NotJoinedThere));
     assert!(held(&ben.team.invites).values().all(|made| made.used), "no invite stays open");
 }
@@ -615,7 +615,7 @@ async fn two_that_are_in_one_team_already_hear_that() {
     let code = call(&ana, &ben).await;
     ana.look.code(&code);
     let (a, b) = (ana.ends().await, ben.ends().await);
-    assert_eq!(a, Step::Failed(Why::NotJoined("Both computers are already in one team.".into())));
+    assert_eq!(a, Step::Failed(Why::NotJoined("Both devices are already in one team.".into())));
     assert!(connected(&b) && held(&ben.team.invites).values().all(|made| made.used));
 }
 
