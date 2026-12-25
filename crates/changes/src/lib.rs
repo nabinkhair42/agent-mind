@@ -103,6 +103,9 @@ const BIG_FILE: u64 = 64 << 20;
 const TOGETHER_BYTES: usize = 32 << 20;
 /// Windows takes about 32,000 characters in one command.
 const COMMAND_CHARS: usize = 16_000;
+/// How many commits one command names. An id has at most 64 characters.
+const COMMAND_IDS: usize = COMMAND_CHARS / 80;
+const _: () = assert!(COMMAND_IDS * 65 + 200 < COMMAND_CHARS);
 /// More lines around a change than any file has, so that the unchanged ones can be shown too.
 const WHOLE_FILE: &str = "--unified=10000000";
 const NEAR_CHANGES: &str = "--unified=3";
@@ -236,8 +239,11 @@ pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Re
     if repo.commit("HEAD")?.is_none() {
         return Ok(Scope::Session);
     }
-    let args = [&["rev-list", "--no-walk=unsorted", "--parents", "--ignore-missing"][..], &ids[..]].concat();
-    let found = String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out).into_owned();
+    let mut found = String::new();
+    for ids in ids.chunks(COMMAND_IDS) {
+        let args = [&["rev-list", "--no-walk=unsorted", "--parents", "--ignore-missing"][..], ids].concat();
+        found += &String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out);
+    }
     let own: Vec<Own> = found.lines().map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next()))).collect();
     if own.is_empty() {
         return Ok(Scope::Session);
@@ -253,9 +259,7 @@ pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Re
         }
         // Another branch is checked out, or a rebase or squash made new commits of these. The old ones still say it.
         // shortcut: of commits on several branches only the newest one's branch is shown; join them if people miss it.
-        let args = [&["merge-base", "--independent"][..], &own.iter().map(|(id, _)| *id).collect::<Vec<_>>()[..]].concat();
-        let tips = String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out).into_owned();
-        let Some((newest, _)) = own.iter().find(|(id, _)| tips.lines().any(|tip| tip == *id)) else { return Ok(Scope::Session) };
+        let Some(newest) = repo.newest_tip(&own)? else { return Ok(Scope::Session) };
         part = repo.part_of(newest, &own)?;
         to = Some(newest.to_string());
     }
@@ -482,12 +486,26 @@ impl Repo {
 
     /// Those of the commits that `tip` has in its history.
     fn part_of<'a>(&self, tip: &str, own: &[Own<'a>]) -> Res<Vec<Own<'a>>> {
-        let mut args = vec!["rev-list"];
-        args.extend(own.iter().map(|(id, _)| *id));
-        args.extend(["--not", tip]);
-        let outside = String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out).into_owned();
-        let outside: HashSet<&str> = outside.lines().collect();
-        Ok(own.iter().filter(|(id, _)| !outside.contains(id)).copied().collect())
+        let mut outside = HashSet::new();
+        for own in own.chunks(COMMAND_IDS) {
+            let mut args = vec!["rev-list"];
+            args.extend(own.iter().map(|(id, _)| *id));
+            args.extend(["--not", tip]);
+            outside.extend(String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out).lines().map(String::from));
+        }
+        Ok(own.iter().filter(|(id, _)| !outside.contains(*id)).copied().collect())
+    }
+
+    /// The first of these commits that none of the others has in its history.
+    fn newest_tip<'a>(&self, own: &[Own<'a>]) -> Res<Option<&'a str>> {
+        let mut newest = None;
+        for own in own.chunks(COMMAND_IDS) {
+            let ids: Vec<&str> = newest.into_iter().chain(own.iter().map(|(id, _)| *id)).collect();
+            let tips = self.need(&[&["merge-base", "--independent"][..], &ids].concat(), LIST_BYTES)?;
+            let tips = String::from_utf8_lossy(&tips.out);
+            newest = ids.into_iter().find(|id| tips.lines().any(|tip| tip == *id));
+        }
+        Ok(newest)
     }
 
     /// Where the parents of these commits meet, which is before all of them. None when their histories never meet.
@@ -495,8 +513,16 @@ impl Repo {
         let Some(parents) = own.iter().map(|(_, parent)| *parent).collect::<Option<Vec<&str>>>() else {
             return self.before_first().map(Some);
         };
-        let out = self.git(&[&["merge-base", "--octopus"][..], &parents[..]].concat(), LIST_BYTES)?;
-        Ok((out.code == Some(0)).then(|| line(&out.out)))
+        let mut start: Option<String> = None;
+        for parents in parents.chunks(COMMAND_IDS) {
+            let args = [&["merge-base", "--octopus"][..], start.as_deref().as_slice(), parents].concat();
+            let out = self.git(&args, LIST_BYTES)?;
+            if out.code != Some(0) {
+                return Ok(None);
+            }
+            start = Some(line(&out.out));
+        }
+        Ok(start)
     }
 
     /// What a commit without a parent is compared with.

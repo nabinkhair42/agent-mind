@@ -120,6 +120,13 @@ impl Shell {
                 this.over &= window.viewport_size().width < theme::ROOMY;
                 this.leave_sidebar(window, cx);
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                let page = this.on_screen(cx);
+                if window.is_window_active() && this.shared.kept().back(page.as_deref()) {
+                    this.shared.save_kept(cx);
+                    this.sidebar.update(cx, |_, cx| cx.notify());
+                }
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 let look = this.shared.layout.get().look;
                 if look == Look::System {
@@ -155,11 +162,10 @@ impl Shell {
         if self.stale.is_some() {
             return cx.notify();
         }
-        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview) {
-            let on_screen = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()).map(|open| open.read(cx).session().id.clone());
-            if self.shared.kept().notice(&before.sessions, &now.sessions, on_screen.as_deref()) {
-                self.shared.save_kept(cx);
-            }
+        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
+            && self.shared.kept().notice(&before.sessions, &now.sessions, self.on_screen(cx).as_deref(), window.is_window_active())
+        {
+            self.shared.save_kept(cx);
         }
         self.overview = Some(overview);
         self.sort(false, window, cx);
@@ -168,6 +174,11 @@ impl Shell {
         }
         self.arrive(window, cx);
         cx.notify();
+    }
+
+    /// The session on the page.
+    fn on_screen(&self, cx: &App) -> Option<String> {
+        self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()).map(|open| open.read(cx).session().id.clone())
     }
 
     /// Gives every session its own name, and the sidebar and the board all but the archived ones. `now` says that the person
@@ -294,6 +305,7 @@ impl Shell {
                 self.task.update(cx, |task, _| task.go_on_from(None));
                 self.new_task(window, cx)
             }
+            Go::Task => self.new_task(window, cx),
             Go::Search => self.search(window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
@@ -399,9 +411,16 @@ impl Shell {
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
         let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
-        self.task.update(cx, |task, cx| task.finish(None, window, cx));
+        let forks = self.task.update(cx, |task, cx| {
+            task.finish(None, window, cx);
+            task.forks()
+        });
         if self.writing && self.settings.is_none() {
-            return self.open(OpenSession { id, message: None }, window, cx);
+            if !forks {
+                return self.open(OpenSession { id, message: None }, window, cx);
+            }
+            // The person chose a fork meanwhile, and stays to write it.
+            self.task.update(cx, |task, cx| task.focus(window, cx));
         }
         self.tell(Notification::success(title).title("Task started"), "Open", Go::Session(id), window, cx);
     }
@@ -414,7 +433,7 @@ impl Shell {
             Some(Ok(good)) => Notification::info(good),
             Some(Err(why)) => Notification::error(why).title("New task"),
         };
-        self.tell(note, "Show", Go::NewTask, window, cx);
+        self.tell(note, "Show", Go::Task, window, cx);
     }
 
     fn tell(&self, note: Notification, verb: &'static str, go: Go, window: &mut Window, cx: &mut Context<Self>) {

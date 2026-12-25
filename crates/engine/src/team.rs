@@ -8,7 +8,7 @@ use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -361,13 +361,12 @@ impl Handler for Here {
         }
     }
 
-    fn changed_files(&self, session: &str, scope: &Scope) -> Reply<Vec<FileChange>> {
+    fn changed_files(&self, session: &str, scope: &Scope) -> Reply<Changed> {
         app::changed_files(&self.store, &own(session), scope)
     }
 
-    fn diff(&self, session: &str, scope: &Scope, file: &FileChange) -> Reply<Diff> {
-        let (folder, scope) = app::compared(&self.store, &own(session), scope)?;
-        changes::diff(&folder, &scope, file).map_err(text)
+    fn diff(&self, changed: &Changed, file: &FileChange) -> Reply<Diff> {
+        changes::diff(&changed.folder, &changed.scope, file).map_err(text)
     }
 }
 

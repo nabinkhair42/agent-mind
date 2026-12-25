@@ -310,6 +310,30 @@ fn a_session_keeps_its_changes_when_other_commits_replaced_its_own() {
 }
 
 #[test]
+fn a_session_with_more_commits_than_one_command_names() {
+    let t = Temp::repo();
+    t.put("a", "0\n");
+    let start = t.commit();
+    let (many, mut text, mut stream) = (COMMAND_IDS * 2 + 50, String::from("0\n"), String::new());
+    for i in 1..=many {
+        text += &format!("{i}\n");
+        let from = if i == 1 { format!("from {start}\n") } else { String::new() };
+        stream += &format!("commit refs/heads/topic\ncommitter T <t@example.invalid> {} +0000\ndata 4\nwork\n{from}M 100644 inline a\ndata {}\n{text}\n", 1_700_000_000 + i, text.len());
+    }
+    let mut import = Command::new("git").current_dir(&t.0).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
+    io::Write::write_all(&mut import.stdin.take().unwrap(), stream.as_bytes()).unwrap();
+    assert!(import.wait().unwrap().success());
+    let ids = t.git(&["rev-list", "topic"]);
+    let ids: Vec<&str> = ids.lines().take(many).collect();
+    let all = format!("Modified a +{many} -0");
+    assert_eq!(of_session(&t, &ids), [all.as_str()], "another branch is checked out");
+    t.git(&["checkout", "-q", "topic"]);
+    assert_eq!(of_session(&t, &ids), [all.as_str()], "not pushed yet");
+    t.git(&["update-ref", "refs/remotes/origin/main", ids[many / 2]]);
+    assert_eq!(of_session(&t, &ids), [all.as_str()], "a part is pushed");
+}
+
+#[test]
 fn the_start_of_a_session_is_never_made_up() {
     let t = Temp::repo();
     let scope = |t: &Temp, commit: &str| session_scope(&t.0, &[commit.into()], &["a".into()]);
