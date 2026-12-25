@@ -315,7 +315,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
         assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
-        let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1\r\n ").unwrap()).unwrap();
+        let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
         assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
     }
 
@@ -388,6 +388,8 @@ mod tests {
         crate::send_again(&store, "ses_a", id).unwrap();
         assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
         crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
+        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0, "nothing shows yet that it started on the first");
+        crate::tests::arrive(&store, "ses_a", "add a coupon");
         assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
         let ids = ids.lock().unwrap();
         assert!(ids[0].as_str().unwrap().starts_with("msg_") && ids[0] == ids[1] && ids[1] != ids[2], "{ids:?}");

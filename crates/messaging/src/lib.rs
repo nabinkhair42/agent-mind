@@ -7,8 +7,9 @@ mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
 
-use agentmind::store::Store;
+use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
+use agentmind::turns;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -107,10 +108,13 @@ pub struct Queued {
     pub id: i64,
     pub session: String,
     pub text: String,
-    /// "waiting", "sent" or "failed: <why>". "sent" means the agent accepted it, not that it has answered.
+    /// "waiting", "sent" or "failed: <why>". "sent" means that the agent started on it: its own transcript shows the
+    /// words, or it said so. Of a command only that it was accepted is known, because no transcript has to show it.
     pub status: String,
-    /// It still counts as waiting, but an agent is taking it, so it can no longer be changed or removed.
+    /// It still counts as waiting, but an agent is taking it or has it, so it can no longer be changed or removed.
     pub sending: bool,
+    /// Its agent has it, and nothing shows yet that it started on it. `sending` is true as well.
+    pub given: Option<Given>,
     /// A teammate's, so its text begins with who sent it.
     pub theirs: bool,
     /// The id of the teammate's computer it is for. None for a session here.
@@ -121,6 +125,15 @@ pub struct Queued {
     pub at: Option<i64>,
     /// While it waits here for another computer: the local time at which `fail_old` gives it up, as `2026-01-31 14:05`.
     pub until: Option<String>,
+}
+
+/// How far a follow-up got with an agent that took it. That ends when the agent's own record shows it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Given {
+    /// The agent has not started on it.
+    NotStarted,
+    /// It was sent into the running turn, and the agent has not read it.
+    Now,
 }
 
 /// A follow-up on its way to another computer.
@@ -178,7 +191,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   computer TEXT, -- id of the computer that has the session, NULL when it is here
   request TEXT, -- by which that computer knows it when it comes again
   at INTEGER,
-  place INTEGER); -- where it stands in the queue once somebody moved it, NULL means at its id
+  place INTEGER, -- where it stands in the queue once somebody moved it, NULL means at its id
+  arrived TEXT); -- the time of the row in which the agent wrote it down
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -499,24 +513,31 @@ pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
-        "SELECT id, session, text, CASE WHEN status IN ('sending', 'there') THEN 'waiting' ELSE status END, status = 'sending', sender IS NOT NULL, computer, status = 'there', at,
+        "SELECT id, session, text, status, sender IS NOT NULL, computer, at,
            iif(status = 'waiting' AND computer IS NOT NULL, strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL)
          FROM follow_up {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
-        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status: r.get(3)?, sending: r.get(4)?, theirs: r.get(5)?, computer: r.get(6)?, there: r.get(7)?, at: r.get(8)?, until: r.get(9)? })
+        let status: String = r.get(3)?;
+        let (given, there) = ((status == "given").then_some(Given::NotStarted), status == "there");
+        let sending = status == "sending" || given.is_some();
+        let status = if sending || there { "waiting".into() } else { status };
+        Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status, sending, given, theirs: r.get(4)?, computer: r.get(5)?, there, at: r.get(6)?, until: r.get(7)? })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Delivers what can be delivered now and returns how many were sent. Safe to call from several processes.
+/// Delivers what can be delivered now and returns how many an agent took. Safe to call from several processes.
 pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
+    // Before the agents are asked: what was read by now is over, or its session says that it works.
+    confirm(store)?;
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
     let waiting: bool =
         store.conn.query_row("SELECT EXISTS(SELECT 1 FROM follow_up WHERE status = 'waiting' AND computer IS NULL)", [], |r| r.get(0))?;
-    if !waiting {
+    let late = late(store)?;
+    if !waiting && late.is_empty() {
         return Ok(0);
     }
     let live = ask(&[
@@ -524,6 +545,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         &|| opencode::sessions(&homes.opencode),
         &|| vscode::sessions(&homes.vscode),
     ]);
+    give_up(store, &live, &late)?;
     deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
@@ -587,28 +609,115 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
     Err("No agent has worked in that folder yet, so AgentMind will not start one there.".into())
 }
 
-/// Claude sessions are left out: the plugin running inside each one collects its own messages. A busy session
-/// waits, so a follow-up never joins the turn that is running, whatever the agent would do with it. So does one that
-/// needs its user, and one that may be busy. Only Codex never says, and it has a queue of its own.
+/// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
+/// and the next one only when the agent wrote that one down and is free again. After an error an agent can take
+/// everything it has at once and lose it.
 fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &Claimed) -> Res<()>) -> Res<usize> {
-    let mut sent = 0;
-    let free = |s: &LiveSession| s.busy.map_or(s.agent == Agent::Codex, |busy| !busy) && s.needs_you.is_none();
-    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send && free(s)) {
-        while let Some(followup) = claim(store, &session.session)? {
-            // A panic must not keep the follow-ups to other agents waiting.
-            let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
-            let status = match &result {
-                Ok(()) => "sent".to_string(),
-                Err(e) => format!("failed: {e}"),
-            };
-            if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
-                store.conn.execute("UPDATE follow_up SET key = NULL WHERE id = ?1", [followup.id])?;
-            }
-            set_status(store, &session.session, followup.id, &status)?;
-            sent += result.is_ok() as usize;
+    let mut given = 0;
+    for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send) {
+        if !free(store, session)? {
+            continue;
+        }
+        let Some(followup) = claim(store, &session.session)? else { continue };
+        // A panic must not keep the follow-ups to other agents waiting.
+        let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
+        let status = match &result {
+            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".to_string(),
+            Ok(()) => "given".into(),
+            Err(e) => format!("failed: {e}"),
+        };
+        if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
+            store.conn.execute("UPDATE follow_up SET key = NULL WHERE id = ?1", [followup.id])?;
+        }
+        set_status(store, &session.session, followup.id, &status)?;
+        given += result.is_ok() as usize;
+    }
+    Ok(given)
+}
+
+/// Whether a session can take a follow-up. A busy one waits, so that a follow-up never joins the turn that is running,
+/// whatever the agent would do with it. So does one that needs its user, and one that may be busy. Codex itself never
+/// says, but its transcript does.
+fn free(store: &Store, session: &LiveSession) -> Res<bool> {
+    Ok(session.needs_you.is_none()
+        && match session.busy {
+            Some(busy) => !busy,
+            None => session.agent == Agent::Codex && !turns::runs(&store.conn, &session.session)?,
+        })
+}
+
+/// Finds the follow-ups that an agent took in what it wrote down since: then it has started on them. That also puts right
+/// what was given up on while the agent had it.
+fn confirm(store: &Store) -> Res<()> {
+    let taken: Vec<(i64, String, String, String, i64)> = store
+        .conn
+        .prepare_cached(
+            // One that was sent again counts from its first try, which can be the one that arrived.
+            "SELECT id, session, text, status, coalesce((SELECT min(claimed_at) FROM follow_up e WHERE e.session = f.session AND e.key = f.key), claimed_at)
+             FROM follow_up f WHERE computer IS NULL AND claimed_at IS NOT NULL
+               AND (status IN ('sending', 'given') OR status LIKE 'failed%' AND claimed_at > unixepoch() - 7 * 86400
+                 AND NOT EXISTS (SELECT 1 FROM follow_up g WHERE g.session = f.session AND g.key = f.key AND g.id > f.id))
+             ORDER BY claimed_at, id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, session, text, status, since) in taken {
+        if status.starts_with("failed") && !unsure(&status) {
+            continue;
+        }
+        if let Some(at) = arrived(store, &session, &text, since)? {
+            let sql = "UPDATE follow_up SET status = 'sent', arrived = ?2 WHERE id = ?1 AND status = ?3";
+            change(store, &session, |db| db.execute(sql, params![id, at, status]))?;
         }
     }
-    Ok(sent)
+    Ok(())
+}
+
+/// When the agent wrote down a follow-up that it was given at `since`: the first message with its words after the last
+/// one that was found. No agent but OpenCode writes our id beside them.
+// shortcut: a text that begins with `<` can look like one that a tool wrote, so the reader leaves it out and this never
+// finds it. Read the ids that Codex and VS Code give when that happens.
+fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<String>> {
+    let said: Vec<(String, String)> = store
+        .conn
+        .prepare_cached(
+            "SELECT n.body, e.at FROM edge e JOIN node n ON n.id = e.src
+             WHERE e.dst = 'session:' || ?1 AND e.rel = 'said_in' AND e.at >= strftime('%Y-%m-%dT%H:%M:%S', ?2, 'unixepoch')
+               AND e.at > coalesce((SELECT max(arrived) FROM follow_up WHERE session = ?1), '') AND n.label = 'user' ORDER BY e.at",
+        )?
+        .query_map(params![session, since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    if said.is_empty() {
+        return Ok(None);
+    }
+    // An agent can change the ends of lines and trim the text.
+    let words = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let wanted = words(&clean_body(text.trim()));
+    Ok(said.into_iter().find(|(body, _)| words(body) == wanted).map(|(_, at)| at))
+}
+
+/// How long an agent that is free may take to start on a follow-up. Codex looks every 10 seconds for new ones.
+const LATE: i64 = 120;
+
+/// The follow-ups that an agent took and has not started on, while its session did nothing.
+fn late(store: &Store) -> Res<Vec<(i64, String)>> {
+    let sql = format!(
+        "SELECT f.id, f.session FROM follow_up f LEFT JOIN node n ON n.id = 'session:' || f.session
+         WHERE f.status = 'given' AND max(f.claimed_at, coalesce(unixepoch(n.at), 0)) < unixepoch() - {LATE}"
+    );
+    Ok(store.conn.prepare_cached(&sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
+/// Says of the late ones that nothing shows that they arrived, unless their agent works on something else. They never go
+/// again by themselves.
+fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)]) -> Res<()> {
+    for (id, session) in late {
+        let open = live.iter().find(|s| s.session == *session);
+        if open.map_or(Ok(true), |s| free(store, s))? {
+            set_status(store, session, *id, &format!("failed: {NOT_STARTED}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The next message for the Claude plugin in `session`, as JSON. The plugin sends one at a time, so a row still
@@ -651,12 +760,12 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
     Ok(later)
 }
 
-/// "sent" always wins, because it is certain. Anything else only replaces "sending": a row that was already
+/// "sent" always wins, because it is certain. Anything else only replaces "sending" and "given": a row that was already
 /// given up on must not go back to waiting after the user has seen it fail.
 fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
     change(store, session, |db| {
         db.execute(
-            "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status = 'sending' OR ?2 = 'sent')",
+            "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status IN ('sending', 'given') OR ?2 = 'sent')",
             params![id, status],
         )
     })?;
@@ -715,15 +824,15 @@ struct Claimed {
     key: String,
 }
 
-/// Takes the session's first waiting row. One statement, so only one process can win it; a session
-/// with a send in progress is skipped, so a later message never overtakes an earlier one.
+/// Takes the session's first waiting row. One statement, so only one process can win it; a session whose agent has not
+/// started on the last one is skipped, so a later message never overtakes an earlier one.
 fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(store
         .conn
         .query_row(
             "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
              WHERE id = (SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY coalesce(place, id) LIMIT 1)
-               AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')
+               AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('sending', 'given'))
              RETURNING id, text, sender, key",
             [session],
             |r| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)? }),
@@ -732,6 +841,7 @@ fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
 }
 
 const UNSURE: &str = "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
+const NOT_STARTED: &str = "The agent took this, but did not start on it. It can still arrive, so check the session before you send it again.";
 
 /// A process that died mid-send may or may not have delivered its row. Sending it again could make an
 /// agent do the work twice, so it is marked failed and the user decides. Two minutes is well past the
@@ -750,13 +860,22 @@ fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::sync::Mutex;
 
     fn memory() -> Store {
         Store::open(Path::new(":memory:")).unwrap()
+    }
+
+    /// As the reader does once an agent wrote these words down. Each row is a second later than the one before.
+    pub(crate) fn arrive(store: &Store, session: &str, text: &str) {
+        let node = "INSERT INTO node(id, kind, label, body, at)
+                    SELECT 'message:' || count(*), 'message', 'user', ?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', count(*) || ' seconds') FROM node";
+        let edge = "INSERT INTO edge(src, rel, dst, at) SELECT id, 'said_in', 'session:' || ?1, at FROM node ORDER BY rowid DESC LIMIT 1";
+        store.conn.execute(node, [text]).unwrap();
+        store.conn.execute(edge, [session]).unwrap();
     }
 
     fn sam(name: &str) -> Peer {
@@ -918,8 +1037,10 @@ mod tests {
                 scope.spawn(|| {
                     let store = Store::open(&path).unwrap();
                     while statuses(&store, "a").contains(&"waiting".to_string()) {
+                        confirm(&store).unwrap();
                         deliver_to(&store, &[live("a", None)], |_, followup| {
                             got.lock().unwrap().push(followup.text.clone());
+                            arrive(&store, "a", &followup.text);
                             Ok(())
                         })
                         .unwrap();
@@ -948,7 +1069,80 @@ mod tests {
         assert_eq!(statuses(&store, "busy"), ["waiting"]);
         assert_eq!(statuses(&store, "closed"), ["waiting"]);
         assert_eq!(deliver_to(&store, &[live("busy", Some(false))], send).unwrap(), 1);
+        arrive(&store, "busy", "later");
+        confirm(&store).unwrap();
         assert_eq!(statuses(&store, "busy"), ["sent"]);
+    }
+
+    #[test]
+    fn the_next_one_goes_when_the_agent_wrote_the_last_one_down_and_is_free() {
+        let store = memory();
+        let round = || {
+            confirm(&store).unwrap();
+            deliver_to(&store, &[live("a", None)], |_, _| Ok(())).unwrap()
+        };
+        let given = || queued(&store, "a").unwrap().iter().map(|q| q.given.is_some()).collect::<Vec<_>>();
+        let secret = "use  password=zebrafish1\r\nin the test";
+        for text in [secret, "go on", "go on"] {
+            enqueue(&store, "a", text).unwrap();
+        }
+        assert_eq!([round(), round()], [1, 0]);
+        assert_eq!((given(), statuses(&store, "a")), (vec![true, false, false], vec!["waiting".into(); 3]));
+        let first = queued(&store, "a").unwrap().remove(0);
+        assert!(first.sending && remove(&store, "a", first.id).is_err() && reword(&store, "a", first.id, secret, "x", false).is_err());
+        // Its turn has begun, so the next one waits for the end. The graph keeps the words without the secret.
+        let turn = |started: &str, ended: &str| {
+            store.conn.execute("INSERT OR REPLACE INTO turn(session, started, ended) VALUES ('a', ?1, ?2)", [started, ended]).unwrap();
+        };
+        let now: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
+        turn(&now, "");
+        arrive(&store, "a", "somebody typed this in the session itself");
+        arrive(&store, "a", &clean_body("use password=zebrafish1\nin the test"));
+        assert_eq!((round(), statuses(&store, "a")), (0, vec!["sent".into(), "waiting".into(), "waiting".into()]));
+        turn(&now, &now);
+        assert_eq!([round(), round()], [1, 0]);
+        // The same words again are not found in the message that was the last one.
+        arrive(&store, "a", "go on");
+        assert_eq!([round(), round()], [1, 0]);
+        assert_eq!(given(), [false, false, true]);
+    }
+
+    #[test]
+    fn what_an_agent_does_not_start_on_is_given_up_and_put_right_when_it_does() {
+        let store = memory();
+        let id = enqueue(&store, "a", "one").unwrap();
+        let free = [live("a", None)];
+        assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 1);
+        assert!(late(&store).unwrap().is_empty());
+        set(&store, "claimed_at = claimed_at - 121");
+        let now_late = late(&store).unwrap();
+        assert_eq!(now_late, [(id, "a".to_string())]);
+        give_up(&store, &[live("a", Some(true))], &now_late).unwrap();
+        assert_eq!(statuses(&store, "a"), ["waiting"], "it works on something else");
+        give_up(&store, &free, &now_late).unwrap();
+        assert_eq!(statuses(&store, "a"), [format!("failed: {NOT_STARTED}")]);
+        assert!(unsure(NOT_STARTED) && unsure(UNSURE));
+        assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 0, "never again by itself");
+
+        // Sent again, it is the first try that arrives.
+        let again = send_again(&store, "a", id).unwrap();
+        assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 1);
+        let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
+        let sql = "UPDATE node SET at = strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'); UPDATE edge SET at = (SELECT at FROM node)";
+        arrive(&store, "a", "one");
+        store.conn.execute_batch(&sql.replace("?1", &(now - 60).to_string())).unwrap();
+        confirm(&store).unwrap();
+        assert_eq!(statuses(&store, "a")[1], "sent");
+        remove(&store, "a", again).unwrap_err();
+
+        // One whose answer was lost can be found later too. One that was refused cannot.
+        for (text, why) in [("two", UNSURE), ("three", "no")] {
+            enqueue(&store, "b", text).unwrap();
+            assert_eq!(deliver_to(&store, &[live("b", None)], |_, _| Err(why.into())).unwrap(), 0);
+            arrive(&store, "b", text);
+        }
+        confirm(&store).unwrap();
+        assert_eq!(statuses(&store, "b"), ["sent", "failed: no"]);
     }
 
     #[test]
@@ -961,7 +1155,7 @@ mod tests {
         }
         let sessions = [asks, opencode("unknown", None), opencode("free", Some(false))];
         assert_eq!(deliver_to(&store, &sessions, |_, _| Ok(())).unwrap(), 1);
-        assert_eq!(["asks", "unknown", "free"].map(|s| statuses(&store, s).remove(0)), ["waiting", "waiting", "sent"]);
+        assert_eq!(["asks", "unknown", "free"].map(|s| queued(&store, s).unwrap()[0].given), [None, None, Some(Given::NotStarted)]);
     }
 
     #[test]
@@ -973,7 +1167,7 @@ mod tests {
         let send = |s: &LiveSession, _: &Claimed| if s.session == "a" { panic!("made up") } else { Ok(()) };
         assert_eq!(deliver_to(&store, &[live("a", None), live("b", None)], send).unwrap(), 1);
         assert_eq!(statuses(&store, "a"), [format!("failed: {UNSURE}")]);
-        assert_eq!(statuses(&store, "b"), ["sent"]);
+        assert_eq!(queued(&store, "b").unwrap()[0].given, Some(Given::NotStarted));
     }
 
     #[test]
@@ -1338,8 +1532,10 @@ mod tests {
                 let store = Store::open(&path).unwrap();
                 together.wait();
                 while statuses(&store, "a").contains(&"waiting".to_string()) {
+                    confirm(&store).unwrap();
                     deliver_to(&store, &[live("a", None)], |_, followup| {
                         got.lock().unwrap().push(followup.text.clone());
+                        arrive(&store, "a", &followup.text);
                         Ok(())
                     })
                     .unwrap();

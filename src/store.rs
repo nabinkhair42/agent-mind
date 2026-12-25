@@ -379,8 +379,8 @@ pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str,
     Ok(())
 }
 
-/// Cleans before cutting, because half a secret is no longer recognizable.
-fn clean_body(body: &str) -> String {
+/// A text as a node keeps it. Cleans before cutting, because half a secret is no longer recognizable.
+pub fn clean_body(body: &str) -> String {
     let mut start = body;
     if let Some((cut, _)) = body.char_indices().nth(8 * BODY) {
         start = &body[..cut];
@@ -443,6 +443,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if !lacks("follow_up", "id")? && lacks("follow_up", "place")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN place INTEGER")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "arrived")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
     }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {

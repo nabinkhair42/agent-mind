@@ -240,7 +240,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
     let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
     let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
-    Some(Followup { id: q.id, text, from, failed, unsure, sending: q.sending, given: None, hidden, editable, to, at: q.at, until: q.until })
+    Some(Followup { id: q.id, text, from, failed, unsure, sending: q.sending, given: q.given, hidden, editable, to, at: q.at, until: q.until })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false, computer: None, there: false, at: Some(7), until: None };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, given: None, theirs: false, computer: None, there: false, at: Some(7), until: None };
         let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
         let followup = |q| super::followup(q, &names);
         let one = |status: &str| followup(queued(status, "hi"));
