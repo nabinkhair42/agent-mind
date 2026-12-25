@@ -1382,6 +1382,7 @@ mod tests {
             worked: false,
             thought: None,
             ended: None,
+            id: None,
         }
     }
 

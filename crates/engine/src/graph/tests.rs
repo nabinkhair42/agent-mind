@@ -374,6 +374,16 @@ fn a_message_has_the_work_since_the_one_before_it() {
     assert_eq!(all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(), [None, thought("Counting", Some(3500), true), thought("", None, false)]);
     assert!(all[2].worked);
     assert_eq!(all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(), [None, None, Some(301)]);
+
+    // Where its agent can go on from.
+    let ids = |path: &str| -> Vec<Option<String>> {
+        store.conn.execute("UPDATE source SET path = ?1 WHERE session = 'b'", [path]).unwrap();
+        read(Place::Latest).into_iter().map(|m| m.id).collect()
+    };
+    let [first, middle, last] = ["0", "1", "2"].map(|id| Some(id.to_string()));
+    assert_eq!(ids("/x/b.jsonl"), [first.clone(), middle, last.clone()]);
+    assert_eq!(ids("/x/rollout-b.jsonl"), [first, None, last], "Codex cuts only between two turns");
+    assert_eq!(ids("/x/events.jsonl"), [None, None, None]);
 }
 
 #[test]

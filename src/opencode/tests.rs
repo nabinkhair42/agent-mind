@@ -57,6 +57,8 @@ fn what_cannot_be_read_hides_nothing_else() {
     assert!(read(&mut ingester, &mut store, &db).unwrap());
     assert_eq!(column(&store, said), ["in the first", "in the second", "in the third"]);
     assert!(!read(&mut ingester, &mut store, &db).unwrap());
+    assert_eq!([next(&db, "ses_2", "c").unwrap(), next(&db, "ses_2", "d").unwrap()], [Some("d".into()), None]);
+    assert!(next(&db, "ses_1", "d").is_err());
     assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'project'").len(), 1, "one folder is one project");
     drop((store, theirs));
     std::fs::remove_dir_all(dir).unwrap();

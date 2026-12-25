@@ -8,16 +8,22 @@ pub use live::listen;
 use crate::local::{LIMIT, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
 use agentmind::models::{self, Choice, Model, is_id};
+use agentmind::store::held;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long ago a session may have changed to still count as open. OpenCode has no "closed" session: the
 /// server can continue any of them, so the board shows the ones a person is likely still working with.
 const RECENT: Duration = Duration::from_secs(24 * 3600);
+
+/// The copies that nobody wrote to yet. OpenCode puts a note into each, and gives it a turn of its own before a message
+/// that waits in its queue.
+static COPIES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// The largest answer that is read. Fifty sessions take a few hundred kilobytes.
 const LARGEST: u64 = 16 << 20;
@@ -211,6 +217,7 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictu
     if let Some((name, args)) = crate::command(text) {
         return run(state, session, name, args);
     }
+    let now = now || held(&COPIES).remove(session);
     let mut body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
     if !pictures.is_empty() {
         body["files"] = pictures.iter().map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" })).collect();
@@ -240,14 +247,19 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
-/// Copies a session with all it holds and returns the copy's id. No model is asked.
-pub fn fork(state: &Path, session: &str) -> Res<String> {
-    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let (status, answer) = server
-        .request("POST", &format!("/api/session/{session}/fork"), Some("{}"))
+/// Copies a session with all it holds, or with all that stands before one message, and returns the copy's id. No model is
+/// asked.
+pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
+    let body = before.map_or_else(|| json!({}), |message| json!({ "before": message }));
+    let (status, answer) = post(state, &format!("/api/session/{session}/fork"), body, crate::agents::start_opencode)?
         .map_err(|e| format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text."))?;
     match status {
-        200 => Ok(answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?.into()),
+        200 => {
+            let copy = answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?;
+            held(&COPIES).insert(copy.into());
+            Ok(copy.into())
+        }
+        404 if before.is_some() => Err("OpenCode does not know this message any more.".into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
         _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
     }
@@ -320,7 +332,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[test]
     fn answers_are_read_plain_and_chunked() {
@@ -503,6 +515,7 @@ mod tests {
             log.lock().unwrap().push(format!("{line} {body}"));
             Some(match () {
                 _ if line.starts_with("POST /api/session/ses_a/fork ") => (200, json!({ "data": { "id": "ses_copy" } })),
+                _ if line.starts_with("POST /api/session/ses_copy/prompt ") => (200, json!({})),
                 _ if line.starts_with("POST /api/session/ses_odd/fork ") => (200, json!({ "data": { "id": "../x" } })),
                 _ => (404, json!({})),
             })
@@ -518,10 +531,17 @@ mod tests {
         assert!(fork("ses_a", " ").is_err() && fork("ses_odd", "x").unwrap_err().contains("which session"));
         assert!(fork("ses_gone", "x").unwrap_err().contains("does not know"));
         assert!(fork("ses_unknown", "x").unwrap_err().contains("not on this computer") && fork("--x", "x").is_err());
+        assert_eq!(super::fork(&dir, "ses_a", Some("msg_2")).unwrap(), "ses_copy");
+        for key in ["k", "l"] {
+            send(&dir, "ses_copy", key, "hi", false, &[], &Choice::default()).unwrap();
+        }
+        assert!(super::fork(&dir, "ses_gone", Some("msg_2")).unwrap_err().to_string().contains("this message"));
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
         assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
-        assert_eq!(requests.len(), 3, "nothing is asked without text, for an unknown session or a strange id");
+        assert_eq!(requests[3], r#"POST /api/session/ses_a/fork HTTP/1.1 {"before":"msg_2"}"#);
+        assert!(requests[4].contains(r#""steer""#) && requests[5].contains(r#""queue""#), "the first message goes along with OpenCode's note");
+        assert_eq!(requests.len(), 7, "nothing is asked without text, for an unknown session or a strange id");
     }
 
     #[test]

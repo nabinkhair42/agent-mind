@@ -959,10 +959,44 @@ impl App {
         self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
-    /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
-    pub fn fork(&self, agent: Agent, session: &str, task: &str) -> Reply<String> {
+    /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
+    /// session. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.fork(&self.folders, &store, agent, session, task).map_err(|e| hide(&text(e)))
+        self.agents.fork(&self.folders, &store, agent, session, at, task).map_err(|e| hide(&text(e)))
+    }
+
+    /// Sends `text` in place of the person's message `at`: that message, its answer and all later ones are gone from the
+    /// session. Returns the id of the session in which it goes on, which may be a new one.
+    pub fn edit(&self, session: &str, at: &str, text: &str, choice: &Choice) -> Reply<String> {
+        if let Some(why) = self.keeps_messages(session) {
+            return Err(format!("This message cannot be changed. {why}."));
+        }
+        let store = Store::open(&self.folders.graph()).map_err(self::text)?;
+        self.agents.edit(&self.folders, &store, session, at, text, choice).map_err(|e| hide(&self::text(e)))
+    }
+
+    /// Why the messages of this session cannot be edited now, for a tooltip. None: they can.
+    pub fn keeps_messages(&self, session: &str) -> Option<&'static str> {
+        const UNKNOWN: Option<&str> = Some("Its transcript is not on this computer");
+        let Ok(graph) = self.graph() else { return UNKNOWN };
+        let path = {
+            let store = graph.store();
+            match (store.owner(session), steps::transcript(&store.conn, session)) {
+                (Ok(Some(_)), _) => return Some("On another device"),
+                (Ok(None), Ok((Some(path), false))) => path,
+                _ => return UNKNOWN,
+            }
+        };
+        match Agent::of_source(&path) {
+            Agent::Copilot => Some("Not in Copilot"),
+            Agent::Antigravity => Some("Not in Antigravity"),
+            Agent::Kiro => Some("Not in Kiro"),
+            Agent::Cursor => Some("Not in Cursor"),
+            Agent::Claude | Agent::Codex | Agent::OpenCode => {
+                self.agents.open(session).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some()).then_some("While it works")
+            }
+        }
     }
 }
 

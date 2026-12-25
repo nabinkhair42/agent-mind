@@ -103,6 +103,8 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 
 How each agent receives a message is in [Working with the agents](agents.md).
 
+A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the agent make a copy that ends there, look into it, and put the new words into the copy's queue. A message is named by the place of its row in the transcript. The id that the agent has for it is read there at that moment, and its form is checked before it becomes an argument.
+
 ## Questions from one session to another
 
 `agentmind ask` is a program of its own, and needs no engine for a session of this computer: it starts the copy itself (`crates/messaging/src/ask.rs`). Only the engine has the connection to the team. So for a session elsewhere the command writes a row into the table `question` and waits. The engine looks there every second, asks the other computer, and writes the answer into the row, which the command then deletes. After five seconds without an engine, after 110 seconds without an answer, or with any other reason, the command prints what the graph has. The other computer makes the copy with its own rules, two at a time at most, and cleans what it sends. It is cleaned here once more.

@@ -402,7 +402,7 @@ impl NewTask {
         let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
             (Some(session), ..) => {
                 let id = session.id.clone();
-                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, None, task)))
             }
             (None, Some(computer), Some(folder)) => {
                 let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());

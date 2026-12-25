@@ -24,3 +24,7 @@ harness = false
 [[test]]
 name = "ask"
 harness = false
+
+[[test]]
+name = "cut"
+harness = false
