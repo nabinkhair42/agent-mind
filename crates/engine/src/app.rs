@@ -19,7 +19,7 @@ pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, RUNNING, loads_alone, unsure};
+pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -243,7 +243,7 @@ impl App {
                         _ => match last_open.entry(computer).or_insert_with(|| last_open_on(&store, computer)) {
                             None => None,
                             Some(open) => open.get(session.id.split_once('/').map_or("", |(_, there)| there)).cloned().unwrap_or_else(|| {
-                                Some(format!("This session was finished when {name} was last online. Open it again there to send a follow-up."))
+                                Some(format!("Closed there. This session was finished when {name} was last online. Open it again there to send a follow-up."))
                             }),
                         },
                     };
@@ -669,7 +669,7 @@ impl App {
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         // The reason can repeat what the agent printed.
-        self.agents.start_task(&store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
+        self.agents.start_task(&self.folders, &store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
     /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.

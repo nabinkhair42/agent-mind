@@ -238,20 +238,28 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
     let none = Choice::default();
-    let error = |agent, cwd: &str| start(&store, agent, cwd, text, &none).unwrap_err().to_string();
+    let error = |agent, cwd: &str| start(&store, &root, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
     // Meanwhile, one that says nothing for 30 seconds.
-    let (graph, folder) = (root.join("graph.db"), cwd.to_string());
+    let (graph, folder, data) = (root.join("graph.db"), cwd.to_string(), root.clone());
     let stuck = std::thread::spawn(move || {
-        start(&Store::open(&graph).unwrap(), Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
+        start(&Store::open(&graph).unwrap(), &data, Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
     });
 
-    assert_eq!(start(&store, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
-    assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
-    assert_eq!(start(&store, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
+    // The mod comes along each time. The rest is what the person chose.
+    let with_mod = || {
+        let (all, plugin) = (read("claude-start"), root.join("claude-mod"));
+        let (before, after) = all.split_once(&format!("--plugin-dir|{}|--settings|", plugin.display())).unwrap();
+        let (settings, after) = after.split_once('|').unwrap();
+        assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file());
+        format!("{before}{after}")
+    };
+    assert_eq!(start(&store, &root, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
+    assert_eq!(with_mod(), format!("{here}|--bg|--|{text}|"));
+    assert_eq!(start(&store, &root, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
 
     // OpenCode and VS Code are not running: their folders are empty.
@@ -262,7 +270,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(go_on(Agent::Claude, "old-1").unwrap_err().contains("no longer has"));
     fs::write(&transcript, "").unwrap();
     assert_eq!(go_on(Agent::Claude, "old-1").unwrap(), "7c5dcf5d-full");
-    assert_eq!(read("claude-start"), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
+    assert_eq!(with_mod(), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
     assert_eq!(go_on(Agent::Codex, "old-1").unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|fork|old-1|-|{text}"));
     assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("cannot fork"));
@@ -270,13 +278,13 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
     let chosen = Choice::new(Some("opus[1m]"), Some("high"));
-    start(&store, Agent::Claude, cwd, text, &chosen).unwrap();
-    assert_eq!(read("claude-start"), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
-    start(&store, Agent::Codex, cwd, text, &chosen).unwrap();
+    start(&store, &root, Agent::Claude, cwd, text, &chosen).unwrap();
+    assert_eq!(with_mod(), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
+    start(&store, &root, Agent::Codex, cwd, text, &chosen).unwrap();
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|--model=opus[1m]|-c|model_reasoning_effort=\"high\"|-|{text}"));
     for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
         let odd = Choice { model: None, effort: Some(odd.into()) };
-        assert_eq!(start(&store, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
+        assert_eq!(start(&store, &root, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
     }
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 

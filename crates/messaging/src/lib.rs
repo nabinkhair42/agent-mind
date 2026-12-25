@@ -120,7 +120,7 @@ pub enum FollowUps {
 pub const ADD_ON_MISSING: &str = "Claude Code needs the AgentMind add-on to take what you write here.";
 pub const ADD_ON_OFF: &str = "The AgentMind add-on is switched off in Claude Code.";
 pub const ADD_ON_RELOAD: &str = "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
-pub const ADD_ON_STARTING: &str = "The AgentMind add-on has not started in this session yet. If that stays so, restart the session.";
+pub const ADD_ON_STARTING: &str = "This session has not started the AgentMind add-on. It does that when its turn ends, or when you open it again.";
 pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the AgentMind add-on.";
 
 impl std::error::Error for Blocked {}
@@ -815,20 +815,20 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
-pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
+pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
     choice.check()?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, None, text, choice),
+        Agent::Claude => agents::start_claude(data, &folder, None, text, choice),
         Agent::Codex => agents::start_codex(&folder, None, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
-pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
-    start(store, agent, cwd, &signed("Task", sender, text)?, choice)
+pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+    start(store, data, agent, cwd, &signed("Task", sender, text)?, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
@@ -842,7 +842,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
     }
     match agent {
-        Agent::Claude => agents::start_claude(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
         Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session)?;
@@ -1169,12 +1169,16 @@ fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> ru
     Ok(result)
 }
 
-/// Is another one whenever the plugin says that a Claude Code session does something else now, or has ended. What it
+/// Is another one whenever the plugin starts in a Claude Code session, or says that it does something else now or has ended. What it
 /// does, only `live_sessions` knows.
 pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
-    let signs = files.filter(|file| file.path().extension().is_some_and(|end| end == "state"));
-    signs.filter_map(|file| file.metadata().ok()?.modified().ok()).fold((0, None), |(count, last), at| (count + 1, last.max(Some(at))))
+    files.fold((0, None), |(count, last), file| match file.path().extension().and_then(|end| end.to_str()) {
+        Some("state") => (count + 1, last.max(file.metadata().and_then(|file| file.modified()).ok())),
+        // It is written every ten seconds, so only that it is there says something: the plugin has started.
+        Some("alive") => (count + 1, last),
+        _ => (count, last),
+    })
 }
 
 /// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands` and `.live`.

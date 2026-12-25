@@ -313,7 +313,7 @@ impl Handler for Here {
         let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, agent, folder, sender, text, choice).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.data, agent, folder, sender, text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
