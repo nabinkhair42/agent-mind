@@ -10,7 +10,7 @@ use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
 use chooser::{Chooser, Target};
 use queue::Lift;
 use crate::theme;
-use agentmind_desktop::app::Followup;
+use agentmind_desktop::app::{Followup, Usage};
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::settings::change_add_on;
@@ -18,6 +18,7 @@ use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -46,6 +47,8 @@ pub struct Composer {
     known: i64,
     /// Those on the tray.
     queue: Vec<Followup>,
+    /// What the session used so far, for the ring beside the send button.
+    pub usage: Option<Usage>,
     /// The local date, to leave it out of today's times.
     today: String,
     /// The follow-ups in the queue that show all of their text.
@@ -105,6 +108,7 @@ impl Composer {
             all: Vec::new(),
             known: 0,
             queue: Vec::new(),
+            usage: None,
             today: String::new(),
             unfolded: Vec::new(),
             scroll: ScrollHandle::new(),
@@ -133,6 +137,7 @@ impl Composer {
         self.session = Some(session);
         if other {
             (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
+            self.usage = None;
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
             self.hold(cx);
@@ -589,12 +594,37 @@ impl Global for Field {}
 
 /// The same for what belongs to the box. It stands above the whole box: at the pointer it would lie over the text.
 fn outside(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |window, cx| {
-        let pointer = window.mouse_position();
-        let top = cx.try_global::<Field>().map_or(pointer.y, |field| field.0.top().min(pointer.y));
-        let tip = Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).m(px(0.)).build(window, cx);
-        cx.new(|_| Outside { tip, at: point(pointer.x, top - theme::CLOSE) }).into()
-    }
+    move |window, cx| above(Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH), window, cx)
+}
+
+fn above(tip: Tooltip, window: &mut Window, cx: &mut App) -> AnyView {
+    let pointer = window.mouse_position();
+    let top = cx.try_global::<Field>().map_or(pointer.y, |field| field.0.top().min(pointer.y));
+    let tip = tip.m(px(0.)).build(window, cx);
+    cx.new(|_| Outside { tip, at: point(pointer.x, top - theme::CLOSE) }).into()
+}
+
+/// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
+/// size of the window, because an empty ring would say that there is room.
+fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
+    let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
+    let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.muted_foreground };
+    let ring = match full {
+        Some(full) => ProgressCircle::new("context").with_size(theme::RING).color(color).value(full as f32).into_any_element(),
+        None => Icon::new(assets::IconName::CircleDashed).with_size(theme::RING).text_color(color).into_any_element(),
+    };
+    let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
+    let label = says.clone().unwrap_or_else(|| format!("This session: {} tokens", words::tokens(total.total())).into());
+    div().id("usage").role(Role::Image).aria_label(label).test_support().flex_none().child(ring).tooltip(move |window, cx| {
+        let says = says.clone();
+        let card = Tooltip::element(move |_, cx| {
+            let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));
+            let window = says.clone().map(|says| v_flex().gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says)).children(full.map(track)));
+            let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
+            v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used)
+        });
+        above(card, window, cx)
+    })
 }
 
 struct Outside {
@@ -713,7 +743,7 @@ impl Render for Composer {
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(self.ringed, cx)
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(tipped(sends, send)));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx))).children(cancel).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;
