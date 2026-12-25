@@ -12,5 +12,6 @@ The owner decided this on 25 December 2026, with Codex as the model. Nearly ever
 ## Consequences
 
 - It is offered only where the agent has a supported way to join without stopping a tool. Elsewhere the button is not there.
+- "Nothing is cut off" means tools. Codex breaks off the thought or the answer that it is writing and begins it again with the new message (tried with 0.178.0); a running command ends first. That is how Codex itself does it.
 - A teammate's follow-up always waits. Only the person at that computer sees what runs there.
 - A follow-up that was sent now stands in the conversation at its own place, with the work after it below.

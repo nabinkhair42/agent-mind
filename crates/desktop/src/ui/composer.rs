@@ -367,7 +367,8 @@ impl Composer {
         };
         let refused = move |shared: &Shared| {
             let mut drafts = shared.drafts();
-            if drafts.edits.contains_key(&id) {
+            let another = drafts.edits.contains_key(&id);
+            if another {
                 drafts.give_back(&id, &back.now);
             } else {
                 drafts.edits.insert(id, back);
