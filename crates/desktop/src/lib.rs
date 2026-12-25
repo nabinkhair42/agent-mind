@@ -6,6 +6,8 @@ pub mod board;
 pub mod kept;
 pub mod layout;
 pub mod marks;
+pub mod mention;
+pub mod queue;
 pub mod settings;
 pub mod sidebar;
 pub mod task;

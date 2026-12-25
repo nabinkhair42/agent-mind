@@ -59,6 +59,20 @@ Antigravity:
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
+Thoughts, steps and turns. AgentMind keeps only that there was a thought, its title and length, that a tool was used, and when a turn ended. The rest is read from the transcript when somebody opens the line, by `src/steps.rs`. "Tried" means with a stand-in model.
+
+| Agent | A thought | A step and its failure | The end of a turn |
+|---|---|---|---|
+| Claude Code | A part of type `thinking`, tried. Its text is mostly empty, and `thinkingDurationMs` has the length | `tool_use` and its `tool_result`, which has `is_error` | `system` with `turn_duration` and `durationMs`. Sessions in an editor and sub-agents have none, so AgentMind counts from the question to the last answer |
+| Codex | A `reasoning` row, whose `summary` has the text, tried. Its length is in the `item_completed` row with the same id | In new threads `item_completed` with `CommandExecution` and others. In older ones only the call and its output, which [says the exit code in words](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/core/src/tools/mod.rs), read in the source | `task_complete` or `turn_aborted`, with `duration_ms` |
+| OpenCode | A part of type `reasoning` with its times, tried. The end can be written late, so the start of what follows counts when it is earlier | A `tool` part with `state.status` and its times | A message of type `idle` |
+| GitHub Copilot | `reasoningText` of `assistant.message`, without a length, tried | `tool.execution_start` and `tool.execution_complete`, which has `success` | An `assistant.message` that asks for no tool, or `abort` |
+| Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
+
+- Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
+- A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
+- A thread that Codex imported from Claude Code has the time of the import, so its turns have no length.
+
 ## Live states
 
 | Agent | Source | Tells us |
@@ -188,8 +202,52 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 
 | Agent | Command | Limit |
 |---|---|---|
-| Claude Code | `claude --bg -- <text>` | stops at a permission question until someone runs `claude attach` |
-| Codex | `codex exec --json -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
+| Claude Code | `claude --bg [--model=…] [--effort=…] -- <text>` | stops at a permission question until someone runs `claude attach` |
+| Codex | `codex exec --json [--model=…] [-c model_reasoning_effort="…"] -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
+
+## Models and efforts
+
+**Which ones a new task can have.** The list comes from the agent's own program on the computer where the task will run, so it fits that version and account. Both programs were asked with a home of their own and a stand-in server: they answered in one to three seconds, sent no request to a model, and left no transcript. The answer is kept for ten minutes.
+
+| Agent | Asked with | Id for the choice | Efforts |
+|---|---|---|---|
+| Claude Code | `claude --safe-mode -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence`, then one `initialize` request on its input | `value`, an alias such as `opus`; `resolvedModel` says what it stands for today | `supportedEffortLevels` of each model; it does not say which one is the default |
+| Codex | `codex app-server`, then `initialize`, `initialized` and [`model/list`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) | `model` | `supportedReasoningEfforts` and `defaultReasoningEffort` of each model |
+
+- The Agent SDK documents this list as [`supportedModels()`](https://code.claude.com/docs/en/agent-sdk/typescript). The request below it is only in the [source of the SDK](https://github.com/anthropics/claude-agent-sdk-python/blob/main/src/claude_agent_sdk/_internal/query.py). No command of `claude` lists models.
+- `--safe-mode` keeps the person's hooks, plugins and MCP servers from starting for the question. It needs Claude Code 2.1.169.
+- Claude Code also lists `default`. AgentMind leaves it out, because no choice means the same.
+- Efforts are the agents' own words, and new ones appear: Codex 0.178.0 also has `ultra` and `persistent`.
+
+**Starting with a choice.** Claude Code gets `--model=<id>` and `--effort=<effort>`, Codex `--model=<id>` and `-c model_reasoning_effort="<effort>"`, because `codex exec` has no option for the effort. Without a choice the commands are the same as before.
+
+- An id has at most 100 letters, digits and `.-_:/[]@`, and does not start with `-`. Everything else is refused, here and on a teammate's computer.
+- Claude Code [does not refuse a wrong model at the start](https://code.claude.com/docs/en/model-config): the session begins, and its first answer says what is wrong. It lowers an effort that the model does not have.
+
+**What a session last used**, read from its transcript:
+
+| Agent | Row | Model | Effort |
+|---|---|---|---|
+| Claude Code | `assistant` | `message.model`; its own words have `<synthetic>` | `effort`, since [2.1.212](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) |
+| Codex | [`turn_context`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/protocol.rs) | `model` | `effort`, missing when nobody chose one |
+| OpenCode 2 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/session-message.ts) | `model.id` | `model.variant` |
+| OpenCode 1 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/v1/session.ts) | `modelID` | `variant` |
+| Copilot | [`session.start`, `session.resume`, `session.model_change`](https://github.com/github/copilot-sdk/blob/main/go/rpc/zsession_events.go) | `selectedModel` or `newModel`; then `model` of `assistant.message` | `reasoningEffort` |
+| Antigravity | nothing known | | |
+
+- The name of Claude Code's `effort` field was read in the program of 2.1.352, and the others in public source. None was compared with a real transcript.
+- The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
+- A graph from before this looks once at the last megabyte of each transcript. A session whose last turn is longer than that shows its model after its next turn.
+
+**Changing the model of a session that already runs**, from the documentation only. Nothing of this is built or tried.
+
+| Agent | From outside |
+|---|---|
+| Claude Code | No command does it for an open session. The mod could [send single requests to another model](https://code.claude.com/docs/en/plugins/mods/events.md) in `turn.step`, but the session would still show the old one. It could also run `/model` with `$.command.run`, but a typed `/model <name>` [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view). |
+| Codex | Not with `codex queue`: its help says that queued messages use the thread's model. The app server's `turn/start` takes `model` and `effort` for that turn and all later ones, but a session that is open in a terminal is locked by that program, so a second server should not write to it. |
+| OpenCode | Yes, the model and its variant: [`POST /api/session/<id>/model`](https://github.com/sst/opencode/blob/dev/packages/protocol/src/groups/session.ts), from the next request on. |
+| Copilot in VS Code | Yes, for each message: a message in `chat/pendingMessageSet` [can name its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts). AgentMind names none, and that leaves the model as it is: the protocol's text speaks of the host's default, but [the host of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) changes the model only when a message names one. Read in its source, not tried. |
+| Copilot in the terminal | Its SDK has `session.model.switchTo` and `session.model.setReasoningEffort`, but whether they reach a session that a person opened was not checked. |
 
 ## On Windows
 

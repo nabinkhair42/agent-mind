@@ -1,9 +1,10 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
-use std::io::{Read, Write};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, live_sessions, models, queued, start};
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
 use std::time::Duration;
@@ -36,6 +37,30 @@ fn agent(name: &str, args: &[String]) {
         ("claude", "--version") => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
+        }
+        ("claude", "--safe-mode") | ("codex", "app-server") if file("no-models").exists() => exit(1),
+        ("claude", "--safe-mode") | ("codex", "app-server") => {
+            fs::write(file(&format!("{name}-models")), format!("{here}|{got}")).unwrap();
+            // Like the real ones, it says other things first, and ends when nobody can ask any more.
+            println!("{{\"type\":\"system\"}}\nnot JSON");
+            for line in std::io::stdin().lock().lines().map_while(Result::ok).filter(|_| !file("silent").exists()) {
+                let answer = match line {
+                    _ if line.contains(r#""subtype":"initialize""#) => {
+                        r#"{"type":"control_response","response":{"subtype":"success","response":{"models":[
+                        {"value":"default","displayName":"Default"},
+                        {"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus","supportedEffortLevels":["low","max"]},
+                        {"value":"opusplan","resolvedModel":"claude-opus-5-5","displayName":"Opus Plan Mode"},
+                        {"value":"--odd","displayName":"Odd"}]}}}"#
+                    }
+                    _ if line.contains("model/list") => {
+                        r#"{"id":1,"result":{"data":[
+                        {"model":"gpt-6-sol","displayName":"GPT-6-Sol","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"-c"}],"defaultReasoningEffort":"low"},
+                        {"model":"secret","displayName":"Hidden","hidden":true}]}}"#
+                    }
+                    _ => continue,
+                };
+                println!("{}", answer.replace('\n', ""));
+            }
         }
         ("codex", "--version") => println!("codex-cli 0.178.0"),
         ("claude", "agents") => println!(
@@ -120,17 +145,49 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
     let store = Store::open(&root.join("graph.db")).unwrap();
-    let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();
+    let none = Choice::default();
+    let error = |agent, cwd: &str| start(&store, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
-    assert_eq!(start(&store, Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
+    assert_eq!(start(&store, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
-    assert_eq!(start(&store, Agent::Codex, cwd, text).unwrap(), "new-thread");
+    assert_eq!(start(&store, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
+
+    let chosen = Choice::new(Some("opus[1m]"), Some("high"));
+    start(&store, Agent::Claude, cwd, text, &chosen).unwrap();
+    assert_eq!(read("claude-start"), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
+    start(&store, Agent::Codex, cwd, text, &chosen).unwrap();
+    assert_eq!(read("codex-start"), format!("{here}|exec|--json|--model=opus[1m]|-c|model_reasoning_effort=\"high\"|-|{text}"));
+    for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
+        let odd = Choice { model: None, effort: Some(odd.into()) };
+        assert_eq!(start(&store, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
+    }
+    assert!(!read("codex-start").ends_with("odd"), "nothing started");
+
+    fs::write(root.join("silent"), "").unwrap();
+    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not list its models in time"));
+    fs::remove_file(root.join("silent")).unwrap();
+    fs::write(root.join("no-models"), "").unwrap();
+    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not list its models. Update it"));
+    fs::remove_file(root.join("no-models")).unwrap();
+    let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+        effort: effort.map(String::from),
+    };
+    let claude = [model("opus", "Claude Opus 5.5", &["low", "max"], None), model("opusplan", "Opus Plan Mode", &[], None)];
+    assert_eq!(models(Agent::Claude).unwrap(), claude);
+    assert_eq!(models(Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
+    assert!(!read("claude-models").starts_with(&here) && read("claude-models").contains("|--safe-mode|-p|"), "not in the project");
+    fs::write(root.join("no-models"), "").unwrap();
+    assert_eq!(models(Agent::Claude).unwrap(), claude, "asking again starts no program");
+    assert!(models(Agent::OpenCode).unwrap().is_empty());
 
     let id = "00000000-0000-7000-8000-000000000001";
     let row = r#"{"type":"session_meta","payload":{"cwd":"/w","source":"cli"}}"#;

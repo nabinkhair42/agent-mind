@@ -99,6 +99,8 @@ mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            model: None,
+            effort: None,
             was_open: false,
             goes_on: false,
             needs_app: false,

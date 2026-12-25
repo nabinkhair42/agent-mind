@@ -146,13 +146,17 @@ impl SessionView {
             if closed && self.focus.is_focused(window) {
                 self.focus(window, cx);
             }
+            self.transcript.update(cx, |t, cx| t.refresh(cx));
             if spoke {
-                self.transcript.update(cx, |t, cx| t.refresh(cx));
                 self.marks.update(cx, |m, cx| m.refresh(cx));
             }
             self.read(window, cx);
         } else {
             self.composer.update(cx, |c, cx| c.check(window, cx));
+            // Its last message may have grown, or its turn may have ended.
+            if !matches!(self.session.state, State::Finished | State::Elsewhere) {
+                self.transcript.update(cx, |t, cx| t.refresh(cx));
+            }
         }
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         cx.notify();

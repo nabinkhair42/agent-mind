@@ -7,9 +7,11 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
+pub use agents::{CLAUDE_NEEDED, RUNNING, agent, models};
 pub use claude::follow as claude_follow;
 
+use agentmind::live::Did;
+use agentmind::models::Choice;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use agentmind::turns;
@@ -243,6 +245,20 @@ CREATE TRIGGER IF NOT EXISTS follow_up_target_removed AFTER UPDATE OF removed ON
 END;
 ";
 
+/// Follows what a session, or a sub-agent with a session of its own, does at this moment, where its agent has a stream for
+/// that. It begins with [`Did::Rested`] and all that runs already, so it can simply be called again after it failed. `tell`
+/// gets each thing with its time in seconds since 1970, and None about once a second in between. It goes on until `tell`
+/// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
+pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
+    match agent {
+        Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
+        Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
+        _ => Ok(false),
+    }
+}
+
+pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
+
 /// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
 /// Can take ten seconds, and is kept for half a minute.
 pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
@@ -401,8 +417,8 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it or takes it left the team.".into())
 }
 
-/// Saves a command that this computer's user typed for a session here, such as `/compact`. Only for one that `commands`
-/// names: an agent can read any other as plain text.
+/// Saves a command that this computer's user typed for a session here, such as `/compact`. For Claude Code only one that
+/// `commands` names: it can read any other as plain text. For OpenCode and VS Code `deliver` looks.
 pub fn enqueue_command(store: &Store, session: &str, text: &str) -> Res<i64> {
     check_command(text)?;
     insert(store, session, text.trim(), None)
@@ -417,6 +433,15 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
         Agent::Codex | Agent::Antigravity => Vec::new(),
+    }
+}
+
+/// Refuses a command that the agent does not list. Some that it knows are not in the list, because they change what the
+/// agent may do. `listed` can take ten seconds and is asked only for a command.
+fn offered(text: &str, listed: impl FnOnce() -> Vec<Command>) -> Res<()> {
+    match command(text) {
+        Some((name, _)) if !listed().iter().any(|command| command.name == name) => Err(format!("The agent does not offer /{name} here now, so nothing was sent.").into()),
+        _ => Ok(()),
     }
 }
 
@@ -608,27 +633,33 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     }
     deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => codex::send(&homes.codex, session, text),
-        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
-        Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
+        Agent::OpenCode | Agent::Copilot => {
+            offered(text, || commands(homes, session.agent, &session.session))?;
+            match session.agent {
+                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
+                _ => vscode::send(&homes.vscode, &session.session, key, text),
+            }
+        }
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
-/// knows, because another device can ask for this.
-pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> {
+/// knows, because another device can ask for this. It can also make up the `choice`.
+pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
+    choice.check()?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, text),
-        Agent::Codex => agents::start_codex(&folder, text),
+        Agent::Claude => agents::start_claude(&folder, text, choice),
+        Agent::Codex => agents::start_codex(&folder, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
-pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str) -> Res<String> {
-    start(store, agent, cwd, &signed("Task", sender, text)?)
+pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+    start(store, agent, cwd, &signed("Task", sender, text)?, choice)
 }
 
 /// The folder the graph is in. None for a graph in memory.
@@ -1513,6 +1544,10 @@ pub(crate) mod tests {
         let mut store = memory();
         assert_eq!(command(" /compact keep\nthe names "), Some(("compact", "keep\nthe names")));
         assert_eq!([command("compact"), command("/"), command("/ x")], [None; 3]);
+        // For the agents that take long to list them, this is looked at when the follow-up goes.
+        let listed = || vec![Command { name: "compact".into(), about: String::new() }];
+        assert!(offered("/compact now", listed).is_ok() && offered("Then /yolo", || panic!("only a command needs the list")).is_ok());
+        assert!(offered("/yolo", listed).unwrap_err().to_string().contains("/yolo"));
         assert!(enqueue_command(&store, "a", "compact").is_err() && enqueue_command(&store, "a", "//x").is_err());
         let id = enqueue_command(&store, "a", " /compact keep the names\n").unwrap();
         reword(&store, "a", id, "/compact keep the names", "/compact now", true).unwrap();

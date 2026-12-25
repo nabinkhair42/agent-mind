@@ -1,8 +1,10 @@
 //! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
-use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::turns::{Turn, Why};
@@ -125,10 +127,11 @@ impl Database {
         let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
         let top = above.last();
         let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
+        // A session without `used` is from a graph that knew no models.
         let known: Option<i64> = store
             .conn
-            .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
-            .query_row([key(&session.id)], |r| r.get(0))
+            .prepare_cached("SELECT iif(used IS NULL AND ?2, -1, modified) FROM source WHERE path = ?1")?
+            .query_row((key(&session.id), top.is_none()), |r| r.get(0))
             .optional()?;
         // A graph from before sub-agents reads them again.
         let unknown = match &mut agent {
@@ -151,19 +154,31 @@ impl Database {
         pass.last = before.clone();
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
-        let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
+        let from = pass.src.offset as i64;
+        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
+        let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
         let (mut last_at, first) = (String::new(), pass.src.modified == 0);
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
+            if kind == "assistant" {
+                // Version 1 has the names beside each other. What it calls a variant is the effort.
+                let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
+                let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
+                used = if now.model.is_some() { now } else { used };
+            }
+            if updated <= from {
+                continue; // Read before, and only looked at for its model.
+            }
             let at = iso(&tx, &Value::from(created))?;
+            // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
+            let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown") || data["error"].is_object();
+            let last = kind == "assistant" && data["role"] == "assistant" && finish;
             if let Some(agent) = &mut pass.agent {
                 agent.seen(&at);
-                // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
-                let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown");
                 match kind.as_str() {
-                    "assistant" if data["role"] == "assistant" && (finish || data["error"].is_object()) => agent.running = None,
+                    "assistant" if last => agent.running = None,
                     "user" | "assistant" => agent.running = Some(0),
                     "idle" => agent.running = None, // Written when a turn ends, however it ends.
                     _ => {}
@@ -186,11 +201,11 @@ impl Database {
                     }
                 }
                 "assistant" => {
-                    // Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
-                    let mut parts = parts(theirs, tables, &id)?;
-                    parts.extend(data["content"].as_array().cloned().unwrap_or_default());
+                    let parts = all_parts(theirs, tables, &id, &data)?;
+                    // Until then what has no end is still running.
+                    let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
                     let mut text = Vec::new();
-                    for part in &parts {
+                    for (ix, part) in parts.iter().enumerate() {
                         match part["type"].as_str() {
                             Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
                             Some("tool") => {
@@ -198,7 +213,18 @@ impl Database {
                                 if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
                                     *tools += 1;
                                 }
+                                if let Some(owner) = pass.owner() {
+                                    put_worked(&tx, &owner, &at)?;
+                                }
                                 tool(ingester, &tx, &mut pass, part, &at)?
+                            }
+                            Some("reasoning") => {
+                                if let (Some((text, ms)), Some(owner)) = (thought(Agent::OpenCode, part), pass.owner())
+                                    && (ms.is_some() || over)
+                                {
+                                    // With the time of its message, or it would count for the next one.
+                                    put_thought(&tx, &owner, &format!("{id}.{ix}"), &at, (text.as_str(), ms))?;
+                                }
                             }
                             _ => {}
                         }
@@ -206,18 +232,26 @@ impl Database {
                     if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
+                    if let Some(owner) = pass.owner().filter(|_| last && completed.is_number()) {
+                        end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
+                    }
                 }
                 // Version 2 writes one when a turn ends, but not when OpenCode itself is closed.
-                "idle" => match data["outcome"].as_str() {
-                    Some("succeeded") => pass.last.answers(&at),
-                    Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
-                    _ => {
-                        let error = &data["error"];
-                        let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
-                        let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
-                        pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                "idle" => {
+                    if let Some(owner) = pass.owner() {
+                        end_turn(&tx, &owner, &at, None)?;
                     }
-                },
+                    match data["outcome"].as_str() {
+                        Some("succeeded") => pass.last.answers(&at),
+                        Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
+                        _ => {
+                            let error = &data["error"];
+                            let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
+                            let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
+                            pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                        }
+                    }
+                }
                 _ => {}
             }
             pass.src.offset = pass.src.offset.max(updated as u64);
@@ -230,7 +264,7 @@ impl Database {
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
             put_node(&tx, &project_id, "project", &project.label, "", &at)?;
-            put_node(&tx, &pass.session, "session", title, "", &at)?;
+            put_node(&tx, &pass.session, "session", title, &used.body(), &at)?;
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
         }
@@ -241,6 +275,10 @@ impl Database {
         if !pass.subagent && pass.last != before {
             pass.last.save(&tx, &session.id)?;
         }
+        if !pass.subagent {
+            tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+        }
+        pass.src.used = Some(used);
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         save_source(&tx, &key(&session.id), &pass.src)?;
@@ -248,6 +286,49 @@ impl Database {
         tx.commit()?;
         Ok(changed)
     }
+}
+
+/// The parts of the assistant's messages after `from`, up to and with `to`, in order. None when `to` is gone.
+pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Option<Vec<Value>>> {
+    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(None) };
+    let mut rows = theirs.prepare(tables.messages)?;
+    let mut rows = rows.query((session, 0))?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        if id == from {
+            found.clear();
+        } else if kind == "assistant" {
+            found.extend(all_parts(&theirs, &tables, &id, &serde_json::from_str(&data).unwrap_or_default())?);
+        }
+        if id == to {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
+fn all_parts(theirs: &Connection, tables: &Tables, message: &str, data: &Value) -> rusqlite::Result<Vec<Value>> {
+    let mut all = parts(theirs, tables, message)?;
+    all.extend(data["content"].as_array().into_iter().flatten().filter(|part| part.is_object()).cloned());
+    // The end of a thought can be written too late. What the agent said or did next shows when it was over.
+    let mut next = None;
+    for part in all.iter_mut().rev() {
+        let start = [&part["time"]["created"], &part["time"]["start"], &part["state"]["time"]["start"]].into_iter().find_map(Value::as_f64);
+        if part["type"] == "reasoning" {
+            for end in ["completed", "end"] {
+                if let (Some(late), Some(next), Some(start)) = (part["time"][end].as_f64(), next, start)
+                    && (start..late).contains(&next)
+                {
+                    part["time"][end] = Value::from(next);
+                }
+            }
+        } else {
+            next = start.or(next);
+        }
+    }
+    Ok(all)
 }
 
 /// The parts of one message, in order. In version 2 their `type` is a column, not part of the data. What is no
@@ -364,6 +445,42 @@ mod tests {
     }
 
     #[test]
+    fn thoughts_steps_and_turns_are_known_while_a_message_grows() {
+        use crate::steps::{Kind, stretch};
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        let start = 1_798_091_000_000i64;
+        let put = |id: &str, kind: &str, seq: i64, at: i64, data: Value| {
+            theirs.execute("INSERT OR REPLACE INTO session_message VALUES (?1, 'ses_1', ?2, ?3, ?4, ?5, ?6)", (id, kind, seq, start + at, start + at + seq, data.to_string())).unwrap();
+            theirs.execute("INSERT OR REPLACE INTO session_v2 VALUES ('ses_1', 'p', NULL, '/none/shop', 'Cents', ?1, ?2)", (start, start + at + seq)).unwrap();
+        };
+        let thinking = |ended: Option<i64>| json!({"type":"reasoning","text":"**Counting**\n\nIn cents.","time":{"created":start + 1000,"completed":ended.map(|ms| start + ms)}});
+        let failed = json!({"type":"tool","name":"bash","state":{"status":"error","input":{"command":"cargo test"},"error":{"message":"left: 1049"}},"time":{"created":start + 4000,"ran":start + 4000,"completed":start + 9000}});
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        let mut ingester = Ingester::new();
+        put("m1", "user", 1, 0, json!({"text":"Count in cents"}));
+        put("m2", "assistant", 2, 1000, json!({"content":[thinking(None)]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title FROM thought"), [""; 0], "it still thinks");
+
+        put("m2", "assistant", 3, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test"}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        put("m2", "assistant", 4, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test fails."}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting20001"]);
+        assert_eq!(column(&store, "SELECT owner FROM worked"), ["session:ses_1"]);
+        let answer = store.conn.query_row("SELECT rowid FROM node WHERE body = 'One test fails.'", [], |r| r.get(0)).unwrap();
+        let steps = stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap();
+        let seen: Vec<_> = steps.iter().map(|step| (step.kind, step.text.as_str(), step.more.as_str(), step.ms, step.failed)).collect();
+        assert_eq!(seen, [(Kind::Thought, "Counting", "In cents.", Some(2000), false), (Kind::Ran, "cargo test", "left: 1049", Some(5000), true)]);
+        drop((store, theirs));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_failed_session_leaves_no_made_up_project_id_behind() {
         let dir = std::env::temp_dir().join(format!("agentmind-opencode-split-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -452,7 +569,7 @@ mod tests {
                    CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    INSERT INTO message VALUES ('m1', 'ses_1', 1798091000000, 1798091000000, '{"role":"user"}'),
-                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant"}'),
+                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant","modelID":"gpt-6-sol","providerID":"openai","variant":"high"}'),
                                               ('m3', 'ses_2', 1798091001000, 1798091001000, '{"role":"assistant","agent":"explore","finish":"stop"}'),
                                               ('m4', 'ses_3', 1798091001000, 1798091001000, '{"role":"assistant","finish":"tool-calls"}');
                    INSERT INTO part VALUES
@@ -470,6 +587,13 @@ mod tests {
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Add coupon support", "Coupons work now"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
+        let used = "SELECT body FROM node WHERE kind = 'session'";
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        // A graph from before it knew models looks for them once.
+        store.conn.execute_batch("UPDATE node SET body = '' WHERE kind = 'session'; UPDATE source SET used = NULL").unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
@@ -498,7 +622,7 @@ mod tests {
         let edit = |path: &str| json!({"type":"tool","id":"c1","name":"edit","state":{"status":"completed","input":{"path":path}},"time":{"created":1798091100000_i64}});
         session("ses_one", None, "Add coupons", 1798091200000);
         message("msg_u1", "ses_one", "user", 1, 1798091000000, json!({"text":"Add coupon support"}));
-        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
+        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"model":{"id":"claude-opus-5-5","providerID":"anthropic"},"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
         // A newer row keeps its parts in their own table, with the type as a column.
         message("msg_a2", "ses_one", "assistant", 3, 1798091150000, json!({"content":[]}));
         let patch = json!({"name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
@@ -520,6 +644,7 @@ mod tests {
         let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'session' ORDER BY label"), ["claude-opus-5-5", ""]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
         let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
         let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";
