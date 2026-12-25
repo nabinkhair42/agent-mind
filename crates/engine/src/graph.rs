@@ -589,6 +589,22 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     Ok((messages, more))
 }
 
+/// Wraps the words of a name in which the query stands, as the messages have it.
+fn marked(name: &str, query: &str) -> String {
+    // SQLite's `lower` knows only these letters too, and every place stays the same.
+    let (low, query) = (name.to_ascii_lowercase(), query.to_ascii_lowercase());
+    let (mut text, mut from) = (String::new(), 0);
+    for (at, _) in low.match_indices(&query) {
+        if at >= from {
+            let end = at + query.len();
+            let end = name[end..].find(|c: char| !c.is_alphanumeric()).map_or(name.len(), |more| end + more);
+            text += &format!("{}\u{2}{}\u{3}", &name[from..at], &name[at..end]);
+            from = end;
+        }
+    }
+    text + &name[from..]
+}
+
 /// Sessions with matching commits or files, newest first, then those with matching messages, best first.
 fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
     // shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only
@@ -632,7 +648,7 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
         let matches = found.entry(session).or_default();
         matches.count += 1;
         if matches.names.len() < LINES {
-            matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: row.get(3)? });
+            matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: marked(row.get_ref(3)?.as_str()?, query.trim()) });
         }
     }
     let mut cut = read == NAMES;
@@ -836,7 +852,7 @@ mod tests {
         assert_eq!(new, old);
         for (query, want) in wanted {
             let hits = graph.search(query).unwrap().into_iter().flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
-            assert_eq!(hits.filter(|(_, h)| h.message.is_none()).map(|(s, h)| (s, h.text)).collect::<Vec<_>>(), want, "{query}");
+            assert_eq!(hits.filter(|(_, h)| h.message.is_none()).map(|(s, h)| (s, h.text.replace(['\u{2}', '\u{3}'], ""))).collect::<Vec<_>>(), want, "{query}");
         }
     }
 
@@ -1023,6 +1039,8 @@ mod tests {
         let hits = &found[0].hits;
         assert_eq!((hits.len(), hits[0].kind.as_str(), hits[0].message), (3, "commit", None));
         assert!(hits[1].message.is_some() && hits[1].text.contains("\u{2}coupons\u{3}"), "{}", hits[1].text);
+        assert!(hits[0].text.ends_with("Add \u{2}coupons\u{3}"), "{}", hits[0].text);
+        assert_eq!(marked("src/Cart.rs, cartons and Übercart", "cart"), "src/\u{2}Cart\u{3}.rs, \u{2}cartons\u{3} and Über\u{2}cart\u{3}");
         // Number 7, and 70 to 79.
         assert_eq!(graph.search("note 7 coupons").unwrap()[0].more, Some(8));
         for nothing in ["", "c", "\" OR *", "user", "zebra"] {

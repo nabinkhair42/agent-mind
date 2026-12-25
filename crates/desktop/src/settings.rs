@@ -281,7 +281,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
             match agent {
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
                 Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
-                Agent::Copilot if all == can => Standing { line: format!("{line} In a terminal, its sessions take none."), ..Standing::default() },
+                Agent::Copilot if all == 0 => Standing { line: "No session is open. Follow-ups reach its sessions in VS Code, but not those in a terminal.".into(), ..Standing::default() },
                 _ if all == can => Standing { line, ..Standing::default() },
                 Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
                 // Nothing the person must do: such a session cannot take any.
@@ -475,7 +475,7 @@ mod tests {
         let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
-        assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");
+        assert_eq!(line(Agent::Copilot), "No session is open. Follow-ups reach its sessions in VS Code, but not those in a terminal.");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));

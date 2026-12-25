@@ -168,6 +168,8 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
+/// From this width up a session's state stands in words beside its title.
+pub const WITH_STATE: Pixels = px(400.);
 /// Where the content of the side panel starts, and the menus that open in it.
 pub const PANEL_SIDE: Pixels = px(10.);
 pub const MENU_WIDTH: Pixels = px(320.);
