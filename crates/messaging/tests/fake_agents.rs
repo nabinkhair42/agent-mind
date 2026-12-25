@@ -2,7 +2,7 @@
 
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -147,9 +147,20 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
-    assert_eq!(deliver(&store, &homes).unwrap(), 2);
+    let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
+    let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
+    assert_eq!([deliver(&store, &homes).unwrap(), deliver(&store, &homes).unwrap()], [1, 0]);
+    assert_eq!((read("codex-queue"), given()), (format!("queue|--thread|{id}|--message={text}|"), vec![taken.clone(), waits]));
+    // Codex wrote it down and answered it, and the reader saw that.
+    let wrote_down = |session: &str, text: &str| {
+        let at: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
+        store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('message:' || ?1, 'message', 'user', ?2, ?3)", [session, text, &at]).unwrap();
+        store.conn.execute("INSERT INTO edge(src, rel, dst, at) VALUES ('message:' || ?1, 'said_in', 'session:' || ?1, ?2)", [session, &at]).unwrap();
+    };
+    wrote_down(id, text);
+    assert_eq!(deliver(&store, &homes).unwrap(), 1);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
-    assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
+    assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
 
     // A finished session goes on by itself, also when it was stopped before the follow-up was written.
@@ -162,7 +173,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(deliver(&store, &homes).unwrap(), 1);
     assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{finished}|--json|-|{text}"));
     assert!(turns::paused(&store.conn).unwrap().is_empty());
-    // The next one waits until the program has ended.
+    // The next one waits until the program has ended, also when the first one is in the transcript.
+    wrote_down(finished, text);
     enqueue(&store, finished, "the next").unwrap();
     assert_eq!(deliver(&store, &homes).unwrap(), 0);
     std::thread::sleep(Duration::from_secs(2));

@@ -13,7 +13,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING, unsure};
+pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, Given, MAX_BYTES, RUNNING, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -66,14 +66,6 @@ pub struct Followup {
     pub until: Option<String>,
 }
 
-/// How far a follow-up got with an agent that took it. That ends when the agent's own record shows it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Given {
-    /// The agent has not started on it.
-    NotStarted,
-    /// It was sent into the running turn, and the agent has not read it.
-    Now,
-}
 
 /// How far a follow-up for another computer got.
 #[derive(Clone, Copy, PartialEq, Debug)]

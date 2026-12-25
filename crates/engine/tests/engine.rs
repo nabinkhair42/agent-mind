@@ -23,18 +23,36 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
+/// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
+write_down() {
+  text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+  at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
+  for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$1.jsonl"; do
+    {
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
+      printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"text":"%s"}]}}\n' "$at" "$text"
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}\n' "$at"
+    } >> "$file"
+  done
+}
 [ "$1" != --version ] || { echo 'codex-cli 0.178.0'; exit; }
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
 login) ;;
 exec)
   id=44444444-4444-4444-4444-444444444444
-  [ "$2" != resume ] || id=$4
-  cat > "$FAKE/codex-task"; echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}" ;;
-*) printf '%s|' "$@" >> "$FAKE/codex-got" ;;
+  cat > "$FAKE/codex-task"
+  [ "$2" != resume ] || { id=$4; write_down "$id" "$(cat "$FAKE/codex-task")"; }
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}" ;;
+*) printf '%s|' "$@" >> "$FAKE/codex-got"; write_down "$3" "${4#--message=}" ;;
 esac
 "#;
+
+/// Its transcript says whether it works once it had a turn.
+fn is_open(session: &Session) -> bool {
+    matches!(session.state, State::Open | State::Ready)
+}
 
 type Find<'a> = &'a dyn Fn(&str) -> Option<Arc<Session>>;
 
@@ -304,7 +322,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(other.join(&app.invite().unwrap()).unwrap(), "ana");
 
     let (theirs, there) = (format!("@1/{THEIRS}"), format!("session:@1/{THEIRS}"));
-    until(30, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.computer.as_deref() == Some("ben") && s.blocked.is_none()));
+    until(30, &|find| find(&theirs).is_some_and(|s| is_open(&s) && s.computer.as_deref() == Some("ben") && s.blocked.is_none()));
     assert_eq!(app.messages(&there, Place::Latest).unwrap().messages[0].body, "Write a post");
     let team = app.computers();
     assert!(team.len() == 2 && team[0].id == HERE && team[1].name == "ben" && team[1].online, "{team:?}");
@@ -347,7 +365,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
-    assert_eq!(app.files(&team[1].id, cwd).unwrap(), ["post.md", "key.pem"].map(|name| name.to_string()));
+    let mut names = app.files(&team[1].id, cwd).unwrap();
+    names.sort(); // Git names the new ones first.
+    assert_eq!(names, ["key.pem", "post.md"]);
     for folder in [root.to_str().unwrap(), &format!("{cwd}/../shop"), shop.to_str().unwrap(), "/"] {
         assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
     }
@@ -388,14 +408,13 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
-    fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
 
     // It comes back, and is then removed.
     let (other, their_changes) = start();
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
+    until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s)));
     until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
     // Its session is closed before it comes back the next time. The follow-up starts it again.
@@ -408,9 +427,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
     assert!(!got().contains("Too late?"));
     their_lock.lock().unwrap();
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && !s.goes_on));
+    until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");
-    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| is_open(&s) && s.latest.line == "Go on alone"));
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
