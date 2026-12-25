@@ -1,7 +1,7 @@
 //! What a person wrote, from the first letter until the agent's own record shows it. The texts that were not sent yet
 //! are kept on this computer over a restart, each through the secret filter.
 
-use crate::app::{Choice, Followup, Model, QUOTED, Reply, hide, sent_by};
+use crate::app::{Choice, Followup, Mode, Model, Modes, QUOTED, Reply, hide, sent_by};
 use crate::graph::{Session, State};
 use crate::pictures::{cleaned, noted, split};
 use crate::task::Picked;
@@ -155,6 +155,14 @@ struct Chosen {
     left: Option<(Option<String>, Option<String>, i64)>,
 }
 
+/// The same for a mode.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct ChosenMode {
+    mode: Mode,
+    /// Once a text left with it: when one still waited.
+    left: Option<i64>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Drafts {
@@ -165,6 +173,7 @@ pub struct Drafts {
     pub handed: Option<Handed>,
     /// By session.
     chosen: BTreeMap<String, Chosen>,
+    modes: BTreeMap<String, ChosenMode>,
     /// By session. The draft waits meanwhile and comes back.
     #[serde(skip)]
     pub edits: BTreeMap<String, Edit>,
@@ -201,7 +210,7 @@ impl Drafts {
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
         let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
-        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), ..Self::default() }
+        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), modes: self.modes.clone(), ..Self::default() }
     }
 
     /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
@@ -221,6 +230,43 @@ impl Drafts {
         // Its first text is on its way, so the others follow it.
         let picked = if chosen.left.is_some() { chosen.picked.clone() } else { chosen.picked.among(list) };
         picked.model.is_some().then_some(picked)
+    }
+
+    /// The person chose a mode. `now` is the one that the session is in.
+    pub fn choose_mode(&mut self, key: &str, mode: Mode, now: Option<&Mode>) {
+        if now == Some(&mode) && self.sent.get(key).is_none_or(Vec::is_empty) {
+            self.modes.remove(key);
+        } else {
+            self.modes.insert(key.into(), ChosenMode { mode, left: None });
+        }
+    }
+
+    /// The mode that the next text of a session goes with, while the session is not in it. None for the modes is not known yet.
+    pub fn mode(&self, key: &str, modes: Option<&Modes>) -> Option<Mode> {
+        let chosen = self.modes.get(key)?;
+        let can = chosen.left.is_some() || modes.is_none_or(|modes| modes.all.contains(&chosen.mode));
+        can.then(|| chosen.mode.clone())
+    }
+
+    /// The session says that it is in this mode now.
+    pub fn is_in(&mut self, key: &str, now: Option<&Mode>) {
+        if self.modes.get(key).is_some_and(|chosen| now == Some(&chosen.mode)) {
+            self.modes.remove(key);
+        }
+    }
+
+    fn settle_mode(&mut self, session: &Session, failed: bool, now: i64) {
+        let Some(chosen) = self.modes.get_mut(&session.id) else { return };
+        let list = self.sent.get(&session.id).map(Vec::as_slice).unwrap_or_default();
+        if list.iter().any(|s| s.choice.mode.as_ref() == Some(&chosen.mode.id)) {
+            chosen.left = Some(now);
+        } else if let Some(at) = chosen.left.filter(|_| list.is_empty()) {
+            if failed {
+                chosen.left = None;
+            } else if session.state != State::Working && now - at > SHOWS {
+                self.modes.remove(&session.id);
+            }
+        }
     }
 
     /// Takes a choice away once the record shows it, or something else after all that was sent with it.
@@ -347,6 +393,9 @@ impl Drafts {
         if let Some(chosen) = self.chosen.get_mut(key) {
             chosen.left = None;
         }
+        if let Some(chosen) = self.modes.get_mut(key) {
+            chosen.left = None;
+        }
     }
 
     /// The person removed a follow-up, so it did not go out.
@@ -459,7 +508,9 @@ impl Drafts {
                 tray.push(Followup { id: -sent.nr, text, from: None, failed: None, unsure: false, sending: true, given: None, hidden: false, editable: false, to: None, at: None, until: None });
             }
         }
-        self.settle(session, queue.iter().any(|q| q.from.is_none() && q.failed.is_some()), now);
+        let failed = queue.iter().any(|q| q.from.is_none() && q.failed.is_some());
+        self.settle(session, failed, now);
+        self.settle_mode(session, failed, now);
         (tray, said)
     }
 }
@@ -562,6 +613,42 @@ mod tests {
         look(&mut drafts, &old, &[Followup { failed: Some("no".into()), ..row(8, "one") }], 2);
         assert_eq!(drafts.chosen("s", Some(&Ok(vec![model("new")]))), Some(picked("new")));
         assert_eq!(drafts.chosen("s", Some(&Err("no".into()))), None);
+    }
+
+    #[test]
+    fn a_chosen_mode_holds_until_the_session_is_in_it() {
+        let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
+        let (ask, plan, free) = (mode("default"), mode("plan"), session("s", 0, State::Ready));
+        let can = |all: &[&Mode]| Modes { now: Some(ask.clone()), all: all.iter().map(|mode| (*mode).clone()).collect() };
+        let look = |drafts: &mut Drafts, queue: &[Followup], now| {
+            drafts.look(&Look { session: &free, queue, known: drafts.newest("s"), asked: Some(&asked(&[(4, "go on")])), today: "", now });
+            drafts.mode("s", Some(&can(&[]))).map(|mode| mode.id)
+        };
+        let mut drafts = Drafts::default();
+        drafts.choose_mode("s", ask.clone(), Some(&ask));
+        assert_eq!(drafts.mode("s", None), None, "it is in that already");
+        drafts.choose_mode("s", plan.clone(), Some(&ask));
+        assert_eq!((drafts.mode("s", Some(&can(&[&plan]))), look(&mut drafts, &[], 0)), (Some(plan.clone()), None), "only while it can be chosen");
+        let choice = Choice { mode: Some("plan".into()), ..Choice::default() };
+        let leaves = |drafts: &mut Drafts| {
+            drafts.leave("s", "next".into(), Vec::new(), false, choice.clone(), 0);
+            drafts.queued("s", 7, "next");
+            look(drafts, &[row(7, "next")], 1)
+        };
+        // Then the session has begun with it, and can be too busy to take another.
+        assert_eq!(leaves(&mut drafts).as_deref(), Some("plan"));
+        assert_eq!(look(&mut drafts, &[], 2).as_deref(), Some("plan"));
+        let mut late = drafts.clone();
+        drafts.is_in("s", Some(&ask));
+        assert_eq!(look(&mut drafts, &[], 3).as_deref(), Some("plan"));
+        drafts.is_in("s", Some(&plan));
+        assert_eq!(look(&mut drafts, &[], 3), None);
+        assert_eq!(look(&mut late, &[], 500), None, "nothing says which it is in");
+        // It failed, so the choice waits for another text.
+        drafts.choose_mode("s", plan.clone(), None);
+        leaves(&mut drafts);
+        look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(7, "next") }], 2);
+        assert_eq!((drafts.mode("s", Some(&can(&[&plan]))), drafts.mode("s", Some(&can(&[])))), (Some(plan), None));
     }
 
     #[test]

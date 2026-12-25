@@ -19,7 +19,7 @@ struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
 gpui_kit::assets::icon_assets!(More, [
-    Archive, ArchiveRestore, ArrowUpRight, Bot, Brain, ChartColumn, CircleArrowDown, CircleDashed, CircleDot, Code, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileDiff, FileBraces, FileCode, FileText, FolderDown, FolderGit2, Forward, Gauge, GitBranch, GripVertical, Keyboard, MessageSquare, FoldVertical, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Image, Laptop, ListEnd, ListTree, LogIn, Monitor, Paperclip, Pencil, Pin, PinOff, Plug, Split, SquareArrowRight, SquareDot, SquareKanban,
+    Archive, ArchiveRestore, ArrowUpRight, Bot, Brain, ChartColumn, CircleArrowDown, CircleDashed, CircleDot, Code, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileDiff, FileBraces, FileCode, FileText, FolderDown, FolderGit2, Forward, Gauge, GitBranch, GripVertical, Hand, Infinity, Keyboard, ListChecks, MessageSquare, FoldVertical, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Image, Laptop, ListEnd, ListTree, LogIn, Monitor, Paperclip, Pencil, Pin, PinOff, Plug, ShieldCheck, ShieldOff, Split, SquareArrowRight, SquareDot, SquareKanban,
     SquareMinus, SquarePlus, SquareSlash, TextWrap, Trash, UnfoldVertical, Unplug, Wrench,
 ]);
 
@@ -78,6 +78,22 @@ pub fn agent(agent: Option<Agent>) -> Icon {
         Some(Agent::Cursor) => Icon::empty().path("agents/cursor.svg"),
         None => Icon::new(IconName::SquareTerminal),
     }
+}
+
+/// How an agent works, by the id of its mode. One that a person made has the sign of an agent.
+pub fn mode(id: Option<&str>) -> Icon {
+    use assets::IconName::*;
+    Icon::new(match id {
+        None => CircleDashed,
+        Some("default" | "interactive") => Hand,
+        Some("acceptEdits" | "workspace" | "build") => Pencil,
+        Some("plan") => ListChecks,
+        Some("read-only") => Eye,
+        Some("auto" | "approve-for-me" | "dontAsk") => ShieldCheck,
+        Some("autopilot") => Infinity,
+        Some("bypassPermissions" | "full-access") => ShieldOff,
+        Some(_) => Bot,
+    })
 }
 
 /// An agent's mark in quiet grey, with its name.

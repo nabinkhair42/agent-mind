@@ -1,10 +1,10 @@
-//! The menu that a model is chosen from: the models, and beside each one how hard it can think. New task and the prompt
-//! box of a session share it. The kit's own menu can neither choose nor mark a row that opens another menu, and closes
+//! The menu that a model or a mode is chosen from: the models, and beside each one how hard it can think. New task and the
+//! prompt box of a session share it. The kit's own menu can neither choose nor mark a row that opens another menu, and closes
 //! that menu when the pointer crosses the next row on its way to it.
 
-use super::picker;
+use super::{icons, picker};
 use crate::theme;
-use agentmind_desktop::app::Model;
+use agentmind_desktop::app::{Mode, Model};
 use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words;
 use gpui_kit::accesskit::Toggled;
@@ -25,6 +25,7 @@ const REST: Duration = Duration::from_millis(250);
 
 type Take = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type Pick = Rc<dyn Fn(Picked, &mut App)>;
+pub type PickMode = Rc<dyn Fn(Option<Mode>, &mut App)>;
 
 #[derive(Clone)]
 pub enum Row {
@@ -40,6 +41,8 @@ pub struct Item {
     pub icon: Option<Box<Icon>>,
     /// Quiet words at its end.
     pub note: Option<SharedString>,
+    /// What it means, in one quiet line below its name.
+    pub about: Option<SharedString>,
     /// It is what holds now.
     pub now: bool,
     pub take: Option<Take>,
@@ -81,6 +84,18 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     let now = more.iter().any(|row| row.item().is_some_and(|item| item.now));
     let last = (!more.is_empty()).then(|| Row::Item(Item { name: "More models".into(), now, beside: more, ..Item::default() }));
     main.into_iter().map(row).chain(last).collect()
+}
+
+/// The modes with what each allows. `free` is the line of a first row that leaves it to the agent, where that is possible.
+pub fn modes(all: &[Mode], now: Option<&str>, free: Option<String>, pick: PickMode) -> Vec<Row> {
+    let row = |mode: Option<&Mode>, name: &str, about: &str| {
+        let (pick, picked, id) = (pick.clone(), mode.cloned(), mode.map(|mode| mode.id.as_str()));
+        let take = move |_: &mut Window, cx: &mut App| pick(picked.clone(), cx);
+        let about = Some(about.to_string().into()).filter(|about: &SharedString| !about.is_empty());
+        Row::Item(Item { name: name.to_string().into(), icon: Some(Box::new(icons::mode(id))), about, now: id == now, take: Some(Rc::new(take)), ..Item::default() })
+    };
+    let first = free.map(|about| row(None, "Default", &about));
+    first.into_iter().chain(all.iter().map(|mode| row(Some(mode), &mode.name, &mode.about))).collect()
 }
 
 /// The words of the button: "Opus 5.5 · High". The strength is quieter.
@@ -234,7 +249,7 @@ impl Menu {
         let open = lit && self.lit.len() > level + 1;
         let icon = |icon| Icon::new(icon).with_size(theme::SMALL_ICON).flex_none();
         let note = item.note.clone().map(|note| div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note));
-        let label = format!("{}{}", item.name, item.note.as_ref().map(|note| format!(", {note}")).unwrap_or_default());
+        let label = [Some(&item.name), item.note.as_ref(), item.about.as_ref()].into_iter().flatten().map(SharedString::as_ref).collect::<Vec<_>>().join(", ");
         let end = match item.beside.is_empty() {
             false => Some(icon(IconName::ChevronRight).text_color(quiet).into_any_element()),
             true => chevrons.then(|| div().flex_none().w(theme::SMALL_ICON).into_any_element()),
@@ -249,8 +264,15 @@ impl Menu {
             .when(!item.beside.is_empty(), |d| d.aria_expanded(open))
             .when(lit && self.keyed() == level, |d| d.aria_active_descendant())
             .when(lit, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
+            .when(item.about.is_some(), |d| d.h_auto().py(theme::TIGHT))
             .children(item.icon.clone().map(|icon| (*icon).with_size(theme::ICON).flex_none()))
-            .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
+            .child(match &item.about {
+                Some(about) => {
+                    let about = div().truncate().text_size(theme::SMALL).text_color(quiet).child(about.clone());
+                    v_flex().flex_1().min_w_0().child(div().truncate().child(item.name.clone())).child(about)
+                }
+                None => div().flex_1().min_w_0().truncate().child(item.name.clone()),
+            })
             .children(note)
             .children(item.now.then(|| icon(IconName::Check)))
             .children(end)
@@ -388,10 +410,24 @@ impl Opener {
     }
 
     pub fn draw<T: 'static>(this: &Entity<Self>, name: &'static str, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, button: Button, cx: &App) -> impl IntoElement + use<T> {
+        Self::hang(this, name, owner, rows, button, false, cx)
+    }
+
+    /// The button of a mode, which stands before the send button. In a narrow box only its icon is left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_mode<T: 'static>(this: &Entity<Self>, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, id: Option<&str>, name: String, narrow: bool, disabled: bool, cx: &App) -> impl IntoElement + use<T> {
+        let said = format!("Mode: {name}");
+        let words = label(if narrow { String::new() } else { name }, None, cx);
+        let button = picker::button("Mode", icons::mode(id), words, false, true, this.read(cx).is_open(), disabled, cx).when(narrow, |b| b.tooltip(said.clone()));
+        div().flex_none().max_w(theme::COMPUTER).child(Self::hang(this, "Mode", owner, rows, button.accessibility_label(said), true, cx))
+    }
+
+    /// `right` lets the menu end where the button does.
+    fn hang<T: 'static>(this: &Entity<Self>, name: &'static str, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, button: Button, right: bool, cx: &App) -> impl IntoElement + use<T> {
         let menu = this.read(cx).open.as_ref().map(|(menu, _)| menu.clone());
         let (view, owner) = (this.clone(), owner.clone());
         Popover::new((name, 1usize))
-            .anchor(Anchor::BottomLeft)
+            .anchor(if right { Anchor::BottomRight } else { Anchor::BottomLeft })
             .offset(theme::TIGHT)
             .appearance(false)
             // The menu closes itself, and knows which others belong to it.
@@ -399,7 +435,7 @@ impl Opener {
             .open(menu.is_some())
             .on_open_change(move |open, window, cx| Self::show(&view, *open, name, &owner, rows, window, cx))
             .trigger(button.track_focus(&this.read(cx).button))
-            .content(move |_, _, _| div().ml(-picker::ASIDE).children(menu.clone()))
+            .content(move |_, _, _| div().map(|d| if right { d.mr(-picker::ASIDE) } else { d.ml(-picker::ASIDE) }).children(menu.clone()))
     }
 }
 
