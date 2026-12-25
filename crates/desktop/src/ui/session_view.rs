@@ -536,9 +536,12 @@ impl SessionView {
             (Tab::Commits, _) => still(&self.commits, window),
             (Tab::Agents, _) => still(&self.agents, window),
         };
+        // The page header ends with a line here too, where it goes over the panel.
+        let below = bar.is_some() && (self.narrow(window) || buttons_at_right(window, cx));
         v_flex()
             .size_full()
             .bg(canvas)
+            .when(below, |d| d.border_t_1().border_color(cx.theme().border))
             .children(bar.map(|bar| div().id("side-header").flex_none().w_full().child(bar)))
             .child(div().flex_1().min_h_0().border_t_1().border_color(cx.theme().border).child(body))
     }
