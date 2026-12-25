@@ -554,17 +554,23 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
     }
 }
 
-/// Many files read and searches in one line, in three parts: "Looked at", "6 files", "and searched twice".
-pub fn looked(files: usize, searches: usize) -> (&'static str, String, String) {
+/// What stands beside the mark of an agent that works when nobody knows more. It is no step, and changes now and then.
+pub fn calm(seconds: i64) -> &'static str {
+    const WORDS: [&str; 10] = ["Pondering…", "Mulling it over…", "Turning it over…", "Weighing it up…", "Piecing it together…", "Thinking it through…", "Taking a closer look…", "Untangling it…", "Working it out…", "Taking its time…"];
+    WORDS[(seconds.max(0) / 8) as usize % WORDS.len()]
+}
+
+/// Many files read and searches in one line, in three parts: "Read", "6 files", "and searched twice".
+pub fn looked(files: usize, searches: usize, running: bool) -> (&'static str, String, String) {
     let times = match searches {
         1 => "once".into(),
         2 => "twice".into(),
         n => format!("{} times", number(n)),
     };
     match (files, searches) {
-        (0, _) => ("Searched", times, String::new()),
-        (files, 0) => ("Looked at", count(files, "file"), String::new()),
-        (files, _) => ("Looked at", count(files, "file"), format!("and searched {times}")),
+        (0, _) => (if running { "Searching" } else { "Searched" }, times, String::new()),
+        (files, 0) => (step(Kind::Read, running), count(files, "file"), String::new()),
+        (files, _) => (step(Kind::Read, running), count(files, "file"), format!("and searched {times}")),
     }
 }
 
@@ -724,8 +730,9 @@ mod tests {
         assert_eq!([worked(Some(7230), 0, 0, false), worked(Some(3700), 0, 0, false)], ["Worked for 2 h", "Worked for 1 h 1 min"]);
         assert_eq!([worked(None, 2, 1, true), worked(Some(0), 1, 0, false)], ["2 files · 1 commit", "1 file"]);
         assert_eq!([None, Some(900), Some(22_400), Some(80_000), Some(3_900_000)].map(took), ["", "", "22 s", "1 min 20 s", "1 h 5 min"]);
-        let looked = |files, searches| { let (verb, what, rest) = looked(files, searches); format!("{verb} {what} {rest}") };
-        assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Looked at 6 files and searched twice", "Looked at 1 file ", "Searched 7 times "]);
+        let looked = |files, searches| { let (verb, what, rest) = looked(files, searches, false); format!("{verb} {what} {rest}") };
+        assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Read 6 files and searched twice", "Read 1 file ", "Searched 7 times "]);
+        assert_eq!([0, 7, 8, 80, -3].map(calm), ["Pondering…", "Pondering…", "Mulling it over…", "Pondering…", "Pondering…"]);
         assert_eq!([thinking(true, None), thinking(true, Some(9)), thinking(false, None)], ["Thinking", "Thinking", "Thought"]);
         assert_eq!([0, 2_810, 65_000].map(|ms| thinking(false, Some(ms))), ["Thought for 1 s", "Thought for 3 s", "Thought for 1 min"]);
         let end = |at: &str, seconds| ended(&Ended { at: at.into(), seconds }, "2026-01-31");

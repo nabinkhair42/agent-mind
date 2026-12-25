@@ -106,7 +106,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 | Agent | Source | Thinking | Words while they are written | Steps |
 |---|---|---|---|---|
 | Claude Code with the add-on | the add-on in the session | while it thinks, where Claude Code has the text | yes | yes |
-| Claude Code without it, and its sub-agents | the end of the transcript | when a thought is over | no, whole messages | yes |
+| Claude Code without it, also a session that began before the add-on, and its sub-agents | the end of the transcript | when the answer it belongs to is done | no, whole messages | yes |
 | Codex, in its shared server | that server | the summary, while it is written | yes | yes |
 | Codex elsewhere, also a finished session that a follow-up started again | the end of the transcript | the summary, when it is over | no, whole messages | yes |
 | Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
@@ -116,6 +116,8 @@ The page on screen, and nothing else, also follows what its agent does at this m
 
 - **VS Code:** `subscribe` with `view: {turns: 1}` gives the running turn so far, and then an `action` for each piece. The first piece of a text comes in `chat/responsePart`, the others as deltas. While somebody is subscribed, the host keeps the session loaded and warns whoever opens it in a terminal, so AgentMind unsubscribes when the page closes or another one covers it. A host may ping while a chat rests, and that is no message. The input of a tool with the status `streaming` is only half of it and is not shown. Each connection needs a `clientId` of its own. The first turn of a new chat has no stream, because the host names Copilot's id only after the first answer. The same host also runs Claude and Codex chats. They have no stream here, because their ids are not known to be those of the transcripts.
 - **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
+- **Claude Code writes the rows of one answer together,** when that answer is done: its thought, its text and its tools. The result of each tool follows when the tool ends. So without the add-on a long thought shows nothing new until it is over, and the page says only that it works.
+- **A stream can be there and say little.** The add-on does not say how a tool ended, or what was done before the page opened. That comes from the transcript, by the id of the tool. When the transcript is more than five seconds ahead of the stream, the page shows the transcript.
 - **After a lost stream** AgentMind connects anew and starts with all that runs. VS Code's `reconnect` is not needed for that.
 - **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
 - **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
