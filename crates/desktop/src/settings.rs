@@ -1,13 +1,13 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME, Over, Step, Why};
+use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
-use crate::words::{self, ago, count};
+use crate::words::{self, AddOn, ago, count};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -224,6 +224,7 @@ pub struct Standing {
     /// What to do about it, and the command for that.
     pub step: Option<String>,
     pub command: Option<String>,
+    pub add_on: Option<AddOn>,
 }
 
 fn sessions_here(agent: Agent, sessions: &[Arc<Session>]) -> impl Iterator<Item = &Arc<Session>> {
@@ -235,13 +236,12 @@ pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bo
     *state == AgentState::NotFound && sessions_here(agent, sessions).next().is_none()
 }
 
-/// Whether an agent is on this computer and follow-ups reach it. `install` is the command that installs the mod, when
-/// there is one.
-pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], install: Option<&str>) -> Standing {
+/// Whether an agent is on this computer and follow-ups reach it.
+pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
-    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
+    let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into), add_on: None };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
         AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro) => ("", &FollowUps::Ready),
@@ -258,15 +258,12 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
             step("Update needed", &line, "Run this command in a terminal to update it. Then restart its open sessions.", Some("claude update"))
         }
         FollowUps::ModMissing => {
-            let how = match install {
-                Some(_) => "Run this command in a terminal to install it. It changes your Claude Code settings.",
-                None => "To install it, follow crates/messaging/claude-mod/README.md in the source code of AgentMind. That changes your Claude Code settings.",
-            };
-            step("Mod missing", "Follow-ups do not reach it, because the AgentMind mod is not installed in it.", how, install)
+            let line = "Follow-ups do not reach its open sessions, because Claude Code has no AgentMind add-on yet.";
+            Standing { add_on: Some(AddOn::Add), ..step("Add-on missing", line, "Adding it changes your Claude Code settings. You can remove it here again.", None) }
         }
         FollowUps::ModOff => {
-            let how = "Run this command in a terminal to switch it on. It changes your Claude Code settings.";
-            step("Mod off", "Follow-ups do not reach it, because the AgentMind mod is switched off in it.", how, Some("claude plugin enable agentmind@agentmind"))
+            let line = "Follow-ups do not reach its open sessions, because the AgentMind add-on is switched off in Claude Code.";
+            Standing { add_on: Some(AddOn::SwitchOn), ..step("Add-on off", line, "Switching it on changes your Claude Code settings.", None) }
         }
         // The sessions tell sooner than the agent's program when one was restarted.
         FollowUps::Ready | FollowUps::RestartNeeded => {
@@ -282,8 +279,15 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
                 Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
                 Agent::Copilot if all == can => Standing { line: format!("{line} In a terminal, its sessions take none."), ..Standing::default() },
+                Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
+                Agent::Claude => {
+                    let (needs, how, command) = match loads_alone(version) {
+                        true => ("Add-on not started", "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
+                        false => ("Restart needed", "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
+                    };
+                    Standing { add_on: Some(AddOn::Remove), ..step(needs, &line, how, command) }
+                }
                 _ if all == can => Standing { line, ..Standing::default() },
-                Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
                 // Nothing the person must do: such a session cannot take any.
                 Agent::Codex => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
                 Agent::Copilot => Standing { line: format!("{line} Only sessions in VS Code take them."), ..Standing::default() },
@@ -293,11 +297,11 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
     }
 }
 
-/// The command that installs the mod which came with the running app. None when the app is not installed: Claude Code
+/// The add-on that came with the running app, and the program it calls. None when the app is not installed: Claude Code
 /// keeps these paths, so they must last.
-pub fn install_command(app: &Path) -> Option<String> {
+fn add_on(app: &Path) -> Option<(PathBuf, PathBuf)> {
     let folder = app.parent()?;
-    let (installed, claude_mod) = if cfg!(target_os = "macos") {
+    let (installed, add_on) = if cfg!(target_os = "macos") {
         (app.starts_with("/Applications"), folder.parent()?.join("Resources/claude-mod"))
     } else if cfg!(windows) {
         (true, folder.join("claude-mod"))
@@ -305,9 +309,16 @@ pub fn install_command(app: &Path) -> Option<String> {
         (true, folder.parent()?.join("share/agentmind/claude-mod"))
     };
     let program = folder.join(format!("agentmind{}", std::env::consts::EXE_SUFFIX));
-    (installed && claude_mod.is_dir() && program.is_file()).then(|| {
-        format!(r#"claude plugin install agentmind --marketplace "{}" --config "program={}""#, claude_mod.display(), program.display())
-    })
+    (installed && add_on.is_dir() && program.is_file()).then_some((add_on, program))
+}
+
+/// Does what the person clicked. Takes up to a minute.
+pub fn change_add_on(backend: &App, change: AddOn) -> Reply<()> {
+    if change == AddOn::Remove {
+        return backend.remove_claude_mod();
+    }
+    let place = std::env::current_exe().ok().and_then(|app| add_on(&app));
+    backend.add_claude_mod(place.as_ref().map(|(add_on, program)| (add_on.as_path(), program.as_path())))
 }
 
 #[cfg(test)]
@@ -474,21 +485,23 @@ mod tests {
     fn an_agent_says_what_it_needs() {
         let found = |follow_ups| AgentState::Found { version: "2.1.0".into(), follow_ups };
         let says = |state: AgentState, sessions: &[Arc<Session>]| {
-            let all = standing(Agent::Claude, &state, sessions, None);
+            let all = standing(Agent::Claude, &state, sessions);
             (all.needs.unwrap_or_default(), all.line, all.command.unwrap_or_default())
         };
         let (free, stuck) = (session("a", false), session("a", true));
         assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
         assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
-        let line = |agent| standing(agent, &AgentState::NotFound, &[], None).line;
+        let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
         assert_eq!(line(Agent::Copilot), "Follow-ups reach it. No session is open. In a terminal, its sessions take none.");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
-        assert_eq!(says(found(FollowUps::ModOff), &[]).2, "claude plugin enable agentmind@agentmind");
-        assert_eq!(says(found(FollowUps::ModMissing), &[]).2, "", "without an installed app there is no command to show");
+        let add_on = |follow_ups| standing(Agent::Claude, &found(follow_ups), &[]).add_on;
+        assert_eq!([FollowUps::ModMissing, FollowUps::ModOff, FollowUps::Ready, FollowUps::UpdateNeeded].map(add_on), [Some(AddOn::Add), Some(AddOn::SwitchOn), Some(AddOn::Remove), None]);
+        let new = AgentState::Found { version: "2.1.339".into(), follow_ups: FollowUps::Ready };
+        assert_eq!(standing(Agent::Claude, &new, &[session("a", true)]).command, None, "it starts the add-on by itself");
         let old = "Follow-ups do not reach it, because version 2.1.0 is too old. They need version 2.1.333 or later.";
         assert_eq!(says(found(FollowUps::UpdateNeeded), &[]), ("Update needed", old.into(), "claude update".into()));
         let missing = says(AgentState::NotFound, &[]);

@@ -5,7 +5,7 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, agent, models};
+pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 
 use agentmind::models::Choice;
 use agentmind::store::Store;
@@ -63,8 +63,15 @@ pub struct LiveSession {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Blocked {
     InstallPlugin,
+    /// The mod is there but switched off.
+    ModOff,
     UpdateClaude,
+    /// The mod is on, but this session has not loaded it: with an older Claude Code the person has to say so.
     RestartSession,
+    /// The same with one that loads it by itself.
+    Starting,
+    /// Claude Code did not say whether it has the mod.
+    NoAnswer,
     /// A Codex session that was not started in a terminal.
     TerminalOnly,
 }
@@ -92,12 +99,22 @@ pub enum FollowUps {
     UpdateNeeded,
 }
 
+/// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
+pub const ADD_ON_MISSING: &str = "Claude Code has no AgentMind add-on yet, which hands over what you write here.";
+pub const ADD_ON_OFF: &str = "The AgentMind add-on is switched off in Claude Code.";
+pub const ADD_ON_RELOAD: &str = "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
+pub const ADD_ON_STARTING: &str = "The AgentMind add-on has not started in this session yet. If that stays so, restart the session.";
+pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the AgentMind add-on.";
+
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
-            Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
-            Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
+            Self::InstallPlugin => ADD_ON_MISSING,
+            Self::ModOff => ADD_ON_OFF,
+            Self::RestartSession => ADD_ON_RELOAD,
+            Self::Starting => ADD_ON_STARTING,
+            Self::NoAnswer => CLAUDE_SILENT,
             Self::TerminalOnly => "Codex sessions can only receive follow-ups when they were started in a terminal.",
         })
     }

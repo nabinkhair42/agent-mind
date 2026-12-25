@@ -21,6 +21,11 @@ const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 /// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
 const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
+/// To add the mod or take it away.
+const CHANGE: Duration = Duration::from_secs(60);
+const ADD_ON: &str = "agentmind@agentmind";
+/// The first Claude Code whose open sessions load a new add-on by themselves.
+const LOADS_ALONE: &str = "2.1.339";
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
@@ -59,13 +64,16 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
+type Last<T> = Mutex<Option<(Instant, T)>>;
+/// What each agent's program said. Its own lock for each, because one may take long to answer.
+static STATES: Mutex<BTreeMap<&str, Arc<Last<AgentState>>>> = Mutex::new(BTreeMap::new());
+/// Why Claude Code's sessions without a mod have none.
+static NO_MOD: Last<Blocked> = Mutex::new(None);
+
 /// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
 /// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
 pub fn agent(agent: Agent, restart: bool) -> AgentState {
-    type Last = Arc<Mutex<Option<(Instant, AgentState)>>>;
-    static LAST: Mutex<BTreeMap<&str, Last>> = Mutex::new(BTreeMap::new());
-    // Its own lock for each, because one may take long to answer.
-    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
+    let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
         *last = None;
@@ -108,18 +116,57 @@ fn claude_mod() -> Res<FollowUps> {
 
 fn mod_in(listed: &str) -> Res<FollowUps> {
     let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
-    Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
+    Ok(match plugins.iter().find(|p| p["id"] == ADD_ON) {
         Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
         Some(_) => FollowUps::ModOff,
         None => FollowUps::ModMissing,
     })
 }
 
+/// Whether the open sessions of this Claude Code start a new add-on by themselves. Before, a person has to say so in each.
+pub fn loads_alone(version: &str) -> bool {
+    !older(version, LOADS_ALONE)
+}
+
+/// Adds the mod to Claude Code, or switches it on. Changes the person's settings, so only after their click. `place` is the
+/// folder of the mod and the `agentmind` program, which Claude Code remembers. Doing it twice changes nothing.
+pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let done = match claude_mod()? {
+        FollowUps::ModOff => change(&["enable", ADD_ON]),
+        FollowUps::ModMissing => {
+            let paths = place.and_then(|(folder, program)| Some((folder.to_str()?, program.to_str()?)));
+            let (folder, program) = paths.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
+            change(&["install", "agentmind", "--marketplace", folder, "--config", &format!("program={program}")])
+        }
+        _ => Ok(()),
+    };
+    forget();
+    done
+}
+
+/// Takes the mod away again, with everything that `add_mod` wrote into Claude Code's settings.
+pub fn remove_mod() -> Res<()> {
+    let done = change(&["uninstall", ADD_ON]).and_then(|_| change(&["marketplace", "remove", "agentmind"]));
+    forget();
+    done
+}
+
+fn change(args: &[&str]) -> Res<()> {
+    run("claude", &[&["plugin"], args].concat(), None, CHANGE)?.checked().map(drop)
+}
+
+/// What Claude Code said about the mod before is no longer true.
+fn forget() {
+    STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(Agent::Claude.name());
+    *NO_MOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
 /// sessions every few seconds.
 fn no_plugin() -> Blocked {
-    static LAST: Mutex<Option<(Instant, Blocked)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = NO_MOD.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, why)) = *last
         && at.elapsed() < Duration::from_secs(30)
     {
@@ -127,8 +174,12 @@ fn no_plugin() -> Blocked {
     }
     let why = match ask_agent(Agent::Claude) {
         Ok(AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. }) => Blocked::UpdateClaude,
+        Ok(AgentState::Found { follow_ups: FollowUps::Ready, version }) if loads_alone(&version) => Blocked::Starting,
         Ok(AgentState::Found { follow_ups: FollowUps::Ready, .. }) => Blocked::RestartSession,
-        _ => Blocked::InstallPlugin,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModOff, .. }) => Blocked::ModOff,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModMissing, .. }) => Blocked::InstallPlugin,
+        // It may be there, so nobody is told to add it.
+        _ => Blocked::NoAnswer,
     };
     *last = Some((Instant::now(), why));
     why

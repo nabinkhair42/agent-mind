@@ -328,7 +328,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
         assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
-        let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1\r\n ").unwrap()).unwrap();
+        let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
         assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
     }
 

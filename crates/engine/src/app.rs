@@ -17,7 +17,7 @@ pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING, unsure};
+pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, MAX_BYTES, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -523,6 +523,26 @@ impl App {
             AgentState::Failed(why) => AgentState::Failed(hide(&why)),
             state => state,
         }
+    }
+
+    /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
+    /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
+    pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {
+        messaging::add_mod(place).map_err(|e| hide(&text(e)))?;
+        for _ in 0..10 {
+            self.agents.wake();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if !self.agents.live().values().any(|s| s.agent == Agent::Claude.name() && !s.can_send) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_claude_mod(&self) -> Reply<()> {
+        let done = messaging::remove_mod().map_err(|e| hide(&text(e)));
+        self.agents.wake();
+        done
     }
 
     /// The name teammates see for this computer.

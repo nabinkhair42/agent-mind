@@ -13,7 +13,8 @@ use crate::theme;
 use agentmind_desktop::app::Followup;
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::words::{self, Step};
+use agentmind_desktop::settings::change_add_on;
+use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -70,6 +71,8 @@ pub struct Composer {
     focused: bool,
     /// The box has no room for words beside the names.
     narrow: bool,
+    /// The add-on of Claude Code is being added, which every open session of it waits for.
+    adding: bool,
     _watch: Subscription,
 }
 
@@ -116,6 +119,7 @@ impl Composer {
             ringed: false,
             focused: false,
             narrow: false,
+            adding: false,
             _watch: watch,
         }
     }
@@ -454,11 +458,35 @@ impl Composer {
         .detach();
     }
 
+    /// Adds the add-on to Claude Code, or switches it on.
+    fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        self.adding = true;
+        self.shared.drafts().forgive(&id);
+        cx.notify();
+        let shared = self.shared.clone();
+        cx.spawn(async move |this, cx| {
+            let backend = shared.backend.clone();
+            if let Err(why) = cx.background_spawn(async move { change_add_on(&backend, change) }).await {
+                shared.drafts().trouble(&id, format!("The add-on was not added. {}", words::plainly(&why)));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.adding = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The button for the one thing that can be done about what the line says.
     fn step_button(&self, step: Step, session: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
         let path = session.folder.clone().filter(|_| session.computer.is_none());
         Some(match step {
             Step::Continue => small_button("go-on", "Continue", cx).disabled(self.is_busy()).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))).into_any_element(),
+            Step::AddOn(change) => {
+                let label = if self.adding { "Adding it…" } else { change.name() };
+                small_button("add-on", label, cx).disabled(self.adding).on_click(cx.listener(move |this, _, _, cx| this.add(change, cx))).into_any_element()
+            }
             Step::OpenIn => {
                 let path = path?;
                 small_button("open-in", "Open in", cx).dropdown_menu(move |menu, _, _| session_menu::places(menu, &path)).into_any_element()
