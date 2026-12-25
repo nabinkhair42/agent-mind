@@ -16,3 +16,7 @@ ruzstd.workspace = true
 [[test]]
 name = "fake_agents"
 harness = false # It also plays the agents.
+
+[[test]]
+name = "claude_goes_on"
+harness = false

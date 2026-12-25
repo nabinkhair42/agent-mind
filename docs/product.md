@@ -65,14 +65,20 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
-| Send to an open Codex session that was started in a terminal | Built |
+| Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
+| Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
+| A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
+| A teammate's follow-up starts a finished session only where AgentMind knows that it then has no full access: in Claude Code, and in Codex when its rights are known. In OpenCode and Copilot never. The teammate's window says so before they write. A person's own second computer counts as a teammate too, so this limit holds there as well | Built in the engine; tested with stand-in agents |
+| A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check. A teammate's goes on in the mode that asks, where it asked less | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
+| An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through an add-on that one click in the box or in Settings adds, and one in Settings removes | Built; the click was tried with a stand-in only |
 | Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
 | Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it, and the box offers to open VS Code | Built |
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again | Built |
-| Send one waiting follow-up into the running turn, for OpenCode and for Copilot in VS Code | Built |
+| Send one waiting follow-up into the running turn, for Claude Code, OpenCode and for Copilot in VS Code | Built; tried with stand-in models on macOS |
 | Say that nobody knows what a session does while its agent does not answer | Built |
+| Follow what a Claude Code session with the add-on thinks, writes and does at this moment, piece by piece, also when a follow-up started it again. A finished Codex session shows whole thoughts and messages | Built; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Built, by dragging or with the keyboard |
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |
@@ -118,7 +124,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |
-| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they wait on that computer until it is open again, and the window says so. Tried between two engines on one computer |
+| Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they start it again there, wait until it is open, or fail with the reason, depending on its agent and its rights. Tried between two engines on one computer |
 
 ## Platforms
 
@@ -137,7 +143,6 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
-- **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **Copilot sessions in a terminal, and Antigravity and Kiro sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.

@@ -109,6 +109,8 @@ impl Folders {
 pub struct Agents {
     /// By the agent's name. One that is missing was not asked yet.
     said: Mutex<HashMap<&'static str, Said>>,
+    /// By the agent's name, what `messaging::goes_on` said last.
+    goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
     /// VS Code ran when its sessions were last asked for.
     vscode: AtomicBool,
     /// Every transcript was read once since the start.
@@ -287,6 +289,12 @@ impl Agents {
         let new = before.is_none_or(|before| (before.known, &before.live) != (now.known, &now.live));
         all.insert(agent.name(), now);
         new
+    }
+
+    /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. False while
+    /// nobody has asked it.
+    pub fn goes_on(&self, agent: Agent) -> Result<bool, messaging::Blocked> {
+        held(&self.goes_on).get(agent.name()).copied().unwrap_or(Ok(false))
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
@@ -566,9 +574,10 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
 /// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
 /// hundred times as long as the agent took to answer, because a question can start its whole program.
 fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+    let store = Store::open(&folders.graph())?;
     loop {
         let asked = Instant::now();
-        let answer = safely(|| messaging::live_sessions(&folders.homes(), agent));
+        let answer = safely(|| messaging::live_sessions(&store, &folders.homes(), agent));
         if agent == Agent::Copilot {
             let runs = answer.as_ref().map_or(true, |open| !open.is_empty()) || messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
@@ -581,6 +590,11 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
             changed();
             // One of its sessions may be free now.
             agents.wake_parts(&[Part::Send(agent)]);
+        }
+        // Afterwards, because an agent that does not answer takes ten seconds.
+        let now = messaging::goes_on(agent);
+        if held(&agents.goes_on).insert(agent.name(), now) != Some(now) {
+            changed();
         }
         if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {
             return Ok(());

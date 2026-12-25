@@ -9,7 +9,7 @@ use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id}
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
-use crate::turns::{Turn, Why};
+use crate::turns::{Rights, Turn, Why};
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -293,10 +293,11 @@ impl Ingester {
             return Ok(false);
         }
         let key = plain.to_string_lossy();
-        // A session without `used` is from a graph that knew no models.
-        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4))";
+        // A session without `used`, or one of Codex without `rights`, is from a graph that did not look for them.
+        let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4)
+            AND (?5 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
         let helper = agent == Agent::Claude && parent_session(path).is_some();
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper), |r| r.get(0))? {
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex), |r| r.get(0))? {
             self.seen.insert(path.into(), state);
             return Ok(false);
         }
@@ -501,6 +502,12 @@ impl Ingester {
         }
         pass.src.used = Some(used);
         pass.src.noted |= start == 0;
+        if agent == Agent::Codex && pass.last.rights.is_none() {
+            if start > 0 {
+                pass.last = codex_turns(path, pass.src.offset)?;
+            }
+            pass.last.rights.get_or_insert(None);
+        }
         if !pass.subagent && pass.last != known {
             pass.last.save(&tx, &pass.src.session)?;
         }
@@ -820,7 +827,7 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)"|"subtype":"turn_duration""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)"|"subtype":"turn_duration""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
@@ -930,8 +937,17 @@ fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
 
 fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
-    // Rows from before Claude Code recorded an origin have none.
-    let human = |row: &Value| matches!(row["origin"]["kind"].as_str(), None | Some("human"));
+    // Rows from before Claude Code recorded an origin have none. A mod hands over follow-ups, and that of AgentMind also
+    // those of teammates.
+    let human = |row: &Value| match row["origin"]["kind"].as_str() {
+        None | Some("human") => true,
+        Some("plugin") => row["origin"]["asUser"] == true || row["origin"]["name"] == "agentmind",
+        _ => false,
+    };
+    // Beside each prompt, and in a row of its own when the person chose another one.
+    if let Some(mode) = row["permissionMode"].as_str().filter(|_| !pass.subagent && row["isSidechain"] != true) {
+        pass.last.rights = Some(Rights::of_claude(mode));
+    }
     match row["type"].as_str() {
         Some("custom-title") => {
             pass.src.title = clean(row["customTitle"].as_str().unwrap_or_default());
@@ -943,7 +959,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let queued = &row["attachment"];
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
             if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
-                out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", text, true)));
+                out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", unframed(text), true)));
             }
         }
         Some(who @ ("user" | "assistant")) => {
@@ -972,7 +988,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             // Nobody types to a subagent: its prompts come from the agent that leads it.
             if human(row) || pass.subagent {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
-                out.extend(texts(content).filter_map(|text| said(who, text, typed)));
+                out.extend(texts(content).filter_map(|text| said(who, unframed(text), typed)));
             }
             out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
@@ -1025,8 +1041,13 @@ pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
 fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
-        Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
-            pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
+        Some(kind @ ("session_meta" | "turn_context")) => {
+            if pass.src.cwd.is_empty() {
+                pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
+            }
+            if kind == "turn_context" {
+                pass.last.rights = Some(Rights::of_codex(p));
+            }
         }
         Some("event_msg" | "response_item") if thought(Agent::Codex, row).is_some() => {
             pass.key = thought_id(row).map(String::from);
@@ -1084,6 +1105,20 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// How the last turn went, from the part of a transcript that was read when nobody kept it.
+fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
+    static TURNS: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
+    let (mut pass, mut line, mut rows) = (Pass::new(Source::default(), None), Vec::new(), open(path, 0)?.take(end));
+    while rows.read_until(b'\n', &mut line)? > 0 {
+        if TURNS.is_match(&line) {
+            codex_events(&serde_json::from_slice(&line).unwrap_or_default(), &mut pass);
+        }
+        line.clear();
+    }
+    Ok(pass.last)
 }
 
 /// A turn of Codex ended with an error. The limit that is used up was named before that.
@@ -1199,6 +1234,12 @@ fn imported(path: &Path, thread: &str) -> Option<bool> {
     let list: Value = serde_json::from_str(&std::fs::read_to_string(list).ok()?).ok()?;
     let record = list["records"].as_array()?.iter().find(|r| r["imported_thread_id"] == thread)?;
     Some(record["source_path"].as_str().is_some_and(|p| Path::new(p).exists()))
+}
+
+/// Without what Claude Code writes around a follow-up of a teammate, which comes as the message of a mod.
+fn unframed(text: &str) -> &str {
+    let Some(text) = text.strip_prefix("The agentmind plugin sent a message:\n") else { return text };
+    text.rsplit_once("\n\nThis is how Claude Code surfaces ").map_or(text, |(text, _)| text)
 }
 
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
@@ -1447,6 +1488,8 @@ mod tests {
         assert_eq!(read_codex(ends("server_overloaded")), Some((Error, None)));
         read_codex(limits(12.));
         assert_eq!(read_codex(ends("api_key_spend_limit_exceeded")), Some((Credit, None)));
+        let context = json!({"type":"turn_context","timestamp":"2026-12-24T01:30:00.000Z","payload":{"sandbox_policy":{"type":"workspace-write"}}});
+        File::options().append(true).open(&codex).unwrap().write_all(format!("{context}\n").as_bytes()).unwrap();
 
         let (id, copilot) = ("c1", dir.join("session-state/c1/events.jsonl"));
         let mut read_copilot = |kind: &str, data: Value| read(Agent::Copilot, id, &copilot, json!({"type":kind,"data":data}));
@@ -1455,11 +1498,36 @@ mod tests {
         assert_eq!(read_copilot("session.error", json!({"errorType":"quota"})), Some((Credit, None)));
         assert_eq!(read_copilot("session.error", json!({"errorType":"query"})), Some((Error, None)));
 
+        // A graph from before the turns were kept looks for the last one once, and stores no message again.
+        let kept = "SELECT session || why || rights || started || ended FROM turn WHERE started <> ''";
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        let before = column(&store, kept);
+        assert!(before[0].contains("creditwrite2026"), "{before:?}");
+        store.conn.execute_batch("DELETE FROM turn WHERE started <> ''").unwrap();
+        assert!(Ingester::new().file(&mut store, Agent::Codex, &codex).is_ok() && column(&store, kept) == before);
+        let looked = store.conn.total_changes();
+        assert!(!Ingester::new().file(&mut store, Agent::Codex, &codex).unwrap() && store.conn.total_changes() == looked);
+
         // A transcript that is written anew says all of it again.
         std::fs::write(&claude, format!("{}\n", user("2026-12-24T02:00:00.000Z", "Fix the cart"))).unwrap();
         ingester.file(&mut store, Agent::Claude, &claude).unwrap();
         assert!(!paused(&store.conn).unwrap().contains_key(A));
         assert_eq!(column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"), ["01:00:09 01:00:17"]);
+
+        // The last permission mode counts, also one that was chosen and not used yet.
+        let mut goes_on_with = |row: Value| {
+            File::options().append(true).open(&claude).unwrap().write_all(format!("{row}\n").as_bytes()).unwrap();
+            ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+            crate::turns::rights(&store.conn).unwrap().get(A).copied()
+        };
+        let mut asked = user("2026-12-24T02:00:01.000Z", "Go on");
+        asked["permissionMode"] = json!("acceptEdits");
+        assert_eq!(goes_on_with(asked), Some(Rights::Write));
+        assert_eq!(goes_on_with(json!({"type":"permission-mode","permissionMode":"plan"})), Some(Rights::Read));
+        assert_eq!(goes_on_with(said("Done")), Some(Rights::Read));
+        for judged in ["auto", "default", "dontAsk", "bypassPermissions"] {
+            assert_eq!(goes_on_with(json!({"type":"permission-mode","permissionMode":judged})), None, "{judged}");
+        }
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1747,6 +1815,31 @@ mod tests {
         let mut typed = messages(&store);
         typed.sort();
         assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn follow_ups_through_the_mod_are_theirs() {
+        let (dir, mut store) = setup("mod");
+        let at = now(&store);
+        let path = dir.join(format!("{A}.jsonl"));
+        let framed = |text: &str| format!("The agentmind plugin sent a message:\n{text}\n\nThis is how Claude Code surfaces a prompt a plugin submits.");
+        let row = |origin: Value, text: &str| json!({"type":"user","timestamp":at,"origin":origin,"message":{"content":text}});
+        let queued = |origin: Value, text: &str| {
+            json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":origin,"prompt":text}})
+        };
+        let ours = || json!({"kind":"plugin","name":"agentmind"});
+        write(&path, &[
+            row(json!({"kind":"plugin","name":"agentmind","asUser":true}), "a my own"),
+            row(ours(), &framed("b of Ben\n\nin two parts")),
+            queued(ours(), &framed("c of Ben, while it works")),
+            row(json!({"kind":"plugin","name":"other"}), "d of another mod"),
+        ]);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        let mut typed = messages(&store);
+        typed.sort();
+        assert_eq!(typed, ["a my own", "b of Ben\n\nin two parts", "c of Ben, while it works"]);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

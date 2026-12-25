@@ -3,9 +3,10 @@
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
-use agentmind_engine::app::{AgentState, App, Command as Run, Compare, FollowUps, HERE, Link, Way};
+use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Paused, Place, Session, State, SubAgentState};
+use agentmind_engine::live::Doing;
+use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -27,28 +28,47 @@ esac
 
 /// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
-[ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
-case "$1" in
-login) ;;
-exec) cat > "$FAKE/codex-task"; echo '{"type":"thread.started","thread_id":"44444444-4444-4444-4444-444444444444"}' ;;
-*) printf '%s|' "$@" >> "$FAKE/codex-got"
-  text=$(printf %s "${4#--message=}" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+write_down() {
+  text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
   at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
-  for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$3.jsonl"; do
+  for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$1.jsonl"; do
     {
       printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
       printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"text":"%s"}]}}\n' "$at" "$text"
+      [ -z "$3" ] || {
+        printf '{"type":"response_item","timestamp":"%s","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"**Counting apples**\\n\\nI look."}]}}\n' "$at"
+        sleep 2
+        printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"assistant","content":[{"text":"Three apples."}]}}\n' "$at"
+      }
       printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}\n' "$at"
     } >> "$file"
-  done ;;
+  done
+}
+[ "$1" != --version ] || { echo 'codex-cli 0.178.0'; exit; }
+[ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
+case "$1" in
+login) ;;
+exec)
+  id=44444444-4444-4444-4444-444444444444
+  cat > "$FAKE/codex-task"
+  [ "$2" != resume ] || id=$4
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
+  [ "$2" != resume ] || write_down "$id" "$(cat "$FAKE/codex-task")" slowly ;;
+*) printf '%s|' "$@" >> "$FAKE/codex-got"; write_down "$3" "${4#--message=}" ;;
 esac
 "#;
+
+/// Its transcript says whether it works once it had a turn.
+fn is_open(session: &Session) -> bool {
+    matches!(session.state, State::Open | State::Ready)
+}
 
 type Find<'a> = &'a dyn Fn(&str) -> Option<Arc<Session>>;
 
 const ASKS: &str = "11111111-1111-1111-1111-111111111111";
 const OPEN: &str = "22222222-2222-2222-2222-222222222222";
-const THEIRS: &str = "33333333-3333-3333-3333-333333333333";
+/// Numbered by time, as Codex does.
+const THEIRS: &str = "33333333-3333-7333-8333-333333333333";
 
 /// Stands in for the internet: computers find each other here, and connect only inside this one.
 #[derive(Clone, Default, Debug)]
@@ -274,7 +294,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
 
     // Asked twice without an answer, nobody can say that its session is finished.
-    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| s.state == State::Open));
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| is_open(&s)));
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
@@ -337,11 +357,13 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let cwd = blog.to_str().unwrap();
     let meta = format!(r#"{{"type":"session_meta","payload":{{"cwd":"{cwd}","source":"cli"}}}}"#);
     let patch = r#"{"type":"response_item","timestamp":"2026-01-02T03:05:05Z","payload":{"type":"custom_tool_call","call_id":"c","input":"*** Begin Patch\n*** Update File: post.md\n+x"}}"#;
-    fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl")), format!("{meta}\n{}{patch}\n", said("03:04:05", "Write a post"))).unwrap();
+    // With rights that are known, so that a teammate can start it again.
+    let turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}"#;
+    fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl")), format!("{meta}\n{turn}\n{}{patch}\n", said("03:04:05", "Write a post"))).unwrap();
     let their_lock = fs::File::create(locks.join(format!("{THEIRS}.lock"))).unwrap();
     their_lock.lock().unwrap();
     let start = || {
-        let other = App::open_on(ben.clone(), network.clone()).unwrap();
+        let other = Arc::new(App::open_on(ben.clone(), network.clone()).unwrap());
         let (changed, changes) = channel();
         other.start(move || changed.send(()).unwrap_or_default());
         (other, changes)
@@ -352,7 +374,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(other.join(&app.invite().unwrap()).unwrap(), "ana");
 
     let (theirs, there) = (format!("@1/{THEIRS}"), format!("session:@1/{THEIRS}"));
-    until(30, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.computer.as_deref() == Some("ben") && s.blocked.is_none()));
+    until(30, &|find| find(&theirs).is_some_and(|s| is_open(&s) && s.computer.as_deref() == Some("ben") && s.blocked.is_none()));
     assert_eq!(app.messages(&there, Place::Latest).unwrap().messages[0].body, "Write a post");
     let team = app.computers();
     assert!(team.len() == 2 && team[0].id == HERE && team[1].name == "ben" && team[1].online, "{team:?}");
@@ -444,25 +466,41 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // It comes back, and is then removed.
     let (other, their_changes) = start();
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
+    until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s)));
     until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
-    // Its session is closed before it comes back the next time. The follow-up waits there, until the session is open again.
+    // Its session is closed before it comes back the next time. The follow-up starts it again.
     drop((other, their_changes));
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     app.send(&there, "Too late?").unwrap();
     their_lock.unlock().unwrap();
     let (other, their_changes) = start();
-    let way = || app.detail(&there).unwrap().queue.first().map(|f| (f.failed.clone(), f.to.clone().unwrap().1));
-    assert!(until_true(40, &|| way() == Some((None, Way::There))), "{:?}", way());
-    until(10, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.queued == 1));
-    std::thread::sleep(Duration::from_secs(4)); // Longer than the engine there waits between two tries.
-    assert!(way() == Some((None, Way::There)) && !got().contains("Too late?"));
+    // The page shows what it does from this first turn on, although nobody listed it as open yet.
+    let (tell, told_live) = channel();
+    let page = other.follow(&format!("session:{THEIRS}"), move |live| drop(tell.send(live)));
+    let thinks = Some(Doing::Thinks("Counting apples".into()));
+    let begun = Instant::now();
+    while !told_live.recv_timeout(Duration::from_secs(20)).is_ok_and(|live| live.doing == thinks && live.thought == "I look.") {
+        assert!(begun.elapsed() < Duration::from_secs(40));
+    }
+    let said = || other.messages(&format!("session:{THEIRS}"), Place::Latest).unwrap().messages.last().unwrap().body == "Three apples.";
+    assert!(until_true(10, &said), "the conversation has the words as soon as they are whole");
+    drop(page);
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none()));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
+    assert!(!got().contains("Too late?"));
+    // With full access only ben goes on with it, and ana hears that before she writes.
+    let theirs_file = day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl"));
+    let note = |rights: &str| fs::write(&theirs_file, fs::read_to_string(&theirs_file).unwrap() + &turn.replace("workspace-write", rights) + "\n").unwrap();
+    note("danger-full-access");
+    let refused = "Only the person at that computer can go on with this session.";
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && !s.goes_on && s.blocked.as_deref() == Some(refused)));
+    note("workspace-write");
+    until(40, &|find| find(&theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
     their_lock.lock().unwrap();
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.queued == 0));
-    assert!(got().ends_with("Too late?|"), "{}", got());
+    until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");
-    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "Go on alone"));
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| is_open(&s) && s.latest.line == "Go on alone"));
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
@@ -501,6 +539,21 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
     assert!(!other.computers()[1].online);
     drop(other);
+
+    // A finished session says that it goes on, and what it may do then. What its rows say of its last turn shows while it is open.
+    let turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}
+{"type":"event_msg","timestamp":"2026-01-02T03:08:05Z","payload":{"type":"task_started"}}
+{"type":"event_msg","timestamp":"2026-01-02T03:08:06Z","payload":{"type":"task_complete"}}
+"#;
+    fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + turn).unwrap();
+    until(20, &|find| find(OPEN).is_some_and(|s| s.state == State::Ready && !s.goes_on && s.rights.is_none()));
+    lock.unlock().unwrap();
+    until(20, &|find| find(OPEN).is_some_and(|s| s.state == State::Finished && s.goes_on && s.rights == Some(Rights::Write)));
+    let away = root.join("away");
+    fs::rename(&shop, &away).unwrap();
+    let gone = |s: &Session| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone);
+    assert!(app.overview().unwrap().sessions.iter().any(|s| s.id == open && gone(s)));
+    fs::rename(&away, &shop).unwrap();
 
     fs::write(root.join("hang"), "").unwrap();
     std::thread::sleep(Duration::from_secs(4)); // Until it is asked again.

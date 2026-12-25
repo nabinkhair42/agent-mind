@@ -2,6 +2,7 @@
 //! session is free. The reader writes this from the transcripts. It is private to this computer, like `source`.
 
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
+use serde_json::Value;
 use std::collections::HashMap;
 
 pub(crate) const SCHEMA: &str = "
@@ -13,6 +14,7 @@ CREATE TABLE IF NOT EXISTS turn(
   why TEXT, -- stopped, error or credit
   until INTEGER, -- when there is credit again, in seconds since 1970, if the agent said it
   full INTEGER, -- when a used-up limit of Codex ends: it says that before it refuses
+  rights TEXT, -- read, write or full: what the session goes on with, empty when its agent does not say, NULL when nobody looked
   go_on INTEGER) WITHOUT ROWID; -- when the person let them go on, in seconds since 1970
 ";
 
@@ -41,6 +43,59 @@ impl Why {
     }
 }
 
+/// What a session may do without asking, and goes on with when a follow-up starts it again.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Rights {
+    /// It only reads files.
+    Read,
+    /// It may change files in its folder.
+    Write,
+    /// It may do everything that the person can do on this computer.
+    Full,
+}
+
+impl Rights {
+    const ALL: [(Self, &str); 3] = [(Self::Read, "read"), (Self::Write, "write"), (Self::Full, "full")];
+
+    fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(rights, _)| *rights == self).map_or("", |(_, name)| name)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(_, known)| *known == name).map(|(rights, _)| *rights)
+    }
+
+    /// From a permission mode of Claude Code, only where it plainly is one of the three: the others ask or judge each
+    /// time. AgentMind never goes on without any check, so `bypassPermissions` is none of them either.
+    pub(crate) fn of_claude(mode: &str) -> Option<Self> {
+        match mode {
+            "plan" => Some(Self::Read),
+            "acceptEdits" => Some(Self::Write),
+            _ => None,
+        }
+    }
+
+    /// From a `turn_context` row of Codex, which can say it in an older and a newer form. The wider one counts, so that
+    /// nobody is told less than what can happen.
+    pub(crate) fn of_codex(turn: &Value) -> Option<Self> {
+        let old = match turn["sandbox_policy"]["type"].as_str() {
+            Some("read-only") => Some(Self::Read),
+            Some("workspace-write") => Some(Self::Write),
+            Some("danger-full-access") => Some(Self::Full),
+            _ => None,
+        };
+        let (profile, files) = (&turn["permission_profile"], &turn["permission_profile"]["file_system"]);
+        let writes = || files["entries"].as_array().into_iter().flatten().filter(|entry| entry["access"] == "write");
+        let new = match (profile["type"].as_str(), files["type"].as_str()) {
+            (Some("disabled"), _) | (Some("managed"), Some("unrestricted")) => Some(Self::Full),
+            (Some("managed"), Some("restricted")) if writes().any(|entry| entry["path"]["value"]["kind"] == "root") => Some(Self::Full),
+            (Some("managed"), Some("restricted")) => Some(if writes().next().is_some() { Self::Write } else { Self::Read }),
+            _ => None,
+        };
+        old.max(new)
+    }
+}
+
 /// The record of one session while its transcript is read. Times are as the agent wrote them, in UTC.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct Turn {
@@ -50,25 +105,36 @@ pub(crate) struct Turn {
     why: Option<Why>,
     until: Option<i64>,
     pub full: Option<i64>,
+    /// The outer one is None when nobody looked, as in a graph from before this was kept.
+    pub rights: Option<Option<Rights>>,
 }
 
 impl Turn {
     pub fn load(conn: &Connection, session: &str) -> Result<Self> {
         let row = |r: &Row| {
             let why: Option<String> = r.get(3)?;
-            Ok(Self { started: r.get(0)?, ended: r.get(1)?, paused: r.get(2)?, why: why.as_deref().and_then(Why::named), until: r.get(4)?, full: r.get(5)? })
+            let rights: Option<String> = r.get(6)?;
+            Ok(Self {
+                started: r.get(0)?,
+                ended: r.get(1)?,
+                paused: r.get(2)?,
+                why: why.as_deref().and_then(Why::named),
+                until: r.get(4)?,
+                full: r.get(5)?,
+                rights: rights.as_deref().map(Rights::named),
+            })
         };
-        let known = conn.prepare_cached("SELECT started, ended, paused, why, until, full FROM turn WHERE session = ?1")?.query_row([session], row).optional()?;
+        let known = conn.prepare_cached("SELECT started, ended, paused, why, until, full, rights FROM turn WHERE session = ?1")?.query_row([session], row).optional()?;
         Ok(known.unwrap_or_default())
     }
 
     pub fn save(&self, conn: &Connection, session: &str) -> Result<()> {
         conn.prepare_cached(
-            "INSERT INTO turn(session, started, ended, paused, why, until, full) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO turn(session, started, ended, paused, why, until, full, rights) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(session) DO UPDATE SET started = excluded.started, ended = excluded.ended, paused = excluded.paused,
-               why = excluded.why, until = excluded.until, full = excluded.full",
+               why = excluded.why, until = excluded.until, full = excluded.full, rights = excluded.rights",
         )?
-        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full])?;
+        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full, self.rights.map(|rights| rights.map_or("", Rights::name))])?;
         Ok(())
     }
 
@@ -101,6 +167,18 @@ const RUNS: &str = "t.started > t.ended AND unixepoch() - 3600 < max(unixepoch(t
 /// Codex's do.
 pub fn runs(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {RUNS})"))?.query_row([session], |r| r.get(0))
+}
+
+/// The same, but None when its transcript never showed a turn, so that nobody can tell.
+pub fn busy(conn: &Connection, session: &str) -> Result<Option<bool>> {
+    conn.prepare_cached(&format!("SELECT {RUNS} FROM turn t WHERE t.session = ?1 AND t.started <> ''"))?.query_row([session], |r| r.get(0)).optional()
+}
+
+/// What every session here may do whose agent says it, by the agent's own id.
+pub fn rights(conn: &Connection) -> Result<HashMap<String, Rights>> {
+    let mut stmt = conn.prepare_cached("SELECT session, rights FROM turn WHERE rights <> ''")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+    rows.filter_map(|row| row.map(|(session, name)| Some((session, Rights::named(&name)?))).transpose()).collect()
 }
 
 /// Why the follow-ups of a session wait.
@@ -249,8 +327,35 @@ mod tests {
             runs(&store.conn, "s").unwrap()
         };
         assert!(!runs(&store.conn, "s").unwrap());
+        assert_eq!(busy(&store.conn, "s").unwrap(), None, "nobody can tell");
         assert_eq!([set("-1 minutes", "-2 minutes"), set("-2 minutes", "-1 minutes"), set("-2 hours", "-3 hours")], [true, false, false]);
         store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', '', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", []).unwrap();
         assert!(set("-2 hours", "-3 hours"), "it did something a moment ago");
+        assert_eq!(busy(&store.conn, "s").unwrap(), Some(true));
+    }
+
+    #[test]
+    fn the_wider_of_two_forms_says_what_codex_may_do() {
+        use serde_json::json;
+        let old = |kind: &str| json!({ "type": kind });
+        let entry = |access: &str, path: Value| json!({ "access": access, "path": path });
+        let root = || json!({ "type": "special", "value": { "kind": "root" } });
+        let new = |entries: &[Value]| json!({ "type": "managed", "file_system": { "type": "restricted", "entries": entries } });
+        let shop = entry("write", json!({ "type": "path", "path": "/w/shop" }));
+        let none = Value::Null;
+        for (old, new, want) in [
+            (old("read-only"), none.clone(), Some(Rights::Read)),
+            (old("workspace-write"), new(&[entry("read", root()), shop.clone()]), Some(Rights::Write)),
+            (none.clone(), new(&[entry("read", root())]), Some(Rights::Read)),
+            (none.clone(), new(&[entry("read", root()), shop]), Some(Rights::Write)),
+            (none.clone(), new(&[entry("write", root())]), Some(Rights::Full)),
+            (old("read-only"), json!({ "type": "disabled" }), Some(Rights::Full)),
+            (none.clone(), json!({ "type": "managed", "file_system": { "type": "unrestricted" } }), Some(Rights::Full)),
+            (old("danger-full-access"), none.clone(), Some(Rights::Full)),
+            (none.clone(), json!({ "type": "external" }), None),
+            (none.clone(), none, None),
+        ] {
+            assert_eq!(Rights::of_codex(&json!({ "sandbox_policy": old, "permission_profile": new })), want, "{old} {new}");
+        }
     }
 }

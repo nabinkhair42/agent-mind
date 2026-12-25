@@ -7,6 +7,7 @@ use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+pub use agentmind::turns::Rights;
 use agentmind::turns::Why;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
@@ -52,17 +53,6 @@ pub enum Paused {
     Error,
     /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
     Credit { until: Option<String> },
-}
-
-/// What a finished session may do when it goes on: what it could do before.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Rights {
-    /// It only reads.
-    Read,
-    /// It also writes in its folder.
-    Write,
-    /// It is not held back at all.
-    Full,
 }
 
 impl Paused {
@@ -115,11 +105,11 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
-    /// With `goes_on`, when its agent noted them.
-    pub rights: Option<Rights>,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
+    /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
+    pub rights: Option<Rights>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -355,9 +345,9 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
-                    rights: None,
                     joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
+                    rights: None,
                 });
             }
         }

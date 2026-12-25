@@ -288,10 +288,8 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
                     Standing { add_on: Some(AddOn::Remove), ..step(needs, &line, how, command) }
                 }
                 _ if all == can => Standing { line, ..Standing::default() },
-                // Nothing the person must do: such a session cannot take any.
-                Agent::Codex => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
                 Agent::Copilot => Standing { line: format!("{line} Only sessions in VS Code take them."), ..Standing::default() },
-                Agent::OpenCode => Standing { line, ..Standing::default() },
+                Agent::Codex | Agent::OpenCode => Standing { line, ..Standing::default() },
             }
         }
     }
@@ -444,9 +442,9 @@ mod tests {
             was_open: false,
             goes_on: false,
             needs_app: false,
-            rights: None,
             joinable: false,
             paused: None,
+            rights: None,
         })
     }
 

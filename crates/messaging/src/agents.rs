@@ -1,12 +1,13 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
+use crate::codex;
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
 use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{BufRead, ErrorKind, Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -16,8 +17,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
 pub const RUNNING: &str = "The task is running, so do not start it again.";
 
-const QUICK: Duration = Duration::from_secs(10);
-const SLOW: Duration = Duration::from_secs(30);
+pub(crate) const QUICK: Duration = Duration::from_secs(10);
+pub(crate) const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 /// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
 const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -34,6 +35,8 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
     let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
+        // Written by the first mod that asks for something new while a turn runs.
+        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says == b"joins");
         session.blocked = match session.can_send {
             true => None,
             false => Some(no_plugin()),
@@ -44,7 +47,7 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
 /// or change what the agent may do.
-const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
+pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
 
 /// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
@@ -105,7 +108,7 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
 }
 
 /// False when one of the two cannot be read.
-fn older(version: &str, needed: &str) -> bool {
+pub fn older(version: &str, needed: &str) -> bool {
     let parts = |version: &str| version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>();
     parts(version).zip(parts(needed)).is_some_and(|(version, needed)| version < needed)
 }
@@ -296,9 +299,7 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
 /// permission it waits, and `claude attach` answers it.
 /// `from` is the session that the new one goes on from, as a copy.
 pub fn start_claude(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
-    if !run("claude", &["auth", "status"], None, QUICK)?.ok {
-        return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
-    }
+    signed_in()?;
     let mut args = vec!["--bg"];
     if let Some(session) = from {
         args.extend(["--resume", session, "--fork-session"]);
@@ -309,7 +310,7 @@ pub fn start_claude(folder: &Path, from: Option<&str>, text: &str, choice: &Choi
     args.extend(chosen.iter().map(String::as_str));
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
-    let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
+    let short = short(&printed);
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
         let rows = claude_rows(&["--all"]).unwrap_or_default();
@@ -328,10 +329,25 @@ pub fn start_opencode() -> Res<()> {
     if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
 }
 
+pub(crate) fn signed_in() -> Res<()> {
+    if run("claude", &["auth", "status"], None, QUICK)?.ok { Ok(()) } else { Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into()) }
+}
+
+/// The first part of the id of a session that Claude Code just started in the background. Empty when it did not say it.
+pub(crate) fn short(printed: &str) -> &str {
+    printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default()
+}
+
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
 pub fn start_codex(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+    codex_exec(from.map(|session| ("fork", session)), folder, text, choice)
+}
+
+/// Starts a new session, or does what `with` says to one that is there: `fork` or `resume`. Returns once Codex says which
+/// session it is. It runs to its end without AgentMind, also when AgentMind closes.
+pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     if !run("codex", &["login", "status"], None, QUICK)?.ok {
         return Err("Codex is not signed in on this computer. Run codex login there.".into());
     }
@@ -342,15 +358,20 @@ pub fn start_codex(folder: &Path, from: Option<&str>, text: &str, choice: &Choic
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, from, text, choice, &log, file));
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(with, folder, text, choice, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(folder: &Path, from: Option<&str>, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
+fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
-        command.args(["exec", "--json"]);
+        command.arg("exec");
+        if let Some(("resume", session)) = with {
+            // It goes on also where no repository is, as the session did.
+            command.args(["resume", "--skip-git-repo-check", session]);
+        }
+        command.arg("--json");
         if let Some(model) = &choice.model {
             command.arg(format!("--model={model}"));
         }
@@ -358,8 +379,10 @@ fn codex_thread(folder: &Path, from: Option<&str>, text: &str, choice: &Choice, 
             // Codex has no option for it. In quotes it stays a text, and an id has none of its own.
             command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         }
-        command.args(from.iter().flat_map(|session| ["fork", *session])).arg("-");
-        command.current_dir(folder).stdin(Stdio::piped());
+        if let Some(("fork", session)) = with {
+            command.args(["fork", session]);
+        }
+        command.arg("-").current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
         Ok(())
     })?;
@@ -373,16 +396,23 @@ fn codex_thread(folder: &Path, from: Option<&str>, text: &str, choice: &Choice, 
         // Lossy, because a message from Windows itself is not UTF-8.
         let printed = String::from_utf8_lossy(&std::fs::read(log)?).into_owned();
         if let Some(id) = thread_id(&printed) {
-            std::thread::spawn(move || child.wait()); // Collects the process when it ends.
+            let running = id.clone();
+            codex::began(&running);
+            std::thread::spawn(move || {
+                let _ = child.wait(); // Collects the process when it ends.
+                codex::ended(&running);
+            });
             return Ok(id);
         }
         if ended {
-            return Err(format!("Codex could not start the task: {}", printed.trim()).into());
+            let what = if with.is_some_and(|(what, _)| what == "resume") { "continue this session" } else { "start the task" };
+            return Err(format!("Codex could not {what}: {}", printed.trim()).into());
         }
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Codex did not start the task in time.".into());
+            // What npm installs is a script, and the program behind it can live on.
+            return Err("Codex did not start in time, so this may have arrived. Check before you try again.".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -397,8 +427,12 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
-    Ok(serde_json::from_str(&run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?.out)?)
+pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?;
+    if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {
+        return Err(why.into());
+    }
+    Ok(serde_json::from_str(&output.checked()?)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
@@ -435,68 +469,20 @@ fn needs_you(row: &Value) -> Option<String> {
     })
 }
 
-/// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open.
-// shortcut: that folder is not documented, use a session list command when Codex has one.
-pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
-    let locks = home.join("thread-writer-locks");
-    let open: Vec<String> = std::fs::read_dir(&locks)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| is_locked(&entry.path()))
-        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".lock")?.to_string()))
-        .filter(|id| id.len() == 36) // Not `.coordination.lock`.
-        .collect();
-    if open.is_empty() {
-        return Vec::new(); // Skips listing every transcript.
-    }
-    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
-    open.into_iter()
-        .map(|id| {
-            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
-            let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
-            // Only the terminal app is known to start a queued message by itself when it is idle.
-            let terminal = meta["payload"]["source"] == "cli";
-            LiveSession {
-                agent: Agent::Codex,
-                cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
-                busy: None,
-                started_at: None,
-                needs_you: None,
-                can_send: terminal,
-                blocked: (!terminal).then_some(Blocked::TerminalOnly),
-                joins: false,
-                session: id,
-            }
-        })
-        .collect()
-}
-
-/// A crash leaves the file behind without its lock, so the file alone proves nothing.
-fn is_locked(path: &Path) -> bool {
-    File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
-}
-
-fn first_row(path: &Path) -> Option<Value> {
-    let mut line = String::new();
-    ingest::open(path, 0).ok()?.read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
-}
-
-struct Output {
+pub(crate) struct Output {
     program: String,
-    ok: bool,
-    out: String,
-    err: String,
+    pub ok: bool,
+    pub out: String,
+    pub err: String,
 }
 
 impl Output {
-    fn checked(self) -> Res<String> {
+    pub fn checked(self) -> Res<String> {
         if self.ok { Ok(self.out) } else { Err(format!("{} refused: {}", self.program, self.err.trim()).into()) }
     }
 }
 
-fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
+pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
     let mut child = launch(program, &|command| {
         command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
@@ -522,7 +508,7 @@ fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> 
     Ok(Output { program: program.into(), ok: status.success(), out: collect(out), err: collect(err) })
 }
 
-fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+pub fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let Some(mut pipe) = pipe else { return };
@@ -547,7 +533,7 @@ fn collect(pipe: Receiver<Vec<u8>>) -> String {
 }
 
 #[derive(Debug)]
-struct NotFound(String);
+pub(crate) struct NotFound(String);
 
 impl std::error::Error for NotFound {}
 
@@ -557,9 +543,9 @@ impl std::fmt::Display for NotFound {
     }
 }
 
-type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
+pub type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
-fn launch(program: &str, setup: Setup) -> Res<Child> {
+pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
         ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),
@@ -679,36 +665,5 @@ endLocal & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#;
         let pnpm = r#"@IF EXIST "%~dp0\node.exe" ( "%~dp0\node.exe" "%~dp0\5\codex.js" %* ) ELSE ( node "%~dp0\5\codex.js" %* )"#;
         assert_eq!(shim_target(pnpm), Some(r"5\codex.js"));
         assert_eq!(shim_target(r#"@"%~dp0\..\codex.cmd" %*"#), None);
-    }
-
-    #[test]
-    fn codex_sessions_are_the_locked_ones() {
-        let home = std::env::temp_dir().join(format!("agentmind-codex-{}", std::process::id()));
-        let (locks, day) = (home.join("thread-writer-locks"), home.join("sessions/2026/01/02"));
-        std::fs::create_dir_all(&locks).unwrap();
-        std::fs::create_dir_all(&day).unwrap();
-        let id = |n: u8| format!("00000000-0000-7000-8000-00000000000{n}");
-        let mut held = Vec::new();
-        for (n, source) in [(1, "cli"), (2, "vscode"), (3, "cli")] {
-            let row = format!(r#"{{"type":"session_meta","payload":{{"cwd":"/w{n}","source":"{source}"}}}}"#);
-            let file = day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n)));
-            if n == 1 {
-                // Codex keeps an old transcript compressed until something is added to it.
-                let packed = ruzstd::encoding::compress_to_vec((row + "\n").as_bytes(), ruzstd::encoding::CompressionLevel::Fastest);
-                std::fs::write(file.with_extension("jsonl.zst"), packed).unwrap();
-            } else {
-                std::fs::write(file, row + "\n").unwrap();
-            }
-            let lock = File::create(locks.join(format!("{}.lock", id(n)))).unwrap();
-            if n != 3 {
-                lock.lock().unwrap();
-                held.push(lock);
-            }
-        }
-        let mut got: Vec<_> = codex_sessions(&home).into_iter().map(|s| (s.session, s.cwd, s.can_send)).collect();
-        got.sort();
-        drop(held);
-        std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), false)]);
     }
 }
