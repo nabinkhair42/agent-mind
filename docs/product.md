@@ -40,6 +40,8 @@ People run several agents at once, on several computers. They lose track of whic
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
+| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built and tested with made-up transcripts of all five agents, not seen in the window yet |
+| The time and length of each finished turn, and the time of a person's message | Built, not seen in the window yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |

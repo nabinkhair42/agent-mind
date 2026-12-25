@@ -431,7 +431,7 @@ mod tests {
         let theirs = Connection::open(&db).unwrap();
         let start = 1_798_091_000_000i64;
         let put = |id: &str, kind: &str, seq: i64, at: i64, data: Value| {
-            theirs.execute("INSERT OR REPLACE INTO session_message VALUES (?1, 'ses_1', ?2, ?3, ?4, ?4, ?5)", (id, kind, seq, start + at, data.to_string())).unwrap();
+            theirs.execute("INSERT OR REPLACE INTO session_message VALUES (?1, 'ses_1', ?2, ?3, ?4, ?5, ?6)", (id, kind, seq, start + at, start + at + seq, data.to_string())).unwrap();
             theirs.execute("INSERT OR REPLACE INTO session_v2 VALUES ('ses_1', 'p', NULL, '/none/shop', 'Cents', ?1, ?2)", (start, start + at + seq)).unwrap();
         };
         let thinking = |ended: Option<i64>| json!({"type":"reasoning","text":"**Counting**\n\nIn cents.","time":{"created":start + 1000,"completed":ended.map(|ms| start + ms)}});
