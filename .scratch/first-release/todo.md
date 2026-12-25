@@ -36,7 +36,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none, merged | The button "Add it" is there. Tried with a stand-in for Claude Code only |
 | Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | none, merged | Built and tried with stand-ins: thinking, the time of a turn, words as they come, and live sub-agents. Left: a real answer in the open window |
 | Write to a finished session, and it goes on (issue 37) | none, merged | Built for Claude Code, Codex, OpenCode and Copilot in VS Code, and read for security. Tried with stand-ins and stand-in models only. A teammate's follow-up starts a finished session only in Claude Code, and in Codex with known limited rights: the owner decides whether that stays so |
-| What the same session showed better in Codex (issue 38) | none, merged | Everything but the time of a message is merged |
+| What the same session showed better in Codex (issue 38) | none, merged | Finished |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none, merged | "Sent" needs the agent's own record. A message whose record can never be read waits for up to 7 days, and only the log says why |
 
 **A branch goes into `main` when its work is finished:** all tests and the lint pass, and somebody has looked at the window. The owner asked for exactly that on 25 December.

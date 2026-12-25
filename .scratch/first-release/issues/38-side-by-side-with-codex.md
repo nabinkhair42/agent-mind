@@ -12,7 +12,7 @@ On 25 December 2026 the owner opened one finished Claude Code session in both ap
 - [x] **Projects without open sessions.** Fourteen closed folders fill more than half of the sidebar. They go behind one quiet row at the end, "14 more projects", which opens and closes them. A project with an open session, a pin or the page on screen always stands above it. Built and seen (`ee6cfdb`)
 - [x] **Writing to a finished session** is [issue 37](37-write-to-a-finished-session.md)
 - [x] **"Finished" stands twice,** in the header and in the prompt box. The header keeps it; the box shows the agent, and the model and effort where they are known
-- [ ] **Time of a message.** Codex shows it below a message of the person. Ours shows it on hover and focus
+- [x] **Time of a message.** Codex shows it below a message of the person. Ours does too, without hover
 - [x] **What the agent did.** "Worked for 6 min" opens to the thoughts and steps: [issue 32](32-what-the-agent-did.md)
 
 ## Better in AgentMind, to keep

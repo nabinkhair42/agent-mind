@@ -952,9 +952,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let ended = row.ended.clone().map(|ended| quiet(below - theme::COPY).child(ended));
     let hidden = !window.last_input_was_keyboard();
     // One that is on its way has words about it there.
-    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| {
-        quiet(below - theme::AFTER_YOU).when(hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.))).child(row.time.clone())
-    });
+    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).child(row.time.clone()));
     let copy = copy.map(|text| {
         let button = Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label("Copy the answer");
         let button = div().child(button).when(!last && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)));
