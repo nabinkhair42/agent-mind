@@ -620,6 +620,21 @@ async fn two_that_are_in_one_team_already_hear_that() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_known_name_is_still_marked_when_the_graph_cannot_be_read() {
+    let net = Net::without_servers();
+    let team = net.quiet("ana", ());
+    held(&team.store).update_team(&["made up".into()], &[]).unwrap();
+    held(&team.store).hint_name("made up", "ben").unwrap();
+    let ana = look_as(&team, TIMES).await;
+    ana.sees(&loopback().await, "ben").await;
+    assert!(ana.look.now().found[0].same_name);
+    held(&team.store).conn.execute_batch("ALTER TABLE computer RENAME TO gone").unwrap();
+    team.changed.send_replace(());
+    sleep(Duration::from_millis(500)).await;
+    assert!(ana.look.now().found[0].same_name);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn those_that_drop_out_are_named() {
     let net = Net::without_servers();
     let (ana, ben, cy) = (pc(&net, "ana").await, pc(&net, "ben").await, pc(&net, "cy").await);

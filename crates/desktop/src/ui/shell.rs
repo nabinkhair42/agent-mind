@@ -1,20 +1,23 @@
 //! The window's frame: the sidebar, and the page beside it.
 
+mod asked;
+mod pages;
+mod window_buttons;
+
 use super::board::Board;
+use super::menu::{self, ShowBoard};
 use super::new_task::{Ended, NewTask as TaskPage};
 use super::parts::{self, Toast, Tone};
 use super::results::{self, Results};
-use super::session_menu::{Asked, What};
+use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::menu::{self, ShowBoard};
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, in_bar, now, still, toggle_at};
 use crate::theme;
-use agentmind_desktop::app::{AgentState, Overview, Reply, shown_path};
+use agentmind_desktop::app::{AgentState, Overview};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place};
 use agentmind_desktop::settings::look;
@@ -22,16 +25,14 @@ use agentmind_desktop::task::STARTS;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// The toast about a new task. There is one at a time.
-const TASK: &str = "task";
+pub use window_buttons::{WINDOW_BUTTON, window_button, window_buttons};
 
 /// "2 min" on a card must not stay "2 min".
 const CLOCK: Duration = Duration::from_secs(30);
@@ -312,134 +313,6 @@ impl Shell {
         self.board.update(cx, |board, cx| board.show(sessions, project, today, cx));
     }
 
-    fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
-        if id.starts_with(&project_pin("")) {
-            self.shared.kept().pin(id);
-            return self.sort(true, window, cx);
-        }
-        let Some(Ok(overview)) = &self.overview else { return };
-        let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.id == *id).cloned() else { return };
-        match what {
-            What::Rename => return self.rename(session, window, cx),
-            What::BringBack => return self.bring_back(session, window, cx),
-            What::Remove => return self.remove_worktree(session, window, cx),
-            What::Fork => {
-                let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
-                self.task.update(cx, |task, _| task.go_on_from(Some(named)));
-                return self.new_task(window, cx);
-            }
-            What::HandOver => {
-                let named = self.sessions.iter().find(|s| s.id == *id).cloned();
-                let Some((named, agent)) = named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?))) else { return };
-                self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
-                return self.new_task(window, cx);
-            }
-            What::Mark => self.shared.kept().mark(&session),
-            What::Pin => self.shared.kept().pin(id),
-            What::Archive => self.shared.kept().archive(&session, now()),
-        }
-        self.sort(true, window, cx);
-        let gone = self.shared.kept().archived.contains_key(id);
-        if *what == What::Archive {
-            self.archived(id, gone, window, cx);
-        }
-        if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
-            if self.writing {
-                self.session = None;
-            } else {
-                self.show_board(self.project.clone(), window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// It is out of sight at once, so a toast says where it went and brings it back.
-    fn archived(&self, id: &str, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let key = SharedString::from(format!("archived {id}"));
-        if !gone {
-            return Toast::close(&key, window, cx);
-        }
-        let title = self.sessions.iter().find(|s| s.id == id).map_or(String::new(), |s| s.title.clone());
-        let (this, asked) = (cx.weak_entity(), Asked { id: id.into(), what: What::Archive });
-        let undo = move |window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                // It comes back by itself when its agent works again.
-                let still = this.shared.kept().archived.contains_key(&asked.id);
-                if still {
-                    this.asked(&asked, window, cx);
-                }
-            });
-        };
-        Toast::new(key, Tone::Good, "Archived").about(title).act("Undo", undo).show(window, cx);
-    }
-
-    /// `session` has the title that its agent gave it.
-    fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(session.title.clone()).default_value(now));
-        let (this, first) = (cx.weak_entity(), Cell::new(true));
-        window.open_alert_dialog(cx, move |alert, window, cx| {
-            if first.replace(false) {
-                name.update(cx, |name, cx| {
-                    name.focus(window, cx);
-                    name.select_all(window, cx);
-                });
-            }
-            let (this, session, written) = (this.clone(), session.clone(), name.clone());
-            let alert = parts::asking(alert, "Rename session", "Only on this device. Without a name, it has the title from its agent.", "Rename", cx);
-            alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
-                let name = written.read(cx).value();
-                let _ = this.update(cx, |this, cx| {
-                    this.shared.kept().rename(&session, &name);
-                    this.sort(true, window, cx);
-                    cx.notify();
-                });
-                true
-            })
-        });
-    }
-
-    fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
-        let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (backend, session, name) = (backend.clone(), session.clone(), name.clone());
-            let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
-            parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
-                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
-                let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
-                report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], window, cx);
-                true
-            })
-        });
-    }
-
-    /// First looks at what would be lost, and removes only that.
-    fn remove_worktree(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let (backend, id) = (self.shared.backend.clone(), session.id.clone());
-        let looking = cx.background_spawn(async move { backend.left(&id) });
-        cx.spawn_in(window, async move |this, cx| {
-            let left = looking.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let left = match left {
-                    Ok(left) => left,
-                    Err(why) => return Toast::new(WORKTREE, Tone::Bad, "The worktree was not removed").about(why).show(window, cx),
-                };
-                let backend = this.shared.backend.clone();
-                window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let (backend, id, left) = (backend.clone(), session.id.clone(), left.clone());
-                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(move |_, window, cx| {
-                        let (backend, id, left) = (backend.clone(), id.clone(), left.clone());
-                        let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
-                        report(work, ["Removing the worktree", "Worktree removed", "The worktree was not removed"], window, cx);
-                        true
-                    })
-                });
-            });
-        })
-        .detach();
-    }
-
     fn find(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_string();
         self.results.update(cx, |results, cx| results.search(query, &self.sessions, cx));
@@ -476,195 +349,6 @@ impl Shell {
                     }),
             )
         });
-    }
-
-    pub(super) fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
-        self.over = false;
-        self.leave_sidebar(window, cx);
-        match go {
-            Go::NewTask => {
-                self.task.update(cx, |task, _| task.go_on_from(None));
-                self.new_task(window, cx)
-            }
-            Go::Task => self.new_task(window, cx),
-            Go::Search => self.search(window, cx),
-            Go::Board => self.show_board(None, window, cx),
-            Go::Project(name) => self.show_board(Some(name), window, cx),
-            Go::Session(id) => self.open(OpenSession { id, hit: None }, window, cx),
-            Go::Settings(page) => self.open_settings(page, window, cx),
-            Go::Back => self.back(window, cx),
-            // The sidebar opens them itself.
-            Go::More | Go::Rest(_) => {}
-        }
-    }
-
-    fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let page = project.clone().map_or(Go::Board, Go::Project);
-        self.close_settings();
-        (self.session, self.project, self.writing) = (None, project, false);
-        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
-        self.arrange(cx);
-        self.board.focus_handle(cx).focus(window, cx);
-        self.watch(window, cx);
-        cx.notify();
-    }
-
-    fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.iter().find(|s| s.id == open.id).cloned() else { return };
-        let view = match &self.session {
-            Some(view) => view.clone(),
-            None => {
-                let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
-                cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
-                cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)).detach();
-                view
-            }
-        };
-        view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
-        self.seen(&open.id, cx);
-        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
-        self.close_settings();
-        (self.session, self.writing) = (Some(view), false);
-        self.watch(window, cx);
-        cx.notify();
-    }
-
-    /// Settings and a new task cover the open session, and then nobody sees what its agent does. How a new task starts is
-    /// seen on its own page, and from every other one in a toast.
-    fn watch(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writing && self.settings.is_none() {
-            Toast::close(&TASK.into(), window, cx);
-        } else if self.task.read(cx).starts() {
-            self.tell(Tone::Busy, "Starting the task", "", ("Show", Go::Task), window, cx);
-        }
-        let seen = !self.writing && self.settings.is_none();
-        self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, cx)));
-    }
-
-    /// A session that comes on screen is read.
-    fn seen(&self, id: &str, cx: &App) {
-        if self.shared.kept().unread.remove(id) {
-            self.shared.save_kept(cx);
-        }
-    }
-
-    fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
-            return;
-        }
-        match &self.settings {
-            Some(settings) => settings.update(cx, |settings, cx| settings.turn_to(page, window, cx)),
-            None => {
-                let settings = cx.new(|cx| Settings::new(self.shared.clone(), self.sessions.clone(), page, window, cx));
-                cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
-                cx.subscribe_in(&settings, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
-                self.settings = Some(settings);
-                self.shared.listed.set(Some(true));
-                self.over = false;
-            }
-        }
-        self.watch(window, cx);
-        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Settings(page), cx));
-        match &self.settings {
-            Some(settings) if folded(&self.shared, window) => settings.focus_handle(cx).focus(window, cx),
-            _ => self.sidebar.focus_handle(cx).focus(window, cx),
-        }
-        cx.notify();
-    }
-
-    /// From Settings and from a new task to where they were opened, from a session to its board, and from one project's
-    /// board to all of them.
-    /// Whether they were open.
-    fn close_settings(&mut self) -> bool {
-        self.shared.listed.set(None);
-        self.settings.take().is_some()
-    }
-
-    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.over {
-            return self.fold(window, cx);
-        }
-        let settings = self.close_settings();
-        if settings && self.writing {
-            return self.new_task(window, cx);
-        }
-        if std::mem::take(&mut self.writing) || settings {
-            let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
-            let id = view.read(cx).session().id.clone();
-            self.seen(&id, cx);
-            let page = Go::Session(id);
-            self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
-            view.update(cx, |view, cx| view.focus(window, cx));
-            self.watch(window, cx);
-            return cx.notify();
-        }
-        let project = self.project.clone().filter(|_| self.session.is_some());
-        self.show_board(project, window, cx);
-    }
-
-    fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
-            return;
-        }
-        self.close_settings();
-        self.writing = true;
-        self.watch(window, cx);
-        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
-        self.task.update(cx, |task, cx| {
-            task.refresh(window, cx);
-            task.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    /// Opens the session of a task that just started, once it has been read. Someone who went on to another page stays there.
-    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
-        let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
-        let next = self.task.update(cx, |task, cx| {
-            let next = task.next().is_some();
-            task.finish(None, window, cx);
-            next
-        });
-        if self.writing && self.settings.is_none() {
-            if !next {
-                return self.open(OpenSession { id, hit: None }, window, cx);
-            }
-            // The person chose what comes next meanwhile, and stays to write it.
-            self.task.update(cx, |task, cx| task.focus(window, cx));
-        }
-        self.tell(Tone::Good, "Task started", title, ("Open", Go::Session(id)), window, cx);
-    }
-
-    fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.arrive(window, cx);
-        let (tone, title, about) = match self.task.read(cx).told().cloned() {
-            None => return,
-            Some(_) if self.writing && self.settings.is_none() => return self.task.update(cx, |task, cx| task.focus(window, cx)),
-            Some(Ok(good)) => (Tone::Good, "Task started", good),
-            Some(Err(why)) => (Tone::Bad, "The task did not start", why),
-        };
-        self.tell(tone, title, about, ("Show", Go::Task), window, cx);
-    }
-
-    fn tell(&self, tone: Tone, title: &'static str, about: impl Into<SharedString>, (verb, go): (&'static str, Go), window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let act = move |window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));
-        };
-        Toast::new(TASK, tone, title).about(about).act(verb, act).show(window, cx);
-    }
-
-    fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.sidebar.read(cx).beside(step) {
-            self.open(OpenSession { id, hit: None }, window, cx);
-        }
-    }
-
-    fn step_question(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) {
-        if let Some(session) = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()) {
-            session.update(cx, |session, cx| session.step_question(step, window, cx));
-        }
     }
 
     fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -764,80 +448,6 @@ impl Shell {
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }
-}
-
-/// The width that the kit gives a window button at the right.
-pub const WINDOW_BUTTON: Pixels = px(34.);
-
-/// The window's buttons at the left and at the right that are in the page itself on Linux, where people choose the side. Both are empty when the desktop draws them, and on other systems.
-/// The toast about a worktree.
-const WORKTREE: &str = "worktree";
-
-/// Works away from the window's thread. One toast says that it runs, and then that it worked or failed.
-fn report(work: impl FnOnce() -> Reply<String> + Send + 'static, [runs, good, bad]: [&'static str; 3], window: &mut Window, cx: &mut App) {
-    Toast::new(WORKTREE, Tone::Busy, runs).show(window, cx);
-    let working = cx.background_spawn(async move { work() });
-    let told = async move |cx: &mut AsyncWindowContext| {
-        let toast = match working.await {
-            Ok(words) => Toast::new(WORKTREE, Tone::Good, good).about(words),
-            Err(why) => Toast::new(WORKTREE, Tone::Bad, bad).about(why),
-        };
-        let _ = cx.update(|window, cx| toast.show(window, cx));
-    };
-    window.spawn(cx, told).detach();
-}
-
-pub fn window_buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
-    let ours = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
-    cx.button_layout().filter(|_| ours).map(|layout| possible(layout, window.window_controls())).unwrap_or_default()
-}
-
-/// A desktop may be able to do less than its setting names.
-fn possible(layout: WindowButtonLayout, can: WindowControls) -> [Vec<WindowButton>; 2] {
-    let can = |button: &WindowButton| match button {
-        WindowButton::Minimize => can.minimize,
-        WindowButton::Maximize => can.maximize,
-        WindowButton::Close => true,
-    };
-    [layout.left, layout.right].map(|side| side.into_iter().flatten().filter(can).collect())
-}
-
-/// Looks and works as the kit's own. The kit cannot draw one side alone.
-pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let (name, icon) = match button {
-        WindowButton::Minimize => ("Minimize", IconName::WindowMinimize),
-        WindowButton::Maximize if window.is_maximized() => ("Restore", IconName::WindowRestore),
-        WindowButton::Maximize => ("Maximize", IconName::WindowMaximize),
-        WindowButton::Close => ("Close", IconName::WindowClose),
-    };
-    let theme = cx.theme();
-    let (words, hovered, pressed) = match button {
-        WindowButton::Close => (theme.danger_foreground, theme.danger, theme.danger_active),
-        _ => (theme.secondary_foreground, theme.secondary_hover, theme.secondary_active),
-    };
-    div()
-        .id(name)
-        .role(Role::Button)
-        .aria_label(name)
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(WINDOW_BUTTON)
-        .h(theme::HEADER)
-        .hover(|d| d.bg(hovered).text_color(words))
-        .active(|d| d.bg(pressed).text_color(words))
-        // A press here does not move the window.
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-        .on_click(move |_, window, _| match button {
-            WindowButton::Minimize => window.minimize_window(),
-            WindowButton::Maximize => window.zoom_window(),
-            WindowButton::Close => window.remove_window(),
-        })
-        .child(Icon::new(icon).small())
-        .test_support()
 }
 
 impl Render for Shell {
@@ -943,20 +553,5 @@ impl Render for Shell {
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
             .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::possible;
-    use gpui_kit::{WindowButton, WindowButtonLayout, WindowControls};
-
-    #[test]
-    fn window_buttons_keep_their_side_and_only_those_that_work_are_shown() {
-        let shown = |setting: &str, can| possible(WindowButtonLayout::parse(setting).unwrap(), can);
-        let all = WindowControls::default();
-        assert_eq!(shown("close,minimize:maximize", all), [vec![WindowButton::Close, WindowButton::Minimize], vec![WindowButton::Maximize]]);
-        assert_eq!(shown("appmenu:close", all), [vec![], vec![WindowButton::Close]]);
-        assert_eq!(shown("close,minimize,maximize:", WindowControls { minimize: false, maximize: false, ..all }), [vec![WindowButton::Close], vec![]]);
     }
 }

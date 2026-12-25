@@ -6,7 +6,7 @@ use super::links::Rich;
 use super::preview::on_rest;
 use super::{Backend, OpenSession, Shared, icons, parts, secret};
 use crate::{changes_view, theme};
-use agentmind_desktop::app::{Output, Steps, shown_path};
+use agentmind_desktop::app::{Output, Steps, sender, sent_by, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Session, Step};
@@ -53,6 +53,8 @@ pub struct Moved;
 pub struct Row {
     pub key: i64,
     you: bool,
+    /// The teammate or the agent session that wrote it, when that was not the person here.
+    from: Option<SharedString>,
     time: String,
     pub body: SharedString,
     /// How many pictures the person sent with it.
@@ -721,7 +723,9 @@ fn rows(page: Page) -> Rows {
     let mut rows = Vec::with_capacity(page.messages.len());
     for m in page.messages {
         let you = m.who == "user";
-        let (pictures, words) = if you { split(&m.body) } else { (0, m.body.as_str()) };
+        let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
+        let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
+        let (pictures, words) = if you { split(body) } else { (0, body) };
         // Not the quotes that AgentMind put below it.
         let copy = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
@@ -739,7 +743,7 @@ fn rows(page: Page) -> Rows {
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, from, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }
@@ -1164,7 +1168,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
-    let name = if row.you { lead.unwrap_or("You") } else { agent };
+    let name: SharedString = if row.you { row.from.clone().unwrap_or(lead.unwrap_or("You").into()) } else { agent.into() };
     let text = text_of(row, view, cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
@@ -1176,7 +1180,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
             .gap(theme::TIGHT)
             .rounded(theme::TRAY_RADIUS)
             .bg(theme.muted)
-            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(name))
+            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(name.clone()))
             .child(text),
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
@@ -1200,8 +1204,9 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
         div().child(button.when(row.you, |button| button.xsmall())).when((row.you || !last) && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)))
     });
     let (mine, copy) = if row.you { (copy, None) } else { (None, copy) };
+    let said_at = row.from.as_ref().map_or(row.time.clone(), |from| format!("From {from} · {}", row.time)).into();
     // The time keeps its place at the edge of the bubble when Copy comes beside it.
-    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).gap(theme::TIGHT).children(mine).child(dated("said-at", row.time.clone().into())));
+    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).gap(theme::TIGHT).children(mine).child(dated("said-at", said_at)));
     let copy = copy.map(|button| {
         // One quiet line in the free space below the answer. The icon stands below the first letter of the text.
         h_flex().absolute().left(-theme::COPY_SIDE).bottom(below - theme::COPY).gap(theme::TIGHT).child(button)
@@ -1375,6 +1380,15 @@ mod tests {
             thought: None,
             ended: None,
         }
+    }
+
+    #[test]
+    fn a_teammates_words_stand_without_the_note_for_the_agent() {
+        let text = |name: &str| format!("Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it again");
+        let rows = page(vec![message(1, "user", &text("Debian")), message(2, "user", &text("Fix it (session:a) on Debian")), message(3, "user", "Mine"), message(4, "assistant", &text("Debian"))]);
+        let seen: Vec<_> = rows.iter().map(|row| (row.from.as_deref(), row.body.as_ref())).collect();
+        assert_eq!(seen[..3], [(Some("Debian"), "Run it again"), (Some("Fix it (session)"), "Run it again"), (None, "Mine")]);
+        assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it again"), None));
     }
 
     fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {

@@ -132,6 +132,10 @@ pub struct Work {
 /// What the app does with requests from teammates. An `Err` must mean nothing was started.
 /// Called on a thread that may block. The defaults refuse everything.
 pub trait Handler: Send + Sync + 'static {
+    /// Whether the person here called that computer their own too.
+    fn trusts(&self, _peer: &Peer) -> bool {
+        false
+    }
     /// Queues a follow-up and returns its queue id. Keep the sender's id with it, so that it ends with a removal.
     fn follow_up(&self, _session: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
@@ -552,7 +556,9 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
                 (request, fate)
             });
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
+            let live = handler.live();
+            let refuses = if handler.trusts(peer) { Vec::new() } else { live.refuses };
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, refuses, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),

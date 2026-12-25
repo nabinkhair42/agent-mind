@@ -1376,6 +1376,22 @@ impl Handler for Models {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stop_from_the_persons_other_device_or_a_teammates_ends_that_turn_at_once() {
+    let net = Net::new();
+    let app = App::default();
+    let ana = net.open("ana", Models(app.clone(), true)).await;
+    tokio::spawn(ana.clone().run());
+    let cat = net.open("cat", ()).await;
+    cat.join(&invite(&ana)).await.unwrap();
+    for mine in [false, true] {
+        ana.set_mine(&cat.id(), mine).await.unwrap();
+        cat.stop(&ana.id(), "s", "t1").await.unwrap();
+        assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
+    }
+    assert!(app.0.lock().unwrap().is_empty(), "a stop is no follow-up");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     let net = Net::new();
     let (new, old) = (App::default(), App::default());
@@ -1411,9 +1427,6 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     let odd = Choice { model: Some("a b".into()), effort: None };
     assert!(matches!(cat.follow_up(&ana.id(), "f3", "s", "hi", &odd).await, Delivery::Refused(_)));
     assert_eq!((new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()), ("cat to s with opus: hi", 1));
-
-    cat.stop(&ana.id(), "s", "t1").await.unwrap();
-    assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
 
     // A teammate that does not look at it first. This computer does.
     let odd = Choice { model: Some("--dangerous".into()), effort: None };

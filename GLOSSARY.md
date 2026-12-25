@@ -171,6 +171,10 @@ _Avoid_: Input, prompt box
 A machine that runs agents and AgentMind. Every session belongs to exactly one computer. The window calls it a device.
 _Avoid_: Node, host
 
+**My device**:
+Another computer that the person here called their own. What it sends counts as typed here.
+_Avoid_: Trusted computer, paired
+
 **Team**:
 The computers that share one knowledge graph. Everyone in a team sees all of it.
 _Avoid_: Organization, group
