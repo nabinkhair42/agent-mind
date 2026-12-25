@@ -42,6 +42,10 @@ _Avoid_: Engine, agent, provider
 How long a model thinks before it answers, in the agent's own words, such as `low` or `high`.
 _Avoid_: Reasoning level, variant, thinking
 
+**Mode**:
+What an agent may do without a question, or how it goes about its work, by the agent's own name, such as Plan or Read only.
+_Avoid_: Permission, role, profile
+
 **Follow-up**:
 A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt
