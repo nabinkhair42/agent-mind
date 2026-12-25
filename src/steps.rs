@@ -10,6 +10,7 @@ use crate::secrets::clean;
 use crate::store::{Store, clean_body, clip, put_edge, put_node};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter, types::Value as SqlValue};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -19,7 +20,7 @@ use std::sync::LazyLock;
 
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Thought,
     Ran,
@@ -36,7 +37,7 @@ pub enum Kind {
 }
 
 /// One thing an agent did. Its texts went through the secret filter.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Step {
     pub kind: Kind,
     /// The title of a thought, which can be empty, or what `tool` says, or what a commit says.
@@ -628,6 +629,12 @@ pub(crate) fn shown(mut step: Step) -> Step {
     }
     step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
     step
+}
+
+/// A step that another computer prepared with `shown`, as far as it is believed here.
+pub fn checked(step: Step) -> Step {
+    let text = clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300);
+    Step { text, more: clean_body(&step.more), ms: step.ms.filter(|ms| (0..LONGEST).contains(ms)), ..step }
 }
 
 /// A thought of which nothing is known.

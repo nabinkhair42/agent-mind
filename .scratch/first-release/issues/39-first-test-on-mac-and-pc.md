@@ -32,6 +32,7 @@ If row 1 finds nothing: wait 20 seconds, then send `finding.log` from both compu
 
 - [x] A running Claude Code session shows what it does as it happens. The owner saw only "Working · 1 min"
 - [x] While the agent thinks, an animated mark and the changing words stand at the top of the steps, as in Claude
+- [x] A session on another computer of the team shows its steps too, live and later, and so do its sub-agents
 - [x] The steps learn from the traces of Tallwatch and from Claude, which the owner likes better than those of Codex
 
 Tried with made-up transcripts and stand-in agents on macOS only. That the mark moves was read in the code and not seen on a screen.

@@ -339,9 +339,17 @@ impl Transcript {
     fn read(&mut self, place: Place, cx: &mut Context<Self>) {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
-            let page = cx.background_spawn(async move { backend.messages(&session, place).map(rows) }).await;
+            let (engine, id) = (backend.clone(), session.clone());
+            let (page, theirs) = cx.background_spawn(async move {
+                let page = engine.messages(&id, place);
+                let theirs = page.as_ref().ok().filter(|_| id.contains(":@")).cloned();
+                (page.map(rows), theirs)
+            }).await;
             let _ = this.update(cx, |this, cx| {
                 this.task = None;
+                if let Some(page) = theirs {
+                    this.ask_there(session, page, cx);
+                }
                 match page {
                     Ok((rows, older, newer)) => this.add(place, rows, older, newer, cx),
                     Err(e) => {
@@ -355,6 +363,38 @@ impl Transcript {
                 cx.notify();
             });
         }));
+    }
+
+    /// Asks a teammate's computer which of these messages have steps to open. The conversation is there meanwhile.
+    fn ask_there(&self, session: String, page: Page, cx: &mut Context<Self>) {
+        let (backend, id) = (self.shared.backend.clone(), session.clone());
+        cx.spawn(async move |this, cx| {
+            // A problem is told when somebody opens a line, and by the live part.
+            let found = cx.background_spawn(async move { backend.work_there(&id, page).ok().flatten().map(|page| rows(page).0) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(rows) = found.filter(|_| this.session == Some(session)) {
+                    this.renew(rows, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts messages that are there already as they are known now.
+    fn renew(&mut self, new: Vec<Row>, cx: &mut Context<Self>) {
+        for new in new.chunk_by(|a, b| a.key == b.key) {
+            let Some(from) = self.rows.iter().position(|row| row.key == new[0].key) else { continue };
+            let end = from + self.rows[from..].iter().take_while(|row| row.key == new[0].key).count();
+            let new = renewed(&self.rows[from..end], new.to_vec());
+            // The text can be a newer one meanwhile.
+            if self.rows[from..end] != new[..] && self.rows[end - 1].body == new[new.len() - 1].body {
+                let count = new.len();
+                let up = self.scroller.read(cx).is_scrolled_up();
+                Rc::make_mut(&mut self.rows).splice(from..end, new);
+                self.resize(from..end, count, up, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn add(&mut self, place: Place, mut new: Vec<Row>, older: bool, newer: bool, cx: &mut Context<Self>) {

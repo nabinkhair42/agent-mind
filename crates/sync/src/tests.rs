@@ -5,6 +5,7 @@ use crate::contact::{ADDRESS, Cut, LIVE, address_at, keep_address, possible, rec
 use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
+use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::{Batch, Row};
@@ -49,7 +50,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, tells_steps: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -1655,4 +1656,77 @@ async fn an_invite_works_when_all_places_are_full() {
     b.join(&invite(&a)).await.unwrap();
     let (at, to) = (a.id(), b.id());
     eventually("both to be online", async || link(&b, &at).await == Some(Link::Online) && link(&a, &to).await == Some(Link::Online)).await;
+}
+
+/// Tells what one agent does, as often as the test says.
+struct Tells(watch::Sender<Picture>);
+
+impl Handler for Tells {
+    fn follow(&self, id: &str) -> Result<watch::Receiver<Picture>, String> {
+        let mut news = self.0.subscribe();
+        news.mark_changed();
+        (id == "session:s").then_some(news).ok_or("that is not on this computer".into())
+    }
+    fn steps(&self, message: &str) -> Result<Option<Vec<agentmind::steps::Step>>, String> {
+        Ok((message == "message:s/1").then(|| vec![ran("ls password=zebrafish1")]))
+    }
+    fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
+        Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
+    }
+}
+
+fn ran(what: &str) -> agentmind::steps::Step {
+    agentmind::steps::Step::new(agentmind::steps::Kind::Ran, what)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
+    let net = Net::new();
+    let agent = watch::Sender::new(Picture::default());
+    let does = |steps: &[&str]| {
+        let steps = steps.iter().map(|what| agentmind::live::Now { step: ran(what), runs: false }).collect();
+        agent.send_replace(Picture { steps, ..Picture::default() });
+    };
+    does(&["ls password=zebrafish1"]);
+    let a = net.open("ana", Tells(agent.clone())).await;
+    tokio::spawn(a.clone().run());
+    let c = net.open("cat", ()).await;
+    c.join(&invite(&a)).await.unwrap();
+
+    // What goes over the network.
+    let (conn, _) = c.connect(&a.id(), ASK).await.unwrap();
+    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut tx, &Ask::Follow { id: "session:s".into() }).await.unwrap();
+    let mut next = async |limit| receive::<Result<(usize, Picture), String>>(&mut rx, MAX_ANSWER, limit).await.map(|next| next.unwrap());
+    let (same, live) = next(MESSAGE_WAIT).await.unwrap();
+    assert_eq!((same, live.steps.len(), live.steps[0].step.text.as_str()), (0, 1, "ls password=[secret removed: password]"));
+    does(&["ls password=zebrafish1", "make"]);
+    let (same, live) = next(MESSAGE_WAIT).await.unwrap();
+    assert_eq!((same, live.steps.len(), live.steps[0].step.text.as_str()), (1, 1, "make"));
+    assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");
+    conn.close(0u32.into(), b"");
+    eventually("nobody reads for one who left", async || agent.receiver_count() == 0).await;
+
+    // The caller puts it together again.
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let (caller, ana) = (c.clone(), a.id());
+    let page = tokio::spawn(async move { caller.follow_page(&ana, "session:s", |live| tell.send(live.steps.len()).unwrap_or_default()).await.map_err(|e| e.to_string()) });
+    assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(2));
+    does(&["ls password=zebrafish1", "make", "make test"]);
+    assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(3));
+    does(&["cat"]);
+    assert_eq!(timeout(MESSAGE_WAIT, told.recv()).await.unwrap(), Some(1));
+
+    let why = c.follow_page(&a.id(), "session:other", |_| ()).await.unwrap_err().to_string();
+    assert!(why.contains("not on this computer"), "{why}");
+    assert_eq!(c.steps(&a.id(), "message:s/1").await.unwrap().unwrap()[0].text, "ls password=[secret removed: password]");
+    assert!(c.steps(&a.id(), "message:s/2").await.unwrap().is_none());
+    assert_eq!(c.work(&a.id(), "session:s", "message:s/1").await.unwrap()[0].message, "message:s/1");
+    assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
+    assert!(!serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap().tells_steps);
+
+    a.remove(&c.id()).await.unwrap();
+    assert!(timeout(Duration::from_secs(5), page).await.expect("a removal ends it at once").unwrap().is_err());
+    eventually("nobody reads for one who was removed", async || agent.receiver_count() == 0).await;
+    assert!(c.steps(&a.id(), "message:s/1").await.is_err());
 }

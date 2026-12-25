@@ -23,8 +23,9 @@ const JUST: Duration = Duration::from_secs(2);
 
 /// How many of the last steps stand there. The ones before them are in a row that opens.
 const MOST: usize = 8;
-/// The number of that row.
+/// The number of that row, and of the one that says why there are no steps.
 const EARLIER: usize = usize::MAX;
+const NOTE: usize = usize::MAX - 1;
 
 /// What is drawn, prepared in the background.
 #[derive(Clone, Default, PartialEq)]
@@ -34,7 +35,8 @@ pub struct Picture {
     calm: bool,
     /// `line` is what one of the steps says too.
     step: bool,
-    asks: bool,
+    /// It waits for the person, or nobody knows what it does.
+    still: bool,
     /// What it did since its last message, and does now, all closed.
     rows: Vec<Row>,
     /// The last words came after these steps.
@@ -52,13 +54,21 @@ impl Picture {
             let title = if let Some(Doing::Thinks(title)) = &live.doing { title } else { "" };
             steps.push(Now { step: Step { more: live.thought, ..Step::new(Kind::Thought, title) }, runs: true });
         }
+        let mut rows = transcript::steps(NOW, &steps);
+        let mut line: Option<SharedString> = live.doing.as_ref().map(|doing| shown_path(&words::doing(doing)).into());
+        let note = Some(live.note).filter(|note| !note.is_empty()).map(|note| SharedString::from(shown_path(&note)));
+        match note {
+            Some(note) if line.is_some() => rows.push(transcript::row(NOW, NOTE, 1, What::Note(note), Vec::new())),
+            // It worked when it was last heard of, and nobody knows more.
+            note => line = line.or(note),
+        }
         Self {
+            still: live.doing.is_none() || live.doing == Some(Doing::Asks),
             calm: matches!(&live.doing, Some(Doing::Works)) || live.doing == Some(Doing::Thinks(String::new())),
             step: matches!(live.doing, Some(Doing::Uses(..))),
-            rows: transcript::steps(NOW, &steps),
             told: live.told,
-            line: live.doing.as_ref().map(|doing| shown_path(&words::doing(doing)).into()),
-            asks: live.doing == Some(Doing::Asks),
+            line,
+            rows,
             words: live.words.iter().map(|text| secret::markdown(text).into()).collect(),
             since: live.since,
             waited: live.waited,
@@ -161,7 +171,7 @@ impl Following {
             self.settled();
             return true;
         }
-        self.picture.line.is_some() && self.over.is_none() && !self.picture.asks
+        self.picture.line.is_some() && self.over.is_none() && !self.picture.still
     }
 
     /// Whether there is anything to show, when the conversation ends with these messages of the agent.
@@ -209,7 +219,7 @@ impl Following {
     /// How many seconds it worked, without waiting for the person.
     fn seconds(&self) -> Option<i64> {
         let end = self.over.map_or_else(now, |(_, at)| at);
-        Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.asks)
+        Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
     /// What it does, or a calm word where the steps below say it or nobody knows. `listed` says that there are steps below.
@@ -220,7 +230,7 @@ impl Following {
         let time = seconds.map(|seconds| div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000)))));
         let opens = listed || self.folded && !self.picture.rows.is_empty();
         let chevron = opens.then(|| Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown }).with_size(theme::BODY).flex_none());
-        let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(self.over.is_none() && !self.picture.asks, cx));
+        let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(self.over.is_none() && !self.picture.still, cx));
         let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
         let words = words.child(mark).child(secret::line("doing", &shown, cx)).children(time).children(chevron);
         let row = div().w_full().flex().pb(if listed { theme::TIGHT } else { theme::CLOSE });
@@ -319,6 +329,17 @@ mod tests {
         assert_eq!(live.steps(&[]).len(), 3);
         live.show(Picture::of(thought(false)));
         assert_eq!(live.steps(&[])[2].body, "In cents.");
+    }
+
+    #[test]
+    fn a_reason_stands_where_the_steps_would() {
+        let note = "ben is offline.".to_string();
+        let works = Following::fixed(Live { doing: Some(Doing::Works), note: note.clone(), ..Live::default() });
+        assert!(matches!(&works.steps(&[])[0].done.as_ref().unwrap().what, What::Note(shown) if *shown == note));
+        // It worked when it was last heard of. Nothing moves, because nobody knows what it does now.
+        let mut gone = Following::fixed(Live { note: note.clone(), ..Live::default() });
+        assert!(gone.there(&[]) && gone.steps(&[]).is_empty() && gone.picture.line.as_deref() == Some(&note));
+        assert!(!gone.second());
     }
 
     #[test]

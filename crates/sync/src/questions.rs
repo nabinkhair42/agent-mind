@@ -3,24 +3,34 @@
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
 use crate::{ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
+use agentmind::steps::Step;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
-use iroh::endpoint::{Connection, VarInt};
+use iroh::endpoint::{Connection, SendStream, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tokio::time::timeout;
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::{sleep, timeout};
 
 pub(crate) const MAX_ASK: usize = 512 * 1024;
 pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_DIFF: usize = 1024 * 1024;
+const MAX_PICTURE: usize = 4 * 1024 * 1024;
+/// The least time between two pictures of what an agent does.
+const PACE: Duration = Duration::from_millis(250);
+/// Until the next picture. A connection that is lost ends by itself.
+const ANY_TIME: Duration = Duration::from_secs(365 * 86_400);
 /// The same limit as `MAX_BYTES` in agentmind-messaging.
 pub(crate) const MAX_TEXT: usize = 30_000;
 /// The most characters that are kept of a reason from another computer.
 pub(crate) const MAX_WHY: usize = 300;
+const MAX_ID: usize = 8 * 1024;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
@@ -53,6 +63,9 @@ pub struct Live {
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,
+    /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
+    #[serde(default)]
+    pub tells_steps: bool,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -95,6 +108,20 @@ pub struct Changed {
     pub files: Vec<FileChange>,
 }
 
+/// What a computer knows about one message beyond its text, so that the line above it can be there. Nobody stores it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Work {
+    /// The graph's id of the message there.
+    pub message: String,
+    pub worked: bool,
+    /// The title of what it thought, for how many milliseconds, and whether there is more to read.
+    pub thought: Option<(String, Option<i64>, bool)>,
+    /// It was the last one of a turn, which took so many seconds.
+    pub ended: bool,
+    pub seconds: Option<i64>,
+}
+
 /// What the app does with requests from teammates. An `Err` must mean nothing was started.
 /// Called on a thread that may block. The defaults refuse everything.
 pub trait Handler: Send + Sync + 'static {
@@ -119,6 +146,19 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// `file` is one of those in `changed`, which `changed_files` returned.
     fn diff(&self, _changed: &Changed, _file: &FileChange) -> Result<Diff, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What a session or a sub-agent of this computer does, each time that changes, until the receiver is dropped. This id
+    /// and those below are the graph's, and only this computer's own may be found.
+    fn follow(&self, _id: &str) -> Result<watch::Receiver<Picture>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What the agent did before a message. None when its transcript is gone or was rewritten.
+    fn steps(&self, _message: &str) -> Result<Option<Vec<Step>>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// About a page of the messages of a session or a sub-agent, from one on.
+    fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
@@ -180,6 +220,10 @@ pub(crate) enum Ask {
     Files { folder: String },
     /// Both are requests of `FollowUp`.
     Move { request: String, before: Option<String> },
+    /// Only for a computer that `tells_steps`, like the next two. The answers go on until the caller hangs up.
+    Follow { id: String },
+    Steps { message: String },
+    Work { id: String, from: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -271,6 +315,40 @@ impl Team {
         self.ask(computer, &Ask::Move { request: request.into(), before: before.map(String::from) }).await
     }
 
+    /// Tells what an agent on another computer does, each time that changes, until the connection ends or this is dropped.
+    pub async fn follow_page(&self, computer: &str, id: &str, tell: impl Fn(Picture)) -> Res<()> {
+        let ask = Ask::Follow { id: id.into() };
+        check(&ask)?;
+        let (conn, peer) = self.connect(computer, ASK).await?;
+        let (mut tx, mut rx) = conn.open_bi().await?;
+        send(&mut tx, &clean(&ask)?).await?;
+        let mut steps: Vec<Now> = Vec::new();
+        loop {
+            let next: Result<Next, String> = match receive(&mut rx, MAX_PICTURE, ANY_TIME).await {
+                Ok(next) => next,
+                Err(_) => return Err(cut(why_closed(&conn, &peer), &peer.name)),
+            };
+            let (same, new) = next.map_err(|e| said(&peer.name, &e))?;
+            let mut live = tokio::task::spawn_blocking(move || new.checked(now())).await?;
+            steps.truncate(same);
+            steps.append(&mut live.steps);
+            steps.truncate(MOST_STEPS);
+            live.steps = steps.clone();
+            tell(live);
+            sleep(PACE / 2).await; // Nobody can keep this computer busy with more.
+        }
+    }
+
+    /// What the agent did before a message on another computer, whose id there this is.
+    pub async fn steps(&self, computer: &str, message: &str) -> Res<Option<Vec<Step>>> {
+        self.ask(computer, &Ask::Steps { message: message.into() }).await
+    }
+
+    /// About a page of the messages of a session or a sub-agent there, from one on.
+    pub async fn work(&self, computer: &str, id: &str, from: &str) -> Res<Vec<Work>> {
+        self.ask(computer, &Ask::Work { id: id.into(), from: from.into() }).await
+    }
+
     async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
         check(ask)?;
         let (conn, peer) = self.connect(computer, ASK).await?;
@@ -291,6 +369,7 @@ impl Team {
             let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
+                Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
@@ -304,6 +383,36 @@ impl Team {
             send(&mut tx, &clean(&answer)?).await?;
         }
         Ok(())
+    }
+
+    /// Sends each new picture of what an agent does, and nothing while nothing changes. A removal closes the connection.
+    async fn tell_pictures(&self, conn: &Connection, tx: &mut SendStream, id: String) -> Res<()> {
+        let handler = self.handler.clone();
+        let mut news = match tokio::task::spawn_blocking(move || handler.follow(&id)).await? {
+            Ok(news) => news,
+            Err(why) => return send(tx, &clean(&Err::<Next, _>(why))?).await,
+        };
+        let mut told: Vec<Now> = Vec::new();
+        loop {
+            tokio::select! {
+                changed = news.changed() => if changed.is_err() { return Ok(()) },
+                _ = conn.closed() => return Ok(()),
+            }
+            let mut live = news.borrow_and_update().clone();
+            let same = told.iter().zip(&live.steps).take_while(|(before, now)| before == now).count();
+            told = live.steps.clone();
+            live.steps.drain(..same);
+            let next = tokio::task::spawn_blocking(move || {
+                let next = clean(&Ok::<Next, String>((same, live.clone()))).map_err(|e| e.to_string())?;
+                if next.to_string().len() <= MAX_PICTURE / 2 {
+                    return Ok(next);
+                }
+                live.steps.iter_mut().for_each(|now| now.step.more.clear());
+                clean(&Ok::<Next, String>((same, live))).map_err(|e| e.to_string())
+            });
+            send(tx, &next.await??).await?;
+            sleep(PACE).await;
+        }
     }
 
     /// The request is written down before the handler runs, so a crash can lose it but never repeat it.
@@ -353,6 +462,9 @@ impl Team {
     }
 }
 
+/// How many steps are the same as in the picture before, and a picture that has only those after them.
+type Next = (usize, Picture);
+
 /// Of which session and scope the diffs were asked last, and what was found.
 type Listed = Option<(String, Scope, Changed)>;
 
@@ -367,7 +479,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
                 (request, fate)
             });
-            let news: News = (Live { lists_and_moves: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
@@ -395,6 +507,8 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             let before = before.map(|before| queued(&before).ok_or("it does not know this follow-up")).transpose()?;
             serde_json::to_value(handler.move_follow_up(&moved, before.as_deref(), peer)?)
         }
+        Ask::Steps { message } => serde_json::to_value(handler.steps(&message)?),
+        Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };
     let answer = answer.map_err(|e| e.to_string())?;
@@ -451,6 +565,9 @@ fn clean(message: &impl Serialize) -> Res<Value> {
 fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } => return Ok(()),
+        Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
+        Ask::Work { id, from } if id.len() + from.len() <= MAX_ID => return Ok(()),
+        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -472,7 +589,7 @@ fn check(ask: &Ask) -> Res<()> {
     if text.len() > MAX_TEXT {
         return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
     }
-    if request.is_empty() || request.len() > 100 || names > 8 * 1024 {
+    if request.is_empty() || request.len() > 100 || names > MAX_ID {
         return Err("The request is not valid.".into());
     }
     Ok(())

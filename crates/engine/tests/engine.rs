@@ -171,6 +171,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     .unwrap();
     // Two agents of that session. The first waits for a tool, and the second, which it started, has ended.
     let agents = project.join(ASKS).join("subagents");
+    let agents_dir = agents.clone();
     fs::create_dir_all(&agents).unwrap();
     let prompt = |text: &str| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{cwd}","message":{{"content":"{text}"}}}}"#);
     let edit = format!(r#"{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}"#);
@@ -501,6 +502,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
     assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default()).is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
+    let said_there = app.messages(&there, Place::Latest).unwrap().messages[0].key;
+    assert_eq!(app.steps(said_there).unwrap().note.as_deref(), Some("ben is offline. Try again when AgentMind is open there."));
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
     app.send(&open, "Go on alone").unwrap();
@@ -532,6 +535,17 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none()));
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
     assert!(!got().contains("Too late?"));
+    // What it thought is read there when somebody looks here, and stays out of this graph.
+    let mut page = app.messages(&there, Place::Latest).unwrap();
+    assert!(until_true(20, &|| app.messages(&there, Place::Latest).unwrap().messages.last().unwrap().body == "Three apples."));
+    page = app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().unwrap_or(page);
+    let last = page.messages.last().unwrap();
+    assert_eq!(last.thought.as_ref().map(|thought| (thought.title.as_str(), thought.text)), Some(("Counting apples", true)), "{last:?}");
+    assert!(app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().is_none(), "it is asked once");
+    let steps = app.steps(last.key).unwrap();
+    assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
+    let kept: i64 = graph.conn.query_row("SELECT count(*) FROM node WHERE id || label || body LIKE '%Counting apples%' OR body LIKE '%I look.%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, 0);
     // With full access only ben goes on with it, and ana hears that before she writes.
     let theirs_file = day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl"));
     let note = |rights: &str| fs::write(&theirs_file, fs::read_to_string(&theirs_file).unwrap() + &turn.replace("workspace-write", rights) + "\n").unwrap();
@@ -551,6 +565,27 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.paused == Some(credit.clone())));
     assert!(other.go_on(&format!("session:{mine}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
+    // What that agent did, and what it does next, as on its own computer.
+    let (tell, told_live) = channel();
+    let page = other.follow(&received[0].0, move |live| drop(tell.send(live)));
+    let sees = |what: &str| {
+        let begun = Instant::now();
+        let mut last = None;
+        while !last.as_ref().is_some_and(|live: &agentmind_engine::live::Live| live.steps.iter().any(|now| now.step.text.contains(what))) {
+            assert!(begun.elapsed() < Duration::from_secs(20), "{what}: {last:?}");
+            last = told_live.recv_timeout(Duration::from_secs(1)).ok().or(last);
+        }
+        (last.unwrap(), begun.elapsed())
+    };
+    sees("cart.rs");
+    let run = r#"{"type":"tool_use","id":"r","name":"Bash","input":{"command":"make password=zebrafish1"}}"#;
+    let run = format!(r#"{{"type":"assistant","timestamp":"2026-01-02T03:04:07Z","message":{{"content":[{run}]}}}}"#);
+    let written = agents_dir.join("agent-a1.jsonl");
+    fs::write(&written, fs::read_to_string(&written).unwrap() + &run + "\n").unwrap();
+    let (live, took) = sees("make");
+    println!("a step reached the other computer after {took:?}");
+    assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
+    drop(page);
     assert_eq!(agents(&other, &format!("session:{shared}")), received);
     assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);
     assert_eq!(other.detail(&received[0].0).unwrap().files, ["cart.rs"]);

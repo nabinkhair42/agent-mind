@@ -8,6 +8,7 @@ use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, thought, thought_id, titled, tool};
 use crate::store::{BODY, clean_body, clip};
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,7 +36,7 @@ pub enum Did {
     Over,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Doing {
     /// It works, and nothing says what it does.
     Works,
@@ -50,7 +51,8 @@ pub enum Doing {
 }
 
 /// Everything here went through the secret filter.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Live {
     /// None while it does not work.
     pub doing: Option<Doing>,
@@ -66,10 +68,38 @@ pub struct Live {
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
+    /// Why nobody can say more, as a sentence. Only for a session on another computer.
+    pub note: String,
+}
+
+/// The most steps and texts that are taken from another computer.
+pub const MOST_STEPS: usize = 2000;
+const MOST_WORDS: usize = 100;
+
+impl Live {
+    /// What another computer sent, as far as it is believed here: through this computer's secret filter, and never long.
+    pub fn checked(self, now: i64) -> Self {
+        let line = |text: String| steps::checked(Step::new(Kind::Used, &text)).text;
+        let doing = self.doing.map(|doing| match doing {
+            Doing::Thinks(title) => Doing::Thinks(line(title)),
+            Doing::Uses(kind, about) => Doing::Uses(kind, line(about)),
+            other => other,
+        });
+        Self {
+            doing,
+            thought: clean_body(&self.thought),
+            steps: self.steps.into_iter().take(MOST_STEPS).map(|now| Now { step: steps::checked(now.step), ..now }).collect(),
+            told: self.told,
+            words: self.words.iter().take(MOST_WORDS).map(|text| clean_body(text)).collect(),
+            since: self.since.map(|since| since.clamp(0, now)),
+            waited: self.waited.clamp(0, now),
+            note: String::new(),
+        }
+    }
 }
 
 /// A step of the turn that runs.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Now {
     pub step: Step,
     pub runs: bool,
@@ -320,7 +350,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited }
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, note: String::new() }
     }
 }
 
@@ -646,5 +676,27 @@ mod tests {
             turn.take(uses("a", "bash", &json!({ "command": format!("curl -H 'Authorization: Bearer {secret}'") })), 1);
             assert_eq!(turn.live(1).doing, Some(Doing::Uses(Kind::Ran, "curl -H 'Authorization: Bearer [secret removed: GitHub token]'".into())));
         }
+    }
+
+    #[test]
+    fn a_picture_from_another_computer_is_not_believed() {
+        let step = |text: &str, more: &str| Step { ms: Some(i64::MAX), more: more.into(), ..Step::new(Kind::Ran, text) };
+        let now = Now { step: step(&format!("a\n{}", "b ".repeat(400)), "password=zebrafish1"), runs: true };
+        let sent = Live {
+            doing: Some(Doing::Thinks("password=zebrafish1".into())),
+            steps: vec![now; MOST_STEPS + 1],
+            words: vec!["password=zebrafish1".into(); MOST_WORDS + 1],
+            since: Some(i64::MAX),
+            waited: -5,
+            note: "Look here.".into(),
+            ..Live::default()
+        };
+        let live = sent.checked(100);
+        assert!(!format!("{live:?}").contains("zebrafish1"));
+        assert_eq!((live.steps.len(), live.words.len(), live.since, live.waited, live.note.as_str()), (MOST_STEPS, MOST_WORDS, Some(100), 0, ""));
+        let step = &live.steps[0].step;
+        assert!(step.ms.is_none() && step.text.starts_with("a b") && step.text.chars().count() <= 301, "{step:?}");
+        // An older or a newer AgentMind leaves out or adds something.
+        assert_eq!(serde_json::from_str::<Live>(r#"{"told":true,"later":1}"#).unwrap(), Live { told: true, ..Live::default() });
     }
 }
