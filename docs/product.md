@@ -95,7 +95,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
-| Send a picture | Not built. [OpenCode surely takes one](agents.md#pictures) |
+| Send pictures and files, with a follow-up or a new task | Built for sessions on this computer. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
+| Send a picture to a session on another computer | Not built. The box says so |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |

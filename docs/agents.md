@@ -280,14 +280,18 @@ Whether a follow-up such as `/compact` is run or read as plain text:
 
 ### Pictures
 
-AgentMind sends none yet. What each agent takes on the route that AgentMind uses today:
+AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pictures-for-an-agent.md)). How each agent gets it, read from public documents and source, and tried only with stand-ins:
 
-| Agent | Takes a picture |
+| Agent | How it gets a picture |
 |---|---|
-| OpenCode 2.6.4 | Yes. The same prompt request has [`files: [{uri, name}]`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/prompt-input.ts), where `uri` can be a `data:` address, up to 20 MB, also with `delivery: "queue"` |
-| Copilot in VS Code | By its source, yes: a message has [`attachments`](https://microsoft.github.io/agent-host-protocol/reference/chat.html) of the type `embeddedResource` with base64 `data`. Not tried |
-| Claude Code | No. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
-| Codex | No. `codex queue` "does not support image attachments". Its app server does, but is experimental |
+| OpenCode 2.6.4 | The picture itself. The same prompt request has [`files: [{uri, name}]`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/prompt-input.ts), where `uri` can be a `data:` address, up to 20 MB, also with `delivery: "queue"` |
+| Copilot in VS Code | The picture itself. By its source, a message has [`attachments`](https://microsoft.github.io/agent-host-protocol/reference/chat.html) of the type `embeddedResource` with base64 `data` |
+| Claude Code | A path in the text, which it reads with its own tool. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
+| Codex | A path in the text, which it opens with its tool `view_image`. `codex queue` "does not support image attachments". Its app server does, but is experimental |
+
+- **A command** such as `/review` has no place for pictures, so there the path stays in the text for every agent.
+- **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once; a background session would wait for that answer. Sessions that AgentMind starts or continues therefore get the rule `Read(//<data folder>/pictures/**)` through `--settings`. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
+- **OpenCode** allows other folders by default. A person can have it ask with `external_directory`.
 
 Where each agent keeps a picture that a person sent, which `src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
 
