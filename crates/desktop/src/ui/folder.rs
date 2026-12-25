@@ -1,6 +1,7 @@
 //! Opens a folder outside AgentMind. Its path comes from a transcript, so it is only ever shown, never run.
 
 use gpui_kit::*;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -63,14 +64,30 @@ pub fn has_code() -> bool {
 
 /// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last one.
 pub fn open_in_code(folder: PathBuf) {
+    start_code(move || is_there(&folder).then(|| ["--new-window".into(), folder.into()]));
+}
+
+/// Opens a file in VS Code at a line, or marks it in the file manager. Never with the program it belongs to, which could
+/// run it. Whether it may be opened was decided before.
+pub fn open_file(file: PathBuf, line: Option<u32>, cx: &App) {
+    // Windows wants its own separators.
+    let file: PathBuf = file.components().collect();
+    if !has_code() {
+        return cx.reveal_path(&file);
+    }
+    let mut place = file.into_os_string();
+    place.push(format!(":{}", line.unwrap_or(1)));
+    start_code(move || Some(["--goto".into(), place]));
+}
+
+/// `with` can read the disk.
+fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static) {
     let Some(Some(code)) = CODE.get() else { return };
     // A thread of its own, because it waits until the program has ended.
     std::thread::spawn(move || {
-        if !is_there(&folder) {
-            return;
-        }
-        // Set by a VS Code that started AgentMind, it makes the next one run the folder as a program.
-        if let Err(e) = Command::new(code).arg("--new-window").arg(folder).env_remove("ELECTRON_RUN_AS_NODE").status() {
+        let Some(with) = with() else { return };
+        // Set by a VS Code that started AgentMind, it makes the next one run what it is given as a program.
+        if let Err(e) = Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status() {
             eprintln!("agentmind: could not start VS Code: {e}");
         }
     });

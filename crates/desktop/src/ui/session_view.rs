@@ -3,7 +3,9 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
+use super::files::ShowChanged;
 use super::icons::{self, mark};
+use super::links::Rich;
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
@@ -40,6 +42,8 @@ pub struct SessionView {
     /// Counts the seconds while the agent works or takes a message.
     clock: Option<Task<()>>,
     transcript: Entity<Transcript>,
+    /// What the texts of both conversations share.
+    rich: Rich,
     marks: Entity<Marks>,
     composer: Entity<Composer>,
     changes: Entity<Changes>,
@@ -59,12 +63,13 @@ impl EventEmitter<Asked> for SessionView {}
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let transcript = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Bottom, cx));
+        let rich = Rich::new(cx);
+        let transcript = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Bottom, cx));
         let marks = cx.new(|cx| Marks::new(shared.clone(), transcript.clone(), cx));
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
         let [changes, of_commit] = [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
         let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
-        let of_agent = cx.new(|cx| Transcript::new(shared.clone(), ListAlignment::Top, cx));
+        let of_agent = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
             this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
@@ -83,8 +88,9 @@ impl SessionView {
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
             cx.subscribe_in(&changes, window, Self::show_commits),
-            cx.subscribe_in(&transcript, window, Self::show_file),
-            cx.subscribe_in(&of_agent, window, Self::show_file),
+            cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
+            cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
+            cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
             cx.observe(&commits, |_, _, cx| cx.notify()),
@@ -103,6 +109,7 @@ impl SessionView {
             detail_task: Task::ready(()),
             clock: None,
             transcript,
+            rich,
             marks,
             composer,
             changes,
@@ -117,12 +124,12 @@ impl SessionView {
         }
     }
 
-    fn show_file(&mut self, _: &Entity<Transcript>, OpenFile(path): &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.changes_seen(window) {
             self.toggle_changes(window, cx);
         }
         self.tab = Tab::Changes;
-        self.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
+        self.changes.update(cx, |changes, cx| changes.show_file(path.into(), window, cx));
         cx.notify();
     }
 
@@ -141,6 +148,9 @@ impl SessionView {
         (self.detail, self.tab, self.whole) = (None, Tab::Changes, false);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
+        let folder = session.folder.clone().filter(|_| session.state != State::Elsewhere);
+        self.rich.files.update(cx, |files, cx| files.open(folder, cx));
+        self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
@@ -153,6 +163,7 @@ impl SessionView {
 
     /// Whether somebody sees this page, or another one covers it.
     pub fn watch(&self, seen: bool, cx: &mut App) {
+        self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.transcript.update(cx, |t, cx| t.watch(seen, cx));
         self.agents.update(cx, |agents, cx| agents.watch(seen, cx));
     }
@@ -225,6 +236,7 @@ impl SessionView {
                 Ok(detail) => {
                     this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
                     this.follow(cx);
+                    this.rich.files.update(cx, |files, _| files.changed(&detail.files));
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }
@@ -500,7 +512,7 @@ impl Render for SessionView {
             cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
         let header = self.header(window, cx);
-        let page = v_flex().id("session-view").track_focus(&self.focus).size_full();
+        let page = v_flex().id("session-view").track_focus(&self.focus).size_full().child(self.rich.card.clone());
         if !seen || narrow || self.whole {
             let body = if seen { self.side(window, cx) } else { self.conversation(window, cx) };
             return page.child(header).child(div().flex_1().min_h_0().child(body));

@@ -3,6 +3,7 @@
 mod agents;
 mod claude;
 mod codex;
+pub mod github;
 mod local;
 mod opencode;
 mod vscode;

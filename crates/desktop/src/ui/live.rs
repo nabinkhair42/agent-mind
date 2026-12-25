@@ -188,7 +188,7 @@ impl Following {
                     .text_size(theme::BODY)
                     .text_color(quiet)
                     .line_height(relative(theme::READING_LINES))
-                    .child(super::transcript::prose(TextView::markdown("thinking", self.picture.thought.clone()), cx)),
+                    .child(super::transcript::prose(TextView::markdown("thinking", self.picture.thought.clone()), None, view, cx)),
             )
             .child(Scrollbar::vertical(&self.scroll))
         });
