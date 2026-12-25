@@ -136,6 +136,23 @@ test('after a Stop it asks again only when a turn has completed', async ($, on) 
   expect(world.submitted).toHaveLength(2)
 })
 
+test('a stop or an error is told before the next follow-up is asked for, and that of a helper is not', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  const end = { turnId: 't', answer: '', durationMs: 0, isAborted: false }
+  await $.turn.complete({ ...end, reason: 'error', agentId: 'a1' })
+  await $.turn.complete({ ...end, reason: 'answer' })
+  expect(world.runs).toEqual([])
+  await $.turn.complete({ ...end, reason: 'error' })
+  world.queue.push({ id: 1, text: 'one', asUser: true })
+  said.say('look\n')
+  await world.clock.advance(1)
+  expect(world.runs.slice(0, 2)).toEqual([['agentmind', 'claude-ended', 's1', 'error'], ['agentmind', 'claude-next', 's1']])
+})
+
 test('AgentMind learns which commands there are, and none is left behind', async ($, on) => {
   const world = fakes(on)
   await $.session.start(start)

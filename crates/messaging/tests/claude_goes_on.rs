@@ -2,7 +2,7 @@
 
 use agentmind::ingest::Ingester;
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, Blocked, Homes, deliver, enqueue, queued};
+use agentmind_messaging::{Agent, Blocked, Homes, deliver, enqueue, enqueue_command, queued};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -152,7 +152,15 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"], json!(["--resume", IDS[2], "--bg", "--", "two"]));
 
+    // Only commands that Claude Code has everywhere, and they leave no words in the transcript.
     again();
+    enqueue_command(&store, IDS[3], "/compact keep the names").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    assert_eq!((last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]), ("sent", &json!("/compact keep the names")));
+    again();
+    enqueue_command(&store, IDS[3], "/made-up").unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+
     write("off", "");
     enqueue(&store, IDS[3], "one").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();

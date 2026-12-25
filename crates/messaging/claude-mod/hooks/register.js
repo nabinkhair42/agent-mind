@@ -5,6 +5,7 @@ let isFollowed = false // Its child says when there is something to do.
 let isSending = false
 let isWaiting = false // A follow-up waits for the end of this turn.
 let listed = '' // The commands AgentMind knows of.
+let ended = Promise.resolve() // AgentMind knows how the last turn ended.
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
 
 async function signal($, session, name) {
@@ -74,6 +75,7 @@ async function look($, program, session, isNew = false) {
     const status = (await $.session.info()).state?.status
     isWaiting = status !== 'idle'
     if (isWaiting && !(isNew && status === 'busy')) return
+    await ended
     const { stdout } = await $.process.run([program, 'claude-next', session, ...(isWaiting ? ['busy'] : [])])
     if (stdout.trim() !== '') isPaused = await submit($, program, JSON.parse(stdout))
   } finally {
@@ -114,7 +116,13 @@ export function register(on, options) {
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
-    isPaused = false
+    if (e.agentId === undefined) {
+      isPaused = false
+      // After a stop or an error the follow-ups wait for the person, so AgentMind hears of it before the next one.
+      if (isReady && e.reason !== 'answer') {
+        ended = $.session.id().then((session) => $.process.run([options.program, 'claude-ended', session, e.reason])).catch(() => {})
+      }
+    }
     return next(e)
   })
   // Only a sign that AgentMind should look now. What the session does, it asks `claude agents --json`.

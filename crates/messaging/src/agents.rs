@@ -40,7 +40,7 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
 /// or change what the agent may do.
-const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
+pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
 
 /// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {

@@ -4,9 +4,9 @@
 //! gives the words to the copy. So its answer is not believed: the id it prints has to be the session's own, and the
 //! follow-up counts as arrived only when the session's transcript shows it.
 
-use crate::agents::{NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
+use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
 use crate::codex::go_on_anew;
-use crate::{Agent, AgentState, Blocked, FollowUps, Homes, Res, UNSURE, claim, plugin_alive, set_status, signal};
+use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, Res, UNSURE, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::store::{Store, held};
 use serde_json::{Value, json};
@@ -80,8 +80,11 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         go_on_anew(store, &quiet.session)?;
         let Some(followup) = claim(store, &quiet.session)? else { continue };
         let result = go_on(&homes.data, &quiet, rows.next(), &followup.text);
-        // The transcript has the last word, see `confirm`.
-        let status = result.as_ref().map_or_else(|e| format!("failed: {e}"), |()| "given".into());
+        let status = match &result {
+            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".into(), // It leaves no words.
+            Ok(()) => "given".into(), // The transcript has the last word, see `confirm`.
+            Err(e) => format!("failed: {e}"),
+        };
         set_status(store, &quiet.session, followup.id, &status)?;
         given += result.is_ok() as usize;
     }
@@ -124,6 +127,8 @@ fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
 
 /// `row` is what Claude Code keeps of a session that ran in the background before.
 fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str) -> Res<()> {
+    // No mod says here what the session has besides.
+    offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
     if !quiet.folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
