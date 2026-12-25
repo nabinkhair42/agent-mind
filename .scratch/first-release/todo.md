@@ -17,6 +17,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Buttons, badges, toasts and skeletons (issue 39) | `parts` | Being built |
 | Menu bar, version and updates (issue 39) | `app-menu` | Being built |
 | Notices out of the prompt box, and worktrees (issue 39) | `worktrees` | Being built |
+| `#` names a session, with a search, and a better list (issue 39) | `tagging` | Being built |
 | Connecting computers nearby (issue 30) | none, merged | Built: "Look for computers" on Settings > Computers, tried between windows on one Mac. A security review found five points, and all are fixed. Next: the test on the real PC with its firewall, and the cases with many computers once more |
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
