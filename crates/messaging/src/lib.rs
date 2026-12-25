@@ -86,6 +86,8 @@ pub enum Blocked {
     UpdateCodex,
     /// The others are about a finished session that cannot go on: its folder does not exist any more.
     FolderGone,
+    /// Claude Code deletes its transcripts after some weeks.
+    TranscriptGone,
     FolderNotTrusted,
     OpenElsewhere,
     /// The person or their company switched background sessions off.
@@ -127,7 +129,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -136,6 +138,7 @@ impl Blocked {
         Self::NoAnswer,
         Self::UpdateCodex,
         Self::FolderGone,
+        Self::TranscriptGone,
         Self::FolderNotTrusted,
         Self::OpenElsewhere,
         Self::BackgroundOff,
@@ -158,6 +161,7 @@ impl std::fmt::Display for Blocked {
             Self::RestartSession => ADD_ON_RELOAD,
             Self::Starting => ADD_ON_STARTING,
             Self::NoAnswer => CLAUDE_SILENT,
+            Self::TranscriptGone => "Claude Code no longer has this session, so nothing can go on from it.",
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
@@ -853,12 +857,12 @@ pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
     check(text)?;
-    let mut stmt = store.conn.prepare("SELECT cwd, path FROM source WHERE session = ?1 AND cwd <> ''")?;
-    let found = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
-    let (cwd, _) = found.first().filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
-    // Claude Code deletes its transcripts after some weeks, and the task would then begin without them.
-    if agent == Agent::Claude && !found.iter().any(|(_, path)| Path::new(path).file_stem().is_some_and(|name| name == session) && Path::new(path).exists()) {
-        return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
+    let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // The task would begin without it.
+    if agent == Agent::Claude && !has_transcript(store, session)? {
+        return Err(Blocked::TranscriptGone.into());
     }
     match agent {
         Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
@@ -871,6 +875,13 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         }
         Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
     }
+}
+
+/// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.
+pub fn has_transcript(store: &Store, session: &str) -> Res<bool> {
+    let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+    let paths = stmt.query_map([session], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(paths.iter().map(Path::new).any(|path| path.file_stem().is_some_and(|name| name == session) && path.exists()))
 }
 
 /// Such an id can be part of a file name, a web address and a command. It is never read as an option.

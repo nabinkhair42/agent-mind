@@ -373,7 +373,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
 - What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
-- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses.
+- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
 
