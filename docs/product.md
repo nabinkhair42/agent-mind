@@ -45,6 +45,8 @@ People run several agents at once, on several computers. They lose track of whic
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
+| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
+| The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
 | Copy an answer of the agent with a button below it | Written, not tried yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |

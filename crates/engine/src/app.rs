@@ -6,6 +6,7 @@ use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
+use agentmind::steps;
 pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
@@ -42,6 +43,8 @@ pub struct Overview {
     /// Latest activity first.
     pub sessions: Vec<Arc<Session>>,
     pub projects: Vec<String>,
+    /// The local date, to leave it out of today's times.
+    pub today: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -91,6 +94,14 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+}
+
+/// What an agent did between a message and the one before it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Steps {
+    pub steps: Vec<graph::Step>,
+    /// Why there may be more than that, as a sentence.
+    pub note: Option<String>,
 }
 
 /// The agents a session started.
@@ -246,7 +257,8 @@ impl App {
             session.followup = shown.map(|q| q.text.clone());
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
-        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
+        let today = graph::today(&store.conn).map_err(text)?;
+        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects, today })
     }
 
     /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
@@ -327,7 +339,40 @@ impl App {
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
+        if matches!(place, Place::Latest | Place::Around(_))
+            && let Err(e) = self.note_old_work(session)
+        {
+            eprintln!("agentmind: could not look for thoughts and steps in an old transcript: {e}");
+        }
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
+    }
+
+    /// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. The graph is
+    /// free for others while its transcript is read.
+    fn note_old_work(&self, session: &str) -> crate::agents::Res<()> {
+        let old = steps::unnoted(&self.graph()?.store().conn, session)?;
+        if let Some(notes) = old.map(|old| old.read()).transpose()?.flatten() {
+            notes.save(&mut self.graph()?.store())?;
+        }
+        Ok(())
+    }
+
+    /// What the agent did before a message, in its order. Most of it is read from the agent's transcript now, because the
+    /// graph does not keep it. For a teammate's session there are only the files and commits.
+    pub fn steps(&self, message: i64) -> Reply<Steps> {
+        let (stretch, known, files) = {
+            let store = self.graph()?.store();
+            let files = graph::owner(&store.conn, message).and_then(|owner| graph::files(&store.conn, &owner)).map_err(text)?;
+            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?, files)
+        };
+        let (read, note) = match stretch.as_ref().map(|stretch| stretch.steps()) {
+            Some(Ok(Some(steps))) if steps.is_empty() && known.is_empty() => (steps, Some("The transcript says nothing more about this time.".into())),
+            Some(Ok(Some(steps))) => (steps, None),
+            Some(Ok(None)) => (Vec::new(), Some("The rest can no longer be read, because the agent's transcript is gone or was rewritten.".into())),
+            Some(Err(e)) => (Vec::new(), Some(format!("The rest could not be read: {e}"))),
+            None => (Vec::new(), Some("Thoughts and steps are only on the computer where the agent ran.".into())),
+        };
+        Ok(Steps { steps: steps::merge(read, known, &files), note })
     }
 
     /// What the person asked in a session, or only from one question on.

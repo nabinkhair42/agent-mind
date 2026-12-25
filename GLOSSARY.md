@@ -48,6 +48,18 @@ _Avoid_: Tag, reference
 **Queue**:
 The follow-ups that wait for one session, in the order they were written until a person gives one another place. In the window it stands on a tray behind the composer, together with those that were not delivered.
 
+**Turn**:
+What an agent does from one question of the person until it waits for the next one.
+_Avoid_: Run, round
+
+**Thinking**:
+What a model writes for itself before it answers. The finished piece is a thought.
+_Avoid_: Reasoning
+
+**Step**:
+One thing an agent does in a turn, such as a command, a file it reads or changes, or a search.
+_Avoid_: Tool call, action
+
 **Paused**:
 Said of a queue whose follow-ups wait although the session is free: the person stopped it, its turn ended with an error, or its credit is used up. It goes on when the person says so, or by itself at the time the agent named for new credit.
 _Avoid_: Blocked, stuck

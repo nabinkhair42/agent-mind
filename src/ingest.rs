@@ -4,6 +4,7 @@
 use crate::kiro;
 use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
@@ -196,11 +197,18 @@ pub(crate) struct Pass {
     stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
     key: Option<String>,
+    /// It is noted that the agent used a tool since the last message.
+    worked: bool,
     /// Set for Kiro, whose rows do not say everything.
     beside: Option<kiro::Beside>,
 }
 
 impl Pass {
+    /// The node of whoever this transcript is about. None for a helper that nobody started.
+    pub(crate) fn owner(&self) -> Option<String> {
+        if self.subagent { self.agent.as_ref().map(|agent| agent.id.clone()) } else { Some(self.session.clone()) }
+    }
+
     pub(crate) fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
         if !self.stale.is_empty() {
             self.stale.remove(&[src, rel, dst].map(String::from));
@@ -245,6 +253,8 @@ pub struct Ingester {
     seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
+    /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
+    pub(crate) only_notes: bool,
 }
 
 impl Ingester {
@@ -324,8 +334,8 @@ impl Ingester {
             pass.last = known.clone();
         }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
-        let owner = if pass.subagent { pass.agent.as_ref().map(|agent| &agent.id) } else { Some(&pass.session) };
-        if let Some(owner) = owner.filter(|_| rewritten) {
+        if let Some(owner) = pass.owner().filter(|_| rewritten) {
+            steps::forget(&tx, &owner)?;
             pass.stale = tx
                 .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                 .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
@@ -386,7 +396,8 @@ impl Ingester {
                 continue;
             }
             let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
-            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, row["payload"]["id"].is_null()) {
+            let copied = row["type"] == "response_item" && row["payload"]["id"].is_null();
+            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, copied) {
                 at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
             }
             if agent == Agent::Antigravity {
@@ -397,6 +408,7 @@ impl Ingester {
             }
             for (i, event) in events.into_iter().enumerate() {
                 match event {
+                    Event::Called(_) | Event::Returned(..) | Event::Edited(_) | Event::Ran(..) if self.only_notes => {}
                     Event::Called(id) => {
                         rows.insert(row_start, line.clone());
                         pass.src.calls.push((id, row_start));
@@ -426,7 +438,27 @@ impl Ingester {
                     Event::Said(..) if pass.subagent && pass.agent.is_none() => {}
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
-                        said_in(&tx, &mut pass, who, &text, &at, &key)?
+                        pass.worked = false;
+                        said_in(&tx, &mut pass, who, if self.only_notes { "" } else { &text }, &at, &key)?
+                    }
+                    Event::Worked => {
+                        if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
+                            put_worked(&tx, &owner, &at)?;
+                        }
+                        continue;
+                    }
+                    Event::Thought(text, ms) => {
+                        let key = pass.key.clone().unwrap_or_else(|| row_start.to_string());
+                        if let Some(owner) = pass.owner() {
+                            put_thought(&tx, &owner, &key, &at, (text.as_str(), ms))?;
+                        }
+                        continue; // It says nothing about the session itself.
+                    }
+                    Event::Ended(ms) => {
+                        if let Some(owner) = pass.owner() {
+                            end_turn(&tx, &owner, &at, ms)?;
+                        }
+                        continue;
                     }
                 }
                 last_at = last_at.max(at.clone());
@@ -436,7 +468,7 @@ impl Ingester {
         if let Some(beside) = pass.beside.as_ref().filter(|_| !pass.subagent) {
             last_at = beside.latest(&tx, &pass.session, last_at)?;
         }
-        if !last_at.is_empty() && !pass.subagent {
+        if !last_at.is_empty() && !pass.subagent && !self.only_notes {
             let (session, project) = (pass.session.clone(), self.project(&tx, &pass.src.cwd)?);
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
@@ -455,6 +487,7 @@ impl Ingester {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
         }
         pass.src.used = Some(used);
+        pass.src.noted |= start == 0;
         if !pass.subagent && pass.last != known {
             pass.last.save(&tx, &pass.src.session)?;
         }
@@ -622,7 +655,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, beside: None, src }
     }
 }
 
@@ -749,6 +782,12 @@ pub(crate) enum Event {
     Returned(String, String),
     /// A command, the folder it ran in, and its output, all in one row.
     Ran(String, String, String),
+    /// What the agent thought, and for how many milliseconds, see `steps::thought`.
+    Thought(String, Option<i64>),
+    /// The agent used a tool.
+    Worked,
+    /// A turn ended, after so many milliseconds when the agent says it.
+    Ended(Option<i64>),
 }
 
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
@@ -768,9 +807,9 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)"|"subtype":"turn_duration""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|abort)""#).unwrap()
     });
@@ -922,7 +961,11 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
                 out.extend(texts(content).filter_map(|text| said(who, text, typed)));
             }
+            out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
+                if part["type"] == "tool_use" {
+                    out.push(Event::Worked);
+                }
                 match part["type"].as_str() {
                     Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
                         let input = &part["input"];
@@ -934,6 +977,13 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            // Sub-agents and sessions in an editor have no row for the end of a turn.
+            if claude_running(row, None).is_none() {
+                out.push(Event::Ended(None));
+            }
+        }
+        Some("system") if row["subtype"] == "turn_duration" && row["isSidechain"] != true && !pass.subagent => {
+            out.push(Event::Ended(row["durationMs"].as_i64()));
         }
         _ => {}
     }
@@ -965,16 +1015,24 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
             pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
         }
+        Some("event_msg" | "response_item") if thought(Agent::Codex, row).is_some() => {
+            pass.key = thought_id(row).map(String::from);
+            out.extend(thought(Agent::Codex, row).map(|(text, ms)| Event::Thought(text, ms)));
+        }
         Some("event_msg") => {
             let at = row["timestamp"].as_str().unwrap_or_default();
+            // shortcut: a thread imported from Claude Code shows no turns, because the copied ones carry the time of the import.
+            let ended = pass.imported.is_none().then(|| Event::Ended(p["duration_ms"].as_i64()));
             match p["type"].as_str() {
                 Some("task_started" | "turn_started") => (pass.turn, pass.last.started) = (p["started_at"].as_i64(), at.into()),
                 Some("task_complete" | "turn_complete") => {
                     pass.last.ended = at.into();
+                    out.extend(ended);
                     if p["error"].is_null() { pass.last.answers(at) } else { codex_failed(pass, at, &p["error"]) }
                 }
                 Some("turn_aborted") => {
                     pass.last.ended = at.into();
+                    out.extend(ended);
                     match p["reason"].as_str() {
                         Some("interrupted") => pass.last.stops(at, Why::Stopped, None),
                         Some("budget_limited") => codex_failed(pass, at, &p["error"]),
@@ -1002,6 +1060,7 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             Some("custom_tool_call" | "function_call") => {
+                out.push(Event::Worked);
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
                 out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
@@ -1042,15 +1101,26 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
             pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, None);
         }
-        Some("abort") if !helper => match d["reason"].as_str() {
-            Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
-            _ => pass.last.stops(at, Why::Error, None),
-        },
+        Some("abort") if !helper => {
+            out.push(Event::Ended(None));
+            match d["reason"].as_str() {
+                Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
+                _ => pass.last.stops(at, Why::Error, None),
+            }
+        }
         Some("assistant.message") if !helper => {
             pass.last.answers(at);
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
+            out.extend(thought(Agent::Copilot, row).map(|(text, ms)| Event::Thought(text, ms)));
+            // An answer that asks for no tool is the last one of its turn.
+            if d["toolRequests"].as_array().is_none_or(Vec::is_empty) {
+                out.push(Event::Ended(None));
+            }
         }
-        Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
+        Some("tool.execution_start") => {
+            out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            out.extend((!helper).then_some(Event::Worked));
+        }
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
             if !pass.src.calls.is_empty() {
@@ -1073,8 +1143,10 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         out.extend(said("user", text, true));
     } else if row["type"] == "PLANNER_RESPONSE" {
         out.extend(said("assistant", text, false)); // Other rows hold what a tool printed.
+        out.extend(thought(Agent::Antigravity, row).map(|(text, ms)| Event::Thought(text, ms)));
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
+        out.push(Event::Worked);
         let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
         if let Some(path) = args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file"))) {
             out.push(Event::Edited(path.to_string()));
@@ -1092,7 +1164,7 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 /// Inside JSON or a script, a patch has its line ends and backslashes escaped, sometimes more than once.
-fn unescape_patch(input: &str) -> String {
+pub(crate) fn unescape_patch(input: &str) -> String {
     const START: &str = "*** Begin Patch";
     let mut text = input.to_string();
     for _ in 0..3 {
