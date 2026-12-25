@@ -23,10 +23,11 @@ use std::sync::{Mutex, MutexGuard};
 
 pub(crate) const PAGE: usize = 60;
 
-/// Two connections, so a slow search never holds up opening a session.
+/// Three connections, so neither a slow search nor the sums of 90 days hold up opening a session.
 pub struct Graph {
     pub main: Mutex<Store>,
     finder: Mutex<Store>,
+    adder: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
     /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
@@ -275,11 +276,12 @@ const LINES: usize = 3;
 
 impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
-        let (main, finder) = (Store::open(path)?, Store::open(path)?);
+        let (main, finder, adder) = (Store::open(path)?, Store::open(path)?, Store::open(path)?);
         Ok(Self {
             main: Mutex::new(main),
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
+            adder: Mutex::new(adder),
             latest_search: AtomicU64::new(0),
             latest: Mutex::default(),
         })
@@ -287,6 +289,10 @@ impl Graph {
 
     pub fn store(&self) -> MutexGuard<'_, Store> {
         held(&self.main)
+    }
+
+    pub fn adder(&self) -> MutexGuard<'_, Store> {
+        held(&self.adder)
     }
 
     /// Every session, latest activity first. Follow-ups are left for the caller to count.

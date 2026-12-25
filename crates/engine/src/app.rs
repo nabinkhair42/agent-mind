@@ -18,7 +18,9 @@ use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 use agentmind::turns;
 use agentmind::usage;
-pub use agentmind::usage::{Tokens, Totals, Usage, Window};
+pub use agentmind::usage::{Tokens, Usage, Window};
+use agentmind::usage_by_time;
+pub use agentmind::usage_by_time::{Past, Used, Sums};
 use agentmind::worktree;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
@@ -369,11 +371,16 @@ impl App {
         })
     }
 
-    /// The tokens of all sessions, today and on the `days` - 1 days before.
-    pub fn usage(&self, days: u32) -> Reply<Totals> {
-        let store = self.graph()?.store();
-        let apart = apart(&store.computers().map_err(text)?, &store.removed().map_err(text)?, &self.team.near());
-        usage::totals(&store.conn, days, |n| apart.contains(&n)).map_err(text)
+    /// The tokens of all sessions by hour or by day, and the names of the computers they are from. This one comes first.
+    pub fn usage(&self, past: Past) -> Reply<(Used, Vec<(i64, String)>)> {
+        let store = self.graph()?.adder();
+        let all = store.computers().map_err(text)?;
+        let apart = apart(&all, &store.removed().map_err(text)?, &self.team.near());
+        let used = usage_by_time::used(&store.conn, past, |n| apart.contains(&n)).map_err(text)?;
+        let mut names: Vec<_> = all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (_, name))| (n, name)).collect();
+        names.push((usage_by_time::HERE, THIS_COMPUTER.into()));
+        names.sort();
+        Ok((used, names))
     }
 
     /// How much a session changed. None when its folder has nothing to compare.

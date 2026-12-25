@@ -195,6 +195,26 @@ pub const SETTING: Pixels = px(220.);
 pub const SETTING_ROW: Pixels = px(60.);
 pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
+/// The page Usage is wider than the others: its column, the total at the left of its chart, and the chart with the room for
+/// the numbers beside it and for a time below it.
+pub const USAGE: Pixels = px(960.);
+pub const USAGE_TOTAL: Pixels = px(260.);
+pub const TOTAL: Pixels = px(40.);
+pub const TOTAL_LINE: Pixels = px(48.);
+pub const SUM: Pixels = px(18.);
+pub const CHART: Pixels = px(240.);
+pub const LEAST_CHART: Pixels = px(360.);
+pub const CHART_NAMES: Pixels = px(40.);
+pub const CHART_NAME: Pixels = px(80.);
+/// Its bar by type, the least that a part of it is wide, and the columns of its table.
+pub const KINDS: Pixels = px(10.);
+pub const LEAST_KIND: Pixels = px(3.);
+pub const KIND: Pixels = px(120.);
+pub const PLACE: Pixels = px(36.);
+pub const NUMBER: Pixels = px(88.);
+/// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
+/// apart, and those beside each other differ the most.
+const KIND_GREYS: [[u32; 4]; 2] = [[0x6a6a6a, 0x929292, 0x474747, 0x1c1c1c], [0x8e8e8e, 0x676767, 0xb9b9b9, 0xededed]];
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
 pub const JOIN: Pixels = px(92.);
@@ -225,8 +245,7 @@ pub const WITH_STATE: Pixels = px(400.);
 pub const RING: Pixels = px(18.);
 /// From this percentage on, a context window that is almost full stands out.
 pub const ALMOST_FULL: i64 = 90;
-/// The room for a short number of tokens, and the card with the whole ones.
-pub const TOKENS: Pixels = px(48.);
+/// The card with the tokens of a session.
 pub const TOKENS_CARD: Pixels = px(260.);
 /// Where the content of the side panel starts, and the menus that open in it.
 pub const PANEL_SIDE: Pixels = px(10.);
@@ -462,6 +481,11 @@ pub fn merged(theme: &Theme) -> Hsla {
     gpui_kit::rgb(if theme.is_dark() { MERGED[1] } else { MERGED[0] }).into()
 }
 
+/// Input, cache read, cache write and output, for the bar on the page Usage.
+pub fn kinds(theme: &Theme) -> [Hsla; 4] {
+    KIND_GREYS[theme.is_dark() as usize].map(|grey| gpui_kit::rgb(grey).into())
+}
+
 pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
 }
@@ -569,7 +593,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         (c.removed_tint, vec![&mut to.danger]),
         (c.added_tint, vec![&mut to.success]),
         (c.secret, vec![&mut to.skeleton]),
-        // AgentMind draws no charts, so their names carry the colors the kit has none for.
+        // The one chart, on the page Usage, says its colors itself, so these names carry the colors the kit has none for.
         (c.danger, vec![&mut to.chart_1, &mut to.button_danger_foreground]),
         (c.added, vec![&mut to.chart_2]),
         (c.composer, vec![&mut to.chart_3]),
@@ -637,6 +661,12 @@ mod tests {
             for (text, below, state) in pairs {
                 let found = contrast(parse(text), over(parse(state), parse(below)));
                 assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
+            }
+            // The parts of the bar by type, against the page and against each other.
+            let greys = KIND_GREYS[(look == "dark") as usize].map(|grey| parse(&format!("#{grey:06x}")));
+            for (ix, grey) in greys.iter().enumerate() {
+                assert!(contrast(*grey, parse(c.canvas)) >= 3., "{look}: part {ix} on the page");
+                assert!(greys[..ix].iter().all(|other| contrast(*grey, *other) >= 1.6), "{look}: part {ix} beside another");
             }
             // The word for a state, on its tint.
             for (color, below) in [c.accent, c.added, c.danger, c.quiet].iter().flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below))) {

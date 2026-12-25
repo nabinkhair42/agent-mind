@@ -5,11 +5,11 @@ use crate::ingest::{Agent, last_used, open, parent_session, session_id};
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
 use crate::store::Store;
-use crate::{live, steps, team};
+use crate::{live, steps};
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io::{BufRead, Read};
 use std::ops::AddAssign;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS usage(
   key TEXT PRIMARY KEY, session TEXT NOT NULL, agent TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL,
   fresh INTEGER NOT NULL, cached INTEGER NOT NULL, written INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS usage_session ON usage(session);
-CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+-- All that `usage_by_time` reads, so that the sums of 90 days need no look at the rows themselves.
+CREATE INDEX IF NOT EXISTS usage_time ON usage(at, session, agent, model, fresh, cached, written, output, reasoning);
+DROP INDEX IF EXISTS usage_at;
 -- How full the context window of a session was at its last answer. `used` is NULL after a compaction that did not say it.
 CREATE TABLE IF NOT EXISTS context(session TEXT PRIMARY KEY, at INTEGER NOT NULL, used INTEGER, size INTEGER) WITHOUT ROWID;
 ";
@@ -51,7 +53,7 @@ impl Tokens {
     }
 
     /// From five columns that begin at `from`.
-    fn of(row: &Row, from: usize) -> Result<Self> {
+    pub(crate) fn of(row: &Row, from: usize) -> Result<Self> {
         Ok(Self { fresh: row.get(from)?, cached: row.get(from + 1)?, written: row.get(from + 2)?, output: row.get(from + 3)?, reasoning: row.get(from + 4)? })
     }
 
@@ -85,21 +87,6 @@ pub struct Usage {
     /// By the id of the model, most tokens first. Empty for an unknown one.
     pub models: Vec<(String, Tokens)>,
     pub window: Option<Window>,
-}
-
-/// What all sessions used in some days, each list with most tokens first, but `days` in order.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Totals {
-    pub total: Tokens,
-    /// By local date, such as `2026-01-02`. A day without use is left out.
-    pub days: Vec<(String, Tokens)>,
-    /// By `Agent::name`.
-    pub agents: Vec<(String, Tokens)>,
-    pub models: Vec<(String, Tokens)>,
-    /// By the project's name. Empty for sessions without one.
-    pub projects: Vec<(String, Tokens)>,
-    /// False while old transcripts are still being counted.
-    pub complete: bool,
 }
 
 enum Found {
@@ -387,11 +374,11 @@ pub fn fill(store: &mut Store, time: Duration) -> Res<bool> {
     Ok(waits(&store.conn)?)
 }
 
-fn waits(conn: &Connection) -> Result<bool> {
+pub(crate) fn waits(conn: &Connection) -> Result<bool> {
     conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 {WAITING})"))?.query_row([], |r| r.get(0))
 }
 
-const SUMS: &str = "sum(fresh), sum(cached), sum(written), sum(output), sum(reasoning)";
+pub(crate) const SUMS: &str = "sum(fresh), sum(cached), sum(written), sum(output), sum(reasoning)";
 
 /// None when nothing is known about it.
 pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
@@ -410,45 +397,21 @@ pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
     Ok((usage != Usage::default()).then_some(usage))
 }
 
-/// What was used today and on the `days` - 1 days before, in local time, without the computers in `apart`.
-pub fn totals(conn: &Connection, days: u32, apart: impl Fn(i64) -> bool) -> Result<Totals> {
-    let mut rows = conn.prepare_cached(&format!(
-        "SELECT session, date(at, 'unixepoch', 'localtime'), agent, model,
-           coalesce((SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.src = session AND e.rel = 'in' LIMIT 1), ''), {SUMS}
-         FROM usage WHERE at >= unixepoch('now', 'localtime', 'start of day', ?1, 'utc') GROUP BY 1, 2, 3, 4"
-    ))?;
-    let mut rows = rows.query([format!("-{} days", days.saturating_sub(1))])?;
-    let (mut total, mut lists) = (Tokens::default(), [(); 4].map(|()| HashMap::<String, Tokens>::new()));
-    while let Some(row) = rows.next()? {
-        if team::from_computer(row.get_ref(0)?.as_str()?).is_some_and(&apart) {
-            continue;
-        }
-        let tokens = Tokens::of(row, 5)?;
-        total += tokens;
-        for (i, list) in lists.iter_mut().enumerate() {
-            *list.entry(row.get(i + 1)?).or_default() += tokens;
-        }
-    }
-    let [mut days, agents, models, projects] = lists.map(|list| {
-        let mut list: Vec<_> = list.into_iter().collect();
-        list.sort_by(|(a, x), (b, y)| y.total().cmp(&x.total()).then(a.cmp(b)));
-        list
-    });
-    days.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(Totals { total, days, agents, models, projects, complete: !waits(conn)? })
-}
-
-/// Most lines that a session tells a teammate: one for each model of a day.
+/// Most lines that a session tells a teammate: one for each model of a day, and of each hour in the last ones.
 const TOLD: usize = 200;
+
+/// For so many seconds teammates see the hours, which is a little more than the shortest time on the page Usage.
+const HOURS: i64 = 26 * 3600;
 
 /// What a session tells teammates about its tokens, as lines of numbers. See `hear`.
 // shortcut: older days than fit are left out, about half a year of daily use, add them to the oldest line if somebody has such a session.
 pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
     let mut lines: Vec<String> = conn
         .prepare_cached(&format!(
-            "SELECT max(at), model, {SUMS} FROM usage WHERE session = ?1 GROUP BY date(at, 'unixepoch', 'localtime'), model ORDER BY 1 DESC LIMIT {TOLD}"
+            "SELECT max(at), model, {SUMS} FROM usage WHERE session = ?1
+             GROUP BY strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime'), model ORDER BY 1 DESC LIMIT {TOLD}"
         ))?
-        .query_map([session], |r| {
+        .query_map(params![session, live::now() - HOURS], |r| {
             let (at, model, t): (i64, String, _) = (r.get(0)?, r.get(1)?, Tokens::of(r, 2)?);
             Ok(format!("usage {at} {} {} {} {} {} {model}", t.fresh, t.cached, t.written, t.output, t.reasoning))
         })?
@@ -492,6 +455,7 @@ pub(crate) fn hear<'a>(tx: &Transaction, session: &str, agent: Option<Agent>, li
 mod tests {
     use super::*;
     use crate::ingest::Ingester;
+    use crate::usage_by_time::{Past, used};
     use serde_json::json;
 
     /// A folder of its own, the graph in it, and a reader.
@@ -650,31 +614,30 @@ mod tests {
         made.read(Agent::Claude, "s1/subagents/agent-a.jsonl", &[said("m2", [5, 0, 0, 1])]);
         let want = made.of("s1");
         made.1.conn.execute_batch("DELETE FROM usage; DELETE FROM context; UPDATE source SET counted = 0").unwrap();
-        assert!(!totals(&made.1.conn, 1, |_| false).unwrap().complete);
+        assert!(waits(&made.1.conn).unwrap());
         rows.push(said("m3", [1, 0, 0, 1]));
         made.read(Agent::Claude, "s1.jsonl", &rows);
         assert_eq!(made.of("s1"), Usage::default(), "it waits for the whole transcript");
         assert!(!fill(&mut made.1, Duration::from_secs(60)).unwrap());
         assert_eq!(made.of("s1").total.fresh, want.total.fresh + 1);
-        assert!(totals(&made.1.conn, 1, |_| false).unwrap().complete);
+        assert!(!waits(&made.1.conn).unwrap());
         rows.push(said("m4", [1, 0, 0, 1]));
         made.read(Agent::Claude, "s1.jsonl", &rows);
         assert_eq!(made.of("s1").total.fresh, want.total.fresh + 2);
     }
 
     #[test]
-    fn totals_go_by_day_agent_model_and_project_and_to_teammates() {
-        let mut made = Made::new("totals");
-        let today: String = made.1.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).unwrap();
-        let mut new = said("m1", [10, 0, 0, 1]);
-        new["timestamp"] = json!(today);
-        let mut future = said("m3", [500, 0, 0, 1]);
-        future["timestamp"] = json!("2999-01-01T00:00:00Z");
-        made.read(Agent::Claude, "s1.jsonl", &[said("m2", [100, 0, 0, 1]), new, future]);
-        let sums = totals(&made.1.conn, 1, |_| false).unwrap();
-        assert_eq!((sums.total, sums.days.len()), (tokens([10, 0, 0, 1, 0]), 1));
-        assert_eq!((sums.agents[0].0.as_str(), sums.models[0].0.as_str()), ("claude", "claude-opus-5-5"));
-        assert!(sums.projects[0].0.contains("shop"));
+    fn what_a_session_used_goes_to_teammates() {
+        let mut made = Made::new("teammates");
+        let [now, earlier]: [String; 2] = ["0 hours", "-3 hours"].map(|ago| made.1.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [ago], |r| r.get(0)).unwrap());
+        let mut rows = [said("m0", [100, 0, 0, 1]), said("m1", [10, 0, 0, 1]), said("m2", [20, 0, 0, 1]), said("m3", [500, 0, 0, 1])];
+        for (row, at) in rows[1..].iter_mut().zip([now.as_str(), &earlier, "2999-01-01T00:00:00Z"]) {
+            row["timestamp"] = json!(at);
+        }
+        made.read(Agent::Claude, "s1.jsonl", &rows);
+        let sums = |store: &Store, apart: &dyn Fn(i64) -> bool| used(&store.conn, Past::Hours(24), apart).unwrap().sums(None, None);
+        let ours = sums(&made.1, &|_| false);
+        assert_eq!((ours.total, ours.times.iter().filter(|hour| hour.total() > 0).count()), (tokens([30, 0, 0, 2, 0]), 2));
 
         let mut theirs = Store::open(Path::new(":memory:")).unwrap();
         theirs.update_team(&["a".into()], &[]).unwrap();
@@ -685,8 +648,8 @@ mod tests {
         assert_eq!(of(&theirs.conn, "session:@1/s1").unwrap().unwrap(), made.of("s1"));
         let body: String = theirs.conn.query_row("SELECT body FROM node WHERE id = 'session:@1/s1'", [], |r| r.get(0)).unwrap();
         assert_eq!(body, "claude-opus-5-5\n\nclaude", "the numbers are no text to search");
-        assert_eq!(totals(&theirs.conn, 1, |_| false).unwrap().agents, sums.agents);
-        assert_eq!(totals(&theirs.conn, 1, |n| n == 1).unwrap().total, Tokens::default());
+        assert_eq!(sums(&theirs, &|_| false), ours, "with its hours");
+        assert_eq!(sums(&theirs, &|n| n == 1).total, Tokens::default());
 
         // A teammate can write anything.
         let mut batch = made.1.changes(0).unwrap();

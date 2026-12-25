@@ -113,16 +113,20 @@ pub fn sign(tone: Tone, cx: &App) -> AnyElement {
     }
 }
 
-/// All tokens under one name, and then every kind of them, in whole numbers. For a card beside the pointer.
+/// All tokens under one name, and then every kind of them. For a card beside the pointer.
 pub fn tokens(name: &'static str, tokens: &Tokens, cx: &App) -> Div {
-    let kinds = words::token_kinds(tokens).into_iter().map(|(kind, n)| amount(kind, words::number(n as usize), cx));
-    let all = amount(name, words::number(tokens.total() as usize), cx).font_weight(FontWeight::MEDIUM);
-    v_flex().w(theme::TOKENS_CARD).gap(theme::TIGHT).child(all).children(kinds)
+    let kinds = words::token_kinds(tokens).into_iter().map(|(kind, n)| amount(kind, n, cx));
+    v_flex().w(theme::TOKENS_CARD).gap(theme::TIGHT).child(amount(name, tokens.total(), cx).font_weight(FontWeight::MEDIUM)).children(kinds)
 }
 
-fn amount(name: impl Into<SharedString>, number: String, cx: &App) -> Div {
-    let name = div().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(name.into());
-    h_flex().justify_between().gap(theme::APART).child(name).child(div().flex_none().font_features(theme::numbers()).child(number))
+fn amount(name: &'static str, n: i64, cx: &App) -> Div {
+    let words = div().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(name);
+    h_flex().justify_between().gap(theme::APART).child(words).child(short(name, n))
+}
+
+/// A short number of tokens. The whole one is for a screen reader.
+pub fn short(id: impl Into<ElementId>, n: i64) -> Stateful<Div> {
+    div().id(id).role(Role::Image).aria_label(words::all_tokens(n)).flex_none().font_features(theme::numbers()).child(words::tokens(n))
 }
 
 /// The sign and its word on a soft tint, as wide as they are.

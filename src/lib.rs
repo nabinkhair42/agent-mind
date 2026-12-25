@@ -13,4 +13,5 @@ pub mod subagents;
 pub mod team;
 pub mod turns;
 pub mod usage;
+pub mod usage_by_time;
 pub mod worktree;

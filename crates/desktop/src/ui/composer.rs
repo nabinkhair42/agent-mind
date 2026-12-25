@@ -684,7 +684,8 @@ fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
         None => Icon::new(assets::IconName::CircleDashed).with_size(theme::RING).text_color(color).into_any_element(),
     };
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
-    let label = says.clone().unwrap_or_else(|| format!("This session: {} tokens", words::tokens(total.total())).into());
+    let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
+    let label = says.iter().map(|says| says.to_string()).chain(used).collect::<Vec<_>>().join(". ");
     div().id("usage").role(Role::Image).aria_label(label).test_support().flex_none().child(ring).tooltip(move |window, cx| {
         let says = says.clone();
         let card = Tooltip::element(move |_, cx| {

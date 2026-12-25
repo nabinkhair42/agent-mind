@@ -16,7 +16,7 @@ use agentmind_desktop::graph::Session;
 use agents::Agents;
 use archived::Archived;
 use computers::Computers;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ToggleGroup};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -160,7 +160,8 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scrolling = |view: AnyElement| {
             let page = div().pt(theme::WIDE).pb(theme::BEFORE_YOU).child(view);
-            let page = div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(column(page));
+            let width = if self.page == Page::Usage { theme::USAGE } else { theme::MEASURE };
+            let page = div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(wide(width, page));
             div().size_full().relative().child(page).child(Scrollbar::vertical(&self.scroll)).into_any_element()
         };
         let view = match &self.view {
@@ -180,7 +181,16 @@ impl Render for Settings {
 
 /// The middle of the page, where everything stands.
 fn column(content: impl IntoElement) -> Div {
-    h_flex().w_full().justify_center().px(theme::PAGE).child(div().w_full().max_w(theme::MEASURE).child(content))
+    wide(theme::MEASURE, content)
+}
+
+fn wide(width: Pixels, content: impl IntoElement) -> Div {
+    h_flex().w_full().justify_center().px(theme::PAGE).child(div().w_full().max_w(width).child(content))
+}
+
+/// A few choices of which one holds, on a ground of their own, so that those which are not chosen are buttons too.
+fn choice(choices: ToggleGroup, cx: &App) -> Div {
+    div().flex_none().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(choices.single().gap(px(2.)))
 }
 
 /// What a row says below its name, and whether that is a problem.
