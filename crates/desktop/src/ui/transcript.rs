@@ -1,7 +1,7 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
-use super::files::PictureRead;
+use super::files::{PictureRead, sent_pictures};
 use super::links::Rich;
 use super::{Shared, parts, secret};
 use crate::theme;
@@ -10,6 +10,7 @@ use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Step};
 use agentmind_desktop::marks::Seen;
+use agentmind_desktop::pictures::split;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -46,6 +47,8 @@ struct Row {
     you: bool,
     time: String,
     body: SharedString,
+    /// How many pictures the person sent with it.
+    pictures: usize,
     /// The agent's message as it was read, so after the secret filter. This is what Copy gives.
     copy: Option<SharedString>,
     /// The words that the person sent, to know them again.
@@ -436,6 +439,9 @@ impl Transcript {
         let (rows, top) = (self.rows.clone(), self.scroller.read(cx).logical_scroll_top().item_ix);
         let (first, last) = self.drawn.borrow().rows.iter().fold((top, top), |(first, last), (ix, _)| (first.min(*ix), last.max(*ix)));
         let near = first.saturating_sub(AHEAD).min(rows.len())..(last + 1 + AHEAD).min(rows.len());
+        for row in rows[near.clone()].iter().filter(|row| row.pictures > 0) {
+            self.rich.files.update(cx, |files, cx| files.prepare_sent(row.key, &self.shared.backend, cx));
+        }
         let mut wanted: Vec<_> = rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
         wanted.extend(self.live.iter().flat_map(|live| live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()));
         let ids: HashSet<_> = wanted.iter().map(|(id, _)| *id).collect();
@@ -613,8 +619,9 @@ fn rows(page: Page) -> Rows {
     for m in page.messages {
         let you = m.who == "user";
         let copy = (!you).then(|| m.body.clone().into());
-        let plain = you.then(|| plain(&m.body));
-        let body = if you { shown(&m.body) } else { secret::markdown(&m.body).into() };
+        let (pictures, words) = if you { split(&m.body) } else { (0, m.body.as_str()) };
+        let plain = you.then(|| plain(words));
+        let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
         let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
         let line = worked.or_else(|| {
@@ -627,7 +634,7 @@ fn rows(page: Page) -> Rows {
             Row { key: m.key, done: Some(done), ..Row::default() }
         }));
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), body, copy, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), body, pictures, copy, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }
@@ -966,6 +973,10 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
             .child(text),
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
+    };
+    let text = match row.pictures {
+        0 => text,
+        count => v_flex().w_full().items_end().gap(theme::CLOSE).child(sent_pictures(&this.rich.files, &this.shared.backend, row.key, count, cx)).when(!row.body.is_empty(), |d| d.child(text)),
     };
     // Copy and the times stand in the free space below the message, so nothing moves.
     let quiet = |below: Pixels| div().absolute().right_0().bottom(below).h(theme::AFTER_YOU).flex().items_center().text_size(theme::SMALL).text_color(theme.muted_foreground);

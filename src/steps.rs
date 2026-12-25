@@ -5,8 +5,9 @@
 use crate::ingest::{Agent, Ingester, can_commit, open, patched, unescape_patch};
 use crate::kiro;
 use crate::opencode;
+use crate::pictures;
 use crate::secrets::clean;
-use crate::store::{Store, clean_body, clip};
+use crate::store::{Store, clean_body, clip, put_edge, put_node};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
@@ -248,7 +249,7 @@ pub fn file(path: &str) -> Option<PathBuf> {
     [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
 }
 
-/// A transcript that was read before the graph noted thoughts, steps and turns.
+/// A transcript that was read before the graph noted thoughts, steps, turns and the pictures of a person.
 pub struct Unnoted {
     path: String,
     owner: String,
@@ -307,6 +308,17 @@ impl Notes {
             while let Some(row) = rows.next()? {
                 let values = (0..count).map(|ix| row.get::<_, SqlValue>(ix)).collect::<Result<Vec<_>>>()?;
                 put.execute(params_from_iter(values))?;
+            }
+        }
+        let mut sent = notes.conn.prepare("SELECT id, kind, label, body, at FROM node WHERE kind IN ('message', 'submessage') AND label = 'user' AND body <> ''")?;
+        let mut sent = sent.query([])?;
+        while let Some(row) = sent.next()? {
+            let [id, kind, who, body, at] = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?];
+            let count = pictures::split(&body).0;
+            if count > 0 {
+                let known: Option<String> = tx.query_row("SELECT body FROM node WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
+                put_node(&tx, &id, &kind, &who, &pictures::signed(count, pictures::split(known.as_deref().unwrap_or(&body)).1), &at)?;
+                put_edge(&tx, &id, "said_in", &owner, &at)?;
             }
         }
         tx.commit()?;

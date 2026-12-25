@@ -232,6 +232,7 @@ dependencies = [
 name = "agentmind"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
  "regex",
  "rusqlite",
  "ruzstd",

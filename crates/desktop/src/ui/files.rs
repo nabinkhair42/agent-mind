@@ -3,9 +3,9 @@
 
 use super::{folder, secret};
 use crate::theme;
-use agentmind_desktop::app::shown_path;
+use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::files::{self, Kind, Named};
-use agentmind_desktop::pictures;
+use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,6 +21,8 @@ const KEPT: usize = 12;
 const DRAWN: Duration = Duration::from_secs(1);
 /// The longest side of a picture in memory.
 const LONGEST: u32 = 1600;
+/// The same for a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
+const SMALL: u32 = 320;
 
 /// Someone wants to see what became of a file that the session changed.
 pub struct ShowChanged(pub String);
@@ -39,6 +41,14 @@ pub struct Files {
     there: HashMap<String, bool>,
     /// None while it is read, and for good when it cannot be shown.
     pictures: HashMap<String, Option<Picture>>,
+    /// The teammate's computer that the session is on.
+    computer: Option<String>,
+    /// The small pictures of the person's messages that were on the screen. None while they are read, and None for one that
+    /// cannot be shown.
+    // shortcut: they stay until another session opens, about 0.3 MB each, let go of old ones if a session ever has thousands.
+    sent: HashMap<i64, Option<Vec<Option<Arc<RenderImage>>>>>,
+    /// Reads one to show it larger.
+    larger: Option<Task<()>>,
 }
 
 struct Picture {
@@ -52,11 +62,13 @@ impl EventEmitter<ShowChanged> for Files {}
 impl EventEmitter<PictureRead> for Files {}
 
 impl Files {
-    pub fn open(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        for picture in self.pictures.drain().filter_map(|(_, picture)| picture?.image) {
+    /// `computer` is the name of the teammate's computer that the session is on.
+    pub fn open(&mut self, folder: Option<PathBuf>, computer: Option<String>, cx: &mut Context<Self>) {
+        let sent = std::mem::take(&mut self.sent).into_values().flatten().flatten().flatten();
+        for picture in self.pictures.drain().filter_map(|(_, picture)| picture?.image).chain(sent) {
             cx.drop_image(picture, None);
         }
-        *self = Self { folder, ..Self::default() };
+        *self = Self { folder, computer, ..Self::default() };
     }
 
     pub fn changed(&mut self, files: &[String]) {
@@ -149,6 +161,27 @@ impl Files {
         }
     }
 
+    /// Reads the pictures of a person's message that will soon be on the screen.
+    pub fn prepare_sent(&mut self, message: i64, backend: &Arc<Backend>, cx: &mut Context<Self>) {
+        if self.computer.is_some() || self.sent.contains_key(&message) {
+            return;
+        }
+        let backend = backend.clone();
+        self.sent.insert(message, None);
+        cx.spawn(async move |this, cx| {
+            let read = async move { backend.pictures(message).ok().flatten().unwrap_or_default().iter().map(|picture| load(picture, SMALL)).collect::<Vec<_>>() };
+            let read = cx.background_spawn(read).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another session may be here.
+                if let Some(waits) = this.sent.get_mut(&message) {
+                    *waits = Some(read);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The size of a picture that can be shown, and itself once it was read.
     fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<(Size<Pixels>, Option<Arc<RenderImage>>)> {
         let known = self.pictures.get_mut(url).map(|picture| {
@@ -163,6 +196,56 @@ impl Files {
         }
         known.flatten().map(|(size, image, _)| (size, image))
     }
+}
+
+fn load(picture: &Sent, longest: u32) -> Option<Arc<RenderImage>> {
+    match picture {
+        Sent::Bytes(bytes) => pictures::decode(bytes, longest),
+        Sent::File(path) => pictures::read(path, longest),
+        Sent::Gone => None,
+    }
+}
+
+/// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps.
+pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64, count: usize, cx: &App) -> Div {
+    let row = h_flex().max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
+    if let Some(computer) = &files.read(cx).computer {
+        let what = if count == 1 { "Picture".into() } else { format!("{count} pictures") };
+        let words = format!("{what} on {}", shown_path(computer));
+        return row.child(chip("sent", Icon::new(assets::IconName::Image), cx).max_w_full().font_family(cx.theme().font_family.clone()).child(div().min_w_0().truncate().child(words)));
+    }
+    let read = files.read(cx).sent.get(&message).and_then(Option::as_ref);
+    row.children((0..count).map(|ix| {
+        let label = if count == 1 { "Picture".into() } else { format!("Picture {} of {count}", ix + 1) };
+        let tile = v_flex().id(("sent", ix)).role(Role::Image).aria_label(label.clone()).test_support().flex_none().size(theme::SENT).rounded(theme::SURFACE_RADIUS).overflow_hidden();
+        let tile = tile.bg(cx.theme().muted).items_center().justify_center().gap(theme::TIGHT);
+        match read.map(|read| read.get(ix).cloned().flatten()) {
+            None => tile,
+            Some(Some(image)) => {
+                let (files, backend) = (files.clone(), backend.clone());
+                let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| enlarge_sent(&files, &backend, (message, ix), label.clone().into(), window, cx);
+                tile.cursor_pointer().on_click(open).child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
+            }
+            Some(None) => {
+                let quiet = cx.theme().muted_foreground;
+                let tile = tile.aria_label(format!("{label}, cannot be shown")).text_size(theme::SMALL).text_color(quiet);
+                let why = tip("This picture cannot be shown".into(), |_| "It is no longer on this computer, or is of a kind that AgentMind cannot read".into());
+                tile.tooltip(why).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON)).child("Not shown")
+            }
+        }
+    }))
+}
+
+/// Reads it again, because only a small one is kept.
+fn enlarge_sent(files: &Entity<Files>, backend: &Arc<Backend>, (message, ix): (i64, usize), name: SharedString, window: &mut Window, cx: &mut App) {
+    let backend = backend.clone();
+    let read = cx.background_spawn(async move { load(backend.pictures(message).ok()??.get(ix)?, LONGEST) });
+    let task = window.spawn(cx, async move |cx| {
+        if let Some(image) = read.await {
+            let _ = cx.update(|window, cx| enlarge(image.clone(), image.size(0).map(|side| px(side.0 as f32)), name, window, cx));
+        }
+    });
+    files.update(cx, |files, _| files.larger = Some(task));
 }
 
 /// The grey behind a file, as high as behind other code in a sentence, which is less than the line.
@@ -386,7 +469,7 @@ mod tests {
         let files = cx.update(|cx| cx.new(|_| Files::default()));
         let mut shown = |folder: Option<PathBuf>, url: &str| {
             files.update(cx, |files, cx| {
-                files.open(folder, cx);
+                files.open(folder, None, cx);
                 files.prepare(url, cx);
             });
             cx.run_until_parked();

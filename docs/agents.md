@@ -287,6 +287,15 @@ AgentMind sends none yet. What each agent takes on the route that AgentMind uses
 | Claude Code | No. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
 | Codex | No. `codex queue` "does not support image attachments". Its app server does, but is experimental |
 
+Where each agent keeps a picture that a person sent, which `src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
+
+| Agent | Where the picture is |
+|---|---|
+| Claude Code | `{"type":"image","source":{"data"}}` in the content of the person's row, or in the `prompt` of an attachment `queued_command` for a message sent while it worked. The text has `[Image #1]` where it was pasted. An image inside a `tool_result` is not the person's |
+| Codex | `input_image` with a `data:` address, between texts `<image name=…>` and `</image>` |
+| OpenCode | Version 2: `files` of the message with `data`. Version 1: a part of type `file` with a `data:` or `file:` address. Its experimental media store keeps only a name, which is not read |
+| Copilot | `attachments` of `user.message`, with `data`, the `path` of a file, or an `assetId` whose bytes are in an earlier row `session.binary_asset` |
+
 ### A session named in a message
 
 A person can name another session with `@`. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, and the id for `read_session`. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.

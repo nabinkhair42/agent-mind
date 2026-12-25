@@ -165,6 +165,8 @@ pub const LINK_STATE: Pixels = px(24.);
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// The most height of a picture in a conversation.
 pub const PICTURE: Pixels = px(360.);
+/// Each side of a picture that a person sent with a message.
+pub const SENT: Pixels = px(96.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);

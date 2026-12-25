@@ -150,7 +150,7 @@ impl SessionView {
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         let folder = session.folder.clone().filter(|_| session.state != State::Elsewhere);
-        self.rich.files.update(cx, |files, cx| files.open(folder, cx));
+        self.rich.files.update(cx, |files, cx| files.open(folder, session.computer.clone(), cx));
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));

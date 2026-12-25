@@ -4,6 +4,7 @@ pub mod live;
 pub mod mcp;
 pub mod models;
 pub mod opencode;
+pub mod pictures;
 pub mod secrets;
 pub mod steps;
 pub mod store;
