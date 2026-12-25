@@ -269,16 +269,14 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
         .map(|id| {
             let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
             let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
-            // Only the terminal app is known to start a queued message by itself when it is idle.
-            let terminal = meta["payload"]["source"] == "cli";
             LiveSession {
                 agent: Agent::Codex,
                 cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
                 busy: None,
                 started_at: None,
                 needs_you: None,
-                can_send: terminal,
-                blocked: (!terminal).then_some(Blocked::TerminalOnly),
+                can_send: true,
+                blocked: None,
                 session: id,
             }
         })
@@ -522,6 +520,6 @@ endLocal & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#;
         got.sort();
         drop(held);
         std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), false)]);
+        assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), true)]);
     }
 }

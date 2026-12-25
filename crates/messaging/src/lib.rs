@@ -64,8 +64,6 @@ pub enum Blocked {
     InstallPlugin,
     UpdateClaude,
     RestartSession,
-    /// A Codex session that was not started in a terminal.
-    TerminalOnly,
 }
 
 /// What this computer has of an agent.
@@ -97,7 +95,6 @@ impl std::fmt::Display for Blocked {
             Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
-            Self::TerminalOnly => "Codex sessions can only receive follow-ups when they were started in a terminal.",
         })
     }
 }

@@ -283,10 +283,8 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], ins
                 Agent::Copilot if all == can => Standing { line: format!("{line} In a terminal, its sessions take none."), ..Standing::default() },
                 _ if all == can => Standing { line, ..Standing::default() },
                 Agent::Claude => step("Restart needed", &line, "Type this in each session that was open before the mod was on, or restart the session.", Some("/reload-plugins")),
-                // Nothing the person must do: such a session cannot take any.
-                Agent::Codex => Standing { line: format!("{line} Only sessions started in a terminal take them."), ..Standing::default() },
                 Agent::Copilot => Standing { line: format!("{line} Only sessions in VS Code take them."), ..Standing::default() },
-                Agent::OpenCode => Standing { line, ..Standing::default() },
+                Agent::Codex | Agent::OpenCode => Standing { line, ..Standing::default() },
             }
         }
     }

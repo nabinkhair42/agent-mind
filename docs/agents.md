@@ -89,9 +89,9 @@ OpenCode and VS Code never close a session: they can continue any of them. VS Co
 
 ## Sending a follow-up
 
-**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the code does not follow it yet, and the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
+**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
 
-- It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. Our check `source == "cli"` is wrong: a terminal now runs its sessions in a shared background server and saves them as `vscode`, so AgentMind refuses most of them.
+- It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. `source` in the first row says nothing about it: a terminal now runs its sessions in a shared background server and saves them as `vscode`.
 - After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
 - **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue.
 - A second program can follow, steer, stop and approve sessions of the shared server, also from the middle of a turn. For the app, the editor extension and `--no-daemon` only the transcript is left.

@@ -57,7 +57,7 @@ The session view is for reading. It does not edit, stage or undo changes.
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
 | Change the order of waiting follow-ups | Not planned yet |
-| Send to an open Codex session that was started in a terminal | Built |
+| Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
@@ -121,7 +121,6 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
-- **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
 - **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
