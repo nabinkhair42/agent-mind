@@ -214,7 +214,7 @@ pub const CHART_NAME: Pixels = px(80.);
 pub const KINDS: Pixels = px(10.);
 pub const LEAST_KIND: Pixels = px(3.);
 pub const KIND: Pixels = px(120.);
-pub const PLACE: Pixels = px(28.);
+pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
 /// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
 /// apart, and those beside each other differ the most.
