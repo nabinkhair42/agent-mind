@@ -14,7 +14,7 @@ use crate::turns::{Rights, Turn, Why};
 use crate::worktree;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -670,9 +670,7 @@ impl Ingester {
             }
             // A worktree that was removed still belongs to its repository.
             None => {
-                let mut known = tx.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
-                let mut above = Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
-                let main: Option<String> = above.next();
+                let main = main_of_removed(tx, &folder)?;
                 (main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder))
             }
         };
@@ -792,6 +790,14 @@ fn git(folder: &str, args: &[&str], limit: Duration) -> Option<Option<String>> {
         Ok(out) if out.status.code().is_none() => None,
         out => Some(out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())),
     }
+}
+
+/// The main checkout that a removed worktree belonged to, as it was noted while the worktree was there. `folder` is in it.
+pub fn main_of_removed(conn: &Connection, folder: &str) -> Res<Option<String>> {
+    let folder = tidy(folder);
+    let mut known = conn.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
+    let mut above = Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
+    Ok(above.next())
 }
 
 /// The main checkout of the repository that `root` is a worktree of, or else `root`.
@@ -2279,6 +2285,8 @@ mod tests {
             assert_eq!(count(&store, "SELECT count(DISTINCT dst) FROM edge WHERE rel = 'in'"), 1);
             assert_eq!(count(&store, "SELECT count(*) FROM node WHERE kind = 'project' AND label = 'local/shop'"), 1);
         }
+        let main = |folder: &Path| main_of_removed(&store.conn, folder.to_str().unwrap()).unwrap().map(|main| Path::new(&main).canonicalize().unwrap());
+        assert_eq!([main(&own.join("src")), main(&dir)], [Some(shop.canonicalize().unwrap()), None]);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

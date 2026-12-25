@@ -307,6 +307,9 @@ fn a_session_keeps_its_changes_when_other_commits_replaced_its_own() {
     assert_eq!(session(&t), ["Modified a +2 -0"], "squashed and pushed");
     t.put("a", "1\n2\n3\n4\n");
     assert_eq!(session(&t), ["Modified a +1 -0"], "what it edits now comes before its old commits");
+    let own = |ids: &[&str]| committed_scope(&t.0, &ids.iter().map(|id| id.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(t.short(&own(&[&two, &one]).unwrap()), ["Modified a +2 -0"], "only its commits, never what lies there now");
+    assert_eq!([own(&["deadbeef"]), own(&[])], [None, None]);
 }
 
 #[test]

@@ -63,6 +63,7 @@ People run several agents at once, on several computers. They lose track of whic
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
+| Changes and commits of a session whose worktree was removed, read from the main checkout; without one, the files it edited | Built, not looked at yet |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 

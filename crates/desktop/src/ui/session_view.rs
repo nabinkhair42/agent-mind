@@ -269,10 +269,10 @@ impl SessionView {
             _ => Place::Here,
         };
         let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
-        let (edited, committed) = (!detail.files.is_empty(), !list.is_empty());
+        let (edited, committed) = (detail.files.clone(), !list.is_empty());
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
         self.changes.update(cx, |changes, cx| {
-            changes.remember(edited, committed, cx);
+            changes.remember(&edited, committed, cx);
             changes.show(Source { session, place, commit: None }, window, cx);
         });
     }

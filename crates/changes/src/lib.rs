@@ -298,12 +298,8 @@ pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Re
     if repo.commit("HEAD")?.is_none() {
         return Ok(Scope::Session);
     }
-    let mut found = String::new();
-    for ids in ids.chunks(COMMAND_IDS) {
-        let args = [&["rev-list", "--no-walk=unsorted", "--parents", "--ignore-missing"][..], ids].concat();
-        found += &String::from_utf8_lossy(&repo.need(&args, LIST_BYTES)?.out);
-    }
-    let own: Vec<Own> = found.lines().map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next()))).collect();
+    let found = repo.known(&ids)?;
+    let own = owned(&found);
     if own.is_empty() {
         return Ok(Scope::Session);
     }
@@ -323,6 +319,21 @@ pub fn session_scope(folder: &Path, commits: &[String], edited: &[String]) -> Re
         to = Some(newest.to_string());
     }
     Ok(repo.before(&part)?.map_or(Scope::Session, |from| Scope::Between { from, to }))
+}
+
+/// The same in another checkout of the repository, for a session whose own folder is gone: only what its commits hold,
+/// never the files on disk, which are not its own. None when none of the commits is there.
+pub fn committed_scope(folder: &Path, commits: &[String]) -> Res<Option<Scope>> {
+    let ids: Vec<&str> = commits.iter().map(String::as_str).filter(|id| is_id(id)).collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let repo = Repo::open(folder)?;
+    let found = repo.known(&ids)?;
+    let own = owned(&found);
+    let Some(newest) = repo.newest_tip(&own)? else { return Ok(None) };
+    let from = repo.before(&repo.part_of(newest, &own)?)?;
+    Ok(Some(from.map_or_else(|| Scope::Commit(newest.into()), |from| Scope::Between { from, to: Some(newest.into()) })))
 }
 
 /// Keeps the files one session edited. `edited` holds paths as the graph stores them: relative to the repository
@@ -382,6 +393,11 @@ fn is_id(name: &str) -> bool {
 
 /// A commit and its first parent.
 type Own<'a> = (&'a str, Option<&'a str>);
+
+/// Reads what `Repo::known` found.
+fn owned(found: &str) -> Vec<Own<'_>> {
+    found.lines().map(|l| l.split_once(' ').map_or((l, None), |(id, parents)| (id, parents.split(' ').next()))).collect()
+}
 
 #[derive(Default)]
 struct Out {
@@ -548,6 +564,16 @@ impl Repo {
         let name = format!("{name}^{{commit}}");
         let out = self.git(&["rev-parse", "--quiet", "--verify", "--end-of-options", &name], LIST_BYTES)?;
         Ok((out.code == Some(0)).then(|| line(&out.out)))
+    }
+
+    /// Those of the commits that are in the repository, one in each line with its parents.
+    fn known(&self, ids: &[&str]) -> Res<String> {
+        let mut found = String::new();
+        for ids in ids.chunks(COMMAND_IDS) {
+            let args = [&["rev-list", "--no-walk=unsorted", "--parents", "--ignore-missing"][..], ids].concat();
+            found += &String::from_utf8_lossy(&self.need(&args, LIST_BYTES)?.out);
+        }
+        Ok(found)
     }
 
     /// Those of the commits that `tip` has in its history.

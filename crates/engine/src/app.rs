@@ -7,6 +7,7 @@ use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Pl
 pub use agentmind::secrets::clean as hide;
 use crate::start::{VERSION, newer};
 use crate::team::{Others, last_open_on};
+use agentmind::ingest::main_of_removed;
 use agentmind::pictures;
 use agentmind::steps;
 pub use agentmind::store::QUOTED;
@@ -834,10 +835,16 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
+/// Why nothing can be compared for a session whose folder is not there any more.
+pub const GONE: &str = "This session's folder is gone.";
+
 /// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
 /// commit, so both ask this.
 fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
+    if !folder.is_dir() {
+        return elsewhere_committed(store, session, compare, &folder);
+    }
     if *compare != Compare::Session {
         return Ok((folder, compare.clone()));
     }
@@ -848,6 +855,21 @@ fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(Pa
     let commits: Vec<String> = commits.into_iter().map(|commit| commit.hash).collect();
     let scope = changes::session_scope(&folder, &commits, &edited).map_err(text)?;
     Ok((folder, scope))
+}
+
+/// The commits of a session outlast its worktree, in the main checkout. What lies there on disk is not the session's.
+fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, folder: &Path) -> Reply<(PathBuf, Compare)> {
+    let (main, commits) = {
+        let store = held(store);
+        let main = main_of_removed(&store.conn, &folder.to_string_lossy()).map_err(text)?;
+        (main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?, graph::commits(&store.conn, session).map_err(text)?)
+    };
+    let scope = match compare {
+        Compare::Commit(_) => Some(compare.clone()),
+        Compare::Session => changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>()).map_err(text)?,
+        _ => None,
+    };
+    Ok((main, scope.ok_or(GONE)?))
 }
 
 pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
