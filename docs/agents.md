@@ -55,7 +55,7 @@ GitHub Copilot:
 Antigravity:
 
 - The row format is not documented. A step can be written again or out of order, so `step_index` is the key.
-- `transcript_full.jsonl` has the same rows uncut, and is read when it exists.
+- `transcript_full.jsonl` has the same rows with more of the text, and is read when it exists. One user reports that it still cuts tool output at about 10 KB, without a mark.
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
@@ -73,7 +73,7 @@ The Codex lock folder is not documented. A lock file without a lock means nothin
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
 
-OpenCode and VS Code never close a session: they can continue any of them. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule.
+OpenCode and VS Code never close a session: they can continue any of them. VS Code only does so while it runs; for OpenCode, `opencode service start` starts its server without a window. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule.
 
 **OpenCode's server:** `~/.local/state/opencode/service.json` holds its address and a password, which `XDG_STATE_HOME` moves. It speaks HTTP with basic login, user `opencode`. The password must not reach a log, the graph or an error.
 
@@ -89,7 +89,13 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 
 ## Sending a follow-up
 
-**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. Only sessions started in a terminal are known to do this, so others are refused with a reason.
+**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the code does not follow it yet, and the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
+
+- It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. Our check `source == "cli"` is wrong: a terminal now runs its sessions in a shared background server and saves them as `vscode`, so AgentMind refuses most of them.
+- After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
+- **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue.
+- A second program can follow, steer, stop and approve sessions of the shared server, also from the middle of a turn. For the app, the editor extension and `--no-daemon` only the transcript is left.
+- The transcript keeps thinking as summaries, the time of each thought, and `duration_ms` for a turn.
 
 **Claude Code:** a mod in `crates/messaging/claude-mod/` runs inside each session. It is JavaScript because Claude Code requires that, and it only passes messages along; the Rust code decides everything.
 
@@ -104,12 +110,12 @@ OpenCode and VS Code never close a session: they can continue any of them. Agent
 - Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `!`, and a leading `/` unless it is one of the session's [commands](#commands), so a message that starts with a file path is refused too.
 - If sending is cut off midway, the follow-up is marked failed and never sent again.
 - The mod needs Claude Code 2.1.333, the first version that tells a mod whether its session is idle (`$.session.info().state`). From 2.1.323 on, Claude Code does not load a plugin outside the range in its `engines`; before that, it ignores the range. The mod writes no `.alive` file while the state is missing, and AgentMind then compares `claude --version` and asks for an update. This comes from Claude Code's changelog and was not tried with an old version.
-- `claude plugin list --json` shows whether the mod is installed. When it is installed but silent, the session has to load it with `/reload-plugins` or restart.
+- `claude plugin list --json` shows whether the mod is installed. After an installation, sessions that are already open load it by themselves, in 5 to 9 seconds (tried with 2.1.352). Only versions before 2.1.339 need `/reload-plugins`, typed by the person. After an update of the mod an open session can keep the old one.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
 **OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Changed words get a new id, because OpenCode would answer them with the old message. Ids are shared by all sessions, and one that another session used is refused with status 409, so they must not be numbered. After that refusal the next try gets a new id. After any other failure it keeps its id, because an earlier try may have arrived. Their order does not matter: tried with the lowest and the highest.
 
-**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The same message `id` only replaces a message that still waits. When the answer is lost, the follow-up says that it may have arrived.
+**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The same message `id` only replaces a message that still waits. The same id sent again after its turn began runs a second turn. A message without `agent` takes away the custom agent that the person chose. After an error with `resumable: true`, such as used-up credit, waiting messages stay until `chat/turnResume` or a new turn (tried). When the answer is lost, the follow-up says that it may have arrived.
 
 An exchange with OpenCode ends after ten seconds, however little or much the other side sends. All VS Code hosts are asked at once and share the same ten seconds. Nothing is sent to a session that waits for its user.
 
@@ -122,7 +128,18 @@ An exchange with OpenCode ends after ten seconds, however little or much the oth
 
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
-**Antigravity:** read only. Its app has `agentapi send-message`, but nothing says whether that waits for a busy agent, and it could not be tried without signing in.
+**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn. The links are in [the research](../.scratch/first-release/follow-ups-research/antigravity-kiro-replit-protocols.md).
+
+**Following a session live:** both programs offer it, and AgentMind does not use it yet. VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
+
+**Going on with a finished Claude Code session** needs no mod (tried with 2.1.352, on macOS, with a stand-in model; not built yet): `claude --resume <full id> --bg --permission-mode <last mode> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's.
+
+- **Always give the mode the first time.** It is `permissionMode` on the newest `user` row. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. Never pass `bypassPermissions`. Once the session has a row in `claude agents --json --all`, pass no flags, because flags make a copy.
+- If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. Compare the id it prints with the session's.
+- Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. Start one at a time and look for the words in the transcript.
+- `--plugin-dir` makes Claude Code write into the folder of the mod. Give it a copy, never the one inside the signed app.
+
+Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`. The mod can follow thinking, words and tools piece by piece; without it there is no stream. More is in [the research](../.scratch/first-release/follow-ups-research/claude-code.md).
 
 ### Commands
 
@@ -167,7 +184,7 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | Agent | Command | Limit |
 |---|---|---|
 | Claude Code | `claude --bg -- <text>` | stops at a permission question until someone runs `claude attach` |
-| Codex | `codex exec --json -` | can only read files, unless the person's Codex settings allow more |
+| Codex | `codex exec --json -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
 
 ## On Windows
 

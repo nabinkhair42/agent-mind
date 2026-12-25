@@ -1,0 +1,24 @@
+# 37: Write to a finished session
+
+**What to build:** Whoever opens a finished session writes a follow-up and the session goes on, without opening it in the agent first.
+
+**Blocked by:** the research of [35](35-smooth-follow-ups.md), for the right command of each agent
+
+**Status:** claimed
+
+On 25 December 2026 the owner opened a Codex session in the installed app and read "This session is finished. Open it again to send a follow-up." They do not see why. The rule is ours: `sending` in `crates/desktop/src/words.rs` refuses every finished session, whichever agent it is.
+
+- [ ] A follow-up to a finished session starts it again as the same session, in its own folder, for each agent that can do that
+- [ ] Two programs never write one transcript: AgentMind is sure that nobody has the session open, or does not start it
+- [ ] It is said what the continued session may do: only read, or change files. It never gets more rights than the person gave it before
+- [ ] The person can open it in the agent afterwards and sees everything
+- [ ] The same for a finished session on a teammate's computer
+- [ ] Where an agent cannot do it, the box says so in one true sentence and offers "Open in"
+
+## Facts
+
+- Claude Code documents `claude --resume <id>` with a prompt, and `claude --bg --resume <id>`. Two programs on one session can lose messages, says its documentation.
+- Codex has `codex exec resume`. From 0.174.0 on it keeps the rights the session had, also full access (tried). The box says which they are.
+- OpenCode and VS Code can continue any session. AgentMind calls one finished a day after it last changed. That day is our own rule, so the refusal is wrong there. Tried on 25 December: OpenCode goes on with an old session also after its server was started again, and VS Code's host loads an old chat and runs the message. With VS Code closed there is no way without opening it.
+- A Codex session that is open in the Codex app holds the same lock, so AgentMind sees it as open. It was refused for another wrong reason: see [the research](../follow-ups-research/codex.md).
+- A teammate's follow-up runs with the rights of the session, finished or open, because a team has no permission system.
