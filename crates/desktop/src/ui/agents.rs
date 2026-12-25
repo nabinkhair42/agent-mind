@@ -78,7 +78,7 @@ impl Agents {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
             (self.found, self.lines, self.folds) = (unread(), Vec::new(), HashMap::new());
             (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
-            self.transcript.update(cx, |transcript, _| transcript.rest());
+            self.follow(false, cx);
             cx.notify();
         }
         self.no_end = if session.state == State::Elsewhere { ELSEWHERE } else { NO_END };
@@ -161,9 +161,15 @@ impl Agents {
         }
     }
 
+    /// Whether somebody sees the conversation of the open agent.
+    pub fn follow(&mut self, seen: bool, cx: &mut Context<Self>) {
+        let seen = seen && self.open.is_some();
+        self.transcript.update(cx, |transcript, cx| transcript.follow(seen, cx));
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
-            self.transcript.update(cx, |transcript, _| transcript.rest());
+            self.follow(false, cx);
             self.focus.focus(window, cx);
             cx.notify();
         }

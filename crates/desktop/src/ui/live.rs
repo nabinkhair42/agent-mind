@@ -32,7 +32,7 @@ pub struct Picture {
 }
 
 impl Picture {
-    fn of(live: Live) -> Self {
+    pub fn of(live: Live) -> Self {
         Self {
             line: live.doing.as_ref().map(|doing| shown_path(&words::doing(doing)).into()),
             asks: live.doing == Some(Doing::Asks),
@@ -80,6 +80,14 @@ impl Following {
             }
         });
         Self { picture: Picture::default(), over: None, open: false, scroll: ScrollHandle::new(), _tasks: [pictures, clock] }
+    }
+
+    /// One that nothing feeds.
+    #[cfg(test)]
+    pub fn fixed(live: Live) -> Self {
+        let mut following = Self { picture: Picture::default(), over: None, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        following.show(Picture::of(live));
+        following
     }
 
     pub fn show(&mut self, mut new: Picture) {
@@ -181,15 +189,9 @@ mod tests {
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
-    fn following(live: Live) -> Following {
-        let mut following = Following { picture: Picture::default(), over: None, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
-        following.show(Picture::of(live));
-        following
-    }
-
     #[test]
     fn words_go_when_the_conversation_has_them() {
-        let live = following(Live { words: vec!["I look at the cart and the coupon.".into()], ..Live::default() });
+        let live = Following::fixed(Live { words: vec!["I look at the cart and the coupon.".into()], ..Live::default() });
         let new = |said: &[&str]| live.new_words(said).count();
         assert_eq!(new(&[]), 1);
         assert_eq!(new(&["I look at the shop."]), 1);
@@ -201,7 +203,7 @@ mod tests {
     #[test]
     fn the_line_waits_for_the_message_and_its_time_stands_still() {
         let works = Live { doing: Some(Doing::Works), since: Some(now() - 100), waited: 40, ..Live::default() };
-        let mut live = following(works.clone());
+        let mut live = Following::fixed(works.clone());
         assert!(live.time() == Some("1 min".into()) && live.second());
         live.show(Picture::of(Live { doing: Some(Doing::Asks), ..works.clone() }));
         assert!(live.time().is_none() && !live.second(), "the person's time does not count");

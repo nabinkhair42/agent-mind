@@ -129,6 +129,12 @@ impl SessionView {
         cx.notify();
     }
 
+    /// Whether somebody sees this page, or another one covers it.
+    pub fn follow(&self, seen: bool, cx: &mut App) {
+        self.transcript.update(cx, |t, cx| t.follow(seen, cx));
+        self.agents.update(cx, |agents, cx| agents.follow(seen, cx));
+    }
+
     /// The cursor goes to the follow-up box when it takes text, so typing works at once.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
