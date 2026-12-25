@@ -332,6 +332,7 @@ mod tests {
             name: name.into(),
             synced_at: synced_at.into(),
             online: false,
+            mine: false,
         };
         let now = 1_772_323_500; // 2026-03-01T00:05:00Z
         let all = [

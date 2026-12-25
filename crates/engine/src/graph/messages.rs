@@ -1,0 +1,263 @@
+//! The pages of a conversation: its messages, with what the agent did before each, and the questions of the person.
+
+use super::Commit;
+use super::sessions::lines;
+use super::work::commit;
+use agentmind::pictures;
+use agentmind::store::clip;
+use rusqlite::{Connection, OptionalExtension, Result, params};
+
+pub(crate) const PAGE: usize = 60;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Message {
+    pub key: i64,
+    pub who: String,
+    pub body: String,
+    /// Local time as `2026-01-31 14:05`, or empty.
+    pub at: String,
+    /// The seconds since the message before it.
+    pub after: Option<i64>,
+    /// What the session edited and committed since the message before it.
+    // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
+    pub files: Vec<String>,
+    pub commits: Vec<Commit>,
+    /// The agent did more since the message before it, which `App::steps` can read.
+    pub worked: bool,
+    /// That the agent thought since the message before it. What it thought is read with `App::steps`.
+    pub thought: Option<Thought>,
+    /// Set for the last thing an agent said in a turn.
+    pub ended: Option<Ended>,
+    /// What `App::fork` and `App::edit` call `at`. None when the agent has no id for it, and for a teammate's session.
+    pub id: Option<String>,
+}
+
+/// All that an agent thought before one message.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Thought {
+    /// The latest one, or empty.
+    pub title: String,
+    /// None when that is not known of every thought.
+    pub ms: Option<i64>,
+    /// There is more to read than the title.
+    pub text: bool,
+}
+
+/// The end of a turn.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ended {
+    /// Local time as `2026-01-31 14:05`.
+    pub at: String,
+    /// How long the turn took, when that is known.
+    pub seconds: Option<i64>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Page {
+    /// The local date, to leave it out of today's times.
+    pub today: String,
+    pub messages: Vec<Message>,
+    pub older: bool,
+    pub newer: bool,
+}
+
+/// Which page of a session to read. The numbers are message keys.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    Latest,
+    Before(i64),
+    After(i64),
+    /// From this message on, for when it may have changed.
+    From(i64),
+    Around(i64),
+}
+
+/// Something the person asked, and how the answer begins. Both are plain text.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Question {
+    /// The key of its message.
+    pub key: i64,
+    pub ask: String,
+    /// Empty until something is said.
+    pub answer: String,
+}
+
+/// The local date.
+pub fn today(conn: &Connection) -> Result<String> {
+    conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
+}
+
+/// One page of a session, oldest message first.
+pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
+    let today = today(conn)?;
+    let (read, older, newer) = match place {
+        Place::Latest => {
+            let (messages, older) = read(conn, session, "", None)?;
+            (messages, older, false)
+        }
+        Place::Before(key) => {
+            let (messages, older) = read(conn, session, "<", Some(key))?;
+            (messages, older, true)
+        }
+        Place::After(key) => {
+            let (messages, newer) = read(conn, session, ">", Some(key))?;
+            (messages, true, newer)
+        }
+        Place::From(key) => {
+            let (messages, newer) = read(conn, session, ">=", Some(key))?;
+            (messages, true, newer)
+        }
+        Place::Around(key) => {
+            let (mut messages, older) = read(conn, session, "<=", Some(key))?;
+            let (after, newer) = read(conn, session, ">", Some(key))?;
+            messages.extend(after);
+            (messages, older, newer)
+        }
+    };
+    Ok(Page { today, messages: with_work(conn, session, read)?, older, newer })
+}
+
+/// A message with its exact time and that of the message before it.
+type Timed = (Message, String, String);
+
+/// The message that comes after what the agent did at `at`. The older Kiro gives all of a turn the time of its question,
+/// so nothing with that time was done before the question.
+fn after<'a>(read: &'a mut [Timed], at: &str) -> Option<&'a mut Message> {
+    let next = read.partition_point(|(_, said, _)| said.as_str() < at);
+    read[next..].iter_mut().find(|(message, said, _)| message.who != "user" || said != at).map(|(message, ..)| message)
+}
+
+/// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
+fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
+    let Some(((_, first, from), (_, to, _))) = read.first().cloned().zip(read.last().cloned()) else { return Ok(Vec::new()) };
+    let mut stmt = conn.prepare_cached(
+        "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
+    )?;
+    let work: Vec<(String, String, String, String)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+    for (rel, label, at, local) in work {
+        let Some(message) = after(&mut read, &at) else { continue };
+        if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
+    }
+    let mut stmt = conn.prepare_cached("SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid")?;
+    let thoughts: Vec<(String, Thought)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? })))?.collect::<Result<_>>()?;
+    for (at, thought) in thoughts {
+        let Some(Message { thought: all, .. }) = after(&mut read, &at) else { continue };
+        *all = Some(match all.take() {
+            None => thought,
+            Some(before) => Thought {
+                title: if thought.title.is_empty() { before.title } else { thought.title },
+                ms: before.ms.zip(thought.ms).map(|(a, b)| a + b),
+                text: before.text || thought.text,
+            },
+        });
+    }
+    let mut stmt = conn.prepare_cached("SELECT at FROM worked WHERE owner = ?1 AND at > ?2 AND at <= ?3")?;
+    for at in stmt.query_map([session, &from, &to], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()? {
+        if let Some(message) = after(&mut read, &at) {
+            message.worked = true;
+        }
+    }
+    // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
+    for (message, ..) in read.iter_mut().filter(|_| !session.contains(":@")) {
+        message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
+    }
+    // Until something else was said, which may be on the next page.
+    let mut stmt = conn.prepare_cached(
+        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
+           AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
+    )?;
+    let turns: Vec<(String, Ended)> =
+        stmt.query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?.collect::<Result<_>>()?;
+    for (at, ended) in turns {
+        let next = read.partition_point(|(_, said, _)| *said <= at);
+        let message = &mut read[next.max(1) - 1].0;
+        // A turn in which nothing was said does not count for the one before it.
+        if message.who != "user" && message.ended.is_none() {
+            message.ended = Some(ended);
+        }
+    }
+    Ok(read.into_iter().map(|(message, _, _)| message).collect())
+}
+
+/// The session or sub-agent a message belongs to, or nothing when the message is gone.
+pub fn owner(conn: &Connection, message: i64) -> Result<String> {
+    let sql = "SELECT e.dst FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'";
+    Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
+}
+
+/// The id of the node in a row.
+pub fn node_id(conn: &Connection, row: i64) -> Result<String> {
+    conn.prepare_cached("SELECT id FROM node WHERE rowid = ?1")?.query_row([row], |r| r.get(0))
+}
+
+/// What the person asked in a session, oldest first: everything, or from one question on.
+pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Question>> {
+    // Who spoke first, without the texts: most messages are neither a question nor the start of an answer.
+    // The time alone comes first, because only that is in the index: the messages before it are never looked at.
+    let said: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT n.rowid, n.label = 'user' FROM edge e JOIN node n ON n.id = e.src
+             WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at >= coalesce((SELECT at FROM node WHERE rowid = ?2), '')
+               AND (?2 IS NULL OR (e.at, n.rowid) >= (SELECT at, rowid FROM node WHERE rowid = ?2))
+             ORDER BY e.at, n.rowid",
+        )?
+        .query_map(params![session, from], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    if said.is_empty() && from.is_some() {
+        // That question is gone.
+        return questions(conn, session, None);
+    }
+    let mut body = conn.prepare_cached("SELECT substr(body, 1, 600) FROM node WHERE rowid = ?1")?;
+    let mut body = |key: i64| body.query_row([key], |r| r.get::<_, String>(0));
+    let asked = said.iter().enumerate().filter(|(_, (_, you))| *you);
+    asked
+        .map(|(ix, &(key, _))| {
+            let ask = body(key)?;
+            let ask = pictures::words(&ask);
+            let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
+            Ok(Question {
+                key,
+                ask: clip(&lines(ask).next().unwrap_or_else(|| ask.trim().into()), 200),
+                answer: clip(&lines(&answer).collect::<Vec<_>>().join(" "), 300),
+            })
+        })
+        .collect()
+}
+
+/// Reads up to a page from `key` in one direction, and says whether there is more that way.
+fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Timed>, bool)> {
+    let order = if from.starts_with('>') { "ASC" } else { "DESC" };
+    let bound = if from.is_empty() {
+        "?2 IS NULL".to_string()
+    } else {
+        format!("(t, r) {from} (SELECT at, rowid FROM node WHERE rowid = ?2)")
+    };
+    // Picks the rows first, so sorting a long session never carries its message bodies.
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT m.rowid, m.label, m.body, coalesce(strftime('%Y-%m-%d %H:%M', t, 'localtime'), ''), unixepoch(t) - unixepoch(before), t,
+           coalesce(before, '')
+         FROM (
+           SELECT * FROM (
+             SELECT n.rowid AS r, n.at AS t, lag(n.at) OVER (ORDER BY n.at, n.rowid) AS before
+             FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in')
+           WHERE {bound} ORDER BY t {order}, r {order} LIMIT {})
+         JOIN node m ON m.rowid = r ORDER BY t {order}, r {order}",
+        PAGE + 1
+    ))?;
+    let mut messages = stmt
+        .query_map(params![session, key], |r| {
+            let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended, id: None };
+            Ok((message, r.get(5)?, r.get(6)?))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    let more = messages.len() > PAGE;
+    messages.truncate(PAGE);
+    if order == "DESC" {
+        messages.reverse();
+    }
+    Ok((messages, more))
+}

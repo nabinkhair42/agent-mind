@@ -135,6 +135,8 @@ pub enum Reach {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Near {
     pub peer: Peer,
+    /// The person here said that it is theirs too.
+    pub mine: bool,
     pub link: Link,
     /// Empty while it is not online.
     pub live: Live,
@@ -330,6 +332,13 @@ impl Team {
         Ok(())
     }
 
+    /// Says whether another computer belongs to the person here. It is told that it can go on with more sessions now.
+    pub async fn set_mine(&self, computer: &str, mine: bool) -> Res<()> {
+        let id = computer.to_string();
+        self.peer(computer).await?.ok_or(GONE)?;
+        self.db(move |s| Ok(s.set_mine(&id, mine)?)).await
+    }
+
     /// Connects again to a computer that `disconnect` was called for.
     pub async fn reconnect(&self, computer: &str) -> Res<()> {
         let id = computer.to_string();
@@ -376,22 +385,22 @@ impl Team {
 
     /// The other computers of the team, as this one knows them now.
     pub async fn computers(&self) -> Res<Vec<Near>> {
-        let peers: Vec<_> = self.db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, peer))).collect()).await?;
+        let peers: Vec<_> = self.db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, s.is_mine(&peer.id)?, peer))).collect()).await?;
         let near = held(&self.near);
         Ok(peers
             .into_iter()
-            .map(|(apart, peer)| {
+            .map(|(apart, mine, peer)| {
                 if let Some(who) = apart {
                     let link = if who == Apart::Here { Link::Disconnected } else { Link::DisconnectedThere };
-                    return Near { peer, link, live: Live::default() };
+                    return Near { peer, mine, link, live: Live::default() };
                 }
-                let Some(touch) = near.get(&peer.id) else { return Near { peer, link: Link::Connecting, live: Live::default() } };
+                let Some(touch) = near.get(&peer.id) else { return Near { peer, mine, link: Link::Connecting, live: Live::default() } };
                 let link = match (&touch.link, &touch.stuck) {
                     (Link::Online, Some(why)) => Link::Stopped(why.clone()),
                     (Link::Online, None) if peer.synced_at.is_empty() => Link::FirstSync(touch.percent),
                     (link, _) => link.clone(),
                 };
-                Near { peer, link, live: touch.live.clone() }
+                Near { peer, mine, link, live: touch.live.clone() }
             })
             .collect())
     }

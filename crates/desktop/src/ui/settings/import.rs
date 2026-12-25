@@ -128,7 +128,7 @@ impl Imports {
             Some(Err(why)) => (Err(format!("The folder cannot be read. {why}").into()), None),
             Some(Ok((path, size))) => (Ok(format!("{} · {}", shown_path(&path.display().to_string()), room(*size)).into()), Some(path.clone())),
         };
-        let open = path.clone().map(|path| parts::normal("show-data", format!("Show in {}", folder::FILES)).on_click(move |_, window, cx| folder::show(path.clone(), window, cx)));
+        let open = path.clone().map(|path| parts::normal("show-data", format!("Show in {}", folder::FILES)).icon(assets::IconName::FolderOpen).on_click(move |_, window, cx| folder::show(path.clone(), window, cx)));
         let mut note = say("data-note", note, cx);
         if let Some(path) = path {
             // Cut in the middle, so the name of the folder and the size stay.
