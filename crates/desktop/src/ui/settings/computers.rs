@@ -2,7 +2,7 @@
 
 mod nearby;
 
-use super::super::{Back, Shared, now};
+use super::super::{Back, Shared, now, session_menu::roomy};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
@@ -354,7 +354,7 @@ impl Computers {
                 let this = cx.entity().downgrade();
                 let rename = more("more-here", name, cx).track_focus(&self.rename).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     let this = this.clone();
-                    menu.item(PopupMenuItem::new("Rename").icon(roomy(assets::IconName::Pencil)).on_click(move |_, window, cx| {
+                    menu.item(PopupMenuItem::new("Rename").icon(roomy(Icon::new(assets::IconName::Pencil))).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |this, cx| this.start_renaming(window, cx));
                     }))
                 });
@@ -383,7 +383,7 @@ impl Computers {
             let (this, asked) = (cx.entity().downgrade(), other.clone());
             let remove = more(("more", ix), &other.name, cx).loading(busy).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (this, asked) = (this.clone(), asked.clone());
-                menu.item(PopupMenuItem::new("Remove").icon(roomy(assets::IconName::Trash)).on_click(move |_, window, cx| {
+                menu.item(PopupMenuItem::new("Remove").icon(roomy(Icon::new(assets::IconName::Trash))).on_click(move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.ask_to_remove(&asked, window, cx));
                 }))
             });
@@ -494,11 +494,6 @@ fn state(word: &'static str, link: &Link, cx: &App) -> Div {
 fn more(id: impl Into<ElementId>, name: &str, cx: &App) -> Button {
     let icon = Icon::new(IconName::Ellipsis).text_color(cx.theme().muted_foreground);
     Button::new(id).ghost().small().icon(icon).accessibility_label(format!("More for {name}")).tooltip("More")
-}
-
-/// The icon of a row in a menu. The space around it makes the row as high as those of the session menu.
-fn roomy(icon: assets::IconName) -> Icon {
-    Icon::new(icon).with_size(theme::ICON).my((theme::NAV_ROW - theme::ICON) / 2.).mr(theme::TIGHT)
 }
 
 /// Two computers that are not connected yet.

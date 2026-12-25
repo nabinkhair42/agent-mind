@@ -287,6 +287,11 @@ impl Results {
                 (Icon::new(IconName::CircleAlert), div().truncate().child(text).into_any_element(), None, format!("{text} {why}"))
             }
         };
+        let icon = icon.with_size(theme::ICON).flex_none().text_color(theme.muted_foreground);
+        let icon = match &self.rows[ix] {
+            Row::Session(s) => icons::named(s.agent, icon).into_any_element(),
+            _ => icon.into_any_element(),
+        };
         h_flex()
             .id(("result", ix))
             .test_support()
@@ -300,7 +305,7 @@ impl Results {
             .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
             .text_size(theme::READING)
             .when(ix == self.selected, |d| d.bg(theme.sidebar_accent))
-            .child(icon.with_size(theme::ICON).flex_none().text_color(theme.muted_foreground))
+            .child(icon)
             .child(div().flex_1().min_w_0().when(matches!(self.rows[ix], Row::Hit(..) | Row::More(..)), |d| d.text_color(theme.muted_foreground)).child(text))
             .when_some(beside, |d, (place, ago)| {
                 let beside = h_flex().flex_none().max_w(relative(0.4)).text_size(theme::SMALL).text_color(theme.muted_foreground);

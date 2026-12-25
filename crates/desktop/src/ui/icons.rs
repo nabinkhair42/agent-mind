@@ -52,8 +52,13 @@ pub fn agent(agent: Option<Agent>) -> Icon {
     }
 }
 
-/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
+/// An agent's mark in quiet grey, with its name.
 pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
+    named(of, agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+}
+
+/// The icon of an agent, which says the agent's name when the pointer rests on it.
+pub fn named(of: Option<Agent>, icon: Icon) -> impl IntoElement + use<> {
     let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()
         .id("mark")
@@ -61,5 +66,5 @@ pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
         .role(Role::Image)
         .aria_label(name.clone())
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-        .child(agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+        .child(icon)
 }
