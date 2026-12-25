@@ -82,7 +82,7 @@ A removal cannot be undone, so there is a second action that can. **Disconnect b
 
 ## Computers on the same network
 
-After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too. A person presses Connect on one, the other one shows six digits, and the person types them on the first. Then an ordinary invite travels over that connection.
+After the button "Look for devices", a computer shows itself for ten minutes to everyone on its network and finds others that look too. A person presses Connect on one, the other one shows six digits, and the person types them on the first. Then an ordinary invite travels over that connection.
 
 - **A key that is never saved does the finding,** on an endpoint of its own. Strangers never see the key that the team knows, and no server is asked before the code was right.
 - **The code is typed, not compared.** Until 25 December 2026 both screens showed the same digits, and both people pressed "They match". The owner did not understand what that asks for, and whoever presses without looking lets a stranger in. A code that has to be typed cannot be skipped. Apple TV, WhatsApp and Magic Wormhole do it the same way.

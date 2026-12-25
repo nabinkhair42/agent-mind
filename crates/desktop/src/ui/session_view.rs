@@ -313,7 +313,7 @@ impl SessionView {
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
             State::Elsewhere => {
-                let (backend, name) = (&self.shared.backend, words::computer(&self.session).unwrap_or("The other computer"));
+                let (backend, name) = (&self.shared.backend, words::computer(&self.session).unwrap_or("The other device"));
                 let id = detail.computer.clone().unwrap_or_default();
                 let link = backend.link(&id);
                 let why = match link.problem(name) {

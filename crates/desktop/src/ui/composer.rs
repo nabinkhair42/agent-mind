@@ -25,6 +25,7 @@ use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -650,7 +651,7 @@ pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> 
     // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
     let more = whole != words || whole.chars().count() > 70;
     let line = div().id("known").role(Role::Status).min_w_0().truncate().child(words);
-    line.when(more, |d| d.tooltip(outside(whole)))
+    line.when(more, |d| outside(d, whole))
 }
 
 /// Whole sentences on hover, on more than one line when they are long.
@@ -658,20 +659,18 @@ fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
 }
 
-/// The box with its text and its buttons, where it was drawn last.
-struct Field(Bounds<Pixels>);
-impl Global for Field {}
-
-/// The same for what belongs to the box. It stands above the whole box: at the pointer it would lie over the text.
-fn outside(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |window, cx| above(Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH), window, cx)
+/// The same for a part of the box. It stands right above that part, in the middle: at the pointer it would lie over the text.
+fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div> {
+    above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
 }
 
-fn above(tip: Tooltip, window: &mut Window, cx: &mut App) -> AnyView {
-    let pointer = window.mouse_position();
-    let top = cx.try_global::<Field>().map_or(pointer.y, |field| field.0.top().min(pointer.y));
-    let tip = tip.m(px(0.)).build(window, cx);
-    cx.new(|_| Outside { tip, at: point(pointer.x, top - theme::CLOSE) }).into()
+fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let now = place.clone();
+    part.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
+        let (tip, at) = (tip().m(px(0.)).build(window, cx), place.get().top_center() - point(px(0.), theme::TIGHT));
+        cx.new(|_| Outside { tip, at }).into()
+    })
 }
 
 /// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
@@ -685,16 +684,16 @@ fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
     };
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
     let label = says.clone().unwrap_or_else(|| format!("This session: {} tokens", words::tokens(total.total())).into());
-    div().id("usage").role(Role::Image).aria_label(label).test_support().flex_none().child(ring).tooltip(move |window, cx| {
+    above(div().id("usage").role(Role::Image).aria_label(label).flex_none().child(ring), move || {
         let says = says.clone();
-        let card = Tooltip::element(move |_, cx| {
+        Tooltip::element(move |_, cx| {
             let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));
             let window = says.clone().map(|says| v_flex().gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says)).children(full.map(track)));
             let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
             v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used)
-        });
-        above(card, window, cx)
+        })
     })
+    .test_support()
 }
 
 struct Outside {
@@ -704,13 +703,13 @@ struct Outside {
 
 impl Render for Outside {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(anchored().anchor(Anchor::BottomLeft).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
+        div().child(anchored().anchor(Anchor::BottomCenter).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
     }
 }
 
-/// A button of the box that is only an icon, with its words above the box.
+/// A button of the box that is only an icon, with its words above it.
 pub fn tipped(words: &'static str, button: impl IntoElement) -> impl IntoElement {
-    div().id(words).flex_none().tooltip(outside(words.into())).child(button)
+    outside(div().id(words).flex_none().child(button), words.into())
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
@@ -765,7 +764,7 @@ impl Render for Composer {
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
         let named = |id: &'static str, whole: SharedString, long: usize| {
-            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| d.tooltip(outside(whole)))
+            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| outside(d, whole))
         };
         let computer = words::computer(&session).map(|name| {
             // The line after it matters more than the end of a long name.
@@ -789,9 +788,11 @@ impl Render for Composer {
                 // Nobody knows the agent of some sessions of a teammate.
                 Some(words::doer(&shown)).filter(|doer| !doer.is_empty()).map(|doer| {
                     let why = models.as_ref().filter(|_| open && !editing).and_then(|models| models.as_ref().err());
-                    let whole = why.map_or(doer.clone(), |why| format!("{doer}. {}", words::plainly(why)));
-                    let more = why.is_some() || doer.chars().count() > 30;
-                    let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| d.tooltip(outside(whole.into())));
+                    // The name is said again only where the box cuts it.
+                    let cut = doer.chars().count() > 30;
+                    let whole = [cut.then(|| doer.clone()), why.map(|why| words::plainly(why))].into_iter().flatten().collect::<Vec<_>>().join(". ");
+                    let more = !whole.is_empty();
+                    let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| outside(d, whole.into()));
                     chip().child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element()
                 })
             }
@@ -801,7 +802,7 @@ impl Render for Composer {
                 // Cut words would say less than none.
                 true => {
                     let dot = div().flex_none().child(parts::sign(Tone::Calm, cx));
-                    dot.id("known").role(Role::Status).aria_label(whole.clone()).tooltip(outside(whole.into())).into_any_element()
+                    outside(dot.id("known").role(Role::Status).aria_label(whole.clone()), whole.into()).into_any_element()
                 }
                 false => known(short, whole).into_any_element(),
             };

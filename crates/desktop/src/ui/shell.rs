@@ -361,7 +361,7 @@ impl Shell {
                 });
             }
             let (this, session, written) = (this.clone(), session.clone(), name.clone());
-            let alert = alert.title("Rename session").description("Only on this computer. Without a name, it has the title from its agent.");
+            let alert = alert.title("Rename session").description("Only on this device. Without a name, it has the title from its agent.");
             alert.child(Input::new(&name).aria_label("Name")).confirm().ok_text("Rename").on_ok(move |_, window, cx| {
                 let name = written.read(cx).value();
                 let _ = this.update(cx, |this, cx| {
@@ -872,7 +872,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowBoard, window, cx| this.go(Go::Board, window, cx)))
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::Computers, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::General, window, cx)))
             .when(now.previous, |d| d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx))))
             .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))

@@ -4,8 +4,8 @@ use super::*;
 use crate::invites::Knock;
 use iroh::endpoint::Connection;
 
-const TWO: &str = "Both computers already have a team, and two teams cannot be connected. To join the other team, first remove";
-const ONCE: &str = "The computer that made this invite once removed this one, so this one needs a new key. To keep";
+const TWO: &str = "Both devices already have a team, and two teams cannot be connected. To join the other team, first remove";
+const ONCE: &str = "The device that made this invite once removed this one, so this one needs a new key. To keep";
 
 async fn refused(team: &Team, invite: &str, why: &str) {
     let error = team.join(invite).await.unwrap_err().to_string();
@@ -20,12 +20,12 @@ pub(super) async fn size(team: &Team) -> usize {
 /// Both have everything of the other one.
 pub(super) async fn met(a: &Team, b: &Team) {
     let has = async |team: &Team, id: String| team.peer(&id).await.unwrap().is_some_and(|peer| !peer.synced_at.is_empty());
-    eventually("two computers to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
+    eventually("two devices to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
 }
 
 /// It was removed, and these told it so.
 pub(super) async fn hears_of_it(gone: &Team, from: &[&Team]) {
-    eventually("a removed computer to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
+    eventually("a removed device to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
 }
 
 /// As a changed AgentMind could do it: it forgets that it removed somebody.
@@ -192,7 +192,7 @@ async fn a_removed_computer_keeps_the_team_that_it_has_now() {
     eventually("both to be without a team", async || size(&ana).await == 1 && size(&amy).await == 1).await;
     ana.join(&invite(&ben)).await.unwrap();
     net.moved(&ana);
-    assert_ne!(ana.id(), key, "it comes back as a new computer");
+    assert_ne!(ana.id(), key, "it comes back as a new device");
     met(&ana, &ben).await;
     amy.join(&invite(&ben)).await.unwrap();
     net.moved(&amy);
