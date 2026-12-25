@@ -12,7 +12,7 @@ use agentmind::live::Did;
 use agentmind::models::Choice;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
-use agentmind::turns;
+use agentmind::turns::{self, Why};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -372,7 +372,9 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
                    SELECT session, text, sender, key, computer, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch() FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%'
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
-        db.query_row(sql, params![id, session], |r| r.get(0)).optional()
+        let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
+        turns::speaks(db, session)?;
+        Ok(id)
     })?;
     saved.ok_or_else(|| "This cannot be sent again: it did not fail, or the computer that sent it or takes it left the team.".into())
 }
@@ -520,18 +522,24 @@ fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
 }
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
-    // The id becomes part of a file name and can come from another device.
-    if session.is_empty() || session.len() > 64 || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("That session does not exist.".into());
-    }
+    check_session(session)?;
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = "INSERT INTO follow_up(session, text, sender, at) SELECT ?1, ?2, ?3, unixepoch()
                    WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
+        if sender.is_none() {
+            turns::speaks(db, session)?;
+        }
         db.query_row(sql, params![session, text, sender], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
+}
+
+/// The id becomes part of a file name and can come from another device.
+fn check_session(session: &str) -> Res<()> {
+    let plain = !session.is_empty() && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if plain { Ok(()) } else { Err("That session does not exist.".into()) }
 }
 
 /// Every follow-up for one session, in the order in which they go.
@@ -567,7 +575,33 @@ pub fn tend(store: &Store) -> Res<()> {
     confirm(store)?;
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
+    // The reader can have found that a session stopped or answered, and time ends some pauses.
+    if let Some(folder) = data_folder(store) {
+        for session in waiting(store)? {
+            if goes(&store.conn, &session)? != signal(folder, &session, "waiting").exists() {
+                change(store, &session, |_| Ok(()))?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// The person lets the queue of a session go on that waits after a stop, an error or used-up credit.
+pub fn go_on(store: &Store, session: &str) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    change(store, session, |db| turns::go_on(db, session))
+}
+
+/// The mod in a Claude Code session says how a turn ended there, in Claude Code's own word for it.
+pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
+    let why = match reason {
+        "aborted" => Why::Stopped,
+        "error" | "refusal" => Why::Error,
+        _ => return Ok(()), // Its transcript shows the answer.
+    };
+    check_session(session)?;
+    store.conn.execute_batch(SCHEMA)?;
+    change(store, session, |db| turns::stops(db, session, why))
 }
 
 /// Delivers what the sessions of one agent can take now, and returns how many it took. Safe to call from several
@@ -588,7 +622,10 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     let Ok(mut live) = live_sessions(store, homes, agent) else { return Ok(0) };
     give_up(store, &live, &late.into_iter().filter(|(_, session)| may_be(store, session, agent)).collect::<Vec<_>>())?;
     if agent == Agent::Codex {
-        live.extend(codex::finished(store, &live)?);
+        let finished = codex::finished(store, &live)?;
+        // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
+        live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
+        live.extend(finished);
     }
     deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => codex::send(&homes.codex, session, text),
@@ -819,19 +856,41 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
         _ => format!("failed: {UNSURE}"),
     };
     set_status(store, &session, id, &status)?;
+    if later && reason.contains(LATER[0]) {
+        change(store, &session, |db| turns::stops(db, &session, Why::Stopped))?;
+    }
     Ok(later)
 }
 
 /// "sent" always wins, because it is certain. Anything else only replaces "sending" and "given": a row that was already
-/// given up on must not go back to waiting after the user has seen it fail.
+/// given up on must not go back to waiting after the user has seen it fail. Those behind one that failed wait for the
+/// person, because the next one could fail the same way.
 fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
     change(store, session, |db| {
-        db.execute(
+        let changed = db.execute(
             "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status IN ('sending', 'given') OR ?2 = 'sent')",
             params![id, status],
-        )
-    })?;
-    Ok(())
+        )?;
+        if changed > 0 && status.starts_with("failed") && db.query_row(&next(), [session], |_| Ok(())).optional()?.is_some() {
+            turns::stops(db, session, Why::Error)?;
+        }
+        Ok(())
+    })
+}
+
+/// The follow-up of session `?1` that goes next. None while its queue is paused.
+fn next() -> String {
+    let paused = turns::PAUSED;
+    format!(
+        "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})
+         ORDER BY coalesce(place, id) LIMIT 1"
+    )
+}
+
+/// Whether the Claude Code mod in a session has something to do: one that can go, or one that it is sending.
+fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
+    let sql = format!("SELECT EXISTS ({}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')", next());
+    db.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
 /// Makes a change and then matches the session's `.waiting` file to the table, inside one write transaction,
@@ -841,13 +900,8 @@ fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connection) -> ru
     let result = apply(&tx)?;
     // The mod only runs beside sessions of this computer.
     if let Some(folder) = data_folder(store).filter(|_| !session.starts_with('@')) {
-        let open: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending'))",
-            [session],
-            |r| r.get(0),
-        )?;
         let file = signal(folder, session, "waiting");
-        if open {
+        if goes(&tx, session)? {
             std::fs::create_dir_all(folder.join("claude"))?;
             std::fs::write(file, "")?;
         } else {
@@ -886,16 +940,18 @@ struct Claimed {
     key: String,
 }
 
-/// Takes the session's first waiting row. One statement, so only one process can win it; a session whose agent has not
-/// started on the last one is skipped, so a later message never overtakes an earlier one.
+/// Takes the session's first waiting row, unless its queue is paused. One statement, so only one process can win it; a
+/// session whose agent has not started on the last one is skipped, so a later message never overtakes an earlier one.
 fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(store
         .conn
         .query_row(
-            "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-             WHERE id = (SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY coalesce(place, id) LIMIT 1)
-               AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('sending', 'given'))
-             RETURNING id, text, sender, key",
+            &format!(
+                "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
+                 WHERE id = ({}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('sending', 'given'))
+                 RETURNING id, text, sender, key",
+                next()
+            ),
             [session],
             |r| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)? }),
         )
@@ -1208,6 +1264,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
+        let dir = std::env::temp_dir().join(format!("agentmind-paused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        store.update_team(&["sam".into()], &[]).unwrap();
+        let file = || signal(&dir, "a", "waiting").exists();
+        let take = |store: &Store| claim(store, "a").unwrap().map(|c| c.id);
+        let ids = ["one", "two", "three"].map(|text| enqueue(&store, "a", text).unwrap());
+        assert_eq!(take(&store), Some(ids[0]));
+        set_status(&store, "a", ids[0], "sent").unwrap();
+        assert!(file());
+
+        claude_ended(&store, "a", "answer").unwrap();
+        assert!(file() && claude_ended(&store, "../a", "aborted").is_err());
+        for (reason, why) in [("error", Why::Error), ("aborted", Why::Stopped)] {
+            claude_ended(&store, "a", reason).unwrap();
+            assert_eq!((take(&store), file(), turns::paused(&store.conn).unwrap()["a"].why), (None, false, why));
+        }
+        enqueue_from(&store, "a", &sam("Sam"), "from outside").unwrap();
+        assert_eq!(take(&store), None, "a teammate does not end the pause");
+        go_on(&store, "a").unwrap();
+        assert!(file());
+        assert_eq!(take(&store), Some(ids[1]));
+        // One that failed holds up the others, and sending it again lets them go on.
+        set_status(&store, "a", ids[1], "failed: no").unwrap();
+        assert!(take(&store).is_none() && !file());
+        send_again(&store, "a", ids[1]).unwrap();
+        assert_eq!(take(&store), Some(ids[2]));
+        set_status(&store, "a", ids[2], "sent").unwrap();
+
+        // The reader finds that the credit is used up, and time passes: nobody writes to the queue meanwhile.
+        let until = |until: &str| {
+            let sql = format!("INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES ('a', strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + {until})");
+            store.conn.execute(&sql, []).unwrap();
+            tend(&store).unwrap();
+        };
+        until("3600");
+        assert!(take(&store).is_none() && !file());
+        enqueue(&store, "a", "new words bring no credit").unwrap();
+        assert!(take(&store).is_none());
+        until("-61");
+        assert!(file() && take(&store).is_some());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_session_that_waits_for_its_user_or_may_be_busy_gets_nothing() {
         let store = memory();
         let opencode = |session: &str, busy| LiveSession { agent: Agent::OpenCode, ..live(session, busy) };
@@ -1252,6 +1355,8 @@ pub(crate) mod tests {
         store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 121 WHERE status = 'sending'", []).unwrap();
         fail_abandoned(&store, None).unwrap();
         assert!(statuses(&store, "a")[0].starts_with("failed: Sending was interrupted"));
+        assert!(claim(&store, "a").unwrap().is_none(), "the person looks first");
+        go_on(&store, "a").unwrap();
         assert_eq!(claim(&store, "a").unwrap().unwrap().text, "two");
     }
 
@@ -1285,14 +1390,19 @@ pub(crate) mod tests {
         let id = one["id"].as_i64().unwrap();
         let stopped = "the session was stopped and nobody has sent input since";
         assert!(claude_done(&store, id, "dropped", stopped).unwrap(), "refused for now, so it waits");
+        assert!(next().is_none() && !waiting());
+        go_on(&store, "a").unwrap();
+        assert!(waiting());
         assert_eq!(next().unwrap()["id"], id);
         assert!(!claude_done(&store, id, "sent", "").unwrap());
 
         let two = next().unwrap()["id"].as_i64().unwrap();
         assert!(!claude_done(&store, two, "dropped", "a hook said no").unwrap());
+        assert!(next().is_none(), "the next one could fail the same way");
+        go_on(&store, "a").unwrap();
         let three = next().unwrap()["id"].as_i64().unwrap();
         assert_eq!(next().unwrap()["text"], "four", "the plugin restarted while it was sending three");
-        claude_done(&store, three, "dropped", stopped).unwrap();
+        claude_done(&store, three, "dropped", "--max-turns limit").unwrap();
         let got = statuses(&store, "a");
         assert_eq!(got[0], "sent");
         assert!(got[1].ends_with("a hook said no"));

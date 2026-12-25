@@ -307,7 +307,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, finished, text).unwrap();
     assert_eq!(deliver(), 1);
     assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{finished}|--json|-|{text}"));
-    assert!(turns::paused(&store.conn).unwrap().is_empty());
+    assert!(turns::paused(&store.conn).unwrap()[finished].over);
     // The next one waits until the program has ended, also when the first one is in the transcript.
     wrote_down(finished, text);
     enqueue(&store, finished, "the next").unwrap();

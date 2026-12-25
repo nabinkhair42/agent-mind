@@ -65,6 +65,17 @@ pub struct LiveSession {
     pub can_send: bool,
     /// Why `can_send` is false, as a sentence for the user.
     pub blocked: Option<String>,
+    /// Why its follow-ups wait although it is free. An older AgentMind does not say.
+    #[serde(default)]
+    pub paused: Option<Paused>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Paused {
+    /// `stopped`, `error` or `credit`.
+    pub why: String,
+    /// When there is credit again, in seconds since 1970, if the agent said it.
+    pub until: Option<i64>,
 }
 
 /// What the app does with requests from teammates. An `Err` must mean nothing was started.

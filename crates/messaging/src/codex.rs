@@ -116,21 +116,7 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
     if waiting.is_empty() || goes_on() != Ok(true) {
         return Ok(Vec::new());
     }
-    for (id, ..) in &waiting {
-        go_on_anew(store, id)?;
-    }
     Ok(waiting.into_iter().map(|(id, cwd, _)| session(id, cwd, Some(false))).collect())
-}
-
-/// Whoever writes after a session was stopped or failed wants it to go on. What waited before that does not start by itself,
-/// and without credit nothing does.
-fn go_on_anew(store: &Store, session: &str) -> Res<()> {
-    let anew = "SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND t.why <> 'credit' AND unixepoch(t.paused) <=
-        (SELECT at FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY coalesce(place, id) LIMIT 1))";
-    if store.conn.prepare_cached(anew)?.query_row([session], |r| r.get(0))? {
-        turns::go_on(&store.conn, session)?;
-    }
-    Ok(())
 }
 
 /// An open session gets the text through Codex's own queue, and the program that has it open does the writing. A finished
@@ -153,7 +139,6 @@ pub fn send(home: &Path, session: &LiveSession, text: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::params;
 
     #[test]
     fn open_sessions_are_the_locked_ones() {
@@ -204,17 +189,5 @@ mod tests {
         assert_eq!(busy("free"), Some(true), "its last row is there, but the program has not ended");
         ended("free");
         assert_eq!(busy("free"), Some(false));
-    }
-
-    #[test]
-    fn what_waited_before_a_stop_does_not_start_a_finished_session() {
-        let store = Store::open(Path::new(":memory:")).unwrap();
-        crate::enqueue(&store, "s", "one").unwrap();
-        let waits = |why: &str, ago: i64| {
-            store.conn.execute("INSERT OR REPLACE INTO turn(session, paused, why) VALUES ('s', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1), ?2)", params![format!("{ago} seconds"), why]).unwrap();
-            go_on_anew(&store, "s").unwrap();
-            turns::paused(&store.conn).unwrap().contains_key("s")
-        };
-        assert_eq!([waits("stopped", -60), waits("error", -60), waits("stopped", 60), waits("credit", -60)], [false, false, true, true]);
     }
 }

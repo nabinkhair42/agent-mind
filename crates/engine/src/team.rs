@@ -323,9 +323,12 @@ impl Handler for Here {
     }
 
     fn live(&self) -> Live {
-        let mut sessions: Vec<_> = self.agents.live().into_values().collect();
-        sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let store = held(&self.store);
+        let live = self.agents.live();
+        let paused = self.agents.paused(&store, &live).unwrap_or_default();
+        let pause = |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
+        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), ..session }).collect();
+        sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
         let mut offer = held(&self.offer);
         if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
