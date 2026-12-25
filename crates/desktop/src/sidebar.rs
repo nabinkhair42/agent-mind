@@ -77,6 +77,11 @@ mod tests {
             followup: None,
             model: None,
             effort: None,
+            was_open: false,
+            goes_on: false,
+            needs_app: false,
+            joinable: false,
+            paused: None,
         })
     }
 

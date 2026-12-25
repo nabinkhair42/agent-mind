@@ -1,16 +1,20 @@
 //! The composer: the box where a person writes to an agent. The follow-ups that wait or were not delivered stand on a
 //! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
-//! `problem`, `known` and `send_button` are shared with the New task page.
+//! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
+
+pub mod chooser;
+mod queue;
 
 use super::icons::mark;
-use super::{Shared, StopEditing, secret};
+use super::{Shared, StopEditing};
+use chooser::{Chooser, Target};
+use queue::Lift;
 use crate::theme;
 use agentmind_desktop::app::Followup;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,7 +27,9 @@ pub struct Sent;
 /// A waiting follow-up that is being given new words.
 struct Edit {
     followup: i64,
-    /// Its text before.
+    /// Its text in the queue.
+    whole: String,
+    /// What the box showed of it at first.
     was: String,
     now: String,
 }
@@ -56,9 +62,15 @@ pub struct Composer {
     /// One for each row, to know which one the keyboard is in.
     rows: Vec<FocusHandle>,
     reached: Option<usize>,
+    /// Where each row stands on the screen, for dragging, and what a screen reader hears after a move.
+    places: Vec<Bounds<Pixels>>,
+    said: SharedString,
     /// By session. The draft waits meanwhile and comes back.
     edits: HashMap<String, Edit>,
     input: Entity<TextareaState>,
+    chooser: Entity<Chooser>,
+    /// The follow-up that is being dragged to another place.
+    lift: Option<Lift>,
     sending: bool,
     checking: Task<()>,
     error: Option<String>,
@@ -73,6 +85,7 @@ impl EventEmitter<Sent> for Composer {}
 impl Composer {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Write a follow-up").submit_on_enter(true));
+        let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
         let watch = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if let Some(session) = &this.session {
@@ -96,8 +109,12 @@ impl Composer {
             scroll: ScrollHandle::new(),
             rows: Vec::new(),
             reached: None,
+            places: Vec::new(),
+            said: SharedString::default(),
             edits: HashMap::new(),
             input,
+            chooser,
+            lift: None,
             sending: false,
             checking: Task::ready(()),
             error: None,
@@ -116,9 +133,10 @@ impl Composer {
             _ => "Write a follow-up".to_string(),
         };
         self.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), cx));
         self.session = Some(session);
         if other {
-            (self.queue, self.unfolded, self.error) = (Vec::new(), Vec::new(), None);
+            (self.queue, self.unfolded, self.error, self.lift) = (Vec::new(), Vec::new(), None, None);
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
         }
@@ -168,9 +186,10 @@ impl Composer {
         let Some(session) = &self.session else { return };
         let draft = || self.shared.drafts.borrow().get(&session.id).cloned().unwrap_or_default();
         let text = self.edits.get(&session.id).map_or_else(draft, |edit| edit.now.clone());
+        let end = text.len();
+        let content = self.chooser.read(cx).content(text);
         self.input.update(cx, |input, cx| {
-            let end = text.len();
-            input.set_value(text, window, cx);
+            input.set_value(content, window, cx);
             input.set_selected_range(end..end, cx);
         });
     }
@@ -191,7 +210,8 @@ impl Composer {
     fn start_editing(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|s| s.id.clone()) else { return };
         let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
-        self.edits.insert(session, Edit { followup, was: text.clone(), now: text });
+        let was = self.chooser.read(cx).sentence(&text);
+        self.edits.insert(session, Edit { followup, whole: text, now: was.clone(), was });
         self.error = None;
         self.fill(window, cx);
         self.focus(window, cx);
@@ -214,12 +234,12 @@ impl Composer {
         if text.trim().is_empty() {
             return;
         }
-        let backend = self.shared.backend.clone();
+        let (backend, named) = (self.shared.backend.clone(), self.chooser.read(cx).named(cx));
         if let Some(edit) = self.edit() {
             if text == edit.was {
                 return self.stop_editing(window, cx);
             }
-            let (followup, was, to, words) = (edit.followup, edit.was.clone(), id.clone(), text.clone());
+            let (followup, was, to, words) = (edit.followup, edit.whole.clone(), id.clone(), text.clone());
             let saved = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(shown) = this.queue.iter_mut().find(|f| f.id == followup) {
                     shown.text = text;
@@ -229,14 +249,14 @@ impl Composer {
                     this.fill(window, cx);
                 }
             };
-            return self.hand_over("Your change was not saved.", window, cx, move || backend.reword(&to, followup, &was, &words), saved);
+            return self.hand_over("Your change was not saved.", window, cx, move || backend.reword(&to, followup, &was, &chooser::whole(&backend, words, named)?), saved);
         }
         let (to, message) = (id.clone(), text.clone());
         self.hand_over(
             "Your follow-up was not queued.",
             window,
             cx,
-            move || backend.send(&to, &message),
+            move || backend.send(&to, &chooser::whole(&backend, message, named)?).map(drop),
             move |this, window, cx| {
                 // The text goes only once it is safely in the queue, and only if nobody typed on in the meantime.
                 let same = this.shared.drafts.borrow().get(&id) == Some(&text);
@@ -298,119 +318,6 @@ impl Composer {
         })
         .detach();
     }
-
-    /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, followup: &Followup, row: &FocusHandle, place: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
-        let (open, edited) = (self.unfolded.contains(&id), self.edit().is_some_and(|edit| edit.followup == id));
-        let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
-        let waits = words::waits(followup, state, &self.today);
-        let (says, icon) = match &followup.failed {
-            Some(why) => (if words::unsure(why) { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
-            // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
-            None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
-        };
-        let icon = div().id("state").flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).tooltip(hint(says.clone().into()));
-        let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
-        let text = if open { secret::whole("followup", &followup.text, cx) } else { secret::line("followup", &followup.text.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
-        let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
-        let fixed = words::fixed(followup);
-        let refusal = followup.failed.as_deref().map(words::refusal);
-        let below = |color, words: String| div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(color).child(words);
-        let words = Button::new("text")
-            .text()
-            .h_auto()
-            .flex_1()
-            .min_w_0()
-            .py_0()
-            .px(theme::TIGHT)
-            .aria_expanded(open)
-            .accessibility_label(format!("{says}{from}, {place}: {} {}", followup.text, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(theme::BODY)
-                    .line_height(theme::CODE_LINE)
-                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
-                    // A long reason would push the other rows out of the tray, so all of it comes with the text.
-                    .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
-                    // Where it is matters most when it is not here. The mark says it too.
-                    .children((open && followup.failed.is_none() && followup.to.is_some()).then(|| below(quiet, format!("{waits}.")))),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                match this.unfolded.iter().position(|open| *open == id) {
-                    Some(ix) => drop(this.unfolded.remove(ix)),
-                    None => this.unfolded.push(id),
-                }
-                cx.notify();
-            }));
-        let act = |name: &'static str, icon: assets::IconName, words: &'static str| {
-            Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
-        };
-        let again = followup.failed.is_some().then(|| {
-            small_button("again", "Send again", cx).disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
-        });
-        let dimmed = |id: &'static str, icon: assets::IconName| {
-            let (why, _) = fixed.as_ref()?;
-            let icon = Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
-            Some(div().id(id).size(theme::WIDE).flex().items_center().justify_center().child(icon).tooltip(hint(why.into())))
-        };
-        let removable = fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
-        let (no_edit, no_remove) = (dimmed("no-edit", assets::IconName::Pencil), dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable));
-        let edit = followup.editable.then(|| {
-            act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
-        });
-        let remove = removable.then(|| {
-            act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.remove(id, window, cx)))
-        });
-        // While it is edited the place of its buttons stays free, so its text does not move.
-        let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
-        let actions = actions.when(!edited, |d| d.children(again).children(no_edit).children(edit).children(no_remove).children(remove));
-        // Everything stands on the first line, also when the row has more.
-        let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
-        h_flex()
-            .id(("followup", id as u64))
-            .role(Role::ListItem)
-            .track_focus(row)
-            .flex_none()
-            .w_full()
-            .min_h(theme::QUEUE_ROW)
-            .items_start()
-            .gap(theme::CLOSE)
-            .pl(theme::CLOSE)
-            .pr(theme::TIGHT)
-            .rounded(theme::NEAR)
-            .hover(|d| d.bg(theme.list_hover))
-            .when(edited, |d| d.bg(theme.list_active))
-            .child(first(div()).child(icon))
-            // The text stands in line with the others, and the ring of the keyboard around it has some air.
-            .child(div().flex_1().min_w_0().flex().mx(-theme::TIGHT).py(theme::ROW_SIDE).child(words))
-            .child(first(div()).child(actions))
-    }
-
-    fn tray(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let count = self.queue.len();
-        // The row that the keyboard comes to may be out of sight.
-        let reached = self.rows.iter().position(|row| row.contains_focused(window, cx));
-        if let Some(ix) = reached.filter(|_| reached != self.reached && window.last_input_was_keyboard()) {
-            self.scroll.scroll_to_item(ix);
-        }
-        self.reached = reached;
-        let rows: Vec<_> = self.queue.iter().zip(&self.rows).enumerate().map(|(ix, (f, row))| self.followup(f, row, format!("{} of {count}", ix + 1), cx).into_any_element()).collect();
-        let list = v_flex()
-            .id("queue")
-            .role(Role::List)
-            .aria_label("Follow-ups")
-            .max_h(theme::QUEUE.min(window.viewport_size().height * theme::QUEUE_SHARE))
-            .overflow_y_scroll()
-            // Inside, so that a row that is cut off goes on behind the edges.
-            .p(theme::TIGHT)
-            .track_scroll(&self.scroll)
-            .children(rows);
-        (count > 0).then(|| shelf(cx).child(list))
-    }
 }
 
 /// The tray behind the top edge of the box.
@@ -444,8 +351,9 @@ pub fn field(ringed: bool, cx: &App) -> Div {
 }
 
 /// The text itself, as high as the words that stand there when nobody can write.
-pub fn writing(text: &Entity<TextareaState>) -> Textarea {
-    Textarea::new(text).appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
+pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>) -> Textarea {
+    let field = chooser::with_chips(Textarea::new(text), chooser);
+    field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
 /// Why something was not sent, above the text.
@@ -494,7 +402,8 @@ impl Render for Composer {
             Ok(hint) => (hint, true),
             Err(why) => (Some(why), false),
         };
-        let (tray, editing, open) = (self.tray(window, cx), self.edit().is_some(), self.open());
+        let (editing, open) = (self.edit().is_some(), self.open());
+        let (tray, add) = (self.tray(window, cx), chooser::add_button(&self.chooser, open, cx));
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
@@ -527,7 +436,7 @@ impl Render for Composer {
             .gap(theme::APART)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
-            .child(chip().flex_none().child(mark(session.agent, cx)).children(words::agent(session.agent)))
+            .child(chip().flex_none().child(mark(session.agent, cx)).child(words::doer(&session)))
             .children(computer)
             .child(chip().children(blue).child(known(brief, whole)));
         // Whoever comes here with a screen reader hears at once what the line below says.
@@ -537,7 +446,7 @@ impl Render for Composer {
             None => "Follow-up".to_string(),
         };
         let text = if open || !empty {
-            writing(&self.input).aria_label(label).readonly(!open).into_any_element()
+            writing(&self.input, &self.chooser).aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
             let why = div().id("closed").role(Role::Status).min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
@@ -551,8 +460,8 @@ impl Render for Composer {
         let field = field(self.ringed, cx)
             .children(self.error.clone().map(|e| problem(e, cx)))
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).pl(theme::ROW_SIDE).gap(theme::CLOSE).child(receiver).children(cancel).child(send));
-        let both = v_flex().w_full().max_w(theme::MEASURE).children(tray).child(field);
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(send));
+        let both = v_flex().w_full().max_w(theme::MEASURE).children(tray).child(chooser::with_list(&self.chooser, field));
         div()
             .when(editing, |d| d.key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_editing(window, cx))))
             .flex_none()
@@ -575,7 +484,7 @@ mod tests {
 
     #[test]
     fn a_change_that_comes_too_late_stays_in_the_box() {
-        let edit = |now: &str| Edit { followup: 1, was: "old".into(), now: now.into() };
+        let edit = |now: &str| Edit { followup: 1, whole: "old".into(), was: "old".into(), now: now.into() };
         let (text, says) = edit("new").overtaken(false, "a draft");
         assert_eq!(text, "new\n\na draft");
         assert!(says.contains("went out with the old words"));

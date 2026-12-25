@@ -239,7 +239,7 @@ pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bo
 /// there is one.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>], install: Option<&str>) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
-    let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere));
+    let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into) };
     let (version, follow_ups) = match state {
@@ -429,6 +429,11 @@ mod tests {
             followup: None,
             model: None,
             effort: None,
+            was_open: false,
+            goes_on: false,
+            needs_app: false,
+            joinable: false,
+            paused: None,
         })
     }
 

@@ -87,6 +87,22 @@ fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Hos
     std::iter::from_fn(move || told.recv_timeout(ends.saturating_duration_since(Instant::now())).ok())
 }
 
+/// What the editor offers after a `/` in the session's chat. It runs a follow-up that begins with one like a typed one.
+pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
+    let wanted = session.to_string();
+    let listed = ask(user_data, Instant::now() + LIMIT, move |mut host| {
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        host.call("completions", json!({ "channel": chat, "kind": "userMessage", "text": "/", "offset": 1 })).ok()
+    });
+    let command = |item: &Value| {
+        let (name, about) = (item["insertText"].as_str()?.trim().strip_prefix('/')?, &item["attachment"]["_meta"]);
+        // The editor itself carries out those with an action, such as another permission mode. They would do nothing here.
+        let plain = about["action"].is_null() && !name.contains(char::is_whitespace);
+        plain.then(|| crate::Command { name: name.into(), about: about["description"].as_str().unwrap_or_default().into() })
+    };
+    listed.take(1).flat_map(|listed| listed["items"].as_array().into_iter().flatten().filter_map(command).collect::<Vec<_>>()).collect()
+}
+
 /// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
 /// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
@@ -406,6 +422,14 @@ mod tests {
                             json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns, "activeTurn": active } } } })
                         }
                         "unsubscribe" => continue, // It has no answer.
+                        "completions" => {
+                            assert_eq!(request["params"], json!({ "channel": "ahp-chat:/1", "kind": "userMessage", "text": "/", "offset": 1 }));
+                            let item = |text: &str, meta: Value| json!({ "insertText": text, "attachment": { "type": "simple", "_meta": meta } });
+                            json!({ "id": id, "result": { "items": [
+                                item("/compact ", json!({ "description": "Shorten" })), item("/mcp list ", json!({})),
+                                item("/yolo ", json!({ "action": { "applyConfig": {} } })), item("/notes ", json!({ "isSkill": true })),
+                            ] } })
+                        }
                         "dispatchAction" if request["params"]["action"]["message"]["text"] == "lost" => break,
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
@@ -443,6 +467,8 @@ mod tests {
             ("sdk-2".into(), "/Users/me/my shop".into(), Some(true), true),
         ]);
 
+        let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
+        assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
         send(&dir, "sdk-1", "k1", "hello").unwrap();
         assert!(send(&dir, "nope", "k2", "hello").unwrap_err().to_string().contains("not running"));
         std::fs::remove_dir_all(&dir).unwrap();

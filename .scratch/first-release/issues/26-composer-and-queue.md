@@ -19,6 +19,11 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - [x] A follow-up that waits for an offline computer says so and until when. It can be changed and removed until it may have left, and then says why not
 - [x] The box takes a new follow-up while the computer is offline, unless the last known state says that nobody can take it
 - [x] When the session was closed before the computer came back, the queue, the quiet line and the board say that the follow-up waits until it is open again
+- [ ] `@` finds the files and folders of the project and the other sessions, and what was chosen is a chip in the sentence
+- [ ] One button on the New task page chooses agent, model and effort; a session names its model and effort
+- [ ] `+` offers what can be added, and says why something cannot
+- [ ] Waiting follow-ups change places by dragging and with the keyboard
+- [ ] `/` lists the agent's commands where they work from here
 
 ## Facts
 
@@ -28,7 +33,8 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - A reason that leaves open whether a follow-up arrived must contain "may have arrived" or "can still arrive" (`words::unsure`), or the queue says "Not delivered". The board uses the same test.
 - What was open on a computer when it was last online is known only after it was online once with this version. Until then its sessions take follow-ups, because nothing speaks against it.
 - A closed session with waiting follow-ups stays in Finished, not in Needs you: at every start all sessions look finished for a moment.
-- Codex also lets a person drag queued messages into another order. That was left out.
+- The chips are the kit's own `InlineToken`: one letter for the cursor, selection and undo, and `value()` is still the plain text that is sent. What a chip stands for is kept in `Chooser` by its words, so a draft gets its chips back.
+- What is sent about a session comes from `App::mention` and is put below the text only when it is sent (`chooser::whole`). When such a follow-up is changed, the box shows the sentence with its chip again and not these lines (`Chooser::sentence`). After a restart the window no longer knows them, so then all of the text stands there.
 - AgentMind never interrupts a session, so there is no "send now" for a busy one.
 
 ## What was looked up

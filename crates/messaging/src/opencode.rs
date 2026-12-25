@@ -101,10 +101,36 @@ impl std::fmt::Display for IdTaken {
     }
 }
 
+/// What the server runs in the folder of a session, the project's own commands included.
+pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    let found = server.get(&format!("/api/session/{session}"))?;
+    let folder = found["data"]["location"]["directory"].as_str().ok_or("OpenCode does not say where this session is")?;
+    let folder: String = folder.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    let listed = server.get(&format!("/api/command?location%5Bdirectory%5D={folder}"))?;
+    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    Ok(listed["data"].as_array().into_iter().flatten().filter_map(command).collect())
+}
+
+/// Runs a command as a turn of its own. OpenCode takes no id with one, so it could arrive twice.
+fn run(server: &Server, session: &str, name: &str, args: &str) -> Res<()> {
+    let body = json!({ "name": name, "text": args, "delivery": "queue" });
+    let answer = server.request("POST", &format!("/api/session/{session}/command"), Some(&body.to_string()));
+    let (status, answer) = answer.map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. Check the session before you send it again."))?;
+    match status {
+        200..=299 => Ok(()),
+        _ => Err(format!("OpenCode refused the command ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
 /// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn. OpenCode takes one
 /// message id only once, so the same `key` never arrives twice.
 pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    // Here a command is a request of its own: in a prompt it would be plain text.
+    if let Some((name, args)) = crate::command(text) {
+        return run(&server, session, name, args);
+    }
     let body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": "queue" });
     let (status, answer) = server
         .request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))
@@ -275,6 +301,33 @@ mod tests {
         let body: Value = serde_json::from_str(sent.splitn(4, ' ').nth(3).unwrap()).unwrap();
         assert_eq!(body, json!({ "id": "msg_k1", "text": "do this next", "delivery": "queue" }));
         assert!(requests.iter().all(|r| !r.contains("quokka-77")), "the password is only in the header, never in a path");
+    }
+
+    #[test]
+    fn a_command_runs_through_a_request_of_its_own() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let dir = serve("command", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            match () {
+                _ if line.starts_with("GET /api/session/ses_a ") => Some((200, json!({ "data": { "location": { "directory": "/my shop/é" } } }))),
+                _ if line.starts_with("GET /api/command?") => Some((200, json!({ "data": [{ "name": "review", "description": "Look" }, { "name": "notes" }] }))),
+                _ if body.contains("\"gone\"") => Some((404, json!({ "message": "Command not found: gone" }))),
+                _ if body.contains("\"lost\"") => None,
+                _ => Some((204, Value::Null)),
+            }
+        });
+        let command = |name: &str, about: &str| crate::Command { name: name.into(), about: about.into() };
+        assert_eq!(commands(&dir, "ses_a").unwrap(), [command("review", "Look"), command("notes", "")]);
+        send(&dir, "ses_a", "k", "/review the cart").unwrap();
+        assert!(send(&dir, "ses_a", "k", "/gone").unwrap_err().to_string().contains("(404): Command not found"));
+        let lost = send(&dir, "ses_a", "k", "/lost").unwrap_err().to_string();
+        assert!(lost.contains("may have arrived") && !lost.contains("twice"), "{lost}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let requests = requests.lock().unwrap();
+        assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
+        let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1\r\n ").unwrap()).unwrap();
+        assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
     }
 
     #[test]

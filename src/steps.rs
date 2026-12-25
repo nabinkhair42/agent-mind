@@ -144,18 +144,18 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
     let ms = match ms {
         Some(ms) => {
             // The answers of this turn, which were its end until now.
-            tx.prepare_cached("DELETE FROM turn WHERE owner = ?1 AND ended <= ?2 AND ended >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, (-?3 / 1000.0) || ' seconds')")?
+            tx.prepare_cached("DELETE FROM turn_time WHERE owner = ?1 AND ended <= ?2 AND ended >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, (-?3 / 1000.0) || ' seconds')")?
                 .execute(params![owner, at, ms])?;
             Some(ms)
         }
         None => {
             tx.prepare_cached(&format!(
-                "DELETE FROM turn WHERE owner = ?1 AND NOT exact AND ended < ?2
+                "DELETE FROM turn_time WHERE owner = ?1 AND NOT exact AND ended < ?2
                    AND ended >= coalesce((SELECT e.at {said} AND e.at <= ?2 ORDER BY e.at DESC LIMIT 1), '')"
             ))?
             .execute([owner, at])?;
             let before: Option<String> =
-                tx.prepare_cached("SELECT max(ended) FROM turn WHERE owner = ?1 AND ended < ?2")?.query_row([owner, at], |r| r.get(0))?;
+                tx.prepare_cached("SELECT max(ended) FROM turn_time WHERE owner = ?1 AND ended < ?2")?.query_row([owner, at], |r| r.get(0))?;
             let asked: Vec<i64> = tx
                 .prepare_cached(&format!(
                     "SELECT CAST(round((julianday(?2) - julianday(e.at)) * 86400000) AS INTEGER) {said}
@@ -168,7 +168,7 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
         }
     };
     let ms = ms.filter(|ms| (0..LONGEST).contains(ms));
-    tx.prepare_cached("INSERT OR REPLACE INTO turn(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?.execute(params![owner, at, ms, exact])?;
+    tx.prepare_cached("INSERT OR REPLACE INTO turn_time(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?.execute(params![owner, at, ms, exact])?;
     Ok(())
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn put_worked(tx: &Transaction, owner: &str, at: &str) -> Result<()> 
 
 /// Before a transcript that was rewritten is read again.
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
-    for table in ["thought", "turn", "worked"] {
+    for table in ["thought", "turn_time", "worked"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
     }
     Ok(())
@@ -276,22 +276,22 @@ impl Stretch {
     }
 }
 
-/// What an agent does with one of its tools, and with what: a command on one line, a file as the agent names it, the words
-/// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Nothing is cleaned yet.
+/// What an agent does with one of its tools, and with what: a command, a file as the agent names it, the words
+/// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Clean it first
+/// and put it on one line after that: the filter finds the middle of a key only on lines of its own.
 /// Codex writes the input as a text with JSON in it.
 pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let parsed = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
     let fields = parsed.as_ref().unwrap_or(input);
-    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).map(one_line).unwrap_or_default();
+    let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
         "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let text = match list[..] {
-                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => one_line(command),
+                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => command.into(),
                 [] => field(&["command", "cmd", "CommandLine"]),
-                _ => one_line(&list.join(" ")),
+                _ => list.join(" "),
             };
             (Kind::Ran, text)
         }
@@ -492,7 +492,7 @@ impl Found {
                 let (title, rest) = titled(&more);
                 (step.text, step.more) = (clip(title, 80), rest.into());
             } else {
-                (step.text, step.more) = (clip(&clean(&step.text), 300), last_lines(&step.more));
+                (step.text, step.more) = (clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300), last_lines(&step.more));
             }
             step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
             step
@@ -553,4 +553,230 @@ pub fn merge(mut steps: Vec<Step>, known: Vec<Step>, files: &[String]) -> Vec<St
         steps.insert(place.map_or(steps.len(), |ix| ix + 1), step);
     }
     steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ingest::Ingester;
+    use crate::store::Store;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    const A: &str = "11111111-1111-1111-1111-111111111111";
+
+    fn setup(name: &str) -> (PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("agentmind-steps-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        (dir, store)
+    }
+
+    fn at(seconds: i64) -> String {
+        format!("2026-01-02T03:{:02}:{:02}.000Z", seconds / 60, seconds % 60)
+    }
+
+    fn read(store: &mut Store, agent: Agent, path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        assert!(Ingester::new().file(store, agent, path).unwrap());
+    }
+
+    fn column(store: &Store, sql: &str) -> Vec<String> {
+        store.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    /// The steps before the message that says `text`.
+    fn before(store: &Store, text: &str) -> Option<Vec<Step>> {
+        let row = store.conn.query_row("SELECT rowid FROM node WHERE kind IN ('message', 'submessage') AND body = ?1", [text], |r| r.get(0)).unwrap();
+        stretch(&store.conn, row).unwrap().unwrap().steps().unwrap()
+    }
+
+    /// Each as "Ran cargo test, 3000, failed: its last lines".
+    fn words(steps: &[Step]) -> Vec<String> {
+        let word = |step: &Step| {
+            let ms = step.ms.map(|ms| format!(", {ms}")).unwrap_or_default();
+            let more = if step.more.is_empty() { String::new() } else { format!(": {}", step.more) };
+            format!("{:?} {}{ms}{}{more}", step.kind, step.text, if step.failed { ", failed" } else { "" })
+        };
+        steps.iter().map(word).collect()
+    }
+
+    #[test]
+    fn a_tool_is_known_by_the_names_of_every_agent() {
+        let known = |name: &str, input: Value| {
+            let (kind, text) = tool(name, &input);
+            format!("{kind:?} {text}")
+        };
+        assert_eq!(known("Bash", json!({"command":"cargo test"})), "Ran cargo test");
+        assert_eq!(known("exec_command", json!(r#"{"cmd":"cargo test"}"#)), "Ran cargo test");
+        assert_eq!(known("shell", json!({"command":["bash","-lc","cargo test"]})), "Ran cargo test");
+        assert_eq!(known("shell", json!({"command":["git","status"]})), "Ran git status");
+        assert_eq!(known("run_command", json!({"CommandLine":"cargo test"})), "Ran cargo test");
+        assert_eq!(known("Read", json!({"file_path":"/none/a.rs"})), "Read /none/a.rs");
+        assert_eq!(known("Grep", json!({"pattern":"cents","path":"src"})), "Searched cents");
+        let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** Add File: b.rs\n+z\n*** End Patch\n";
+        assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs, b.rs");
+        assert_eq!(known("Task", json!({"description":"Check the invoices","prompt":"long"})), "Asked Check the invoices");
+        assert_eq!(known("mcp__shop__find_order", json!({"id":7})), "Used shop find_order");
+        assert_eq!(known("Bash", Value::Null), "Used Bash");
+        assert_eq!([titled("**Counting**\n\nIn cents."), titled("**Bold** words first")], [("Counting", "In cents."), ("", "**Bold** words first")]);
+    }
+
+    #[test]
+    fn claude_steps_are_read_when_somebody_looks_and_never_stored() {
+        let (dir, mut store) = setup("claude");
+        let user = |s, text: &str| json!({"type":"user","timestamp":at(s),"cwd":"/none/shop","origin":{"kind":"human"},"message":{"content":text}});
+        let says = |s, part: Value| json!({"type":"assistant","timestamp":at(s),"cwd":"/none/shop","message":{"content":[part]}});
+        let ran = |s, id: &str, failed: bool, out: &str| json!({"type":"user","timestamp":at(s),"message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed,"content":out}]}});
+        let call = |s, id: &str, name: &str, input: Value| says(s, json!({"type":"tool_use","id":id,"name":name,"input":input}));
+        let mut thinks = says(3, json!({"type":"thinking","thinking":"Half a cent? The password=zebrafish1 is in there.","signature":"x"}));
+        thinks["thinkingDurationMs"] = json!(2810);
+        let mut other = call(9, "h", "Bash", json!({"command":"rm of a helper"}));
+        other["isSidechain"] = json!(true);
+        let path = dir.join("projects").join("shop").join(format!("{A}.jsonl"));
+        let rows = [
+            user(0, "Count in cents"),
+            thinks,
+            call(4, "a", "Read", json!({"file_path":"/none/shop/src/cart.rs"})),
+            ran(5, "a", false, "the file"),
+            call(6, "b", "Bash", json!({"command":"cargo test \\\n  -p shop"})),
+            other,
+            ran(16, "b", true, "one\n\n\u{1b}[31mleft: 1049\u{1b}[0m\nthe password=quokka77 leaked"),
+            says(17, json!({"type":"text","text":"One test fails."})),
+            json!({"type":"system","subtype":"turn_duration","durationMs":18000,"timestamp":at(18)}),
+            user(60, "Thanks"),
+            says(61, json!({"type":"text","text":"You are welcome."})),
+        ];
+        read(&mut store, Agent::Claude, &path, &rows);
+
+        let steps = before(&store, "One test fails.").unwrap();
+        let [thought, looked, failed] = &words(&steps)[..] else { panic!("{steps:?}") };
+        assert!(thought.starts_with("Thought , 2810: Half a cent?") && !thought.contains("zebrafish1"), "{thought}");
+        assert_eq!(looked, "Read /none/shop/src/cart.rs, 1000");
+        assert!(failed.starts_with("Ran cargo test \\ -p shop, 10000, failed: one\nleft: 1049\n") && !failed.contains("quokka77"), "{failed}");
+        assert_eq!(before(&store, "You are welcome.").unwrap(), []);
+
+        // Only that it thought and worked is kept, where neither search nor teammates look.
+        let kept = "SELECT owner || title || coalesce(ms, '') || text FROM thought UNION ALL SELECT owner || at FROM worked";
+        assert_eq!(column(&store, kept), [format!("session:{A}28101"), format!("session:{A}{}", at(4))]);
+        assert_eq!(column(&store, "SELECT id FROM node WHERE body LIKE '%cent?%' OR label LIKE '%cent?%' OR body LIKE '%cargo%'"), [""; 0]);
+        // The first turn has the time that Claude Code says, the second goes from the question to the answer.
+        assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time ORDER BY ended"), [format!("{} 18000", at(18)), format!("{} 1000", at(61))]);
+
+        // Written anew, so the old places in it are wrong.
+        read(&mut store, Agent::Claude, &path, &[user(0, "Something else entirely"), says(9, json!({"type":"text","text":"Fine."}))]);
+        assert_eq!(column(&store, "SELECT owner FROM thought UNION ALL SELECT owner FROM worked"), [""; 0]);
+        assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(9))]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(before(&store, "Fine."), None, "the transcript is gone");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn codex_steps_come_from_its_own_rows_or_from_the_calls() {
+        let (dir, mut store) = setup("codex");
+        let row = |s, kind: &str, payload: Value| json!({"type":kind,"timestamp":at(s),"payload":payload});
+        let said = |s, who: &str, text: &str| row(s, "response_item", json!({"type":"message","role":who,"content":[{"type":"input_text","text":text}]}));
+        let item = |s, ms: i64, item: Value| row(s, "event_msg", json!({"type":"item_completed","item":item,"started_at_ms":1000,"completed_at_ms":1000 + ms}));
+        let meta = row(0, "session_meta", json!({"id":A,"cwd":"/none/shop"}));
+        let path = dir.join("sessions").join("2026").join(format!("rollout-2026-01-02T03-04-05-{A}.jsonl"));
+        let rows = [
+            meta.clone(),
+            said(1, "user", "Count in cents"),
+            item(3, 1400, json!({"type":"Reasoning","id":"r1"})),
+            row(3, "response_item", json!({"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":"**Counting money**\n\nIn cents."}],"encrypted_content":"never"})),
+            row(4, "response_item", json!({"type":"custom_tool_call","call_id":"c1","name":"exec","input":"await run()"})),
+            item(5, 20, json!({"type":"CommandExecution","id":"x1","command":["bash","-lc","cat a.rs"],"parsed_cmd":[{"type":"read","cmd":"cat a.rs","name":"a.rs","path":"src/a.rs"}],"status":"completed"})),
+            item(6, 5000, json!({"type":"CommandExecution","id":"x2","command":["bash","-lc","cargo test"],"parsed_cmd":[{"type":"unknown","cmd":"cargo test"}],"status":"failed","aggregated_output":"left: 1049","exit_code":101})),
+            item(7, 10, json!({"type":"FileChange","id":"x3","changes":{"/none/shop/a.rs":{},"/none/shop/b.rs":{}},"status":"completed"})),
+            row(8, "response_item", json!({"type":"custom_tool_call_output","call_id":"c1","output":"done"})),
+            said(9, "assistant", "It counts in cents."),
+            row(10, "event_msg", json!({"type":"task_complete","duration_ms":9000})),
+        ];
+        read(&mut store, Agent::Codex, &path, &rows);
+        assert_eq!(
+            words(&before(&store, "It counts in cents.").unwrap()),
+            [
+                "Thought Counting money, 1400: In cents.",
+                "Read src/a.rs, 20",
+                "Ran cargo test, 5000, failed: left: 1049",
+                "Changed /none/shop/a.rs, 10",
+                "Changed /none/shop/b.rs, 10",
+            ]
+        );
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting money14001"]);
+        assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(10))]);
+        drop(store);
+
+        // Older ones have only the calls, and the exit code in the words of the output.
+        let (_, mut store) = setup("codex");
+        let call = |s, id: &str, command: &str| row(s, "response_item", json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":json!({"cmd":command}).to_string()}));
+        let out = |s, id: &str, output: &str| row(s, "response_item", json!({"type":"function_call_output","call_id":id,"output":output}));
+        let rows = [
+            meta,
+            said(1, "user", "Test it"),
+            call(2, "a", "cargo test"),
+            out(5, "a", "Chunk ID: 1\nProcess exited with code 101\nOutput:\nleft: 1049"),
+            call(6, "b", "ls"),
+            out(6, "b", "Process exited with code 0\nOutput:\nExit code: maybe"),
+            said(7, "assistant", "It fails."),
+        ];
+        read(&mut store, Agent::Codex, &path, &rows);
+        let steps = words(&before(&store, "It fails.").unwrap());
+        assert!(steps[0].starts_with("Ran cargo test, 3000, failed:") && steps[0].ends_with("left: 1049"), "{steps:?}");
+        assert_eq!(steps[1..], ["Ran ls, 0"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copilot_and_antigravity_steps_are_read_too() {
+        let (dir, mut store) = setup("copilot");
+        let row = |s, kind: &str, data: Value| json!({"type":kind,"timestamp":at(s),"data":data});
+        let path = dir.join("session-state").join(A).join("events.jsonl");
+        let mut helper = row(5, "tool.execution_start", json!({"toolCallId":"h","toolName":"bash","arguments":{"command":"of a helper"}}));
+        helper["agentId"] = json!("agent-1");
+        let rows = [
+            row(0, "session.start", json!({"context":{"cwd":"/none/shop"}})),
+            row(1, "user.message", json!({"content":"Test it"})),
+            row(2, "assistant.message", json!({"content":"","reasoningText":"The tests first.","reasoningOpaque":"never","toolRequests":[{"name":"bash"}]})),
+            row(3, "tool.execution_start", json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"cargo test"}})),
+            helper,
+            row(7, "tool.execution_complete", json!({"toolCallId":"a","success":false,"error":{"message":"left: 1049"}})),
+            row(8, "assistant.message", json!({"content":"It fails.","toolRequests":[]})),
+        ];
+        read(&mut store, Agent::Copilot, &path, &rows);
+        assert_eq!(words(&before(&store, "It fails.").unwrap()), ["Thought : The tests first.", "Ran cargo test, 4000, failed: left: 1049"]);
+        assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 7000", at(8))]);
+        drop(store);
+
+        let (_, mut store) = setup("copilot");
+        let step = |n: i64, source: &str, kind: &str, content: &str| json!({"step_index":n,"source":source,"type":kind,"created_at":at(n),"content":content});
+        let mut plan = step(2, "MODEL", "PLANNER_RESPONSE", "");
+        plan["thinking"] = json!("The tests first.");
+        plan["tool_calls"] = json!([{"name":"run_command","args":{"CommandLine":"cargo test"}}]);
+        let path = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs").join("transcript.jsonl");
+        read(&mut store, Agent::Antigravity, &path, &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")]);
+        assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn files_and_commits_of_the_graph_stand_where_they_were_made() {
+        let steps = vec![
+            Step::new(Kind::Changed, "/none/shop/src/a.rs"),
+            Step::new(Kind::Changed, "/none/shop/src/a.rs"),
+            Step::new(Kind::Ran, "git commit -m x"),
+            Step::new(Kind::Ran, "cargo test"),
+        ];
+        let known = vec![Step::new(Kind::Changed, "src/a.rs"), Step::new(Kind::Changed, "src/of-a-helper.rs"), Step::new(Kind::Committed, "Count in cents")];
+        let files = ["a.rs", "src/a.rs", "src/of-a-helper.rs"].map(String::from);
+        let all = words(&merge(steps, known.clone(), &files));
+        assert_eq!(all, ["Changed src/a.rs", "Ran git commit -m x", "Committed Count in cents", "Ran cargo test", "Changed src/of-a-helper.rs"]);
+        assert_eq!(merge(Vec::new(), known.clone(), &files), known, "what a teammate's session shows");
+    }
 }

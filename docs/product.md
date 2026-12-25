@@ -56,11 +56,16 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
-| Change the order of waiting follow-ups | Not planned yet |
+| Choose the model and the effort of a new task | Written in the window, not tried yet; the engine lists no models yet |
 | Send to an open Codex session that was started in a terminal | Built |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
+| Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written, by dragging or with the keyboard; not tried yet |
+| Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Written, not tried yet |
+| Name files and folders of the project with `@`, here and on another computer | Written, not tried yet |
+| Name another session with `@` in a follow-up or a task: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Written, not tried yet |
+| Send a picture | Not built. [OpenCode surely takes one](agents.md#pictures) |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | The engine is built, also for teammates' sessions; tried with stand-in agents. The window does not show it yet |

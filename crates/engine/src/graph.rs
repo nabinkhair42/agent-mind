@@ -34,6 +34,21 @@ pub enum State {
     Finished,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
+    /// AgentMind has just started, and its agent was not asked yet.
+    Looking,
+    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    Unknown,
+}
+
+/// Why the queue of a session waits although the session is free. `App::go_on` ends it, and so does an answer of the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paused {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
+    Credit { until: Option<String> },
 }
 
 /// Open sessions by node id.
@@ -67,6 +82,15 @@ pub struct Session {
     pub model: Option<String>,
     /// How hard that model thinks, as its agent calls it, such as `high`.
     pub effort: Option<String>,
+    /// With `State::Unknown`: it was open when its agent last answered.
+    pub was_open: bool,
+    /// It is finished, and a follow-up starts it again.
+    pub goes_on: bool,
+    /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
+    pub needs_app: bool,
+    /// `App::send_now` is possible at this moment. Never for a teammate's session.
+    pub joinable: bool,
+    pub paused: Option<Paused>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -287,6 +311,11 @@ impl Graph {
                     followup: None,
                     model: used.model.as_deref().map(models::name),
                     effort: used.effort.clone(),
+                    was_open: false,
+                    goes_on: false,
+                    needs_app: false,
+                    joinable: false,
+                    paused: None,
                 });
             }
         }
@@ -575,7 +604,7 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     }
     // Until something else was said, which may be on the next page.
     let mut stmt = conn.prepare_cached(
-        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn WHERE owner = ?1 AND ended >= ?2
+        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
            AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
     )?;
     let turns: Vec<(String, Ended)> =
@@ -1015,6 +1044,29 @@ mod tests {
         assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
         // The same when the page starts there.
         assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
+        assert_eq!(read(Place::From(all[1].key))[..], all[1..]);
+        assert!(all[1].worked && !all[2].worked, "nothing takes four minutes without a step");
+        let made: Vec<_> = changed(&store.conn, all[1].key).unwrap().into_iter().map(|step| (step.kind, step.text, step.more)).collect();
+        assert_eq!(made, [(Kind::Changed, "src/cart.rs".into(), String::new()), (Kind::Committed, "Round once".into(), "1a2b3c4".into())]);
+        assert_eq!(owner(&store.conn, all[1].key).unwrap(), "session:b");
+
+        // What the reader notes about thoughts, steps and turns.
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO thought(owner, key, at, title, ms, text) VALUES
+                   ('session:b', '1', '2026-03-01T10:01:00.000Z', 'Counting', 2000, 1), ('session:b', '2', '2026-03-01T10:02:00.000Z', '', 1500, 0),
+                   ('session:b', '3', '2026-03-01T10:05:00.000Z', '', NULL, 0);
+                 INSERT INTO worked VALUES ('session:b', '2026-03-01T10:04:30.000Z');
+                 INSERT INTO turn_time VALUES ('session:b', '2026-03-01T10:05:01.000Z', 301000, 1);",
+            )
+            .unwrap();
+        let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
+        let all = read(Place::Latest);
+        let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
+        assert_eq!(all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(), [None, thought("Counting", Some(3500), true), thought("", None, false)]);
+        assert!(all[2].worked);
+        assert_eq!(all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(), [None, None, Some(301)]);
     }
 
     #[test]

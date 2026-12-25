@@ -86,7 +86,7 @@ impl Folders {
         transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
     }
 
-    fn homes(&self) -> messaging::Homes {
+    pub fn homes(&self) -> messaging::Homes {
         messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
 
@@ -187,10 +187,11 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
-        messaging::enqueue(store, bare(session), message)?;
+    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<i64> {
+        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
+        let id = enqueue(store, bare(session), message)?;
         self.wake();
-        Ok(())
+        Ok(id)
     }
 
     /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
@@ -200,8 +201,8 @@ impl Agents {
         Ok(())
     }
 
-    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str) -> Res<()> {
-        messaging::reword(store, bare(session), id, was, message)?;
+    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str, command: bool) -> Res<()> {
+        messaging::reword(store, bare(session), id, was, message, command)?;
         self.wake();
         Ok(())
     }
@@ -223,12 +224,9 @@ impl Agents {
 /// Leaves out what was delivered, and a failure that was sent again since.
 /// `names` is what `Store::computers` returns.
 fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
-    let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
-    let mut ix = 0;
-    all.retain(|q| {
-        ix += 1;
-        !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
-    });
+    // By their ids, because a later one can have been moved before it.
+    let texts: Vec<(i64, String)> = all.iter().map(|q| (q.id, q.text.clone())).collect();
+    all.retain(|q| !(q.status.starts_with("failed") && texts.iter().any(|(id, text)| *id > q.id && *text == q.text)));
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
@@ -239,10 +237,11 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
     let text = secrets::clean(words);
-    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && text == q.text;
+    let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
+    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
     let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
     let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
-    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable, to, at: q.at, until: q.until })
+    Some(Followup { id: q.id, text, from, failed, unsure, sending: q.sending, given: None, hidden, editable, to, at: q.at, until: q.until })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -477,13 +476,18 @@ mod tests {
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
+        // The one that was sent again was moved before another failure and its own first try.
+        let all = [(7, "waiting", "hi"), (2, "failed: a", "hi"), (3, "failed: b", "other")];
+        let all = all.map(|(id, status, text)| messaging::Queued { id, ..queued(status, text) });
+        assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3]);
         let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
-        assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
-        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
+        assert_eq!((secret.text.as_str(), secret.editable, secret.hidden), ("use [secret removed: GitHub token]", false, true));
+        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable && !one("waiting").unwrap().hidden);
+        assert!(!one("failed: no").unwrap().unsure && one("failed: No answer, so this may have arrived.").unwrap().unsure);
         assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
         let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
-        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
+        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable, theirs.hidden), (Some("Sam"), "hi", false, false));
         let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
         let to = |way| Some(("Ben".to_string(), way));
         assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [
