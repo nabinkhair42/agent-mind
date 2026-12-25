@@ -137,7 +137,7 @@ impl Others {
     /// Takes over how the team is now, and notes whether the board has to show something else.
     async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
-        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.live.clone())).collect::<Vec<_>>();
+        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.live.clone())).collect::<Vec<_>>();
         let new = shown(&now.0);
         let old = std::mem::replace(&mut *held(&self.near), now);
         if shown(&old.0) != new {
@@ -178,9 +178,10 @@ impl Others {
         }
     }
 
-    /// Asks one computer, but not when it is known to be offline, because finding that out again takes long.
+    /// Asks one computer, but not when it is known to be offline, because finding that out again takes long, nor when a
+    /// person ended the connection.
     pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Arc<Team>) -> sync::Res<T>) -> Reply<T> {
-        if let Some(near) = self.near().iter().find(|near| near.peer.id == computer && near.link == Link::Offline) {
+        if let Some(near) = self.near().iter().find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart())) {
             return Err(near.link.problem(&near.peer.name).unwrap_or_default());
         }
         self.with(ask)

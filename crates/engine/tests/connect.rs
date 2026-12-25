@@ -1,7 +1,7 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
 
-use agentmind_engine::app::{App, HERE, Invited, Link, Reach, Way, only_nearby};
+use agentmind_engine::app::{App, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
@@ -88,9 +88,17 @@ impl Computer {
         Some(self.app.link(&other.id))
     }
 
+    /// Whether the board, the sidebar and the search have this session of another computer.
+    fn lists(&self, n: u8) -> [bool; 2] {
+        let there = |id: &str| id.contains('@') && id.ends_with(&session(n));
+        [self.app.overview().unwrap().sessions.iter().any(|s| there(&s.id)), self.app.search("made up").unwrap().iter().any(|found| there(&found.session))]
+    }
+
+    /// Whether it is kept here, also when no list has it.
     fn sees(&self, n: u8, messages: usize) -> bool {
         let there = |s: &&str| s.contains('@') && s.ends_with(&session(n));
-        let all = self.app.overview().unwrap().sessions;
+        let Overview { sessions, apart, .. } = self.app.overview().unwrap();
+        let all = [sessions, apart].concat();
         let Some(id) = all.iter().map(|s| s.id.as_str()).find(there) else { return false };
         messages == 0 || self.app.messages(id, Place::Latest).unwrap().messages.last().is_some_and(|m| m.body.starts_with(&format!("made up {} ", messages - 1)))
     }
@@ -148,6 +156,7 @@ fn computers_connect_and_come_back_by_themselves() {
     a_slow_relay(&root.join("slow"));
     #[cfg(unix)] // Windows has no signal that stops a program for a while.
     asleep(&root.join("sleep"));
+    a_broken_connection(&root.join("broken"));
     follow_ups_wait(&root.join("waiting"));
     fs::remove_dir_all(root).unwrap();
 }
@@ -211,7 +220,9 @@ fn on_the_same_network(root: &Path) {
     let ben_id = ana.app.computers()[1].id.clone();
     ana.app.remove(&ben_id).unwrap();
     assert_eq!(ana.app.computers().len(), 1);
+    assert_eq!(ana.lists(2), [false; 2], "its sessions leave the lists when the call returns");
     until("a removed computer sees that it was removed", 5, || ben.app.link(&id) == Link::Removed);
+    until("the sessions leave its lists too", 5, || ben.lists(1) == [false; 2]);
     assert!(ben.sees(1, 3) && ana.sees(2, 0), "both keep what they have");
     assert!(ana.app.join(&ben.app.invite().unwrap()).unwrap_err().contains("was removed from the team"));
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
@@ -251,6 +262,45 @@ fn through_a_relay(root: &Path) {
     drop(at_ana);
 }
 
+/// Why this session takes nothing.
+fn why_not(computer: &Computer, session: &str) -> String {
+    let Overview { sessions, apart, .. } = computer.app.overview().unwrap();
+    sessions.iter().chain(&apart).find(|s| s.id == session).unwrap().blocked.clone().unwrap_or_default()
+}
+
+fn a_broken_connection(root: &Path) {
+    println!("Disconnected by the person:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    ana.app.set_name("Ana").unwrap();
+    ben.app.set_name("Ben").unwrap();
+    work(&ana.folders, 1, 3);
+    work(&ben.folders, 2, 3);
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("both have the session of the other", 20, || ana.sees(2, 3) && ben.sees(1, 3) && ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
+    let there = format!("session:@1/{}", session(2));
+    let id = ana.app.computers()[1].id.clone();
+
+    timed("disconnect", || ana.app.disconnect(&id).unwrap());
+    assert_eq!((ana.link(), ana.lists(2)), (Some(Link::Disconnected), [false; 2]), "when the call returns");
+    assert_eq!(ana.app.computers().len(), 2, "it stays in the list");
+    until("the lists on the other computer follow", 3, || ben.link() == Some(Link::DisconnectedThere) && ben.lists(1) == [false; 2]);
+    assert_eq!(why_not(&ana, &there), "Ben is not connected.");
+    assert_eq!(why_not(&ben, &format!("session:@1/{}", session(1))), "Ana is not connected. Press Reconnect there.");
+    for refused in [ana.app.changed_files(&there, &Compare::Session).err(), ana.app.send(&there, "no").err(), ana.app.files(&id, "/made/up").err()] {
+        assert_eq!(refused.as_deref(), Some("Ben is not connected."));
+    }
+    assert!(ben.app.send(&format!("session:@1/{}", session(1)), "no").is_err());
+    work(&ben.folders, 4, 1);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!ana.sees(4, 0) && ana.sees(2, 3), "nothing new comes, and what was there stays");
+
+    timed("reconnect", || ana.app.reconnect(&id).unwrap());
+    assert_eq!(ana.lists(2), [true; 2], "from the disk, before the other computer answers");
+    until("the lists on the other computer follow", 5, || ben.lists(1) == [true; 2]);
+    until("both are online and the news is here", 10, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online) && ana.sees(4, 1));
+}
+
 fn follow_ups_wait(root: &Path) {
     println!("Follow-ups for a computer that is closed:");
     let network = direct();
@@ -262,7 +312,7 @@ fn follow_ups_wait(root: &Path) {
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
     let there = format!("session:@1/{}", session(2));
-    let blocked = |ana: &Computer| ana.app.overview().unwrap().sessions.iter().find(|s| s.id == there).unwrap().blocked.clone().unwrap_or_default();
+    let blocked = |ana: &Computer| why_not(ana, &there);
     assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
     timed("four are written", || ["one", "two", "three", "four"].iter().for_each(|text| ana.send(2, text)));
     std::thread::sleep(Duration::from_secs(4)); // Nothing happens to them.
