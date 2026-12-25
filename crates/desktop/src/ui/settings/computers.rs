@@ -67,7 +67,7 @@ impl Computers {
         let name_field = cx.new(|cx| InputState::new(window, cx));
         // Masked, because an invite is a secret.
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("Paste an invite").masked(true));
-        let finder = cx.new(|cx| Finder::new(shared.clone(), cx));
+        let finder = cx.new(|cx| Finder::new(shared.clone(), window, cx));
         let watch = [
             cx.observe(&finder, |this, finder, cx| {
                 // Without a team until now, the way to connect would close and take its news with it.
@@ -484,7 +484,7 @@ impl Computers {
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok("Paste it on the other computer.".into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok("For a computer on another network. Paste it there.".into())), None),
         };
         let invite = v_flex().child(row("invite-note", "Invite another computer", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
 
@@ -500,10 +500,10 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other computer.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("Paste an invite from the other computer.".into())),
+            false => self.join_note.clone().unwrap_or(Ok("Paste the invite that was made on the other computer.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
-        let shares = "A team shares all its sessions, encrypted. What was shared cannot be taken back.";
+        let shares = "Connected computers see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
         card("Connect a computer", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
     }
 }

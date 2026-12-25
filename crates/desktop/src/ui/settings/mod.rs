@@ -10,7 +10,7 @@ mod usage;
 use super::session_menu::Asked;
 use super::sidebar::Go;
 use super::parts::{self, Toast, Tone};
-use super::{Shared, folded, header, panel};
+use super::{Shared, folded, header, in_bar, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
@@ -155,7 +155,7 @@ impl Settings {
 impl Settings {
     /// The way around Settings when the sidebar is not there to show it.
     fn ways(&self, cx: &mut Context<Self>) -> Div {
-        let way = |button: Button, go: Go, cx: &mut Context<Self>| button.on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
+        let way = |button: Button, go: Go, cx: &mut Context<Self>| in_bar(button.on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone()))));
         let back = parts::icon("back", IconName::ArrowLeft, "Back to app");
         let pages = Page::ALL.map(|page| way(parts::quiet(page.name(), page.name()).selected(page == self.page), Go::Settings(page), cx));
         h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)

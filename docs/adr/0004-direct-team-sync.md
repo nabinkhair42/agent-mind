@@ -49,7 +49,7 @@ To move a team into another one, its computers leave it one by one. The design o
 
 ## Two that removed each other
 
-Each of the two shuts out the key of the other for good, and that stays so. They connect again when both get a new key, and that takes something from both persons: one makes the invite, the other one uses it. With the six digits, both press.
+Each of the two shuts out the key of the other for good, and that stays so. They connect again when both get a new key, and that takes something from both persons: one makes the invite, the other one uses it. With the code, both look for computers, and one types it.
 
 - **The one that makes the invite gets a new key first**, if it has no team and knows that a computer it removed shuts it out too. It knows that when it was refused before it removed the other one. Otherwise it asks that computer when a person uses its invite here. Such an invite never works, and the window says to make one on this side.
 - **The one that uses the invite** gets its new key as after every removal.
@@ -73,12 +73,14 @@ A removal cannot be undone, so there is a second action that can. **Disconnect b
 
 ## Computers on the same network
 
-After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too. Two people compare six digits and confirm on both computers. Then an ordinary invite travels over that connection.
+After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too. A person presses Connect on one, the other one shows six digits, and the person types them on the first. Then an ordinary invite travels over that connection.
 
-- **A key that is never saved does the finding,** on an endpoint of its own. Strangers never see the key that the team knows, and no server is asked before both confirmed.
-- **Both people confirm**, because each "They match" protects only the computer on which it is pressed.
-- **Each side fixes its random number before it knows the other one.** So somebody in the middle has one guess in a million for each comparison. Each comparison needs a click here, and three that do not match end the looking.
-- **Nothing that the other side wrote stands beside the digits,** and names in the list show no digits when they have four or more.
+- **A key that is never saved does the finding,** on an endpoint of its own. Strangers never see the key that the team knows, and no server is asked before the code was right.
+- **The code is typed, not compared.** Until 25 December 2026 both screens showed the same digits, and both people pressed "They match". The owner did not understand what that asks for, and whoever presses without looking lets a stranger in. A code that has to be typed cannot be skipped. Apple TV, WhatsApp and Magic Wormhole do it the same way.
+- **Both sides prove that they know the code, without sending it** (SPAKE2, from the crate `spake2`). The two keys that talk are part of it, so passing messages on does not help. Each wrong code can be one guess of a stranger, and three end the looking. Somebody between two computers can guess at both, so the chance is six in a million for each looking.
+- **A code appears without a click on that computer,** as on a TV. So while it looks, anyone on the network can make one appear, learns how many computers its team has, and can end the looking with three wrong codes. Nothing is shared by that. A caller that says nothing keeps others out until the person presses Cancel; after that nobody can call this computer until it looks again, and it can still call others.
+- **Nothing that the other side wrote stands beside the code,** because a name can hold another code in words. Names in the list show no digits when they have four or more.
+- **The crate `spake2` was never audited,** as its authors say. It is small, widely used, and only guards these ten minutes: everything after it uses the keys of iroh. Release builds stay on stable Rust, because the `curve25519-dalek` 4 below it has a known fault (RUSTSEC-2026-0620) in nightly builds.
 - **Removals travel along,** as with every invite. A computer that one side removed before drops out of the team of the other, and the window names it.
 
 **Two ways to find run at the same time,** because in the first test between a Mac and a PC the first one alone found nothing:

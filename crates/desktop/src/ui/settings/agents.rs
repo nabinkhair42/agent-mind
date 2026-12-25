@@ -120,11 +120,12 @@ impl Agents {
         let add_on = add_on.map(|change| {
             let icon = if change == AddOn::Remove { IconName::Close } else { IconName::Plus };
             let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
-            h_flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))))
+            button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))).flex_none()
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
         let failed = failed.map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
-        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(line).children(step).children(command).children(failed).children(add_on);
+        let text = v_flex().flex_1().min_w_0().gap(theme::CLOSE).child(line).children(step);
+        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(h_flex().gap(theme::APART).child(text).children(add_on)).children(command).children(failed);
         card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
 }

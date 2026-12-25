@@ -5,12 +5,12 @@ use super::settings::Page;
 use super::menu::{CheckForUpdates, RestartToUpdate, Shortcuts};
 use super::parts::{self, Tone, sign};
 use super::updates::{self, State};
-use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_menu, now, secret, toggle_at};
+use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, now, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::sidebar::{Line, hold, lines};
+use agentmind_desktop::sidebar::{Line, Unfolded, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,8 +44,10 @@ pub enum Go {
     Board,
     Project(String),
     Session(String),
-    /// The projects without an open session, which it shows or hides.
+    /// The projects that are not listed, which it shows or hides.
     More,
+    /// The same for the older sessions of this project.
+    Rest(String),
     Settings(Page),
     /// Out of Settings.
     Back,
@@ -73,8 +75,7 @@ pub struct Sidebar {
     resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
-    /// The projects without an open session are shown. Not at a start, and nothing remembers it.
-    more: bool,
+    unfolded: Unfolded,
     /// The menu of the app, on Windows.
     pub menu: Option<Entity<AppMenuBar>>,
 }
@@ -105,7 +106,7 @@ impl Sidebar {
             card: None,
             resting: Task::ready(()),
             pointed: false,
-            more: false,
+            unfolded: Unfolded::default(),
             menu: super::menu::IN_WINDOW.then(|| AppMenuBar::new(cx)),
         }
     }
@@ -169,7 +170,7 @@ impl Sidebar {
             Go::Project(name) => (None, Some(name.as_str())),
             _ => (None, None),
         };
-        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, self.more);
+        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, &self.unfolded);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -218,11 +219,18 @@ impl Sidebar {
 
     fn press(&mut self, go: Go, cx: &mut Context<Self>) {
         (self.cursor, self.button) = (go.clone(), None);
-        if go == Go::More {
-            self.more = !self.more;
-            return self.arrange(cx);
+        match go {
+            Go::More => self.unfolded.projects = !self.unfolded.projects,
+            Go::Rest(project) => {
+                if !self.unfolded.sessions.remove(&project) {
+                    self.unfolded.sessions.insert(project);
+                }
+            }
+            go => return cx.emit(go),
         }
-        cx.emit(go);
+        self.arrange(cx);
+        // Folded, the row is above the place where it was.
+        self.reveal();
     }
 
     /// The session that the arrow keys are on.
@@ -361,10 +369,16 @@ impl Sidebar {
                     .into_any_element()
             }
             Line::More { count, open } => {
-                let text = words::count(*count, "more project");
-                let icon = if *open { IconName::ChevronDown } else { IconName::ChevronRight };
+                let text = if *open { "Show fewer projects".into() } else { words::count(*count, "more project") };
+                let icon = if *open { IconName::ChevronUp } else { IconName::ChevronDown };
                 let button = self.button("more-projects", Go::More, text.clone(), window, cx).aria_expanded(*open).text_color(theme::label(cx.theme()));
                 row.pt(theme::CLOSE).child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support()).into_any_element()
+            }
+            Line::Rest { project, open } => {
+                let text = if *open { "Show less" } else { "Show more" };
+                let (id, label) = (ElementId::Name(format!("rest:{project}").into()), format!("{text} of {}", words::project(project)));
+                let button = self.button(id, Go::Rest(project.clone()), label, window, cx).aria_expanded(*open).pl(theme::INDENT).text_color(theme::label(cx.theme()));
+                row.child(button.child(text).test_support()).into_any_element()
             }
             Line::Session(session) => {
                 let go = Go::Session(session.id.clone());
@@ -444,15 +458,14 @@ impl Sidebar {
         let (name, quiet) = (self.computer(), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(laptop()).child(div().flex_1().min_w_0().truncate().child(name.clone()));
-        let (this, backend, title) = (cx.entity(), self.shared.backend.clone(), name.clone());
+        let (this, title) = (cx.entity(), name.clone());
         let user = Button::new("user").ghost().w_full().h(theme::NAV_ROW).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
         let user = user.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-            let team: Vec<_> = backend.computers().into_iter().filter(|computer| computer.id != app::HERE).collect();
-            let (title, team) = (title.clone(), words::team(team.len(), team.iter().filter(|computer| computer.online).count()));
+            let title = title.clone();
             let about = PopupMenuItem::element(move |_, cx| {
-                let line = |text: String| div().truncate().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(text);
+                let version = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(format!("AgentMind {}", updates::VERSION));
                 let name = div().truncate().font_weight(FontWeight::MEDIUM).text_color(cx.theme().foreground).child(title.clone());
-                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(line(team.clone())).child(line(format!("AgentMind {}", updates::VERSION)))
+                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(version)
             });
             let item = |name: &'static str, icon: Icon| PopupMenuItem::new(name).icon(session_menu::roomy(icon));
             let (this, archived) = (this.clone(), Page::Archived);
@@ -570,6 +583,7 @@ fn target(line: &Line) -> Option<Go> {
         Line::Pinned => None,
         Line::Project { name, .. } => Some(Go::Project(name.clone())),
         Line::Session(session) => Some(Go::Session(session.id.clone())),
+        Line::Rest { project, .. } => Some(Go::Rest(project.clone())),
         Line::More { .. } => Some(Go::More),
     }
 }
@@ -658,7 +672,7 @@ impl Render for Sidebar {
 
         let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
         let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON).flex_none()).map(|d| match &self.menu {
-            Some(menu) => d.child(menu.clone()),
+            Some(menu) => d.child(in_bar(menu.clone())),
             None => d.child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind")),
         });
         let view = view
