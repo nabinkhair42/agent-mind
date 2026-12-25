@@ -9,6 +9,7 @@ use agentmind::ingest::{Ingester, transcripts};
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
+use agentmind::turns;
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use std::collections::{HashMap, HashSet};
@@ -209,6 +210,18 @@ impl Agents {
         held(&self.said).values().filter(|said| said.known).flat_map(|said| said.live.clone()).collect()
     }
 
+    /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what `live`
+    /// returned.
+    pub fn paused(&self, store: &Store, live: &LiveMap) -> Res<HashMap<String, turns::Pause>> {
+        let all = turns::paused(&store.conn)?.into_iter().map(|(session, pause)| (format!("session:{session}"), pause));
+        Ok(all
+            .filter(|(session, pause)| match live.get(session) {
+                Some(open) => open.busy != Some(true) && (!pause.over || open.agent == Agent::Codex.name()),
+                None => !pause.over,
+            })
+            .collect())
+    }
+
     /// The agents of which nobody knows what their sessions do, by name: none when it was not asked yet, or else what was
     /// open when it last answered.
     pub fn silent(&self) -> HashMap<&'static str, Option<LiveMap>> {
@@ -255,6 +268,13 @@ impl Agents {
     pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<()> {
         let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
         enqueue(store, bare(session), message)?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Lets a paused queue go on.
+    pub fn go_on(&self, store: &Store, session: &str) -> Res<()> {
+        messaging::go_on(store, bare(session))?;
         self.wake();
         Ok(())
     }
@@ -505,7 +525,7 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None }
 }
 
 fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {

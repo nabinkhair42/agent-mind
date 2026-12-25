@@ -3,11 +3,12 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
+use agentmind::turns;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
@@ -200,8 +201,12 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
+            let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
+            let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
+            session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
                 let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
@@ -398,9 +403,22 @@ impl App {
         Err("AgentMind cannot hold a follow-up yet. It can go out while you edit it.".into())
     }
 
-    /// Lets the queue of a session go on that is `paused`.
-    pub fn go_on(&self, _session: &str) -> Reply<()> {
-        Err("AgentMind cannot continue these follow-ups yet. Write in the session itself.".into())
+    /// Lets the queue of a session go on that is `paused`. The first one goes when the session can take it. Two agents take
+    /// nothing after a stop, so it fails for their open sessions, and so it does for a teammate's.
+    pub fn go_on(&self, session: &str) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can continue these follow-ups.".into());
+        }
+        let (live, store) = (self.agents.live(), self.graph()?.store());
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
+        if let Some((open, pause)) = live.get(session).zip(paused.get(session)).filter(|(_, pause)| pause.why == turns::Why::Stopped) {
+            let agent = Agent::named(&open.agent);
+            // Opened again since the stop, Claude Code takes them.
+            if agent == Some(Agent::Codex) || agent == Some(Agent::Claude) && open.started_at.is_none_or(|opened| opened <= pause.since) {
+                return Err("You stopped this session, so its agent takes nothing until you write in the session itself.".into());
+            }
+        }
+        self.agents.go_on(&store, session).map_err(text)
     }
 
     /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is

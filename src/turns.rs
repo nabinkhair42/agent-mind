@@ -28,7 +28,7 @@ pub enum Why {
 }
 
 impl Why {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Stopped => "stopped",
             Self::Error => "error",
@@ -36,7 +36,7 @@ impl Why {
         }
     }
 
-    fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         [Self::Stopped, Self::Error, Self::Credit].into_iter().find(|why| why.name() == name)
     }
 }
@@ -109,24 +109,37 @@ pub struct Pause {
     pub why: Why,
     /// When it goes on by itself, in seconds since 1970. Only for `Why::Credit`, and only if the agent said it.
     pub until: Option<i64>,
+    /// In seconds since 1970.
+    pub since: i64,
+    /// The person let them go on. Then only an open Codex session still waits: after a stop it starts nothing by itself.
+    pub over: bool,
 }
 
-/// Every session here whose follow-ups wait, by the agent's own id.
+/// Every session here whose follow-ups wait, by the agent's own id, and those that the person stopped.
 pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT session, why, until FROM turn t WHERE {PAUSED}"))?;
+    let sql = format!(
+        "SELECT session, why, until, coalesce(unixepoch(paused), 0), NOT ({PAUSED}) FROM turn t WHERE paused IS NOT NULL AND (why = 'stopped' OR {PAUSED})"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], |r| {
         let why: Option<String> = r.get(1)?;
-        Ok((r.get(0)?, Pause { why: why.as_deref().and_then(Why::named).unwrap_or(Why::Error), until: r.get(2)? }))
+        let why = why.as_deref().and_then(Why::named).unwrap_or(Why::Error);
+        Ok((r.get(0)?, Pause { why, until: r.get(2)?, since: r.get(3)?, over: r.get(4)? }))
     })?;
     rows.collect()
 }
 
+/// Whether the person stopped the last turn of a session, also when its follow-ups may go on since.
+pub fn stopped(conn: &Connection, session: &str) -> Result<bool> {
+    conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND paused IS NOT NULL AND why = 'stopped')")?.query_row([session], |r| r.get(0))
+}
+
 /// Notes that a session stopped just now, when somebody else knows it before its transcript does. Used-up credit stays the
-/// reason when all that is known now is an error.
+/// reason when all that is known now is an error. That the person let it go on was for the stop before.
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
-         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL
+         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL
          WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND unixepoch(paused) > unixepoch() - 300)",
     )?
     .execute(params![session, why.name()])?;
@@ -135,8 +148,19 @@ pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
 
 /// The person lets the follow-ups of a session go on.
 pub fn go_on(conn: &Connection, session: &str) -> Result<()> {
+    lift(conn, session, true)
+}
+
+/// The person wrote something new for a session. After a stop or an error the agents themselves go on then, too. Without
+/// credit it would only be refused.
+pub fn speaks(conn: &Connection, session: &str) -> Result<()> {
+    lift(conn, session, false)
+}
+
+fn lift(conn: &Connection, session: &str, credit: bool) -> Result<()> {
     // Later than the pause also when both happen in the same second.
-    conn.prepare_cached("UPDATE turn SET go_on = max(unixepoch(), unixepoch(paused) + 1) WHERE session = ?1 AND paused IS NOT NULL")?.execute([session])?;
+    let sql = "UPDATE turn SET go_on = max(unixepoch(), unixepoch(paused) + 1) WHERE session = ?1 AND paused IS NOT NULL AND (?2 OR coalesce(why, '') <> 'credit')";
+    conn.prepare_cached(sql)?.execute(params![session, credit])?;
     Ok(())
 }
 
@@ -146,8 +170,8 @@ mod tests {
     use crate::store::Store;
     use std::path::Path;
 
-    fn why(store: &Store) -> Option<Pause> {
-        paused(&store.conn).unwrap().remove("s")
+    fn why(store: &Store) -> Option<(Why, Option<i64>)> {
+        paused(&store.conn).unwrap().remove("s").filter(|pause| !pause.over).map(|pause| (pause.why, pause.until))
     }
 
     #[test]
@@ -157,7 +181,7 @@ mod tests {
         let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
         let mut turn = Turn::load(&store.conn, "s").unwrap();
         assert_eq!((turn.clone(), why(&store)), (Turn::default(), None));
-        let pause = |why, until| Some(Pause { why, until });
+        let pause = |why, until| Some((why, until));
 
         turn.stops(&at("-60 seconds"), Why::Stopped, None);
         turn.save(&store.conn, "s").unwrap();
@@ -165,6 +189,7 @@ mod tests {
         go_on(&store.conn, "s").unwrap();
         turn.save(&store.conn, "s").unwrap();
         assert_eq!(why(&store), None, "the reader does not take back what the person said");
+        assert!(stopped(&store.conn, "s").unwrap() && paused(&store.conn).unwrap()["s"].over);
 
         // It stops again in this very second, and the person goes on in the same one.
         stops(&store.conn, "s", Why::Stopped).unwrap();
@@ -179,6 +204,8 @@ mod tests {
             turn.save(&store.conn, "s").unwrap();
             assert_eq!(why(&store).is_some(), waits, "{until:?}");
         }
+        speaks(&store.conn, "s").unwrap();
+        assert!(why(&store).is_some() && !stopped(&store.conn, "s").unwrap(), "new words bring no credit");
         turn.answers(&at("-1 seconds"));
         assert_ne!(turn, Turn::default(), "that was said before");
         turn.answers(&at("+3 seconds"));
@@ -195,12 +222,14 @@ mod tests {
         turn.stops(&before, Why::Credit, Some(i64::from(i32::MAX)));
         assert_eq!(turn.paused, since, "the later time counts");
         turn.save(&store.conn, "s").unwrap();
-        let credit = Some(Pause { why: Why::Credit, until: Some(i64::from(i32::MAX)) });
+        let credit = Some((Why::Credit, Some(i64::from(i32::MAX))));
         assert_eq!(why(&store), credit);
         stops(&store.conn, "s", Why::Error).unwrap();
         assert_eq!(why(&store), credit);
         stops(&store.conn, "s", Why::Stopped).unwrap();
-        assert_eq!(why(&store), Some(Pause { why: Why::Stopped, until: None }));
+        assert_eq!(why(&store), Some((Why::Stopped, None)));
+        speaks(&store.conn, "s").unwrap();
+        assert_eq!(why(&store), None);
     }
 
     #[test]
