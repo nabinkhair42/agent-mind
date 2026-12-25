@@ -1,6 +1,6 @@
 //! Reads a picture into memory, with limits: a small file can hold a picture that fills it.
 
-pub use agentmind_engine::pictures::{Picture as Sent, split};
+pub use agentmind_engine::pictures::{MOST, Picture as Sent, cleaned, noted, split, taken, with, words};
 use gpui_kit::RenderImage;
 use image::{Frame, ImageFormat, ImageReader, Limits};
 use std::io::{Cursor, Read as _};

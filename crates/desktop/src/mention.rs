@@ -5,6 +5,7 @@ use crate::graph::Session;
 use crate::{files, words};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 /// More rows than anybody reads. Typing on is faster than scrolling.
@@ -115,6 +116,20 @@ pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
 /// end it.
 pub fn mention(name: &str) -> String {
     if name.contains(char::is_whitespace) { format!("@\"{name}\"") } else { format!("@{name}") }
+}
+
+/// Any file or folder of this computer as an agent that works in `folder` names it. None for a name that would end the
+/// quotes around it.
+pub fn place(path: &Path, folder: Option<&Path>) -> Option<String> {
+    let inside = folder.and_then(|folder| path.strip_prefix(folder).ok()).filter(|rest| !rest.as_os_str().is_empty());
+    let mut name = inside.unwrap_or(path).to_str()?.to_string();
+    if cfg!(windows) {
+        name = name.replace('\\', "/");
+    }
+    if path.is_dir() && !name.ends_with('/') {
+        name.push('/');
+    }
+    (!name.contains(|c: char| c == '"' || c.is_control())).then_some(name)
 }
 
 /// The title of a session for a sentence: one line, and not longer than one reads there.
@@ -295,6 +310,17 @@ mod tests {
         assert_eq!([at("これは@ca"), at("यह@ca")], [file("@ca"), file("@ca")]);
         // Only what stands before the caret counts.
         assert_eq!(asks("@cart and more", 4), Some((Asks::File, 0..4)));
+    }
+
+    #[test]
+    fn a_file_from_anywhere_is_named_as_the_agent_finds_it() {
+        let home = std::env::temp_dir();
+        let shop = home.join("made up shop");
+        let name = |path: &Path| place(path, Some(&shop)).map(|name| mention(&name));
+        assert_eq!([name(&shop.join("docs").join("a.pdf")), name(&shop.join("my plan.pdf"))], [Some("@docs/a.pdf".into()), Some("@\"my plan.pdf\"".into())]);
+        assert_eq!(place(&home, Some(&shop)).unwrap().trim_end_matches('/'), home.to_str().unwrap().replace('\\', "/").trim_end_matches('/'));
+        assert!(place(&home, None).unwrap().ends_with('/'));
+        assert_eq!([name(&shop.join("a\"b")), name(&shop.join("a\nb"))], [None, None]);
     }
 
     #[test]

@@ -300,7 +300,7 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
 pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     signed_in()?;
     // The add-on comes along, so that this session takes follow-ups whether it is installed or not.
-    let with_mod = crate::claude::with_mod(data)?;
+    let with_mod = crate::claude::with_mod(data, text)?;
     let mut args = vec!["--bg"];
     args.extend(with_mod.iter().map(String::as_str));
     if let Some(session) = from {

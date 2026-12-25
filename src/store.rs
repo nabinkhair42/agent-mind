@@ -1,7 +1,7 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
 use crate::models::Choice;
-use crate::{secrets, team, turns, usage};
+use crate::{pictures, secrets, team, turns, usage};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
@@ -410,6 +410,7 @@ pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str,
 
 /// A text as a node keeps it. Cleans before cutting, because half a secret is no longer recognizable.
 pub fn clean_body(body: &str) -> String {
+    let body = &*pictures::noted(body);
     let mut start = body;
     if let Some((cut, _)) = body.char_indices().nth(8 * BODY) {
         start = &body[..cut];

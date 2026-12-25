@@ -95,10 +95,10 @@ impl Composer {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Write a follow-up").submit_on_enter(true));
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
-        let watch = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
+        let watch = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if let Some(session) = &this.session {
-                    let (text, mut drafts) = (input.read(cx).value().to_string(), this.shared.drafts());
+                    let (text, mut drafts) = (this.chooser.read(cx).whole(cx), this.shared.drafts());
                     match drafts.edits.get_mut(&session.id) {
                         Some(edit) => edit.now = text,
                         None => drafts.write(&session.id, text),
@@ -238,8 +238,7 @@ impl Composer {
             let drafts = self.shared.drafts();
             drafts.edits.get(&id).map_or_else(|| drafts.text(&id).to_string(), |edit| edit.now.clone())
         };
-        let end = text.len();
-        let content = self.chooser.read(cx).content(text);
+        let (content, end) = self.chooser.update(cx, |chooser, cx| chooser.show(&text, cx));
         self.input.update(cx, |input, cx| {
             input.set_value(content, window, cx);
             input.set_selected_range(end..end, cx);
@@ -262,6 +261,11 @@ impl Composer {
     /// Whether the box takes text, and so should have the cursor.
     pub fn open(&self) -> bool {
         self.edited().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
+    }
+
+    /// The page around the box, where files can be dropped too.
+    pub fn takes_files(&self, page: Div) -> Div {
+        chooser::page(&self.chooser, self.open(), page)
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -329,8 +333,8 @@ impl Composer {
     /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. With `at_once` the text
     /// goes into the running turn.
     fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().to_string();
-        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty()) else { return };
+        let text = self.chooser.read(cx).whole(cx);
+        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding()) else { return };
         let named = self.chooser.read(cx).named(cx);
         let edit = self.shared.drafts().edits.get(&id).cloned();
         if let Some(edit) = edit {
@@ -586,10 +590,14 @@ pub fn shelf(cx: &App) -> Div {
         .bg(theme::tray(theme))
 }
 
+/// Around the box when the keyboard is in it, or files are held over it.
+fn outline(cx: &App) -> BoxShadow {
+    BoxShadow { color: cx.theme().ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false }
+}
+
 /// The box that a follow-up or a task is written in.
 pub fn field(ringed: bool, cx: &App) -> Div {
     let theme = cx.theme();
-    let ring = BoxShadow { color: theme.ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false };
     v_flex()
         .w_full()
         .max_w(theme::MEASURE)
@@ -598,13 +606,23 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .p(theme::CLOSE)
         .rounded(theme::COMPOSER_RADIUS)
         .bg(theme::composer(theme))
-        .when(ringed, |d| d.shadow(vec![ring]))
+        .when(ringed, |d| d.shadow(vec![outline(cx)]))
 }
 
-/// The text itself, as high as the words that stand there when nobody can write.
-pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>) -> Textarea {
-    let pasted = text.clone();
-    let field = chooser::with_chips(Textarea::new(text), chooser).on_paste(move |item, window, cx| looks::paste(&pasted, item, window, cx));
+/// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
+/// `open`.
+pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
+    let (field, to, into) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone(), text.clone());
+    let field = field.on_paste(move |item, window, cx| {
+        let sources = if open { chooser::pasted(item) } else { Vec::new() };
+        if sources.is_empty() {
+            return looks::paste(&into, item, window, cx);
+        }
+        // Later, because the text is busy with this key.
+        let to = to.clone();
+        window.defer(cx, move |window, cx| to.update(cx, |chooser, cx| chooser.add(sources, window, cx)));
+        true
+    });
     field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
@@ -732,9 +750,10 @@ impl Render for Composer {
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
-        let empty = self.input.read(cx).value().trim().is_empty();
+        let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
         // A few words in the line below the text, all of it for the pointer, and what can be done about it.
         let line = match notice {
+            _ if note.is_some() => note.clone().map(|note| (note.to_string(), note.to_string(), None)),
             _ if editing => Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string(), None)),
             Some(notice) => Some((notice.short, notice.whole, notice.step)),
             // Where the reason would stand is a text that was typed before.
@@ -777,7 +796,7 @@ impl Render for Composer {
             }
         };
         let line = line.map(|(short, whole, _)| {
-            let words = match self.narrow {
+            let words = match self.narrow && note.is_none() {
                 // Cut words would say less than none.
                 true => {
                     let dot = div().flex_none().child(parts::sign(Tone::Calm, cx));
@@ -808,18 +827,19 @@ impl Render for Composer {
             None => "Follow-up".to_string(),
         };
         let text = if open || !empty {
-            writing(&self.input, &self.chooser).aria_label(label).readonly(!open).into_any_element()
+            writing(&self.input, &self.chooser, open).aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
             let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
             why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
         };
         let sends = if editing { "Save the follow-up" } else { "Send the follow-up" };
-        let send = send_button(sends, open && !empty, cx)
+        let send = send_button(sends, open && !empty && !self.chooser.read(cx).adding(), cx)
             .when(editing, |b| b.icon(IconName::Check))
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
-        let field = field(self.ringed, cx)
+        let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
+            .children(chooser::pictures_row(&self.chooser, open, window, cx))
             .child(text)
             .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx))).children(cancel).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());

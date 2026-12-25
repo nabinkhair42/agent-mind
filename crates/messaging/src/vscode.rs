@@ -6,7 +6,7 @@ mod live;
 pub use live::listen;
 
 use crate::local::{LIMIT, Limited, Timed, Until, connect, gone};
-use crate::{Agent, LiveSession, Res};
+use crate::{Agent, LiveSession, Res, Sent};
 use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -159,8 +159,9 @@ impl std::fmt::Display for Failed {
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
 /// `go_on` says that the person wants a failed turn repeated, which then goes first. A `choice` belongs to the message, and
 /// the editor changes the model of the chat with the turn that it begins.
-pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, choice: &Choice) -> Res<()> {
+pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
     let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
+    let attached: Vec<Value> = pictures.iter().map(|(mime, data)| json!({ "type": "embeddedResource", "label": "Picture", "displayKind": "image", "contentType": mime, "data": data })).collect();
     let sent = Arc::new(AtomicBool::new(false));
     let first = sent.clone();
     // All of it on the thread of the question: on Windows nothing else ends a host that takes a request and stays silent.
@@ -194,6 +195,9 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
             return None;
         }
         let mut message = json!({ "text": words, "origin": { "kind": "user" } });
+        if !attached.is_empty() {
+            message["attachments"] = attached.clone().into();
+        }
         // Without its name, the chat would lose the custom agent that the person chose.
         let agent = if state["activeTurn"].is_null() { &last["message"]["agent"] } else { &state["activeTurn"]["message"]["agent"] };
         if !agent.is_null() {
@@ -666,17 +670,17 @@ mod tests {
 
         let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
         assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
-        send(&dir, "sdk-1", "k1", "hello", false, false, &Choice::default()).unwrap();
-        assert!(send(&dir, "nope", "k2", "hello", false, false, &Choice::default()).unwrap_err().to_string().contains("not running"));
-        send(&dir, "sdk-2", "k3", "stop there", true, false, &Choice::default()).unwrap();
-        send(&dir, "sdk-6", "k4", "go on", false, false, &Choice::default()).unwrap();
+        send(&dir, "sdk-1", "k1", "hello", false, false, &[], &Choice::default()).unwrap();
+        assert!(send(&dir, "nope", "k2", "hello", false, false, &[], &Choice::default()).unwrap_err().to_string().contains("not running"));
+        send(&dir, "sdk-2", "k3", "stop there", true, false, &[], &Choice::default()).unwrap();
+        send(&dir, "sdk-6", "k4", "go on", false, false, &[("image/png", "b25l".into())], &Choice::default()).unwrap();
         // A choice goes with the message, and only one that the editor offers.
         let offered: Vec<_> = models(&dir, "sdk-1").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts.len(), m.effort)).collect();
         assert_eq!(offered, [("gpt-6-sol".into(), "GPT 6 Sol".into(), 2, Some("low".into())), ("glm-6".into(), "GLM 6".into(), 0, None)]);
         assert!(models(&dir, "nope").is_err());
-        send(&dir, "sdk-6", "k5", "think", false, false, &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
+        send(&dir, "sdk-6", "k5", "think", false, false, &[], &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
         for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
-            assert!(send(&dir, "sdk-6", "k6", "never", false, false, &odd).unwrap_err().to_string().contains("nothing was sent"));
+            assert!(send(&dir, "sdk-6", "k6", "never", false, false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));
         }
         std::fs::remove_dir_all(&dir).unwrap();
 
@@ -686,6 +690,8 @@ mod tests {
         assert_eq!(actions.len(), 4, "only the known sessions get it");
         assert_eq!(actions[3]["params"]["action"]["message"]["model"], json!({ "id": "gpt-6-sol", "config": { "thinkingLevel": "high" } }));
         assert_eq!(actions[2]["params"]["channel"], "ahp-chat:/6");
+        let picture = json!([{ "type": "embeddedResource", "label": "Picture", "displayKind": "image", "contentType": "image/png", "data": "b25l" }]);
+        assert_eq!(actions.iter().map(|a| &a["params"]["action"]["message"]["attachments"]).collect::<Vec<_>>(), [&Value::Null, &Value::Null, &picture, &Value::Null]);
         assert_eq!((&actions[1]["params"]["channel"], &actions[1]["params"]["action"]["kind"]), (&json!("ahp-chat:/2"), &json!("steering")));
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
         let action = &actions[0]["params"]["action"];
@@ -753,12 +759,12 @@ mod tests {
         let mut found: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| s.session).collect();
         found.sort();
         assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
-        send(&dir, "two-1", "k", "hello", false, false, &Choice::default()).unwrap();
+        send(&dir, "two-1", "k", "hello", false, false, &[], &Choice::default()).unwrap();
         let got = logs.map(|(_, calls)| calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").count());
         assert_eq!(got, [0, 0, 1]);
-        let error = send(&dir, "two-1", "k", "lost", false, false, &Choice::default()).unwrap_err().to_string();
+        let error = send(&dir, "two-1", "k", "lost", false, false, &[], &Choice::default()).unwrap_err().to_string();
         assert!(error.contains("may have arrived"), "{error}");
-        send(&dir, "two-1", "k", "lost there", false, false, &Choice::default()).unwrap(); // The chat shows it.
+        send(&dir, "two-1", "k", "lost there", false, false, &[], &Choice::default()).unwrap(); // The chat shows it.
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -800,7 +806,7 @@ mod tests {
             std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         }
         let began = Instant::now();
-        send(&dir, "sdk-1", "k", "hello", false, false, &Choice::default()).unwrap();
+        send(&dir, "sdk-1", "k", "hello", false, false, &[], &Choice::default()).unwrap();
         assert!(began.elapsed() < LIMIT, "the host that answers is enough");
         let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
         assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions(&[]).ok()).flatten().count(), 2);

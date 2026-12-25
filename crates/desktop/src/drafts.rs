@@ -3,6 +3,7 @@
 
 use crate::app::{Choice, Followup, Model, QUOTED, Reply, hide, sent_by};
 use crate::graph::{Session, State};
+use crate::pictures::{cleaned, noted, split};
 use crate::task::Picked;
 use crate::{kept, words};
 use agentmind_engine::Folders;
@@ -53,7 +54,7 @@ fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
 /// its line breaks. The record can cut a long one.
 pub fn plain(text: &str) -> Arc<str> {
     let words = sent_by("Follow-up", text).map_or(text, |(_, words)| words);
-    hide(words).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect::<String>().into()
+    hide(split(&noted(words)).1).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect::<String>().into()
 }
 
 /// A waiting follow-up that is being given new words.
@@ -183,7 +184,7 @@ impl Drafts {
     /// What goes to the disk: also a text that left the box, until it is safe in the queue.
     fn kept(&self) -> Self {
         let keys = self.texts.keys().chain(self.sent.keys());
-        let text = |key: &String| (key.clone(), hide(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))));
+        let text = |key: &String| (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))));
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
         Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), texts, chosen: self.chosen.clone(), ..Self::default() }
@@ -285,7 +286,7 @@ impl Drafts {
         self.texts.remove(key);
         self.problems.remove(key);
         self.count += 1;
-        let shown = hide(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
+        let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
         let sent = Sent { nr: self.count, id: None, plain: plain(&shown), shown, text, named, now, choice, at, after: None, near: now, seen: false, gone: None };
         self.sent.entry(key.into()).or_default().push(sent);
         first
@@ -302,7 +303,7 @@ impl Drafts {
         // The queue can have been looked at in between.
         list.retain(|s| s.id != Some(id));
         if let Some(sent) = list.iter_mut().find(|s| s.id.is_none()) {
-            (sent.id, sent.shown) = (Some(id), hide(whole));
+            (sent.id, sent.shown) = (Some(id), cleaned(whole));
             sent.plain = plain(&sent.shown);
         }
     }
@@ -451,6 +452,19 @@ mod tests {
     use super::*;
     use crate::app::Given;
     use crate::kept::tests::session;
+
+    #[test]
+    fn a_draft_keeps_its_pictures_over_a_restart_and_the_conversation_finds_it_by_its_words() {
+        let copy = [format!("/home/me/.agentmind/pictures/agentmind-{}.png", "0".repeat(32))];
+        let text = crate::pictures::with("Why?", &copy);
+        let mut drafts = Drafts::default();
+        drafts.write("a", text.clone());
+        assert_eq!(drafts.kept().text("a"), text);
+        assert_eq!([&*plain(&text), &*plain("[Picture]\nWhy?"), &*plain(&crate::pictures::with("", &copy))], ["Why?", "Why?", ""]);
+        // A session that the sentence names is told below the pictures, and changing the follow-up shows both again.
+        let below = format!("{text}\n\n@Cart\n{QUOTED}\n> session: b");
+        assert_eq!(drafts.sentence(&below), text);
+    }
 
     fn row(id: i64, text: &str) -> Followup {
         Followup { id, text: text.into(), from: None, failed: None, unsure: false, sending: false, given: None, hidden: false, editable: true, to: None, at: Some(0), until: None }

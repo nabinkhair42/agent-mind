@@ -12,7 +12,9 @@ use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claud
 use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::models::Choice;
+use agentmind::pictures;
 use agentmind::store::{Store, held};
+use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -176,7 +178,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
         "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
         mode => mode,
     };
-    let (with_mod, chosen) = (with_mod(data)?, claude_choice(choice));
+    let (with_mod, chosen) = (with_mod(data, text)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
         Some(_) if !chosen.is_empty() => return Err(KEEPS_MODEL.into()),
@@ -318,8 +320,8 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
 }
 
 /// The options that give a new session the mod, also where it is not installed.
-pub(crate) fn with_mod(data: &Path) -> Res<[String; 4]> {
-    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings()])
+pub(crate) fn with_mod(data: &Path, text: &str) -> Res<[String; 4]> {
+    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, text)])
 }
 
 /// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given
@@ -341,11 +343,27 @@ fn mod_copy(data: &Path) -> Res<String> {
     Ok(folder.to_str().ok_or("AgentMind's folder has a name that Claude Code cannot read.")?.into())
 }
 
-/// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed.
-fn settings() -> String {
+/// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed. The
+/// session may also read the pictures that this person sends, which are outside of its folder. A teammate's may not.
+fn settings(data: &Path, text: &str) -> String {
     let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
     let program = beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into());
-    json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } }).to_string()
+    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } });
+    if !text.starts_with(NOT_TYPED) {
+        settings["permissions"] = json!({ "allow": [reads(&pictures::folder(data).to_string_lossy())] });
+    }
+    settings.to_string()
+}
+
+/// The rule that lets Claude Code read a folder without a question. Two slashes begin a path from the root, and a drive of
+/// Windows is written like a folder.
+fn reads(folder: &str) -> String {
+    let folder = folder.replace('\\', "/");
+    let folder = match folder.split_once(":/") {
+        Some((drive, rest)) if drive.len() == 1 => format!("{}/{rest}", drive.to_lowercase()),
+        _ => folder.trim_start_matches('/').into(),
+    };
+    format!("Read(//{folder}/**)")
 }
 
 #[cfg(test)]
@@ -377,6 +395,14 @@ mod tests {
         for other in ["bypassPermissions", "somethingNew"] {
             assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
         }
+    }
+
+    #[test]
+    fn a_session_may_read_the_pictures_of_its_own_person() {
+        assert_eq!([reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")], ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]);
+        let rules = |text: &str| serde_json::from_str::<Value>(&settings(Path::new("/data"), text)).unwrap()["permissions"]["allow"].take();
+        assert_eq!(rules("Why?"), json!([reads(&pictures::folder(Path::new("/data")).to_string_lossy())]));
+        assert_eq!(rules(&format!("{NOT_TYPED}Task from \"Ana")), Value::Null);
     }
 
     #[test]
