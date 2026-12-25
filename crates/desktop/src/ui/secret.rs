@@ -206,8 +206,10 @@ impl MarkdownPlugin for InMarkdown {
 
     fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut lines = v_flex()
-            .p(theme::NEAR)
-            .rounded(theme::RADIUS)
+            // The space and the corners that the kit gives a block of code without a secret.
+            .px(theme::APART)
+            .py(px(14.))
+            .rounded(theme::SURFACE_RADIUS)
             .bg(cx.theme().muted)
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size);
@@ -220,20 +222,17 @@ impl MarkdownPlugin for InMarkdown {
     fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
         let text = node.as_text();
         let code = matches!(self, Self::InlineCode);
-        let shown = div()
-            .h(at.line_height())
-            .flex()
-            .items_center()
-            .text_size(at.font_size())
-            .when(code, |d| {
-                d.px(theme::TIGHT)
-                    .rounded(theme::SMALL_RADIUS)
-                    .bg(cx.theme().sidebar_accent)
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
-            })
-            .child(line("secret", text, cx));
-        Some(InlineElement::new(shown))
+        // The grey is as high as behind other code in a sentence, which is less than the line.
+        let shown = h_flex().min_w_0().child(line("secret", text, cx)).when(code, |d| {
+            d.h(theme::APART)
+                .line_height(theme::APART)
+                .px(theme::TIGHT)
+                .rounded(px(5.))
+                .bg(cx.theme().sidebar_accent)
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_size(cx.theme().mono_font_size)
+        });
+        Some(InlineElement::new(div().h(at.line_height()).flex().items_center().text_size(at.font_size()).child(shown)))
     }
 }
 

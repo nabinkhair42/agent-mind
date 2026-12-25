@@ -3,7 +3,7 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 pub use agentmind::store::QUOTED;
@@ -11,14 +11,14 @@ use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 use agentmind_changes as changes;
-/// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
+/// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING, unsure};
-use agentmind_sync::{self as sync, Near, Network};
+use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
@@ -289,7 +289,7 @@ impl App {
     pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await),
-            None => changed_files(&self.graph()?.main, session, compare),
+            None => Ok(changed_files(&self.graph()?.main, session, compare)?.files),
         }
     }
 
@@ -305,15 +305,16 @@ impl App {
     /// The diffs of some changed files, in their order. Each can fail on its own.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
-            // shortcut: asks for one file after the other, ask for all in one message once teams wait for this.
-            Some((computer, there)) => self.team.ask(&computer, async |team| {
-                let mut diffs = Vec::new();
-                for file in files {
-                    diffs.push(team.diff(&computer, &there, compare.clone(), &file.path).await.map_err(text));
-                }
-                Ok(diffs)
-            })?,
-            None => changes::diffs(&folder(&self.graph()?.main, session)?, compare, files).map_err(text)?,
+            // shortcut: one question for each file over one connection, ask for all in one message once teams wait for this.
+            Some((computer, there)) => {
+                let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+                let diffs = self.team.ask(&computer, async |team| team.diffs(&computer, &there, compare, &paths).await)?;
+                diffs.into_iter().map(|diff| diff.map_err(text)).collect()
+            }
+            None => {
+                let (folder, compare) = compared(&self.graph()?.main, session, compare)?;
+                changes::diffs(&folder, &compare, files).map_err(text)?
+            }
         };
         let shown = |(file, diff): (&FileChange, Reply<changes::Diff>)| diff.map(|diff| Diff { text: as_text(&file.path, &diff), cut: diff.cut });
         Ok(files.iter().zip(diffs).map(shown).collect())
@@ -328,7 +329,7 @@ impl App {
         graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
 
-    pub fn search(&self, query: &str) -> Reply<Vec<Hit>> {
+    pub fn search(&self, query: &str) -> Reply<Vec<graph::Found>> {
         self.graph()?.search(query).map_err(text)
     }
 
@@ -557,6 +558,12 @@ impl App {
         // The reason can repeat what the agent printed.
         self.agents.start_task(&store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
+
+    /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, task: &str) -> Reply<String> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        self.agents.fork(&self.folders, &store, agent, session, task).map_err(|e| hide(&text(e)))
+    }
 }
 
 impl Drop for App {
@@ -625,14 +632,30 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
-pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+/// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
+/// commit, so both ask this.
+fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
-    let files = changes::changed_files(&folder, compare).map_err(text)?;
     if *compare != Compare::Session {
-        return Ok(files);
+        return Ok((folder, compare.clone()));
     }
-    let edited = graph::files(&held(store).conn, session).map_err(text)?;
-    changes::session_files(&folder, files, &edited).map_err(text)
+    let (commits, edited) = {
+        let store = held(store);
+        (graph::commits(&store.conn, session).map_err(text)?, graph::files(&store.conn, session).map_err(text)?)
+    };
+    let commits: Vec<String> = commits.into_iter().map(|commit| commit.hash).collect();
+    let scope = changes::session_scope(&folder, &commits, &edited).map_err(text)?;
+    Ok((folder, scope))
+}
+
+pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
+    let (folder, scope) = compared(store, session, compare)?;
+    let mut files = changes::changed_files(&folder, &scope).map_err(text)?;
+    if *compare == Compare::Session {
+        let edited = graph::files(&held(store).conn, session).map_err(text)?;
+        files = changes::session_files(&folder, files, &edited).map_err(text)?;
+    }
+    Ok(Changed { folder, scope, files })
 }
 
 /// A file's name as it may be drawn.

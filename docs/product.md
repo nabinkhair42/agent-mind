@@ -26,10 +26,15 @@ People run several agents at once, on several computers. They lose track of whic
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
+| Projects without an open session behind one row at the end of the sidebar | Written, not tried yet |
+| A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Written, not tried yet |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Give a session a name of its own, on this computer only | Built on macOS |
-| One menu for a session, from its title, its row and its card: pin, rename, copy, show its folder or open it in VS Code, archive | Built on macOS; showing the folder and VS Code were not tried |
+| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; mark as unread, fork and opening it by keyboard were not looked at yet, showing the folder and VS Code were not tried |
+| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built, not looked at yet |
+| Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
+| Search sessions, messages, commits and files from every page | Built on macOS; each session once with its three best lines, and commands such as New task: written, not tried yet |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
@@ -40,8 +45,9 @@ People run several agents at once, on several computers. They lose track of whic
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
+| Copy an answer of the agent with a button below it | Written, not tried yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
-| A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
+| A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
@@ -91,7 +97,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads OpenCode sessions, versions 1 and 2 | Built |
 | Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
 | Reads Antigravity sessions | Built, not tried on a real conversation |
-| Reads Kiro sessions | Planned |
+| Reads Kiro sessions, from its editor and the command line | Built, not tried with a real Kiro |
 
 ### Team
 
@@ -118,12 +124,13 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **The secret filter cannot recognize every secret.** A password written in an ordinary sentence can get through.
 - **Everyone in a team sees everything the team shares.** There are no roles or private sessions. Members also learn the last network addresses of each other's computers, also while a computer is closed.
 - **A sleeping computer cannot act.** Its follow-ups wait until it is awake, for 7 days at most. New tasks do not wait.
-- **Two teams never become one**, neither nearby nor with an invite. To move to the other team, a computer first removes the computers of its own team, and AgentMind says so.
+- **Two teams never become one**, neither nearby nor with an invite. To move to the other team, a computer first removes the computers of its own team, and AgentMind says so. One rare gap after a lost answer is described in issue 30.
+- **A computer that was removed comes back only as a new one.** Its earlier sessions then show twice. Two computers that removed each other can connect again too, when one makes an invite and the other uses it, or when both compare the digits. If one of them has a team, another computer of that team first has to remove it, and take it in again once the whole team has heard of that. Tested on made-up data, not tried in the window.
 - **An invite made without internet only works for a computer on the same network.** AgentMind first tries for up to 10 seconds, and then says so beside the invite.
 - **Without internet, a team works on one network, with one gap.** When two computers both got a new network address while they were closed, they find each other only through a third one that is on, or with a new invite.
 - **Two computers that are never on at the same time never get each other's sessions.** Each computer sends only its own, and no third computer passes them on, however many are in the team.
 - **Codex sessions opened in the Codex app cannot receive follow-ups**, only those started in a terminal.
-- **Copilot sessions in a terminal, and Antigravity sessions, are read only.** They always show as Finished.
+- **Copilot sessions in a terminal, and Antigravity and Kiro sessions, are read only.** They always show as Finished.
 - **An OpenCode or VS Code session counts as open for a day** after it last changed, because those programs never close one.
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **Sub-agents that Codex starts show as sessions of their own.**
@@ -167,3 +174,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Computers in a team connect directly](adr/0004-direct-team-sync.md)
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
+- [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)

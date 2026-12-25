@@ -10,6 +10,7 @@ use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::{Connection, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::time::timeout;
 
@@ -63,6 +64,13 @@ pub struct LiveSession {
     pub blocked: Option<String>,
 }
 
+/// The files that a session changed, and what was compared to find them.
+pub struct Changed {
+    pub folder: PathBuf,
+    pub scope: Scope,
+    pub files: Vec<FileChange>,
+}
+
 /// What the app does with requests from teammates. An `Err` must mean nothing was started.
 /// Called on a thread that may block. The defaults refuse everything.
 pub trait Handler: Send + Sync + 'static {
@@ -82,11 +90,11 @@ pub trait Handler: Send + Sync + 'static {
         Live::default()
     }
     /// The app finds the folder of one of its own sessions; a teammate never names a folder.
-    fn changed_files(&self, _session: &str, _scope: &Scope) -> Result<Vec<FileChange>, String> {
+    fn changed_files(&self, _session: &str, _scope: &Scope) -> Result<Changed, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// `file` is one that `changed_files` returned for the same session and scope.
-    fn diff(&self, _session: &str, _scope: &Scope, _file: &FileChange) -> Result<Diff, String> {
+    /// `file` is one of those in `changed`, which `changed_files` returned.
+    fn diff(&self, _changed: &Changed, _file: &FileChange) -> Result<Diff, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
@@ -213,9 +221,19 @@ impl Team {
         self.ask(computer, &Ask::ChangedFiles { session: session.into(), scope }).await
     }
 
-    /// The changes in one of the files `changed_files` listed, by its `path`.
-    pub async fn diff(&self, computer: &str, session: &str, scope: Scope, path: &str) -> Res<Diff> {
-        self.ask(computer, &Ask::Diff { session: session.into(), scope, path: path.into() }).await
+    /// The changes in some of the files `changed_files` listed, by their `path`. They are asked for over one connection,
+    /// so that the other computer finds out only once what to compare.
+    pub async fn diffs(&self, computer: &str, session: &str, scope: &Scope, paths: &[&str]) -> Res<Vec<Res<Diff>>> {
+        let ask = |path: &&str| Ask::Diff { session: session.into(), scope: scope.clone(), path: path.to_string() };
+        let asks: Vec<Ask> = paths.iter().map(ask).collect();
+        asks.iter().try_for_each(check)?;
+        let (conn, peer) = self.connect(computer, ASK).await?;
+        let mut diffs = Vec::new();
+        for ask in &asks {
+            diffs.push(question(&conn, &peer, ask).await);
+        }
+        conn.close(VarInt::from_u32(0), b"");
+        Ok(diffs)
     }
 
     /// The files in a folder that `live` listed, relative to it and with forward slashes.
@@ -239,6 +257,7 @@ impl Team {
 
     /// Answers one question after the other, until the teammate hangs up.
     pub(crate) async fn reply(&self, conn: &Connection, peer: Peer) -> Res<()> {
+        let mut listed = None;
         while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
             // Another process can remove a computer too, and its name can be another one than when it called.
             let Some(peer) = self.peer(&peer.id).await? else {
@@ -251,8 +270,11 @@ impl Team {
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
-                    let looked_up = tokio::task::spawn_blocking(move || look_up(&*handler, &store, &peer, ask)).await;
-                    looked_up.unwrap_or_else(|_| Err("there was an unexpected problem in AgentMind there".into()))
+                    let mut last = listed.take();
+                    let looked_up = tokio::task::spawn_blocking(move || (look_up(&*handler, &store, &peer, ask, &mut last), last)).await;
+                    let (answer, last) = looked_up.unwrap_or_else(|_| (Err("there was an unexpected problem in AgentMind there".into()), None));
+                    listed = last;
+                    answer
                 }
             };
             send(&mut tx, &clean(&answer)?).await?;
@@ -307,8 +329,11 @@ impl Team {
     }
 }
 
-/// Answers what only reads. Nothing here needs to be remembered for a retry.
-fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask) -> Result<Value, String> {
+/// Of which session and scope the diffs were asked last, and what was found.
+type Listed = Option<(String, Scope, Changed)>;
+
+/// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
+fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, listed: &mut Listed) -> Result<Value, String> {
     let answer = match ask {
         Ask::Live { about } => {
             let last = last_change(&held(store));
@@ -323,11 +348,15 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask) -
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
-        Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?),
+        Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
-            let files = handler.changed_files(&session, &scope)?;
-            let file = files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
-            serde_json::to_value(shorten(handler.diff(&session, &scope, file)?))
+            let changed = match listed.take() {
+                Some((of, within, changed)) if of == session && within == scope => changed,
+                _ => handler.changed_files(&session, &scope)?,
+            };
+            let (.., changed) = listed.insert((session, scope, changed));
+            let file = changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
+            serde_json::to_value(shorten(handler.diff(changed, file)?))
         }
         Ask::Files { folder } => {
             if !handler.live().folders.contains(&folder) {

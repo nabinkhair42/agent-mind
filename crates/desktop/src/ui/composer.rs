@@ -6,18 +6,18 @@ pub mod chooser;
 mod queue;
 
 use super::icons::mark;
-use super::{SendNow, Shared, StopEditing, folder, now, session_menu};
+use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
 use chooser::{Chooser, Target};
 use queue::Lift;
 use crate::theme;
 use agentmind_desktop::app::Followup;
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::words::{self, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -68,6 +68,8 @@ pub struct Composer {
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
     ringed: bool,
     focused: bool,
+    /// The box has no room for words beside the names.
+    narrow: bool,
     _watch: Subscription,
 }
 
@@ -113,20 +115,13 @@ impl Composer {
             holding: Task::ready(()),
             ringed: false,
             focused: false,
+            narrow: false,
             _watch: watch,
         }
     }
 
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
-        let hint = match session.state {
-            _ if session.needs_you.is_some() => "Write a follow-up for later".into(),
-            State::Finished if session.goes_on => "Write a follow-up to go on".into(),
-            State::Elsewhere => format!("Write a follow-up. It waits until {} is online", words::computer(&session).unwrap_or("its computer")),
-            State::Working => format!("Write a follow-up for when {} finishes", words::speaker(session.agent)),
-            _ => "Write a follow-up".to_string(),
-        };
-        self.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {
@@ -574,6 +569,8 @@ impl Render for Composer {
             None => (sentence.clone().filter(|_| !takes && !empty).map(|why| (why.clone(), why)), None),
         };
         let step = step.and_then(|step| self.step_button(step, &session, cx));
+        // A few words stand beside the names. A sentence, and what has a button, gets its own lines above the text.
+        let (above, line) = if step.is_some() { (line, None) } else { (line.clone().filter(|(short, _)| short.ends_with('.')), line.filter(|(short, _)| !short.ends_with('.'))) };
         let theme = cx.theme();
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
@@ -583,9 +580,19 @@ impl Render for Composer {
         let computer = words::computer(&session).map(|name| {
             // The line after it matters more than the end of a long name.
             let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
-            chip().child(Icon::new(assets::IconName::Laptop).with_size(theme::SMALL_ICON).flex_none()).child(name)
+            chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
-        let blue = (takes && !editing && session.needs_you.is_some()).then(|| div().flex_none().size(theme::DOT).rounded_full().bg(theme.link));
+        let asks = takes && !editing && session.needs_you.is_some();
+        let dot = |color| div().flex_none().size(theme::DOT).rounded_full().bg(color);
+        let line = line.map(|(short, whole)| match self.narrow {
+            // Cut words would say less than none.
+            true => dot(if asks { theme.link } else { theme.muted_foreground }).id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element(),
+            false => chip().children(asks.then(|| dot(theme.link))).child(known(short, whole)).into_any_element(),
+        });
+        let above = above.map(|(short, whole)| {
+            let words = div().id("known").role(Role::Status).flex_1().min_w_0().child(short.clone()).when(whole != short, |d| d.tooltip(hint(whole.into())));
+            h_flex().w_full().pl(theme::ROW_SIDE).pt(theme::TIGHT).gap(theme::CLOSE).text_size(theme::SMALL).text_color(theme.muted_foreground).child(words).children(step)
+        });
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
@@ -595,7 +602,7 @@ impl Render for Composer {
             .text_color(theme.muted_foreground)
             .child(chip().child(mark(session.agent, cx)).child(named("doer", words::doer(&session).into(), 30)))
             .children(computer)
-            .children(line.map(|(short, whole)| chip().children(blue).child(known(short, whole))));
+            .children(line);
         // Whoever comes here with a screen reader hears at once what the line below says.
         let label = match &sentence {
             _ if editing => "Edit the waiting follow-up".to_string(),
@@ -615,9 +622,21 @@ impl Render for Composer {
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(self.ringed, cx)
             .children(trouble.map(|e| problem(e, cx)))
+            .children(above)
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(step).children(cancel).child(send));
-        let joins = session.joinable && !editing;
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(send));
+        let (joins, this) = (session.joinable && !editing, cx.entity());
+        let field = field.on_prepaint(move |bounds, _, cx| {
+            let narrow = bounds.size.width < theme::NARROW_BOX;
+            // Later, because a page is drawn at this moment.
+            if this.read(cx).narrow != narrow {
+                let this = this.clone();
+                cx.defer(move |cx| this.update(cx, |this, cx| {
+                    this.narrow = narrow;
+                    cx.notify();
+                }));
+            }
+        });
         let both = v_flex()
             .key_context("Prompt")
             .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send(true, window, cx))))
