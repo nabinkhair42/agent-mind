@@ -148,6 +148,9 @@ impl Shell {
         if self.stale.is_some() {
             return cx.notify();
         }
+        if let Ok(overview) = &overview {
+            self.shared.busy.borrow_mut().see(&overview.sessions, now());
+        }
         self.overview = Some(overview);
         self.sort(false, window, cx);
         if self.writing {

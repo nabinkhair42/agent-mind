@@ -10,6 +10,7 @@ use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::*;
+use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum What {
@@ -82,16 +83,19 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
     });
     let menu = match session.folder.clone().filter(|_| there) {
         None => menu,
-        Some(path) => menu.separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| {
-            let (files, code) = (path.clone(), path.clone());
-            let menu = menu.item(plain(folder::FILES).on_click(move |_, _, cx| folder::show(files.clone(), cx)));
-            if !folder::has_code() {
-                return menu;
-            }
-            menu.item(plain("VS Code").on_click(move |_, _, _| folder::open_in_code(code.clone())))
-        }),
+        Some(path) => menu.separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| places(menu, &path)),
     };
     menu.separator().item(item(What::Archive, "A", stays(session).filter(|_| !archived)))
+}
+
+/// Where a folder can be opened.
+pub fn places(menu: PopupMenu, path: &Path) -> PopupMenu {
+    let (files, code) = (path.to_path_buf(), path.to_path_buf());
+    let menu = menu.item(plain(folder::FILES).on_click(move |_, _, cx| folder::show(files.clone(), cx)));
+    if !folder::has_code() {
+        return menu;
+    }
+    menu.item(plain("VS Code").on_click(move |_, _, _| folder::open_in_code(code.clone())))
 }
 
 /// The kit has one height for the rows of a menu. The space around the icon makes them higher, and sets the words apart.

@@ -3,6 +3,7 @@
 use super::{Shared, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
+use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::graph::{Page, Place};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
@@ -17,6 +18,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Older messages are read when this many are left above the view.
@@ -41,6 +43,17 @@ struct Row {
     body: SharedString,
     /// What the agent did before this message.
     work: Option<Work>,
+    /// The words that the person sent, to know them again.
+    plain: Option<Arc<str>>,
+}
+
+/// What stands below the last message. It has the same height with and without a line, so nothing jumps.
+#[derive(Default)]
+struct Tail {
+    /// The messages that the agent's own record does not show yet, and what is said about each.
+    sent: Vec<(Row, String)>,
+    /// "Working · 12 s".
+    working: Option<String>,
 }
 
 struct Work {
@@ -85,6 +98,9 @@ pub struct Transcript {
     /// Who wrote the prompts of a sub-agent. None for a session, where the person did.
     lead: Option<&'static str>,
     rows: Rc<Vec<Row>>,
+    /// In the list it is one row more, behind the messages.
+    tail: Rc<Tail>,
+    pending: Vec<Pending>,
     /// The messages whose line of work is open.
     opened: Rc<HashSet<i64>>,
     older: bool,
@@ -116,6 +132,8 @@ impl Transcript {
             agent: "Agent",
             lead: None,
             rows: Rc::default(),
+            tail: Rc::default(),
+            pending: Vec::new(),
             opened: Rc::default(),
             older: false,
             newer: false,
@@ -132,6 +150,7 @@ impl Transcript {
         (self.session, self.agent) = (Some(session), agent);
         (self.rows, self.opened, self.answer, self.again) = (Rc::default(), Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
+        (self.tail, self.pending) = (Rc::default(), Vec::new());
         *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
@@ -150,6 +169,35 @@ impl Transcript {
             self.again = true;
         } else if !self.newer {
             self.read(self.rows.last().map_or(Place::Latest, |row| Place::After(row.key)), cx);
+        }
+    }
+
+    /// The person's messages with their words. None while the end of the conversation is not loaded.
+    pub fn asked(&self) -> Option<Vec<(i64, Arc<str>)>> {
+        let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;
+        whole.then(|| self.rows.iter().filter_map(|row| Some((row.key, row.plain.clone()?))).collect())
+    }
+
+    /// What stands below the last message now.
+    pub fn follow(&mut self, pending: Vec<Pending>, working: Option<String>, cx: &mut Context<Self>) {
+        if self.pending == pending && self.tail.working == working {
+            return;
+        }
+        let row = |p: &Pending| Row { key: p.key, you: true, time: "Now".into(), body: shown(&p.text), work: None, plain: None };
+        self.tail = Rc::new(Tail { sent: pending.iter().map(|p| (row(p), p.says.clone())).collect(), working });
+        self.pending = pending;
+        let last = self.rows.len();
+        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(last..last + 1, cx));
+        cx.notify();
+    }
+
+    /// Goes to the last message, as after Enter.
+    pub fn to_end(&mut self, cx: &mut Context<Self>) {
+        self.drawn.borrow_mut().jumped = None;
+        if self.newer {
+            self.latest(cx);
+        } else {
+            self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
     }
 
@@ -211,7 +259,7 @@ impl Transcript {
         self.scroller.update(cx, |scroller, cx| match place {
             Place::Latest | Place::Around(_) => {
                 (self.older, self.newer) = (older, newer);
-                scroller.reset(count, cx);
+                scroller.reset(count + 1, cx);
                 if let Place::Around(key) = place
                     && let Some(ix) = new.iter().position(|row| row.key == key)
                 {
@@ -226,9 +274,10 @@ impl Transcript {
             Place::After(_) => {
                 self.newer = newer;
                 let added = std::mem::replace(&mut new, kept);
+                let end = new.len();
                 new.extend(added);
                 if count > 0 {
-                    scroller.append(count, cx);
+                    scroller.splice(end..end, count, cx);
                 }
             }
         });
@@ -271,16 +320,21 @@ type Rows = (Vec<Row>, bool, bool);
 fn rows(page: Page) -> Rows {
     let row = |m: agentmind_desktop::graph::Message| {
         let you = m.who == "user";
-        // People expect their own line breaks to stay; Markdown would join the lines.
-        let body = if you { m.body.replace('\n', "  \n") } else { m.body };
+        let plain = you.then(|| plain(&m.body));
+        let body = if you { shown(&m.body) } else { secret::markdown(&m.body).into() };
         let work = words::worked(m.after.filter(|_| !you), m.files.len(), m.commits.len()).map(|label| Work {
             label: label.into(),
             files: m.files,
             commits: m.commits.into_iter().map(|c| (c.hash, shown_path(&c.message))).collect(),
         });
-        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), work }
+        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body, work, plain }
     };
     (page.messages.into_iter().map(row).collect(), page.older, page.newer)
+}
+
+/// What a person wrote. They expect their own line breaks to stay; Markdown would join the lines.
+fn shown(text: &str) -> SharedString {
+    secret::markdown(&text.replace('\n', "  \n")).into()
 }
 
 /// The name of a file, and its folder.
@@ -338,15 +392,43 @@ fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) 
         .into_any_element()
 }
 
+/// The space between two messages, by whether the person wrote them.
+fn between(first: bool, second: bool) -> Pixels {
+    match (first, second) {
+        (false, true) => theme::BEFORE_YOU,
+        (true, false) => theme::AFTER_YOU,
+        (false, false) => theme::WIDE,
+        (true, true) => theme::CLOSE,
+    }
+}
+
+/// The messages that are on their way, and one quiet line. When the record has them they stand where they stood, because
+/// the line has its place also when it is empty.
+fn tail(tail: &Tail, last: Option<bool>, agent: &'static str, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+    let quiet = cx.theme().muted_foreground;
+    let line = |words: String, right: bool| {
+        let line = div().id("said-now").role(Role::Status).max_w(theme::MEASURE).w_full().truncate().text_size(theme::SMALL).line_height(ENDS).text_color(quiet);
+        h_flex().w_full().h(ENDS).justify_center().child(line.when(right, |d| d.text_right()).child(words))
+    };
+    let above = last.filter(|_| !tail.sent.is_empty()).map_or(px(0.), |you| between(you, true));
+    let count = tail.sent.len();
+    let sent = tail.sent.iter().enumerate().map(|(ix, (row, says))| {
+        let next = tail.sent.get(ix + 1).map(|(_, next)| next);
+        // One line is enough for those that wait for the same.
+        let says = says.clone();
+        let own = (ix + 1 < count && !says.is_empty() && next != Some(&says)).then(|| line(says, true));
+        let space = if ix + 1 < count { between(true, true) } else { px(0.) };
+        let text = message(std::slice::from_ref(row), 0, agent, None, &HashSet::new(), view, cx);
+        v_flex().w_full().pb(space).child(div().w_full().opacity(0.65).child(text)).children(own)
+    });
+    let says = tail.sent.last().map(|(_, says)| says.clone()).filter(|says| !says.is_empty());
+    let below = line(says.clone().or_else(|| tail.working.clone()).unwrap_or_default(), says.is_some());
+    v_flex().w_full().pt(above).children(sent.collect::<Vec<_>>()).child(below).into_any_element()
+}
+
 fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, theme) = (&rows[ix], cx.theme());
-    let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
-        (_, None) => px(0.),
-        (false, Some(true)) => theme::BEFORE_YOU,
-        (true, Some(false)) => theme::AFTER_YOU,
-        (false, Some(false)) => theme::WIDE,
-        (true, Some(true)) => theme::CLOSE,
-    };
+    let below = rows.get(ix + 1).map_or(px(0.), |next| between(row.you, next.you));
     let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = TextView::markdown(("message", row.key as u64), row.body.clone())
         .plugin(secret::InMarkdown::Sentence)
@@ -440,11 +522,12 @@ impl Render for Transcript {
         match &self.answer {
             None => return div().into_any_element(),
             Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
-            Some(Ok(())) if empty => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
+            Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
         let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
-        let lead = self.lead;
+        // With only a part of the conversation, this is not its end.
+        let (lead, end) = (self.lead, if partial { Rc::default() } else { self.tail.clone() });
         // The composer lies over the end of a session's conversation.
         let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         self.drawn.borrow_mut().rows.clear();
@@ -461,12 +544,12 @@ impl Render for Transcript {
                         let row = div().child(message(&rows, ix, agent, lead, &opened, &view, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
-                    None => div().into_any_element(),
+                    None => tail(&end, rows.last().map(|row| row.you), agent, &view, cx),
                 })
                 .jump_button(!partial)
                 .with_jump_button_label("Go to the latest message")
                 .with_jump_button_transition(Duration::ZERO)
-                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(ENDS + over))
+                .with_list_style(StyleRefinement::default().px(theme::BESIDE).pt(ENDS).pb(over))
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
                 .with_jump_button_style(StyleRefinement::default().mb(over).border_0().bg(theme::composer(cx.theme())))
                 .size_full(),
@@ -509,7 +592,7 @@ mod tests {
     #[test]
     fn the_question_in_view_is_known_from_where_the_rows_are() {
         // Two questions with two answers each.
-        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None };
+        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None, plain: None };
         let rows: Vec<Row> = (0..6).map(row).collect();
         let at = |ix: usize, y: f32| (ix, px(100. + y));
         let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };

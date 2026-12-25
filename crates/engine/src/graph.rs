@@ -50,6 +50,17 @@ pub enum Paused {
     Credit { until: Option<String> },
 }
 
+/// What a finished session may do when it goes on: what it could do before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Rights {
+    /// It only reads.
+    Read,
+    /// It also writes in its folder.
+    Write,
+    /// It is not held back at all.
+    Full,
+}
+
 /// Open sessions by node id.
 pub type LiveMap = HashMap<String, LiveSession>;
 
@@ -87,6 +98,8 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
+    /// With `goes_on`, when its agent noted them.
+    pub rights: Option<Rights>,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
@@ -285,6 +298,7 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
+                    rights: None,
                     joinable: false,
                     paused: None,
                 });

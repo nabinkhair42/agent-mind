@@ -432,6 +432,7 @@ mod tests {
             was_open: false,
             goes_on: false,
             needs_app: false,
+            rights: None,
             joinable: false,
             paused: None,
         })

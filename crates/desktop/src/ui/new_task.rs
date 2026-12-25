@@ -1,12 +1,13 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
-use super::composer::chooser::{Chooser, Target, add_button, whole, with_list};
+use super::composer::chooser::{Chooser, Target, add_button, with_list};
 use super::composer::{field, known, problem, send_button, shelf, writing};
 use super::agent_menu::AgentMenu;
 use super::picker::{Choice, Chosen, Picker};
 use super::{Shared, header, icons};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, RUNNING, Reply};
+use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder};
 use agentmind_desktop::{task, words};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -59,11 +60,14 @@ impl NewTask {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Computer", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
-        let draft = shared.drafts.borrow().get(DRAFT).cloned().unwrap_or_default();
+        let draft = shared.drafts().text(DRAFT).to_string();
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true).default_value(draft)
+            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
+        // With the chips that it had.
+        let draft = chooser.read(cx).content(draft);
+        text.update(cx, |text, cx| text.set_value(draft, window, cx));
         let watch = vec![
             cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -71,7 +75,8 @@ impl NewTask {
                     if !text.is_empty() {
                         this.told = None;
                     }
-                    this.shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+                    this.shared.drafts().write(DRAFT, text);
+                    this.shared.save_drafts(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.start(window, cx),
@@ -204,13 +209,15 @@ impl NewTask {
         cx.notify();
         let (shared, named) = (self.shared.clone(), self.chooser.read(cx).named(cx));
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
-        shared.drafts.borrow_mut().remove(DRAFT);
+        shared.drafts().write(DRAFT, String::new());
+        shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, path, task) = (shared.backend.clone(), folder.path, text.clone());
-            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &whole(&backend, task, named)?, &choice) }).await;
+            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &whole(&task, &named, |id| backend.mention(id))?, &choice) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if !runs {
-                shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+                shared.drafts().write(DRAFT, text);
+                let _ = cx.update(|_, cx| shared.save_drafts(cx));
             }
             let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
             let ended = this.update_in(cx, |this, window, cx| {
@@ -271,7 +278,7 @@ impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let computer = self.computer.read(cx).chosen(cx).cloned();
         let target = computer.zip(self.folder(cx)).map(|(computer, folder)| Target::Task { computer, project: words::project(&folder.project).into(), folder: folder.path.clone() });
-        self.chooser.update(cx, |chooser, cx| chooser.aim(target, cx));
+        self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",

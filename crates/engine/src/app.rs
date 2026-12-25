@@ -6,8 +6,10 @@ use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
+pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
+pub use agentmind::team::sent_by;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;

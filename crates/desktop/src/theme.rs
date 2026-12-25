@@ -103,6 +103,9 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// The name of another computer in the composer.
 pub const COMPUTER: Pixels = px(144.);
+/// The corners of a menu, and of its rows, which stand 4 px inside.
+pub const MENU_RADIUS: Pixels = px(10.);
+pub const MENU_ROW_RADIUS: Pixels = px(6.);
 /// A list that floats above the composer: at most this high with eight rows, and this part of the window. Its heading,
 /// the menu of the button beside it, and a chosen file in the text.
 pub const CHOICES: Pixels = px(260.);
@@ -432,7 +435,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
     // The kit's controls take 0.875 of this for their text, so they get the 13 of everything around them.
     config.font_size = Some(15.);
     config.mono_font_size = Some(12.5);
-    config.radius = Some(10);
+    config.radius = Some(6);
     config.radius_lg = Some(10);
     config.shadow = Some(false);
     let to = &mut config.colors;
