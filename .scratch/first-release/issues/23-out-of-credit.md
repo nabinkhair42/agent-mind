@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** the engine part is built (branch `follow-up-errors`), the window is not
+**Status:** claimed. The queue and the prompt box are built and merged. The board does not show used-up credit yet
 
 - [ ] The board says that a session has no credit left, and until when, if the agent tells. The engine gives it: `Session.paused`, `Paused::Credit { until }`
 - [x] Follow-ups to it wait and are sent once it can work again, each one once. Tried with stand-in agents
