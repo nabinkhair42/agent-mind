@@ -145,7 +145,7 @@ An agent that is asked and does not answer says nothing about its sessions. Afte
 
 ## Sending a follow-up
 
-**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
+**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS.
 
 - It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. `source` in the first row says nothing about it: a terminal now runs its sessions in a shared background server and saves them as `vscode`.
 - After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
@@ -236,9 +236,9 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
-**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn. The links are in [the research](../.scratch/first-release/follow-ups-research/antigravity-kiro-replit-protocols.md).
+**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn.
 
-**Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
+**Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing.
 
 Claude Code has no stream of its own for a session that is open in a terminal, but the mod hears each piece in `turn.step` (`crates/messaging/src/claude/live.rs`). The page listens on a port of this computer and names it in `claude/<id>.live`, with two random words by which the page and the mod's child know each other. The child connects, and the mod passes thinking, words and tools on through it. A page that opens in the middle of an answer gets that answer from its beginning. The file goes when the page closes, and without a page nothing is passed on. Sub-agents are left out: for them only the transcript is read.
 
@@ -258,7 +258,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - **The mod comes along for the next follow-up.** The session is open then, in the background, and without the mod the only ways in are a made-up terminal, or a stop and a new start, which cuts off work in the background. `--plugin-dir` makes Claude Code write into the folder of the mod, so it gets a copy in AgentMind's data folder, never the one inside the signed app. When the mod is installed as well, only the one given this way runs.
 - It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/lib.rs` has a value for each reason.
 
-Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`. More is in [the research](../.scratch/first-release/follow-ups-research/claude-code.md).
+Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.
 
 ### Commands
 

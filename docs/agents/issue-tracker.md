@@ -1,6 +1,6 @@
 # Issue tracker: local Markdown
 
-Issues and specs are Markdown files in `.scratch/`.
+Issues and specs are Markdown files in `.scratch/`, which git ignores.
 
 - One folder for each piece of work: `.scratch/<slug>/`
 - Its spec, if it has one: `.scratch/<slug>/spec.md`

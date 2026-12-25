@@ -189,7 +189,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 
 These are targets. The window has not been measured against them.
 
-A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. [Issue 05](../.scratch/first-release/issues/05-team-sync.md) has all numbers.
+A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. Issue 05 has all numbers.
 
 The engine meets these targets with 9,000 sessions and 900,000 messages from five computers, measured on one Mac:
 
