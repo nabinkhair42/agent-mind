@@ -1,0 +1,177 @@
+//! The search through commits, files and messages.
+
+use super::Graph;
+use agentmind::store::held;
+use agentmind::team::from_computer;
+use rusqlite::{Connection, Result};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Hit {
+    /// "commit", "file", or who said the message.
+    pub kind: String,
+    pub at: i64,
+    /// The message to open at; none for a commit or a file.
+    pub message: Option<i64>,
+    /// Matches are wrapped in \u{2} and \u{3}.
+    pub text: String,
+}
+
+/// What a search found in one session.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    pub session: String,
+    /// The best ones, at most `LINES`.
+    pub hits: Vec<Hit>,
+    /// How many more there are. None when there are more, but too many matches to count them.
+    pub more: Option<usize>,
+}
+
+/// How many lines of one session a search gives, so that a long session does not hide the others.
+pub(super) const LINES: usize = 3;
+
+impl Graph {
+    /// Stops any search still running: only the newest one matters. `apart` has the numbers of the computers whose sessions
+    /// are left out.
+    pub fn search(&self, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
+        let turn = self.latest_search.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stop_search.interrupt();
+        let finder = held(&self.finder);
+        if turn != self.latest_search.load(Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
+        search(&finder.conn, query, apart)
+    }
+}
+
+/// Wraps the words of a name in which the query stands, as the messages have it.
+pub(super) fn marked(name: &str, query: &str) -> String {
+    // SQLite's `lower` knows only these letters too, and every place stays the same.
+    let (low, query) = (name.to_ascii_lowercase(), query.to_ascii_lowercase());
+    let (mut text, mut from) = (String::new(), 0);
+    for (at, _) in low.match_indices(&query) {
+        if at >= from {
+            let end = at + query.len();
+            let end = name[end..].find(|c: char| !c.is_alphanumeric()).map_or(name.len(), |more| end + more);
+            text += &format!("{}\u{2}{}\u{3}", &name[from..at], &name[at..end]);
+            from = end;
+        }
+    }
+    text + &name[from..]
+}
+
+/// Sessions with matching commits or files, newest first, then those with matching messages, best first.
+fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
+    // shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only
+    // weaker ones, look up the session of every match if that is ever missed.
+    const NAMES: usize = 1_000;
+    const MESSAGES: usize = 20_000;
+    let words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    // One letter matches nearly everything and helps nobody.
+    if words.iter().all(|w| w.chars().count() < 2) {
+        return Ok(Vec::new());
+    }
+    #[derive(Default)]
+    struct Matches {
+        names: Vec<Hit>,
+        messages: usize,
+        count: usize,
+    }
+    let (mut order, mut found): (Vec<String>, HashMap<String, Matches>) = Default::default();
+    let left_out = |session: &str| from_computer(session).is_some_and(|n| apart.contains(&n));
+
+    // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
+    // rare one never reads the table.
+    let newest = |kind: &str| {
+        format!(
+            "SELECT e.src, '{kind}', coalesce(unixepoch(n.at), 0), n.label, n.at
+             FROM node n INDEXED BY node_{kind}_scan JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
+             WHERE n.kind = '{kind}' AND e.src LIKE 'session:%' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT {NAMES}"
+        )
+    };
+    let mut stmt = conn.prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}", newest("commit"), newest("file")))?;
+    let mut rows = stmt.query([query.trim()])?;
+    let mut read = 0;
+    while let Some(row) = rows.next()? {
+        read += 1;
+        let session: String = row.get(0)?;
+        if left_out(&session) {
+            continue;
+        }
+        if !found.contains_key(&session) {
+            if order.len() == 10 {
+                continue;
+            }
+            order.push(session.clone());
+        }
+        let matches = found.entry(session).or_default();
+        matches.count += 1;
+        if matches.names.len() < LINES {
+            matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: marked(row.get_ref(3)?.as_str()?, query.trim()) });
+        }
+    }
+    let mut cut = read == NAMES;
+
+    // Quoting keeps user text from being read as FTS syntax; `*` finds the word still being typed.
+    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
+    // rank only the newest matches if that is too slow, which can miss a better old one.
+    let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
+    let terms = format!("body : ({terms})");
+    // The time stands on the edge too, where reading it does not touch the text of the message.
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT f.rowid, f.rank, e.dst, e.at FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
+         WHERE node_fts MATCH ?1 ORDER BY f.rank LIMIT {MESSAGES}"
+    ))?;
+    let mut rows = stmt.query([&terms])?;
+    let (mut read, mut best) = (0, Vec::new());
+    while let Some(row) = rows.next()? {
+        read += 1;
+        let session = row.get_ref(2)?.as_str()?;
+        if left_out(session) || best.len() == 50 && !found.contains_key(session) {
+            continue;
+        }
+        let matches = found.entry(session.into()).or_default();
+        matches.count += 1;
+        if matches.messages < LINES && best.len() < 50 {
+            matches.messages += 1;
+            best.push((row.get::<_, f64>(1)?, row.get::<_, String>(3)?, row.get::<_, i64>(0)?, session.to_string()));
+        }
+    }
+    cut |= read == MESSAGES;
+    // Of equal ones the newest first.
+    best.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+    // Only now the text around the words that match, for the few messages that are shown.
+    let keys = format!("{:?}", best.iter().map(|b| b.2).collect::<Vec<_>>());
+    let mut texts = conn
+        .prepare_cached(
+            "SELECT f.rowid, n.label, coalesce(unixepoch(n.at), 0), snippet(node_fts, 1, char(2), char(3), '…', 16)
+             FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid WHERE node_fts MATCH ?1 AND +f.rowid IN (SELECT value FROM json_each(?2))",
+        )?
+        .query_map([&terms, &keys], |r| {
+            let key = r.get(0)?;
+            // Between the marks when somebody looks for this word.
+            let text = r.get::<_, String>(3)?.replace("[\u{2}Picture\u{3}]", "\u{2}Picture\u{3}").replace("[Picture]", "Picture");
+            Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text }))
+        })?
+        .collect::<Result<HashMap<i64, Hit>>>()?;
+    let mut messages: HashMap<String, Vec<Hit>> = HashMap::new();
+    for (.., key, session) in best {
+        if !order.contains(&session) {
+            order.push(session.clone());
+        }
+        messages.entry(session).or_default().extend(texts.remove(&key));
+    }
+    let gather = |session: String| {
+        let Matches { names: mut hits, count, .. } = found.remove(&session).unwrap_or_default();
+        let messages = messages.remove(&session).unwrap_or_default();
+        // Names of commits and files leave room for what was said.
+        hits.truncate(LINES - messages.len().min(LINES - 1));
+        hits.extend(messages);
+        hits.truncate(LINES);
+        let more = count - hits.len();
+        Found { session, hits, more: (more == 0 || !cut).then_some(more) }
+    };
+    Ok(order.into_iter().map(gather).collect())
+}
