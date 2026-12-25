@@ -1308,9 +1308,11 @@ mod tests {
         assert_eq!(used(&store), "claude-sonnet-5-5");
 
         // A graph from before it knew models looks for them once, and stores nothing else again.
-        store.conn.execute_batch("UPDATE node SET body = ''; ALTER TABLE source DROP COLUMN used; DELETE FROM change;").unwrap();
+        store.conn.execute_batch("UPDATE node SET body = ''; ALTER TABLE source DROP COLUMN used;").unwrap();
         drop(store);
         let mut store = Store::open(&dir.join("t.db")).unwrap();
+        // Only now: a graph that opens with an empty list of changes shares everything for the first time.
+        store.conn.execute_batch("DELETE FROM change").unwrap();
         assert!(Ingester::new().file(&mut store, Agent::Claude, &claude).unwrap());
         assert_eq!(used(&store), "claude-sonnet-5-5");
         assert_eq!(column(&store, "SELECT id FROM change"), [format!("session:{A}")], "only this goes to teammates");
