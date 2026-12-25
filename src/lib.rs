@@ -1,4 +1,5 @@
 pub mod ingest;
+pub mod live;
 pub mod mcp;
 pub mod models;
 pub mod opencode;
