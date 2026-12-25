@@ -19,7 +19,6 @@ pub use search::{Found, Hit};
 pub use sessions::{Folder, Latest, LiveMap, Paused, Session, State, folder, folders, projects, refusal, sources};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
 pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub(crate) use sub_agents::{SILENT, agent_state};
@@ -32,7 +31,7 @@ pub struct Graph {
     finder: Mutex<Store>,
     list: Mutex<Store>,
     stop_search: InterruptHandle,
-    latest_search: AtomicU64,
+    latest_search: Mutex<u64>,
     /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
     latest: Mutex<HashMap<String, (String, Latest)>>,
 }
@@ -45,7 +44,7 @@ impl Graph {
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
             list: Mutex::new(list),
-            latest_search: AtomicU64::new(0),
+            latest_search: Mutex::default(),
             latest: Mutex::default(),
         })
     }

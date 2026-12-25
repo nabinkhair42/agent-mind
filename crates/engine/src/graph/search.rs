@@ -5,7 +5,6 @@ use agentmind::store::held;
 use agentmind::team::from_computer;
 use rusqlite::{Connection, Result};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hit {
@@ -35,13 +34,20 @@ impl Graph {
     /// Stops any search still running: only the newest one matters. `apart` has the numbers of the computers whose sessions
     /// are left out.
     pub fn search(&self, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
-        let turn = self.latest_search.fetch_add(1, Ordering::SeqCst) + 1;
-        self.stop_search.interrupt();
+        let turn = self.search_turn(|| self.stop_search.interrupt());
         let finder = held(&self.finder);
-        if turn != self.latest_search.load(Ordering::SeqCst) {
+        if turn != *held(&self.latest_search) {
             return Ok(Vec::new());
         }
         search(&finder.conn, query, apart)
+    }
+
+    /// The number of a new search. Nobody gets the next one before `stop` is done, so it never stops a newer search.
+    pub(super) fn search_turn(&self, stop: impl FnOnce()) -> u64 {
+        let mut latest = held(&self.latest_search);
+        *latest += 1;
+        stop();
+        *latest
     }
 }
 

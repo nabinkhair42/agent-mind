@@ -233,6 +233,13 @@ fn a_line_is_plain_text() {
 }
 
 #[test]
+fn an_older_search_does_not_stop_the_newest() {
+    let graph = graph("turns");
+    let older = graph.search_turn(|| assert!(graph.latest_search.try_lock().is_err(), "a newer one waits until this one has stopped the others"));
+    assert_eq!(graph.search_turn(|| {}), older + 1);
+}
+
+#[test]
 fn the_list_and_an_opened_session_do_not_wait_for_each_other() {
     let graph = graph("connections");
     let _opened = graph.store();
