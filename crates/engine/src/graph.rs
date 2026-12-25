@@ -2,6 +2,7 @@
 
 use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
+pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
 pub use agentmind_messaging::Agent;
@@ -139,6 +140,30 @@ pub struct Message {
     // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
     pub files: Vec<String>,
     pub commits: Vec<Commit>,
+    /// That the agent thought since the message before it. What it thought is read with `App::steps`.
+    pub thought: Option<Thought>,
+    /// Set for the last thing an agent said in a turn.
+    pub ended: Option<Ended>,
+}
+
+/// All that an agent thought before one message.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Thought {
+    /// The latest one, or empty.
+    pub title: String,
+    /// None when that is not known of every thought.
+    pub ms: Option<i64>,
+    /// There is more to read than the title.
+    pub text: bool,
+}
+
+/// The end of a turn.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ended {
+    /// Local time as `2026-01-31 14:05`.
+    pub at: String,
+    /// How long the turn took, when that is known.
+    pub seconds: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -156,6 +181,8 @@ pub enum Place {
     Latest,
     Before(i64),
     After(i64),
+    /// From this message on, for when it may have changed.
+    From(i64),
     Around(i64),
 }
 
@@ -489,6 +516,10 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
             let (messages, newer) = read(conn, session, ">", Some(key))?;
             (messages, true, newer)
         }
+        Place::From(key) => {
+            let (messages, newer) = read(conn, session, ">=", Some(key))?;
+            (messages, true, newer)
+        }
         Place::Around(key) => {
             let (mut messages, older) = read(conn, session, "<=", Some(key))?;
             let (after, newer) = read(conn, session, ">", Some(key))?;
@@ -502,22 +533,72 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
 /// A message with its exact time and that of the message before it.
 type Timed = (Message, String, String);
 
-/// Gives every message the files and commits since the one before it.
+/// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
-    if let (Some((_, _, from)), Some((_, to, _))) = (read.first(), read.last()) {
-        let mut stmt = conn.prepare_cached(
-            "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
-             WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
-        )?;
-        let work: Vec<(String, String, String, String)> =
-            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
-        for (rel, label, at, local) in work {
-            let next = read.partition_point(|(_, said, _)| *said < at);
-            let message = &mut read[next].0;
-            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
+    let Some(((_, first, from), (_, to, _))) = read.first().cloned().zip(read.last().cloned()) else { return Ok(Vec::new()) };
+    let mut stmt = conn.prepare_cached(
+        "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
+    )?;
+    let work: Vec<(String, String, String, String)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+    for (rel, label, at, local) in work {
+        let next = read.partition_point(|(_, said, _)| *said < at);
+        let message = &mut read[next].0;
+        if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
+    }
+    let mut stmt = conn.prepare_cached("SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid")?;
+    let thoughts: Vec<(String, Thought)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? })))?.collect::<Result<_>>()?;
+    for (at, thought) in thoughts {
+        let next = read.partition_point(|(_, said, _)| *said < at);
+        let all = &mut read[next].0.thought;
+        *all = Some(match all.take() {
+            None => thought,
+            Some(before) => Thought {
+                title: if thought.title.is_empty() { before.title } else { thought.title },
+                ms: before.ms.zip(thought.ms).map(|(a, b)| a + b),
+                text: before.text || thought.text,
+            },
+        });
+    }
+    // Until something else was said, which may be on the next page.
+    let mut stmt = conn.prepare_cached(
+        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn WHERE owner = ?1 AND ended >= ?2
+           AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
+    )?;
+    let turns: Vec<(String, Ended)> =
+        stmt.query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?.collect::<Result<_>>()?;
+    for (at, ended) in turns {
+        let next = read.partition_point(|(_, said, _)| *said <= at);
+        let message = &mut read[next.max(1) - 1].0;
+        // A turn in which nothing was said does not count for the one before it.
+        if message.who != "user" && message.ended.is_none() {
+            message.ended = Some(ended);
         }
     }
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
+}
+
+/// The files and commits that the graph has between a message and the one before it, with their times.
+pub fn changed(conn: &Connection, message: i64) -> Result<Vec<(String, Step)>> {
+    conn.prepare_cached(
+        "WITH here AS (SELECT e.dst AS owner, e.at AS at FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'),
+           before AS (SELECT coalesce(max(e.at), '') AS at FROM edge e, here WHERE e.dst = here.owner AND e.rel = 'said_in' AND e.at < here.at)
+         SELECT e.at, e.rel, n.label FROM here, before, edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = here.owner AND e.rel IN ('edited', 'committed') AND e.at > before.at AND e.at <= here.at ORDER BY e.at, n.label",
+    )?
+    .query_map([message], |r| {
+        let (rel, label): (String, String) = (r.get(1)?, r.get(2)?);
+        let step = if rel == "edited" {
+            Step { kind: Kind::Changed, text: label, more: String::new(), ms: None }
+        } else {
+            let Commit { hash, message, .. } = commit(&label, String::new());
+            Step { kind: Kind::Committed, text: message, more: hash, ms: None }
+        };
+        Ok((r.get(0)?, step))
+    })?
+    .collect()
 }
 
 /// What the person asked in a session, oldest first: everything, or from one question on.
@@ -555,7 +636,7 @@ pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.
 fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Timed>, bool)> {
-    let order = if from == ">" { "ASC" } else { "DESC" };
+    let order = if from.starts_with('>') { "ASC" } else { "DESC" };
     let bound = if from.is_empty() {
         "?2 IS NULL".to_string()
     } else {
@@ -575,8 +656,9 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     ))?;
     let mut messages = stmt
         .query_map(params![session, key], |r| {
-            let (files, commits) = (Vec::new(), Vec::new());
-            Ok((Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits }, r.get(5)?, r.get(6)?))
+            let (files, commits, thought, ended) = (Vec::new(), Vec::new(), None, None);
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, thought, ended };
+            Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;
     let more = messages.len() > PAGE;
