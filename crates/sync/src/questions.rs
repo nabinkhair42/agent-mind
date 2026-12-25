@@ -43,6 +43,13 @@ pub struct Live {
     /// up when it is asked.
     #[serde(default)]
     pub lists_and_moves: bool,
+    /// The agents whose finished sessions go on when a follow-up comes. An older AgentMind keeps it until somebody opens
+    /// the session.
+    #[serde(default)]
+    pub goes_on: Vec<String>,
+    /// Finished sessions of these agents that only the person there can go on with.
+    #[serde(default)]
+    pub refuses: Vec<String>,
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,

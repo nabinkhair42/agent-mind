@@ -94,7 +94,7 @@ Kiro, **not tried with a real Kiro**. Its maker documents no format. This is wha
 | Agent | Source | Tells us |
 |---|---|---|
 | Claude Code | `claude agents --json` | open sessions, whether each is busy, what it waits for (`waitingFor`), and when this run of it began (`startedAt`, in milliseconds) |
-| Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
+| Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
 | Copilot in the terminal, Antigravity, Kiro | nothing is read | they show as Finished |
@@ -105,8 +105,10 @@ The page on screen, and nothing else, also follows what its agent does at this m
 
 | Agent | Source | Thinking | Words while they are written | Steps |
 |---|---|---|---|---|
-| Claude Code, also its sub-agents | the end of the transcript | when a thought is over | no, whole messages | yes |
-| Codex | the end of the transcript | the summary, when it is over | no, whole messages | yes |
+| Claude Code with the add-on | the add-on in the session | while it thinks, where Claude Code has the text | yes | yes |
+| Claude Code without it, and its sub-agents | the end of the transcript | when a thought is over | no, whole messages | yes |
+| Codex, in its shared server | that server | the summary, while it is written | yes | yes |
+| Codex elsewhere, also a finished session that a follow-up started again | the end of the transcript | the summary, when it is over | no, whole messages | yes |
 | Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
 | Copilot in the terminal, Antigravity | the end of the transcript | when it is over | no | yes |
 | OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
@@ -118,7 +120,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 - **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
 - **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
 
-The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind.
+The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind. A server keeps the lock for 60 seconds after the last window left the session, so a closed one shows as Ready until then.
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
 
@@ -140,21 +142,30 @@ An agent that is asked and does not answer says nothing about its sessions. Afte
 
 ## Sending a follow-up
 
-**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the code does not follow it yet, and the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
+**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
 
-- It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. Our check `source == "cli"` is wrong: a terminal now runs its sessions in a shared background server and saves them as `vscode`, so AgentMind refuses most of them.
+- It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. `source` in the first row says nothing about it: a terminal now runs its sessions in a shared background server and saves them as `vscode`.
 - After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
-- **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue.
-- A second program can follow, steer, stop and approve sessions of the shared server, also from the middle of a turn. For the app, the editor extension and `--no-daemon` only the transcript is left.
+- **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue. AgentMind does all of this (`crates/messaging/src/codex.rs`) and shows what the session may do, from its last `turn_context` row (`sandbox_policy` and `permission_profile`; the wider one counts). The turn runs to its end when AgentMind closes.
+- **Never queue while `codex exec` runs the session.** The message is started and cut off when that program ends. So a session that AgentMind started or continued counts as working until the program has ended.
+- **A session of the shared server can be followed live**, also from the middle of a turn: `codex app-server proxy --sock <CODEX_HOME>/app-server-control/app-server-control.sock` leads there on every system, and speaks JSON-RPC over a WebSocket on its stdin and stdout. AgentMind listens only for the page on screen (`crates/messaging/src/codex/server.rs`) and never starts this server. For the app, the editor extension and `--no-daemon` only the transcript is left.
+  - `thread/resume` also **opens** a session that is not in the server. Ask `thread/read` first: `notLoaded` means that it is not there.
+  - A question to the person comes to every program that follows the session, as a request with an id of the server's own, which can be the same as one of ours. AgentMind leaves it to the terminal. `serverRequest/resolved` says that it was answered.
+  - What is cut off by a message that joins the turn gets no `item/completed`.
+  - Until `thread/unsubscribe`, the session stays open there, and no other program can write in it.
 - The transcript keeps thinking as summaries, the time of each thought, and `duration_ms` for a turn.
 
 **Claude Code:** a mod in `crates/messaging/claude-mod/` runs inside each session. It is JavaScript because Claude Code requires that, and it only passes messages along; the Rust code decides everything.
 
 1. AgentMind writes the follow-up to its queue and creates an empty file, `claude/<id>.waiting`, in its data folder.
-2. The mod looks for that file every two seconds. When the session is idle, it runs `agentmind claude-next <id>`.
+2. A child of the mod, `agentmind claude-follow <id>`, sees that at once and says so. When the session is idle, or becomes idle, the mod runs `agentmind claude-next <id>`.
 3. The mod calls `$.prompt.submit` with the text, then reports the result with `agentmind claude-done`.
 
+- The child is read with `$.process.open` and `$.process.read`, which Claude Code has since 2.1.336. When it cannot start or ends, the mod looks for the file itself every two seconds, and tries the child again after a minute. It ends with Claude Code, also when that was killed, because its input ends then.
+- A prompt of the mod stands in the transcript as a `user` row with `origin: {"kind":"plugin","name":"agentmind","asUser":true}`. Without `asUser`, for a teammate's words, Claude Code writes sentences of its own around the text, and the reader takes them off.
 - The mod also writes `claude/<id>.alive` every ten seconds. AgentMind offers sending only when that file is less than 30 seconds old.
+- **"Send now"** is `$.prompt.submit` with `wait: false`: Claude reads the words after its present step, and nothing is cut off. In a running turn the mod asks for such a message only, with `claude-next <id> busy`. Its `.alive` file then holds the word `joins`. An older mod leaves the file empty, and its sessions do not get the button.
+- After a turn that ended by a stop or an error, the mod runs `agentmind claude-ended <id> <reason>` before it asks for the next follow-up, because the queue pauses then. The order of the events differs: after an answer or an error `turn.complete` comes first and `session.state` a few milliseconds later, after Esc it is the other way round.
 - The mod writes an empty `claude/<id>.state` whenever Claude Code raises `session.state`: the session works, waits for its person, or is free. It is only a sign to ask `claude agents --json` now instead of up to 30 seconds later. Tried with Claude Code 2.1.352 and a stand-in model: the list is already right when the event comes, for a permission (`permission prompt`) and for a question (`input needed`). The event does not come when a session starts. AgentMind reacts only when a sign changes, so one that a crash left behind wakes nothing, and what is shown never comes from it.
 - After a person stops a session, Claude Code refuses prompts until that person writes again. The follow-up goes back to waiting.
 - `asUser: true` is only for text the person at this computer wrote.
@@ -184,10 +195,11 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 ### Into the running turn
 
-"Send now" ([decision 0007](adr/0007-send-now.md)) lets the agent read a follow-up after its present step. Nothing is cut off, and without a running turn the message starts one.
+"Send now" ([decision 0007](adr/0007-send-now.md)) lets the agent read a follow-up after its present step. No command is cut off, and without a running turn the message starts one.
 
 | Agent | How |
 |---|---|
+| Codex, for a session that a terminal runs in its shared server | `turn/steer` in that server, without resuming the session first: the model reads the words after its present step. A command runs to its end first, but a thought or an answer that the model is writing is cut off and begun again. A question to the person stays open, and the words come after the answer (all tried with 0.178.0). Codex refuses when another turn runs than `expectedTurnId`, or none; the follow-up then goes into the queue as usual. The same `clientUserMessageId` sent twice arrives twice, so when the answer is lost the follow-up says that it may have arrived. `thread/loaded/list` tells which sessions are in the server; a working one that is not there is looked for again every 30 seconds. |
 | OpenCode | `delivery: "steer"` |
 | Copilot in VS Code | `kind: "steering"`. When the person stops the turn, VS Code throws such a message away, and it ends as one that can still arrive |
 
@@ -195,6 +207,8 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 | Agent | What starts it again |
 |---|---|
+| Claude Code | `claude --resume` in the background, [as below](#after-a-stop-an-error-or-used-up-credit) |
+| Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
 | Copilot in the terminal | Nothing. `workspace.yaml` beside the transcript tells it from one of VS Code, whose `client_name` is `vscode-agent-host` |
@@ -221,18 +235,27 @@ The extension is the one to build, once Copilot no longer calls extensions exper
 
 **Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn. The links are in [the research](../.scratch/first-release/follow-ups-research/antigravity-kiro-replit-protocols.md).
 
-**Following a session live:** both programs offer it, and AgentMind does not use it yet. VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
+**Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
+
+Claude Code has no stream of its own for a session that is open in a terminal, but the mod hears each piece in `turn.step` (`crates/messaging/src/claude/live.rs`). The page listens on a port of this computer and names it in `claude/<id>.live`, with two random words by which the page and the mod's child know each other. The child connects, and the mod passes thinking, words and tools on through it. A page that opens in the middle of an answer gets that answer from its beginning. The file goes when the page closes, and without a page nothing is passed on. Sub-agents are left out: for them only the transcript is read.
 
 **Kiro:** read only. Its documentation says that a session can be active in one process at a time, and a second one is refused ([report](https://github.com/kirodotdev/Kiro/issues/12853)). So an open session cannot be reached. `kiro-cli acp` can go on with a closed one and start new tasks. Neither is built.
 
-**Going on with a finished Claude Code session** needs no mod (tried with 2.1.352, on macOS, with a stand-in model; not built yet): `claude --resume <full id> --bg --permission-mode <last mode> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's.
+**Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
 
-- **Always give the mode the first time.** It is `permissionMode` on the newest `user` row. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. Never pass `bypassPermissions`. Once the session has a row in `claude agents --json --all`, pass no flags, because flags make a copy.
-- If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. Compare the id it prints with the session's.
-- Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. Start one at a time and look for the words in the transcript.
-- `--plugin-dir` makes Claude Code write into the folder of the mod. Give it a copy, never the one inside the signed app.
+- **Always give the mode the first time.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. AgentMind never passes `bypassPermissions`: such a session, and one whose mode is not known, goes on in `default`, where it asks before each change.
+- **Pass no flags once the session has a row in `claude agents --json --all`**, because flags make a copy. It then gets the mode it was started with, which Claude Code keeps as `respawnFlags` in `jobs/<short id>/state.json` of its folder. That file is not documented. When it allows more than the session had last, or cannot be read, AgentMind does not start the session and says so.
+- An old background session that was started without a mode wakes in today's default mode, not in the one from then (tried: begun in Manual, and in Accept edits after the setting was changed). That is accepted: the person chose this default for their sessions.
+- **Limits given as options of a start are lost for a session from a terminal.** After `--disallowedTools Bash` or `--tools Read`, the session that goes on has Bash again (tried); the mode still decides whether it asks first. AgentMind cannot say so, because the transcript has no documented place for such options. Rules in a settings file stay, and a session that ran in the background keeps its options.
+- For a teammate's follow-up, a session from a terminal goes on in `default` when it was in `acceptEdits` or `auto`, because of those lost limits. `plan` and `dontAsk` stay.
+- A teammate's follow-up starts a finished session only where AgentMind knows that the session then has no full access (`may_start` in `crates/messaging/src/lib.rs`): in Claude Code, because the mode is always given and never `bypassPermissions`, and in Codex with known rights that are not full access. In OpenCode and Copilot nothing tells the rights, so there it never does. The same goes for a Claude Code session that would wake in today's default mode.
+- When Claude Code gave the words to a copy and the copy cannot be stopped, the follow-up says that it may have arrived.
+- If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. AgentMind compares the id it prints with the session's, and stops the copy.
+- Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. AgentMind starts one at a time, and a follow-up is sent only when the transcript has its words.
+- **The mod comes along for the next follow-up.** The session is open then, in the background, and without the mod the only ways in are a made-up terminal, or a stop and a new start, which cuts off work in the background. `--plugin-dir` makes Claude Code write into the folder of the mod, so it gets a copy in AgentMind's data folder, never the one inside the signed app. When the mod is installed as well, only the one given this way runs.
+- It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/lib.rs` has a value for each reason.
 
-Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`. The mod can follow thinking, words and tools piece by piece; without it there is no stream. More is in [the research](../.scratch/first-release/follow-ups-research/claude-code.md).
+Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`. More is in [the research](../.scratch/first-release/follow-ups-research/claude-code.md).
 
 ### Commands
 

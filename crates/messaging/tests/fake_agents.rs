@@ -1,10 +1,15 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+use agentmind::ingest::Ingester;
+use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, fork, live_sessions, models, queued, remove_mod, start};
+use agentmind::team::Peer;
+use agentmind::turns;
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, fork, listen, live_sessions, models, queued, remove_mod, send_now, start, unsure};
+use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 use std::time::Duration;
 use std::{env, fs};
@@ -46,6 +51,7 @@ fn agent(name: &str, args: &[String]) {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
         }
+        ("codex", "app-server") if args.get(1).is_some_and(|arg| arg == "proxy") => shared_server(&file),
         ("claude", "--safe-mode") | ("codex", "app-server") if file("no-models").exists() => exit(1),
         ("claude", "--safe-mode") | ("codex", "app-server") => {
             fs::write(file(&format!("{name}-models")), format!("{here}|{got}")).unwrap();
@@ -88,17 +94,84 @@ fn agent(name: &str, args: &[String]) {
         ("codex", "exec") => {
             let mut text = String::new();
             std::io::stdin().read_to_string(&mut text).unwrap();
+            if text == "stuck" {
+                std::thread::sleep(Duration::from_secs(60));
+            }
             fs::write(file("codex-start"), format!("{here}|{got}{text}")).unwrap();
             if file("broken").exists() {
                 eprintln!("not a git repository");
                 exit(1);
             }
-            println!(r#"{{"type":"thread.started","thread_id":"new-thread"}}"#);
+            if args[1] == "resume" && file("opened").exists() {
+                eprintln!("Error: thread {} already has an active writer", args[3]);
+                exit(1);
+            }
+            let id = if args[1] == "resume" { &args[3] } else { "new-thread" };
+            println!(r#"{{"type":"thread.started","thread_id":"{id}"}}"#);
             std::thread::sleep(Duration::from_secs(1));
             println!(r#"{{"type":"turn.completed"}}"#);
             fs::write(file("finished"), "").unwrap();
         }
         other => panic!("{other:?}"),
+    }
+}
+
+/// Codex's shared server behind `codex app-server proxy`. It has the session that the file `shared` names, whose turn runs
+/// while there is a file `turn`.
+fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
+    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut line = String::new();
+    while line != "\r\n" {
+        line.clear();
+        stdin.read_line(&mut line).unwrap();
+    }
+    stdout.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n").unwrap();
+    let mut say = |message: Value| {
+        let text = message.to_string();
+        stdout.write_all(&[&[0x81, 126], &(text.len() as u16).to_be_bytes()[..], text.as_bytes()].concat()).unwrap();
+        stdout.flush().unwrap();
+    };
+    let shared = fs::read_to_string(file("shared")).unwrap();
+    let mut head = [0; 2];
+    while stdin.read_exact(&mut head).is_ok() {
+        let mut more = vec![0; if head[1] & 0x7f == 126 { 2 } else { 0 }];
+        stdin.read_exact(&mut more).unwrap();
+        let length = more.iter().fold(0, |all, byte| all << 8 | *byte as usize).max(if more.is_empty() { (head[1] & 0x7f) as usize } else { 0 });
+        let mut frame = vec![0; 4 + length];
+        stdin.read_exact(&mut frame).unwrap();
+        let text: Vec<u8> = frame[4..].iter().enumerate().map(|(i, byte)| byte ^ frame[i % 4]).collect();
+        let got: Value = serde_json::from_slice(&text).unwrap();
+        let params = &got["params"];
+        let turn = json!({ "id": "turn-1", "status": if file("turn").exists() { "inProgress" } else { "completed" }, "startedAt": 7, "items": [] });
+        let answer = match got["method"].as_str().unwrap() {
+            "initialized" => continue,
+            "initialize" => json!({}),
+            "thread/read" if params["threadId"] == "odd" => json!({ "thread": {} }),
+            "thread/read" => json!({ "thread": { "status": { "type": if params["threadId"] == shared.as_str() { "idle" } else { "notLoaded" } } } }),
+            "thread/loaded/list" => json!({ "data": [shared] }),
+            "thread/turns/list" if file("no-turns").exists() => {
+                say(json!({ "id": got["id"], "error": { "code": -32601, "message": "made up" } }));
+                continue;
+            }
+            "thread/turns/list" => json!({ "data": [turn] }),
+            "thread/resume" => json!({ "initialTurnsPage": { "data": [turn] } }),
+            "turn/steer" => {
+                assert_eq!(params["expectedTurnId"], "turn-1");
+                fs::write(file("steered"), params["input"][0]["text"].as_str().unwrap()).unwrap();
+                json!({ "turnId": "turn-1" })
+            }
+            "thread/unsubscribe" => {
+                fs::write(file("left"), "").unwrap();
+                json!({ "status": "unsubscribed" })
+            }
+            other => panic!("{other}"),
+        };
+        // A question of the server's own can have the same number as the one it answers.
+        say(json!({ "id": got["id"], "method": "item/fileChange/requestApproval", "params": { "threadId": "another" } }));
+        say(json!({ "id": got["id"], "result": answer }));
+        if got["method"] == "thread/resume" {
+            say(json!({ "id": 0, "method": "item/fileChange/requestApproval", "params": { "threadId": shared } }));
+        }
     }
 }
 
@@ -162,12 +235,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         plugin|install|agentmind|--marketplace|/my apps/claude-mod|--config|program=/my apps/agentmind|\nplugin|enable|agentmind@agentmind|\n";
     assert_eq!(read("changed"), changes);
 
-    let store = Store::open(&root.join("graph.db")).unwrap();
+    let mut store = Store::open(&root.join("graph.db")).unwrap();
+    store.update_team(&["sam".into()], &[]).unwrap();
     let none = Choice::default();
     let error = |agent, cwd: &str| start(&store, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
+
+    // Meanwhile, one that says nothing for 30 seconds.
+    let (graph, folder) = (root.join("graph.db"), cwd.to_string());
+    let stuck = std::thread::spawn(move || {
+        start(&Store::open(&graph).unwrap(), Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
+    });
 
     assert_eq!(start(&store, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
@@ -229,24 +309,125 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
     // OpenCode and VS Code are not running: their folders are empty.
-    let blocked = || ASKED.iter().flat_map(|agent| live_sessions(&homes, *agent).unwrap()).map(|s| s.blocked).collect::<Vec<_>>();
+    let blocked = || ASKED.iter().flat_map(|agent| live_sessions(&store, &homes, *agent).unwrap()).map(|s| s.blocked).collect::<Vec<_>>();
     let deliver = || ASKED.map(|agent| deliver(&store, &homes, agent).unwrap()).iter().sum::<usize>();
     fs::write(root.join("version"), "2.1.332").unwrap();
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
+    let joins = || live_sessions(&store, &homes, Agent::Claude).unwrap()[0].joins;
+    assert!(!joins(), "an older mod waits for the end of the turn");
+    fs::write(root.join("claude/7c5dcf5d-full.alive"), "joins").unwrap();
+    assert!(joins());
     let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
     let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
     assert_eq!([deliver(), deliver()], [1, 0]);
     assert_eq!((read("codex-queue"), given()), (format!("queue|--thread|{id}|--message={text}|"), vec![taken.clone(), waits]));
     // Codex wrote it down and answered it, and the reader saw that.
-    let at: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
-    store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('message:1', 'message', 'user', ?1, ?2)", [text, &at]).unwrap();
-    store.conn.execute("INSERT INTO edge(src, rel, dst, at) VALUES ('message:1', 'said_in', 'session:' || ?1, ?2)", [id, &at]).unwrap();
+    let wrote_down = |session: &str, text: &str| {
+        let at: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
+        store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('message:' || ?1, 'message', 'user', ?2, ?3)", [session, text, &at]).unwrap();
+        store.conn.execute("INSERT INTO edge(src, rel, dst, at) VALUES ('message:' || ?1, 'said_in', 'session:' || ?1, ?2)", [session, &at]).unwrap();
+    };
+    wrote_down(id, text);
     assert_eq!(deliver(), 1);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
+
+    // Codex's shared server tells what a session does, for as long as somebody wants to know. The other sessions are not in it.
+    let socket = codex_home.join("app-server-control/app-server-control.sock");
+    fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    for (file, text) in [(socket.clone(), ""), (root.join("shared"), id), (root.join("turn"), "")] {
+        fs::write(file, text).unwrap();
+    }
+    let listened = |session: &str| {
+        let mut heard = Vec::new();
+        let on = listen(&homes, Agent::Codex, session, &mut |did| {
+            heard.extend(did.map(|(did, _)| did));
+            !matches!(heard.last(), Some(Did::Asks(_)))
+        });
+        (on.unwrap(), heard)
+    };
+    assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Asks("ask/0".into())]));
+    assert!(root.join("left").exists(), "it left, so Codex can close the session");
+    assert_eq!((listened("another"), listened("odd")), ((false, vec![]), (false, vec![])), "to resume it would open it there");
+
+    // It takes words into the turn that runs. When that is over by then, they go the normal way.
+    let now = |text: &str| {
+        let row = enqueue(&store, id, text).unwrap();
+        send_now(&store, id, row).unwrap();
+        deliver()
+    };
+    store.conn.execute("INSERT INTO turn(session, started, ended) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), '')", [id]).unwrap();
+    let before = read("codex-queue");
+    assert_eq!((now("only the first one"), read("steered"), read("codex-queue")), (1, "only the first one".into(), before));
+    fs::remove_file(root.join("turn")).unwrap();
+    assert_eq!((now("too late"), read("steered")), (1, "only the first one".into()));
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=too late|")));
+    fs::write(root.join("turn"), "").unwrap();
+    fs::write(root.join("no-turns"), "").unwrap();
+    assert_eq!((now("not this way"), read("steered")), (1, "only the first one".into()));
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
+    fs::remove_file(&socket).unwrap();
+    assert_eq!(listened(id), (false, vec![]));
+
+    // A finished session goes on by itself, also when it was stopped before the follow-up was written.
+    let finished = "00000000-0000-7000-8000-000000000002";
+    let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)";
+    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{finished}.jsonl"), finished, cwd]).unwrap();
+    store.conn.execute("INSERT INTO turn(session, paused, why) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped')", [finished]).unwrap();
+    fs::remove_file(root.join("finished")).unwrap();
+    enqueue(&store, finished, text).unwrap();
+    assert_eq!(deliver(), 1);
+    assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{finished}|--json|-|{text}"));
+    assert!(turns::paused(&store.conn).unwrap()[finished].over);
+    // The next one waits until the program has ended, also when the first one is in the transcript.
+    wrote_down(finished, text);
+    enqueue(&store, finished, "the next").unwrap();
+    assert_eq!(deliver(), 0);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(root.join("finished").exists(), "it runs to its end");
+    // Somebody opened it at this moment, so Codex's own queue takes it.
+    fs::write(root.join("opened"), "").unwrap();
+    assert_eq!(deliver(), 1);
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{finished}|--message=the next|")));
+    fs::remove_file(root.join("opened")).unwrap();
+
+    // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    let refused = "failed: Only the person at that computer can go on with this session.";
+    for (n, rights) in [(4, Some("full")), (5, Some("")), (6, None), (7, Some("write"))] {
+        let id = format!("00000000-0000-7000-8000-00000000000{n}");
+        store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), &id, cwd]).unwrap();
+        if let Some(rights) = rights {
+            store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, ?2)", [&id, rights]).unwrap();
+        }
+        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        enqueue(&store, &id, "from here").unwrap();
+        assert_eq!(deliver(), 1);
+        let first = queued(&store, &id).unwrap().remove(0);
+        assert_eq!((first.status == refused, read("codex-start").ends_with("from Sam")), (rights != Some("write"), rights == Some("write")), "{rights:?}");
+        assert!(read("codex-start").contains(&id) && !turns::paused(&store.conn).unwrap().contains_key(&id));
+    }
+
+    // What a finished one wrote down since the last reading counts: a stop, and the rights of its last turn.
+    let rights = |kind: &str| json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": kind } } });
+    let stopped = json!({ "type": "event_msg", "timestamp": "2099-01-01T00:00:00.000Z", "payload": { "type": "turn_aborted", "reason": "interrupted" } });
+    let (write, full) = (rights("workspace-write"), rights("danger-full-access"));
+    for (n, before, since, status) in [(8, &write, stopped, "waiting"), (9, &write, full.clone(), refused), (3, &full, write.clone(), "started")] {
+        let id = format!("00000000-0000-7000-8000-00000000000{n}");
+        let file = codex_home.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{id}.jsonl"));
+        let meta = json!({ "type": "session_meta", "payload": { "cwd": cwd, "source": "cli" } });
+        fs::write(&file, format!("{meta}\n{before}\n")).unwrap();
+        Ingester::new().file(&mut Store::open(&root.join("graph.db")).unwrap(), Agent::Codex, &file).unwrap();
+        fs::write(&file, format!("{meta}\n{before}\n{since}\n")).unwrap();
+        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        let goes = status == "started";
+        assert_eq!((deliver(), read("codex-start").contains(&id)), (goes as usize, goes), "{since}");
+        let now = queued(&store, &id).unwrap().remove(0);
+        assert!(if goes { now.given.is_some() } else { now.status == status && now.given.is_none() }, "{now:?}");
+    }
 
     fs::write(root.join("broken"), "").unwrap();
     assert!(error(Agent::Codex, cwd).contains("not a git repository"));
@@ -258,6 +439,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(state_of(Agent::Claude, false), AgentState::NotFound);
     assert!(!root.join("planted").exists(), "a program in the project ran");
+    let late = stuck.join().unwrap();
+    assert!(unsure(&late), "a program behind the one that was stopped can still do the work: {late}");
     drop((store, lock)); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
 }

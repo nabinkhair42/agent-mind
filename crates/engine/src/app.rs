@@ -19,7 +19,7 @@ pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, RUNNING, loads_alone, unsure};
+pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -216,6 +216,7 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let rights = turns::rights(&store.conn).map_err(text)?;
         let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
@@ -224,9 +225,16 @@ impl App {
             session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
-                let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
+                let near = near.iter().find(|near| near.peer.id == *computer);
+                let link = near.map(|near| &near.link);
                 if session.state == State::Elsewhere && link.is_some_and(Link::online) {
                     session.state = State::Finished;
+                    let agent = session.agent.or(numbered(&session.id));
+                    session.goes_on = near.zip(agent).is_some_and(|(near, agent)| near.live.goes_on.iter().any(|name| name == agent.name()));
+                    let there = session.id.split_once('/').map_or("", |(_, there)| there);
+                    if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == there)) {
+                        (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
+                    }
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
                         _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
@@ -246,9 +254,21 @@ impl App {
             {
                 session.state = if last.is_some() { State::Unknown } else { State::Looking };
                 session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
-            } else if session.state == State::Finished && matches!(session.agent, Some(Agent::OpenCode | Agent::Copilot)) {
-                session.goes_on = messaging::starts_again(&store, session.id.trim_start_matches("session:")).map_err(text)?;
-                session.needs_app = session.goes_on && session.agent == Some(Agent::Copilot) && !self.agents.vscode_runs();
+            } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
+                let id = session.id.trim_start_matches("session:");
+                if matches!(agent, Agent::OpenCode | Agent::Copilot) {
+                    session.goes_on = messaging::starts_again(&store, id).map_err(text)?;
+                    session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
+                } else {
+                    match self.agents.goes_on(agent) {
+                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                            session.blocked = Some(Blocked::FolderGone.to_string());
+                        }
+                        Ok(goes_on) => session.goes_on = goes_on,
+                        Err(why) => session.blocked = Some(why.to_string()),
+                    }
+                    session.rights = rights.get(id).copied().filter(|_| session.goes_on);
+                }
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
@@ -663,6 +683,13 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The agent of a teammate's finished session, which its computer does not name: only Codex numbers its sessions by time.
+// shortcut: this tells Codex from all others and no more, have the computers send the agent when others go on too.
+fn numbered(session: &str) -> Option<Agent> {
+    let id = session.rsplit('/').next().unwrap_or_default().as_bytes();
+    (id.len() == 36 && id[14] == b'7').then_some(Agent::Codex)
 }
 
 /// The names of the projects come from the other computer, so they are only shown, and never long.

@@ -244,7 +244,7 @@ pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, boo
 }
 
 /// The file of a transcript. Codex compresses old ones.
-fn file(path: &str) -> Option<PathBuf> {
+pub fn file(path: &str) -> Option<PathBuf> {
     [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
 }
 

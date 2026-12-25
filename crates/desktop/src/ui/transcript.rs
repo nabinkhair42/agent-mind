@@ -12,7 +12,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Older messages are read when this many are left above the view.
+/// Older messages are read when this many are left above the view, and as many texts are kept ready on both sides of it.
 const AHEAD: usize = 12;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
@@ -51,6 +51,21 @@ struct Row {
     ended: Option<SharedString>,
     /// None for the message itself.
     done: Option<Done>,
+}
+
+impl Row {
+    fn id(&self) -> (i64, usize) {
+        (self.key, self.done.as_ref().map_or(0, |done| done.n))
+    }
+}
+
+/// The text of a row near the view, which the kit has read already when it comes on screen. A long one is read in the
+/// background and has no height until then, which would throw the page to another place.
+struct Ready {
+    body: SharedString,
+    text: Entity<TextViewState>,
+    /// Until it was read for the first time.
+    _wait: Option<Subscription>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -166,8 +181,8 @@ pub struct Transcript {
     live: Option<Following>,
     /// `live` has something to show in the last row.
     lives: bool,
-    /// The keys that messages had as live words. Their text is laid out under that one, and needs no time for it again.
-    were: HashMap<i64, i64>,
+    /// By the id of the row, and of the live words.
+    texts: HashMap<(i64, usize), Ready>,
     /// New messages were announced while a page was being read.
     again: bool,
     _watch: Subscription,
@@ -200,7 +215,7 @@ impl Transcript {
             task: None,
             live: None,
             lives: false,
-            were: HashMap::new(),
+            texts: HashMap::new(),
             again: false,
             _watch: watch,
         }
@@ -211,7 +226,7 @@ impl Transcript {
         (self.session, self.agent, self.lives) = (Some(session), agent, false);
         (self.rows, self.answer, self.again) = (Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
-        self.were.clear();
+        self.texts.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
         *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
@@ -230,7 +245,6 @@ impl Transcript {
         match &self.session {
             Some(session) if seen && self.live.is_none() => {
                 self.live = Some(Following::new(&self.shared, session.clone(), cx));
-                self.were.clear(); // Its keys begin anew.
             }
             _ if !seen && self.live.take().is_some() => {
                 self.settle(cx);
@@ -387,7 +401,9 @@ impl Transcript {
             // shortcut: words that became the end of a longer message move up by the height of the line above them, hold
             // them by their end when the list can do that.
             let Some(ix) = self.rows.iter().rposition(|row| row.done.is_none() && !row.you && row.body.starts_with(&**words)).filter(|_| !waits) else { continue };
-            self.were.entry(self.rows[ix].key).or_insert(*key);
+            if let Some(text) = self.texts.remove(&(*key, 0)) {
+                self.texts.entry(self.rows[ix].id()).or_insert(text);
+            }
             // The message goes where its words were: the line and the thought above them are gone.
             if let Some(y) = held.filter(|_| n == 0) {
                 let place = self.drawn.borrow().at(ix, y);
@@ -403,6 +419,44 @@ impl Transcript {
         // Above it there is nothing, or only the space below the last message.
         let first = drawn.live.is_some_and(|y| y <= drawn.start + theme::WIDE);
         drawn.words.filter(|_| self.lives && first && self.scroller.read(cx).is_scrolled_up())
+    }
+
+    /// Keeps the texts ready that are near the view, and lets go of all others.
+    // shortcut: a jump of more than `AHEAD` rows can still meet a long text that was not read, prepare its place when that
+    // is seen to matter.
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        let (rows, top) = (self.rows.clone(), self.scroller.read(cx).logical_scroll_top().item_ix);
+        let (first, last) = self.drawn.borrow().rows.iter().fold((top, top), |(first, last), (ix, _)| (first.min(*ix), last.max(*ix)));
+        let near = first.saturating_sub(AHEAD).min(rows.len())..(last + 1 + AHEAD).min(rows.len());
+        let mut wanted: Vec<_> = rows[near].iter().filter(|row| !row.body.is_empty()).map(|row| (row.id(), row.body.clone())).collect();
+        wanted.extend(self.live.iter().flat_map(|live| live.new_words(&said(&rows)).map(|(key, words)| ((key, 0), words.clone())).collect::<Vec<_>>()));
+        let ids: HashSet<_> = wanted.iter().map(|(id, _)| *id).collect();
+        self.texts.retain(|id, _| ids.contains(id));
+        for (id, body) in wanted {
+            match self.texts.get_mut(&id) {
+                Some(ready) if ready.body == body => {}
+                Some(ready) => {
+                    ready.text.update(cx, |text, cx| text.set_text(&body, cx));
+                    ready.body = body;
+                }
+                None => {
+                    let text = cx.new(|cx| TextViewState::markdown(&body, cx));
+                    let wait = text.read(cx).is_parsing().then(|| cx.observe(&text, move |this, text, cx| this.was_read(id, &text, cx)));
+                    self.texts.insert(id, Ready { body, text, _wait: wait });
+                }
+            }
+        }
+    }
+
+    /// The list may have measured the row above the view while its text had no height.
+    fn was_read(&mut self, id: (i64, usize), text: &Entity<TextViewState>, cx: &mut Context<Self>) {
+        let Some(ready) = self.texts.get_mut(&id).filter(|_| !text.read(cx).is_parsing()) else { return };
+        ready._wait = None;
+        let Some(ix) = self.rows.iter().position(|row| row.id() == id) else { return };
+        if !self.drawn.borrow().rows.iter().any(|(drawn, _)| *drawn == ix) {
+            self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
+        }
+        cx.notify();
     }
 
     /// Another picture of what the agent does.
@@ -688,7 +742,7 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
         }
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {
-            let text = prose(ElementId::from(format!("thought-{key}-{n}")), row.body.clone(), cx);
+            let text = prose(text_of(row, view, cx), cx);
             place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).line_height(relative(theme::READING_LINES)).child(text))
         }
         What::Step(step) => {
@@ -753,10 +807,18 @@ fn icon(step: &Shown) -> Icon {
     }
 }
 
+/// The text of a row, which is ready near the view.
+fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
+    match view.read(cx).texts.get(&row.id()) {
+        Some(ready) => TextView::new(&ready.text),
+        None => TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()),
+    }
+}
+
 /// Markdown as the conversation shows it.
-pub fn prose(id: ElementId, body: SharedString, cx: &App) -> TextView {
+pub fn prose(text: TextView, cx: &App) -> TextView {
     let theme = cx.theme();
-    TextView::markdown(id, body)
+    text
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -837,7 +899,7 @@ fn tail(tail: &Tail, rows: &[Row], names: (&'static str, Option<&'static str>), 
         let own = (ix + 1 < count && !says.is_empty() && next != Some(&says)).then(|| line(says, true));
         let space = if ix + 1 < count || now.is_some() && ix < before { theme::AFTER_YOU } else { px(0.) };
         let text = message(std::slice::from_ref(row), 0, (names.0, None), view, window, cx);
-        // The live words beside it have keys below zero too.
+        // What is in them has the same ids in each, and in the live words beside them.
         v_flex().id(("sent", row.key as u64)).w_full().pb(space).child(div().w_full().opacity(0.65).child(text)).children(own)
     };
     let (first, waiting): (Vec<_>, Vec<_>) = tail.sent.iter().enumerate().partition(|(ix, _)| *ix < before);
@@ -869,8 +931,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let below = if copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
     let name = if row.you { lead.unwrap_or("You") } else { agent };
-    let key = view.read(cx).were.get(&row.key).copied().unwrap_or(row.key);
-    let text = prose(("message", key as u64).into(), row.body.clone(), cx);
+    let text = prose(text_of(row, view, cx), cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
         // No person wrote this, so it is no blue bubble.
@@ -942,6 +1003,11 @@ impl Render for Transcript {
             Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
+        // The scroller tells only when it leaves or reaches its end. After an error that is soon enough to try again.
+        if matches!(self.answer, Some(Ok(()))) {
+            self.fill(cx);
+        }
+        self.prepare(cx);
         let (rows, view, agent, partial) = (self.rows.clone(), cx.entity(), self.agent, self.newer);
         // With only a part of the conversation, this is not its end.
         let (lead, end) = (self.lead, if partial { Rc::default() } else { self.tail.clone() });
@@ -1257,6 +1323,55 @@ mod tests {
         let live = words_at(cx).0;
         let sent = cx.update(|window, _| window.find_all("said").iter().filter(|said| said.label().is_some_and(|label| label == "You, Now")).map(|said| said.bounds().top()).collect::<Vec<_>>());
         assert!(live.len() == 1 && sent.len() == 2 && sent[0] < live[0] && live[0] < sent[1], "{sent:?} around {live:?}");
+    }
+
+    #[gpui_kit::test]
+    fn earlier_messages_are_read_when_somebody_scrolls_near_them(cx: &mut TestAppContext) {
+        let (view, cx) = window("earlier", Live::default(), cx);
+        let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, "The cart counts in cents now.");
+        view.update(cx, |view, cx| view.add(Place::Latest, page((1..=60).map(said).collect()), true, false, cx));
+        let mut older = Vec::new();
+        for _ in 0..80 {
+            words_at(cx);
+            cx.run_until_parked();
+            // The store of this test has nothing earlier, and the answer says so.
+            older.push(view.update(cx, |view, _| view.older));
+            let delta = ScrollDelta::Pixels(point(px(0.), px(100.)));
+            cx.simulate_event(ScrollEvent { position: point(px(300.), px(100.)), delta, ..Default::default() });
+        }
+        assert!(older[..10].iter().all(|older| *older) && !older[79], "{older:?}");
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_of_any_length_comes_back_into_view_without_a_jump(cx: &mut TestAppContext) {
+        let (view, cx) = window("long", Live::default(), cx);
+        // The kit reads a text of more than 4 KB in the background, and until then it has no height.
+        let long = "The cart counts in cents now.\n\n".repeat(200);
+        let said = |key: i64| if key % 2 == 0 { message(key, "agent", &long) } else { message(key, "user", "And the coupon?") };
+        view.update(cx, |view, cx| view.add(Place::Latest, page((1..=60).map(said).collect()), false, false, cx));
+        cx.run_until_parked();
+        words_at(cx);
+        for step in 0..150 {
+            match step {
+                70 => cx.simulate_resize(size(px(500.), px(500.))),
+                90 => cx.update(|window, cx| gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx)),
+                _ => {}
+            }
+            cx.run_until_parked();
+            view.update(cx, |view, cx| {
+                assert!(step == 0 || view.scroller.read(cx).is_scrolled_up(), "step {step}");
+                assert!(view.texts.len() < 3 * AHEAD, "only those near the view are kept");
+            });
+            let before = words_at(cx).1;
+            let delta = ScrollDelta::Pixels(point(px(0.), px(100.)));
+            cx.simulate_event(ScrollEvent { position: point(px(300.), px(100.)), delta, ..Default::default() });
+            for frame in ["first", "last"] {
+                let after = words_at(cx).1;
+                let stays = before.iter().filter(|y| **y < px(400.)).all(|y| after.iter().any(|at| (*at - *y - px(100.)).abs() < px(1.)));
+                assert!(stays, "step {step}, {frame} frame: from {before:?} to {after:?}");
+                cx.run_until_parked();
+            }
+        }
     }
 
     #[gpui_kit::test]

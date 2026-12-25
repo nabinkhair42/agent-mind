@@ -21,10 +21,12 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [x] A session that the person stopped in Claude Code says that it waits for them
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other
 - [x] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
-- [x] Words appear as they come, where the agent allows a second program to follow. Built for OpenCode and for VS Code, and for Codex in `claude-sessions`. Elsewhere the page says that the agent is at work
+- [x] Words appear as they come, where the agent allows a second program to follow. Built for OpenCode and for VS Code, and for Claude Code with the add-on. A finished Codex session shows whole messages. Elsewhere the page says that the agent is at work
 - [x] **Sub-agents are as live as the session.** An open sub-agent shows its thinking, its words and what it does at the moment, and its row in the list says the step it is at. The owner asked for this on 25 December 2026
 - [x] The time and duration of a turn are shown
 - [x] Streamed text passes the secret filter too, also when a secret comes in two pieces
+
+Claude Code, on branch `claude-sessions` (25 December 2026): a session with the mod passes thinking, words and tools on piece by piece, a waiting follow-up can go into the running turn, and a follow-up leaves as soon as the session is free. Sub-agents are left out of the stream.
 
 ## Facts
 

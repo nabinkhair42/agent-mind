@@ -6,8 +6,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 Work is joined in the branch `next` (`../new-feature-next`) first, tested there as a whole and looked at in the window, and then goes into `main`.
 
-- **Joined on 25 December and in `main`:** `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro`, `reconnect` (with `many-check`), `prompt-window` (with `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live`. All tests and the lint pass on macOS, and every page was looked at in dark, light and narrow with made-up data. Not tried: Linux and Windows.
-- **Comes next:** `claude-sessions` (holds `codex-sessions`). Then the app for the owner.
+- **Joined on 25 December and in `main`:** `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro`, `reconnect` (with `many-check`), `prompt-window` (with `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live`, `claude-sessions` (with `codex-sessions`). All tests and the lint pass on macOS, and every page was looked at in dark, light and narrow with made-up data. Not tried: Linux and Windows.
+- **Comes next:** the app for the owner. No branch with finished work is left; `windows-team` stays for building on Windows.
 
 | What | Branch | Next step |
 |---|---|---|
@@ -22,7 +22,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Prompt box, window, as in drawing A | none, merged | Finished: 17 faults found by a strict reader are corrected. Left: dragging rows and "Open VS Code" were not tried; the last row of a long `@` list is slightly cut |
 | Model and effort (issue 31) | none, merged | Finished for New task. In an open session both are only shown |
 | What the agent did in a conversation (issue 32) | none, merged | Finished: thoughts and steps open from one quiet line, also in sessions from before. They are read from the agent's transcript when somebody opens the line |
-| A package for the owner's Mac | none | Built from `d0a7db1`. The next one follows when the follow-ups are joined |
+| A package for the owner's Mac | none | Built from `d0a7db1`. The follow-ups are joined now, so the next one follows |
 | Search: each session once, at most three lines for each, and commands such as New task | none, merged | Left: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | none, merged | Left: one real try of Open in |
 | A card beside a session in the sidebar, as in Codex (issue 36) | none, merged | Finished, with "14 more projects" |
@@ -34,8 +34,8 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Kiro (16) | none, merged | Read only. Built from public facts: check one real session of each kind first |
 | Antigravity: new tasks and follow-ups (15) | none | Read only for now |
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none, merged | The button "Add it" is there. Tried with a stand-in for Claude Code only |
-| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | none, merged | Built and tried with stand-ins: thinking, the time of a turn, words as they come, and live sub-agents. Left: a real answer in the open window, and the jump to the end when somebody scrolls up to a long answer |
-| Write to a finished session, and it goes on (issue 37) | `claude-sessions` | Merged for OpenCode and Copilot in VS Code. Claude Code and Codex are written and tested; two points of the security reading are open: a teammate and unknown rights, and a session that was stopped while AgentMind was closed |
+| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | none, merged | Built and tried with stand-ins: thinking, the time of a turn, words as they come, and live sub-agents. Left: a real answer in the open window |
+| Write to a finished session, and it goes on (issue 37) | none, merged | Built for Claude Code, Codex, OpenCode and Copilot in VS Code, and read for security. Tried with stand-ins and stand-in models only. A teammate's follow-up starts a finished session only in Claude Code, and in Codex with known limited rights: the owner decides whether that stays so |
 | What the same session showed better in Codex (issue 38) | none, merged | Everything but the time of a message is merged |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none, merged | "Sent" needs the agent's own record. A message whose record can never be read waits for up to 7 days, and only the log says why |
 
