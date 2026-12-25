@@ -1,10 +1,10 @@
-//! The rows of the sidebar: the pinned sessions, and each project with its open ones.
+//! The rows of the sidebar: the pinned sessions, and each project with its latest ones.
 
 use crate::board::Column;
 use crate::graph::{Session, State};
 use crate::kept::project_pin;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -13,18 +13,30 @@ pub enum Line {
     Pinned,
     Project { name: String, open: usize },
     Session(Arc<Session>),
-    /// So many projects without an open session. They stand below it while it is open.
+    /// The last row of a project that has more sessions than it shows, or shows them all.
+    Rest { project: String, open: bool },
+    /// So many projects are not shown. While they are, this is the last row.
     More { count: usize, open: bool },
 }
 
-/// So many projects without an open session need no row to stand behind.
+/// What the person opened. Not at a start, and nothing remembers it.
+#[derive(Default)]
+pub struct Unfolded {
+    pub projects: bool,
+    /// The projects that show all their sessions.
+    pub sessions: HashSet<String>,
+}
+
+/// So many projects are listed also without an open session, and so many sessions of a project also when they are finished.
+const SOME: usize = 5;
+/// So many projects need no row to stand behind.
 const FEW: usize = 2;
 
 /// Pinned sessions stand first, in the order of `pinned`, and not again below their project. Pinned projects are the first
-/// of the projects, also without an open session. A finished session has no other row, but the
-/// one on screen always has one. Projects without an open session, a pin or the page on screen (`current` is its session,
-/// `project` its project) stand at the end behind one row, and below it with `all`. When nothing is open, all are listed.
-pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>, project: Option<&str>, all: bool) -> Vec<Line> {
+/// of the projects. Those with an open session, a pin or the page on screen (`current` is its session, `project` its
+/// project) are always listed, and the others stand behind the last row. Below a project its open sessions and the one on
+/// screen always have a row, and the latest finished ones fill it up.
+pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>, project: Option<&str>, unfolded: &Unfolded) -> Vec<Line> {
     let mut sorted: Vec<&Arc<Session>> = sessions.iter().collect();
     // As on the board: column by column, latest activity first, by the minute.
     sorted.sort_by_key(|s| (Column::of(s) as usize, Reverse(s.at / 60), &s.id));
@@ -49,22 +61,33 @@ pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>
     let quiet = |group: &[&Arc<Session>]| {
         project != Some(group[0].project.as_str()) && pin(group) == pinned.len() && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
     };
-    let count = groups.iter().filter(|group| quiet(group)).count();
-    let folded = count > FEW && sessions.iter().any(|s| open(s));
-    if folded {
+    let count = groups.len() - groups.iter().filter(|group| !quiet(group)).count().max(SOME.min(groups.len()));
+    if count > FEW && !unfolded.projects {
         groups.sort_by_key(|group| quiet(group));
+        groups.truncate(groups.len() - count);
     }
-    let first = groups.len() - count;
-    for (ix, group) in groups.into_iter().enumerate() {
-        if folded && ix == first {
-            lines.push(Line::More { count, open: all });
-            if !all {
-                break;
-            }
+    for group in groups {
+        let name = &group[0].project;
+        lines.push(Line::Project { name: name.clone(), open: group.iter().filter(|s| open(s)).count() });
+        let below: Vec<_> = group.iter().filter(|s| !pinned.contains(&s.id)).collect();
+        let always = |s: &Session| open(s) || current == Some(&s.id);
+        let mut free = SOME.saturating_sub(below.iter().filter(|s| always(s)).count());
+        let mut shown = below.clone();
+        shown.retain(|s| {
+            let fills = !always(s) && free > 0;
+            free -= fills as usize;
+            fills || always(s)
+        });
+        // A row for a single one would take its place.
+        let more = below.len() > shown.len() + 1;
+        let all = unfolded.sessions.contains(name);
+        lines.extend(if more && !all { shown } else { below }.into_iter().map(|s| Line::Session((*s).clone())));
+        if more {
+            lines.push(Line::Rest { project: name.clone(), open: all });
         }
-        lines.push(Line::Project { name: group[0].project.clone(), open: group.iter().filter(|s| open(s)).count() });
-        let below = group.into_iter().filter(|s| (open(s) || current == Some(&s.id)) && !pinned.contains(&s.id));
-        lines.extend(below.cloned().map(Line::Session));
+    }
+    if count > FEW {
+        lines.push(Line::More { count, open: unfolded.projects });
     }
     lines
 }
@@ -125,12 +148,12 @@ mod tests {
         assert!(!hold(&mut [], &after));
         // At launch, also with a pin or a follow-up that failed.
         let unknown = [session("a", "shop", 9, State::Finished)];
-        assert!(!hold(&mut lines(&unknown, &[], None, None, false), &after));
-        assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, false), &after));
+        assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &after));
+        assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &after));
         let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
-        assert!(!hold(&mut lines(&failed, &[], None, None, false), &after));
-        assert!(hold(&mut lines(&unknown, &[], None, None, false), &unknown));
-        let mut held = lines(&before, &[], None, None, false);
+        assert!(!hold(&mut lines(&failed, &[], None, None, &Unfolded::default()), &after));
+        assert!(hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown));
+        let mut held = lines(&before, &[], None, None, &Unfolded::default());
         assert!(hold(&mut held, &after));
         assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
     }
@@ -140,6 +163,7 @@ mod tests {
             Line::Pinned => "Pinned".into(),
             Line::Project { name, open } => format!("{name}:{open}"),
             Line::Session(s) => s.id.clone(),
+            Line::Rest { open, .. } => format!("rest:{open}"),
             Line::More { count, open } => format!("more:{count}:{open}"),
         };
         lines.into_iter().map(name).collect::<Vec<_>>().join(" ")
@@ -155,35 +179,45 @@ mod tests {
         ];
         let names = |pinned: &[&str], current| {
             let pinned: Vec<_> = pinned.iter().map(|id| id.to_string()).collect();
-            read(lines(&sessions, &pinned, current, None, false))
+            read(lines(&sessions, &pinned, current, None, &Unfolded::default()))
         };
-        assert_eq!(names(&[], None), "shop:1 busy api:1 ready blog:0");
-        assert_eq!(names(&[], Some("old")), "shop:1 busy old api:1 ready blog:0");
-        assert_eq!(names(&["ready", "old", "gone"], Some("old")), "Pinned ready old shop:1 busy api:1 blog:0");
+        assert_eq!(names(&[], None), "shop:1 busy old api:1 ready blog:0 done");
+        assert_eq!(names(&["ready", "old", "gone"], Some("old")), "Pinned ready old shop:1 busy api:1 blog:0 done");
     }
 
     #[test]
-    fn projects_without_an_open_session_stand_behind_one_row() {
-        let sessions = [
-            session("busy", "shop", 1, State::Working),
-            session("a", "api", 9, State::Finished),
-            session("b", "blog", 8, State::Finished),
-            session("c", "cart", 7, State::Finished),
-            session("d", "docs", 6, State::Finished),
-        ];
-        let rows = |pinned: &[String], current, project, all| read(lines(&sessions, pinned, current, project, all));
-        assert_eq!(rows(&[], None, None, false), "shop:1 busy more:4:false");
-        assert_eq!(rows(&[], None, None, true), "shop:1 busy more:4:true api:0 blog:0 cart:0 docs:0");
-        // A pin and the page on screen stay above the row.
-        assert_eq!(rows(&["b".into()], None, None, false), "Pinned b shop:1 busy blog:0 more:3:false");
-        assert_eq!(rows(&[], Some("c"), None, false), "shop:1 busy cart:0 c more:3:false");
-        assert_eq!(rows(&[], None, Some("docs"), true), "shop:1 busy docs:0 more:3:true api:0 blog:0 cart:0");
+    fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
+        let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Finished)).collect();
+        let mut unfolded = Unfolded::default();
+        assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 rest:false");
+        // The one on screen always has a row, and a single one needs no other row to stand behind.
+        assert_eq!(read(lines(&sessions, &[], Some("f1"), None, &unfolded)), "shop:0 f7 f6 f5 f4 f1 rest:false");
+        assert_eq!(read(lines(&sessions[1..], &[], None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 f2");
+        sessions.extend((1..=6).map(|at| session(&format!("w{at}"), "shop", at, State::Working)));
+        assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
+        unfolded.sessions.insert("shop".into());
+        assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 f7 f6 f5 f4 f3 f2 f1 rest:true");
+    }
+
+    #[test]
+    fn many_projects_stand_behind_the_last_row() {
+        let mut sessions = vec![session("busy", "shop", 1, State::Working)];
+        sessions.extend("abcdefgh".chars().enumerate().map(|(ix, id)| session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Finished)));
+        let rows = |pinned: &[String], current, project, projects| {
+            let rows = lines(&sessions, pinned, current, project, &Unfolded { projects, ..Unfolded::default() });
+            read(rows.into_iter().filter(|line| !matches!(line, Line::Session(_))).collect())
+        };
+        assert_eq!(rows(&[], None, None, false), "shop:1 A:0 B:0 C:0 D:0 more:4:false");
+        // The row goes to the end, and a click on a project moves nothing.
+        assert_eq!(rows(&[], None, None, true), "shop:1 A:0 B:0 C:0 D:0 E:0 F:0 G:0 H:0 more:4:true");
+        assert_eq!(rows(&[], None, Some("G"), true), rows(&[], None, None, true));
+        // A pin and the page on screen are always listed.
+        assert_eq!(rows(&["h".into()], None, Some("G"), false), "Pinned shop:1 G:0 H:0 A:0 B:0 more:4:false");
+        assert_eq!(rows(&[], Some("f"), None, false), "shop:1 F:0 A:0 B:0 C:0 more:4:false");
         // Pinned projects come first in the order of their pins, and one that is gone changes nothing.
-        let pins = ["docs", "gone", "blog"].map(project_pin);
-        assert_eq!(rows(&pins, None, None, false), "docs:0 blog:0 shop:1 busy api:0 cart:0");
-        assert_eq!(rows(&pins[..1], None, None, false), "docs:0 shop:1 busy more:3:false");
-        // For two it is not worth it, and with nothing open the sidebar would be empty.
-        assert_eq!(rows(&["b".into()], None, Some("docs"), false), "Pinned b shop:1 busy api:0 blog:0 cart:0 docs:0");
-        assert_eq!(read(lines(&sessions[1..], &[], None, None, false)), "api:0 blog:0 cart:0 docs:0");
+        let pins = ["H", "gone", "B"].map(project_pin);
+        assert_eq!(rows(&pins, None, None, false), "H:0 B:0 shop:1 A:0 C:0 more:4:false");
+        // For two it is not worth it.
+        assert_eq!(read(lines(&sessions[..7], &[], None, None, &Unfolded::default())), "shop:1 busy A:0 a B:0 b C:0 c D:0 d E:0 e F:0 f");
     }
 }

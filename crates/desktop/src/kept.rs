@@ -221,7 +221,7 @@ pub(crate) mod tests {
         let all = [open.clone(), other].map(Arc::new);
         assert!(!kept.wake(&all));
         let listed = kept.listed(&all);
-        assert!(!lines(&listed, &[], None, None, false).iter().any(|line| matches!(line, Line::Session(s) if s.id == "open")));
+        assert!(!lines(&listed, &[], None, None, &crate::sidebar::Unfolded::default()).iter().any(|line| matches!(line, Line::Session(s) if s.id == "open")));
         assert_eq!(columns(&listed, None, 300).concat().len(), 1);
 
         let asks = Session { needs_you: Some("permission".into()), ..open.clone() };
