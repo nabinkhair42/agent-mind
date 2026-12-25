@@ -202,6 +202,12 @@ pub fn stopped(conn: &Connection, session: &str) -> Result<bool> {
     conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND paused IS NOT NULL AND why = 'stopped')")?.query_row([session], |r| r.get(0))
 }
 
+/// Whether the person let a session go on after its last turn stopped, and it has not answered since.
+pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
+    let sql = format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND t.paused IS NOT NULL AND NOT ({PAUSED}))");
+    conn.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
+}
+
 /// Notes that a session stopped just now, when somebody else knows it before its transcript does. Used-up credit stays the
 /// reason when all that is known now is an error. That the person let it go on was for the stop before.
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
@@ -257,7 +263,7 @@ mod tests {
         go_on(&store.conn, "s").unwrap();
         turn.save(&store.conn, "s").unwrap();
         assert_eq!(why(&store), None, "the reader does not take back what the person said");
-        assert!(stopped(&store.conn, "s").unwrap() && paused(&store.conn).unwrap()["s"].over);
+        assert!(went_on(&store.conn, "s").unwrap() && stopped(&store.conn, "s").unwrap() && paused(&store.conn).unwrap()["s"].over);
 
         // It stops again in this very second, and the person goes on in the same one.
         stops(&store.conn, "s", Why::Stopped).unwrap();
@@ -278,6 +284,8 @@ mod tests {
         assert_ne!(turn, Turn::default(), "that was said before");
         turn.answers(&at("+3 seconds"));
         assert_eq!(turn, Turn::default());
+        turn.save(&store.conn, "s").unwrap();
+        assert!(!went_on(&store.conn, "s").unwrap());
     }
 
     #[test]

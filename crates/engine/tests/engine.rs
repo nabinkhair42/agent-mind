@@ -266,7 +266,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
 
     // Asked twice without an answer, nobody can say that its session is finished.
-    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(is_open));
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| is_open(&s)));
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();

@@ -331,7 +331,7 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
-                    joinable: false,
+                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                     rights: None,
                 });
@@ -837,11 +837,13 @@ mod tests {
                 can_send: true,
                 blocked: None,
                 paused: None,
+                joins: true,
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
         let used = |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
         assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
+        assert!(!sessions[0].joinable, "it waits for the person");
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
             got,

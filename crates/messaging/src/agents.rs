@@ -371,6 +371,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
+        joins: false,
     })
 }
 

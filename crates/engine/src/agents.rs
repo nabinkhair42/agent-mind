@@ -301,6 +301,20 @@ impl Agents {
         Ok(())
     }
 
+    pub fn send_now(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        messaging::send_now(store, bare(session), id)?;
+        self.wake();
+        Ok(())
+    }
+
+    pub fn hold_followup(&self, store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
+        messaging::hold(store, bare(session), id, held)?;
+        if !held {
+            self.wake();
+        }
+        Ok(())
+    }
+
     pub fn remove_followup(&self, store: &Store, session: &str, id: i64) -> Res<()> {
         messaging::remove(store, bare(session), id)?;
         self.wake();
@@ -318,9 +332,8 @@ impl Agents {
 /// Leaves out what was delivered, and a failure that was sent again since.
 /// `names` is what `Store::computers` returns.
 fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
-    // By their ids, because a later one can have been moved before it.
-    let texts: Vec<(i64, String)> = all.iter().map(|q| (q.id, q.text.clone())).collect();
-    all.retain(|q| !(q.status.starts_with("failed") && texts.iter().any(|(id, text)| *id > q.id && *text == q.text)));
+    let again: HashSet<i64> = all.iter().filter_map(|q| q.again).collect();
+    all.retain(|q| !(q.status.starts_with("failed") && again.contains(&q.id)));
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
@@ -540,7 +553,7 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None, joins: s.joins }
 }
 
 fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {
@@ -593,7 +606,7 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, given: None, theirs: false, computer: None, there: false, at: Some(7), until: None };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, given: None, theirs: false, computer: None, there: false, at: Some(7), until: None, again: None };
         let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
         let followup = |q| super::followup(q, &names);
         let one = |status: &str| followup(queued(status, "hi"));
@@ -601,9 +614,9 @@ mod tests {
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
         // The one that was sent again was moved before another failure and its own first try.
-        let all = [(7, "waiting", "hi"), (2, "failed: a", "hi"), (3, "failed: b", "other")];
-        let all = all.map(|(id, status, text)| messaging::Queued { id, ..queued(status, text) });
-        assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3]);
+        let all = [(7, "waiting", Some(2)), (2, "failed: a", None), (3, "failed: b", None)];
+        let all = all.map(|(id, status, again)| messaging::Queued { id, again, ..queued(status, "hi") });
+        assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3], "the same words that nobody sent again");
         let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
         assert_eq!((secret.text.as_str(), secret.editable, secret.hidden), ("use [secret removed: GitHub token]", false, true));
         assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable && !one("waiting").unwrap().hidden);
@@ -630,7 +643,7 @@ mod tests {
             messaging::enqueue(&store, session, text).unwrap();
         }
         // The first was sent again since, and the last was delivered.
-        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
+        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET again = 1 WHERE id = 4; UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
         let mut all = agents.queues(&store).unwrap();
         assert_eq!(all["session:a"].iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);
         for session in ["session:a", "session:b", "session:c", "session:none"] {
