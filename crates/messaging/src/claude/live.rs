@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(take(json!({ "kind": "thinking", "index": 0, "text": "first.\n" })), (Some(Doing::Thinks(String::new())), "I look first.".into(), vec![]));
         take(json!({ "kind": "text", "index": 1, "text": "One\n" }));
         assert_eq!(take(json!({ "kind": "text", "index": 1, "text": "Two\n" })).2, ["One\nTwo"]);
-        take(json!({ "kind": "tool", "index": 2, "id": "t", "name": "Read" }));
+        assert_eq!(take(json!({ "kind": "tool", "index": 2, "id": "t", "name": "Read" })).0, Some(Doing::Uses(Kind::Read, String::new())));
         take(json!({ "kind": "input", "index": 2, "json": r#"{"file_path":"/shop/"# }));
         take(json!({ "kind": "input", "index": 2, "json": r#"cart.rs"}"# }));
         assert_eq!(take(json!({ "kind": "stop" })).0, Some(Doing::Uses(Kind::Read, "cart.rs".into())));

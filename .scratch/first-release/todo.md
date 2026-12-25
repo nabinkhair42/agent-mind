@@ -11,7 +11,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 
 | What | Branch | Next step |
 |---|---|---|
-| Steps and agents of a session on another computer (issue 39) | `remote-steps` | In work. The owner decided: they are shown |
+| Steps and agents of a session on another computer (issue 39) | none, merged | A running session there shows its steps as they come. Steps have plain names, and a command, search or started agent opens to its result. Both computers need the new AgentMind. Left: try it between the Mac and the PC; steps of OpenCode, Antigravity and Kiro do not open |
 | Pictures and files in the prompt box | `attachments` | In work |
 | Another model and strength in an open session | `models` | In work |
 | What the reviewers found in the window | `window-fixes` | In work |

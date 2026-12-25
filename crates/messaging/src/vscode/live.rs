@@ -180,7 +180,7 @@ pub(super) mod tests {
         let ran = |command: &str| Some(Doing::Uses(Kind::Ran, command.into()));
         let steps = [
             (json!({ "type": "chat/turnStarted", "startedAt": "2026-01-02T03:04:05.000Z" }), Some(Doing::Works), ""),
-            (json!({ "type": "chat/toolCallStart", "toolCallId": "a", "toolName": "bash" }), Some(Doing::Uses(Kind::Used, "bash".into())), ""),
+            (json!({ "type": "chat/toolCallStart", "toolCallId": "a", "toolName": "bash" }), Some(Doing::Uses(Kind::Ran, String::new())), ""),
             (json!({ "type": "chat/toolCallReady", "toolCallId": "a", "toolInput": "ls -l" }), Some(Doing::Asks), ""),
             (json!({ "type": "chat/toolCallConfirmed", "toolCallId": "a", "approved": true }), ran("ls -l"), ""),
             (json!({ "type": "chat/toolCallComplete", "toolCallId": "a" }), Some(Doing::Works), ""),
@@ -188,7 +188,7 @@ pub(super) mod tests {
             (json!({ "type": "chat/inputCompleted", "requestId": "q" }), Some(Doing::Works), ""),
             (json!({ "type": "chat/responsePart", "part": { "kind": "markdown", "id": "m", "content": "There " } }), Some(Doing::Works), "There"),
             (json!({ "type": "chat/delta", "partId": "m", "content": "are three" }), Some(Doing::Works), "There are"),
-            (json!({ "type": "chat/toolCallStart", "toolCallId": "b", "toolName": "bash" }), Some(Doing::Uses(Kind::Used, "bash".into())), "There are three"),
+            (json!({ "type": "chat/toolCallStart", "toolCallId": "b", "toolName": "bash" }), Some(Doing::Uses(Kind::Ran, String::new())), "There are three"),
             (json!({ "type": "chat/toolCallReady", "toolCallId": "b", "toolInput": "pwd", "confirmed": "setting" }), ran("pwd"), "There are three"),
             (json!({ "type": "chat/responsePart", "part": { "kind": "markdown", "id": "n", "content": ", all done" } }), ran("pwd"), "There are three, all"),
             (json!({ "type": "chat/turnComplete", "duration": 9 }), None, "There are three, all done"),
@@ -204,6 +204,6 @@ pub(super) mod tests {
         let half = json!({ "toolCallId": "k", "toolName": "bash", "status": "streaming", "toolInput": "export GITHUB_TOKEN=ghp_a1B2a1" });
         let mut turn = Turn::default();
         told.joined(&json!({ "responseParts": [{ "kind": "toolCall", "toolCall": half }] })).into_iter().for_each(|(did, at)| turn.take(did, at));
-        assert_eq!(turn.live(now()).doing, Some(Doing::Uses(Kind::Used, "bash".into())));
+        assert_eq!(turn.live(now()).doing, Some(Doing::Uses(Kind::Ran, String::new())));
     }
 }

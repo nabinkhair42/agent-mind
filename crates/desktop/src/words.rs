@@ -571,6 +571,7 @@ pub fn doing(doing: &Doing) -> String {
         Doing::Thinks(title) => title.clone(),
         Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
         Doing::Asks => "Needs you".into(),
+        Doing::Uses(kind, about) if let Some(words) = bare(*kind, about, true) => words.into(),
         Doing::Uses(kind, about) => {
             let between = if *kind == Kind::Asked && !about.is_empty() { ": " } else { " " };
             [step(*kind, true), about].join(between).trim().into()
@@ -600,6 +601,31 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
         (Kind::Committed, true) => "Committing",
         (Kind::Committed, false) => "Committed",
     }
+}
+
+/// A step whose words say it all: its command or file is not known yet, or it used one of the agent's own tools, whose name
+/// says nothing to a person.
+pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
+    let (now, done) = match (kind, text) {
+        (Kind::Ran, "") => ("Running a command", "Ran a command"),
+        (Kind::Read, "") => ("Reading a file", "Read a file"),
+        (Kind::Searched, "") => ("Searching", "Searched"),
+        (Kind::Changed, "") => ("Changing a file", "Changed a file"),
+        (Kind::Used, name) => match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+            "taskstop" | "killshell" | "killbash" => ("Stopping a background task", "Stopped a background task"),
+            "taskoutput" | "bashoutput" => ("Reading the output of a background task", "Read the output of a background task"),
+            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" => ("Updating the plan", "Updated the plan"),
+            "taskget" | "tasklist" | "todoread" => ("Reading the plan", "Read the plan"),
+            "toolsearch" => ("Looking for a tool", "Looked for a tool"),
+            "skill" => ("Using a skill", "Used a skill"),
+            "webfetch" => ("Reading a web page", "Read a web page"),
+            "askuserquestion" => ("Asking you a question", "Asked you a question"),
+            "exitplanmode" => ("Showing you a plan", "Showed you a plan"),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(if running { now } else { done })
 }
 
 /// What stands beside the mark of an agent that works when nobody knows more. It is no step, and changes now and then.

@@ -13,7 +13,7 @@ mod questions;
 
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
-pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, Paused, RETRY};
+pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, Paused, RETRY, Work};
 
 use agentmind::store::{Store, held};
 use agentmind::team::{Apart, Peer};

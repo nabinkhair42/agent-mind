@@ -3,9 +3,9 @@
 use super::live::{Following, Picture};
 use super::files::{PictureRead, chip, in_line, sent_pictures};
 use super::links::Rich;
-use super::{OpenSession, Shared, icons, parts, secret};
+use super::{Backend, OpenSession, Shared, icons, parts, secret};
 use crate::theme;
-use agentmind_desktop::app::{Steps, shown_path};
+use agentmind_desktop::app::{Output, Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Session, Step};
@@ -18,6 +18,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -98,6 +99,8 @@ pub enum What {
     Step(Shown),
     /// What a thought says, which is the body of its row.
     Text,
+    /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
+    Printed { asked: SharedString, quiet: SharedString, text: SharedString },
     Note(SharedString),
 }
 
@@ -115,6 +118,8 @@ pub struct Shown {
     last: SharedString,
     /// The path to show the changes of, as the graph has it.
     file: Option<String>,
+    /// By which what came back is read when somebody opens the step.
+    pub opens: Option<String>,
 }
 
 /// What stands below the last message. It has the same height with and without a line, so nothing jumps.
@@ -341,9 +346,17 @@ impl Transcript {
     fn read(&mut self, place: Place, cx: &mut Context<Self>) {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
-            let page = cx.background_spawn(async move { backend.messages(&session, place).map(rows) }).await;
+            let (engine, id) = (backend.clone(), session.clone());
+            let (page, theirs) = cx.background_spawn(async move {
+                let page = engine.messages(&id, place);
+                let theirs = page.as_ref().ok().filter(|_| id.contains(":@")).cloned();
+                (page.map(rows), theirs)
+            }).await;
             let _ = this.update(cx, |this, cx| {
                 this.task = None;
+                if let Some(page) = theirs {
+                    this.ask_there(session, page, cx);
+                }
                 match page {
                     Ok((rows, older, newer)) => this.add(place, rows, older, newer, cx),
                     Err(e) => {
@@ -357,6 +370,38 @@ impl Transcript {
                 cx.notify();
             });
         }));
+    }
+
+    /// Asks a teammate's computer which of these messages have steps to open. The conversation is there meanwhile.
+    fn ask_there(&self, session: String, page: Page, cx: &mut Context<Self>) {
+        let (backend, id) = (self.shared.backend.clone(), session.clone());
+        cx.spawn(async move |this, cx| {
+            // A problem is told when somebody opens a line, and by the live part.
+            let found = cx.background_spawn(async move { backend.work_there(&id, page).ok().flatten().map(|page| rows(page).0) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(rows) = found.filter(|_| this.session == Some(session)) {
+                    this.renew(rows, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts messages that are there already as they are known now.
+    fn renew(&mut self, new: Vec<Row>, cx: &mut Context<Self>) {
+        for new in new.chunk_by(|a, b| a.key == b.key) {
+            let Some(from) = self.rows.iter().position(|row| row.key == new[0].key) else { continue };
+            let end = from + self.rows[from..].iter().take_while(|row| row.key == new[0].key).count();
+            let new = renewed(&self.rows[from..end], new.to_vec());
+            // The text can be a newer one meanwhile.
+            if self.rows[from..end] != new[..] && self.rows[end - 1].body == new[new.len() - 1].body {
+                let count = new.len();
+                let up = self.scroller.read(cx).is_scrolled_up();
+                Rc::make_mut(&mut self.rows).splice(from..end, new);
+                self.resize(from..end, count, up, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn add(&mut self, place: Place, mut new: Vec<Row>, older: bool, newer: bool, cx: &mut Context<Self>) {
@@ -526,7 +571,9 @@ impl Transcript {
     /// Opens or closes one of the rows before a message.
     fn unfold(&mut self, key: i64, n: usize, cx: &mut Context<Self>) {
         if key == NOW {
-            self.live.iter_mut().for_each(|live| live.unfold_step(n));
+            if let Some((step, depth)) = self.live.as_mut().and_then(|live| live.unfold_step(n)) {
+                self.look_up(key, n, printed(key, n, depth, step), cx);
+            }
             self.settle(cx);
             return cx.notify();
         }
@@ -540,22 +587,38 @@ impl Transcript {
                 inner = done.inner.clone();
             }
             if open && inner.is_empty() {
-                let thought = matches!(done.what, What::Line { thought: true, .. });
-                self.look_up(key, thought, cx);
+                match &done.what {
+                    What::Step(Shown { opens: Some(step), .. }) => {
+                        let read = printed(key, n, done.depth, step.clone());
+                        self.look_up(key, n, read, cx);
+                    }
+                    what => {
+                        let thought = matches!(what, What::Line { thought: true, .. });
+                        self.look_up(key, n, move |backend, _| opened(key, thought, backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) })), cx);
+                    }
+                }
             }
         }
         self.replace(ix, ix + 1..end, inner, cx);
     }
 
-    /// Reads what the agent did before a message, for its line that was just opened.
-    fn look_up(&mut self, key: i64, thought: bool, cx: &mut Context<Self>) {
-        let backend = self.shared.backend.clone();
+    /// Reads what stands below a row that was just opened: what the agent did before a message, or what came back from a step.
+    fn look_up(&mut self, key: i64, n: usize, read: impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static, cx: &mut Context<Self>) {
+        let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         cx.spawn(async move |this, cx| {
-            let read = async move { opened(key, thought, backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) })) };
-            let inner = cx.background_spawn(read).await;
+            let owner = session.clone();
+            let inner = cx.background_spawn(async move { read(&backend, &owner) }).await;
             let _ = this.update(cx, |this, cx| {
-                // It may be closed again, or another session may be here.
-                let waits = |row: &Row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == 0 && done.open == Some(true) && done.inner.is_empty());
+                if this.session != Some(session) {
+                    return;
+                }
+                if key == NOW {
+                    this.live.iter_mut().for_each(|live| live.printed(n, inner.clone()));
+                    this.settle(cx);
+                    return cx.notify();
+                }
+                // It may be closed again.
+                let waits = |row: &Row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n && done.open == Some(true) && done.inner.is_empty());
                 let Some(ix) = this.rows.iter().position(waits) else { return };
                 let Some(done) = &mut Rc::make_mut(&mut this.rows)[ix].done else { return };
                 done.inner = inner.clone();
@@ -708,6 +771,26 @@ fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
     rows
 }
 
+/// Reads what came back from a step, for the row below it. The number after the one of a step is free.
+fn printed(key: i64, n: usize, depth: usize, step: String) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
+    move |backend, owner| vec![row(key, n + 1, depth + 1, came_back(backend.output(owner, &step)), Vec::new())]
+}
+
+fn came_back(read: Result<Option<Output>, String>) -> What {
+    let output = match read {
+        Ok(Some(output)) => output,
+        Ok(None) => return What::Note("It can no longer be read, because the agent's transcript is gone or was rewritten.".into()),
+        Err(why) => return What::Note(why.into()),
+    };
+    let quiet = match &output.text {
+        None => "The agent's transcript does not say what came back.".into(),
+        Some(text) if text.is_empty() => "Nothing came back.".into(),
+        Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
+        Some(_) => String::new(),
+    };
+    What::Printed { asked: output.asked.into(), quiet: quiet.into(), text: output.text.unwrap_or_default().into() }
+}
+
 pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
     Row { key, done: Some(Done { n, depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
 }
@@ -722,7 +805,11 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
     let one = |depth: usize, ix: usize| {
         let Now { step, runs } = &steps[ix];
         let says = (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
-        row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect())
+        let mut row = row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect());
+        if let Some(Done { what: What::Step(Shown { opens: Some(_), .. }), open, .. }) = &mut row.done {
+            *open = Some(false);
+        }
+        row
     };
     let looks = |now: &Now| matches!(now.step.kind, Kind::Read | Kind::Searched) && !now.step.failed;
     let changes = |now: &Now| now.step.kind == Kind::Changed && !now.step.failed;
@@ -753,7 +840,10 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
 
 /// A step in words.
 fn in_words(step: &Step, runs: bool) -> Shown {
+    // "Failed" stands before "running a command".
+    let bare = words::bare(step.kind, &step.text, runs || step.failed);
     let (text, rest) = match step.kind {
+        _ if bare.is_some() => (bare.filter(|_| step.failed).map(str::to_lowercase).unwrap_or_default(), String::new()),
         Kind::Read | Kind::Changed => name_of(&step.text),
         Kind::Committed => (shown_path(&step.text), step.more.clone()),
         _ => (shown_path(&step.text), String::new()),
@@ -762,7 +852,7 @@ fn in_words(step: &Step, runs: bool) -> Shown {
     let verb = match step.kind {
         Kind::Thought => words::thinking(runs, step.ms),
         _ if step.failed => "Failed".into(),
-        kind => words::step(kind, runs).into(),
+        kind => bare.unwrap_or_else(|| words::step(kind, runs)).into(),
     };
     Shown {
         kind: step.kind,
@@ -774,6 +864,7 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         took: if thought { String::new() } else { words::took(step.ms) }.into(),
         last: if step.failed { step.more.clone() } else { String::new() }.into(),
         file: (step.kind == Kind::Changed && !step.failed && !runs && !step.text.is_empty()).then(|| step.text.clone()),
+        opens: (step.opens() && !runs).then(|| step.id.clone()),
     }
 }
 
@@ -817,7 +908,19 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
             b.aria_expanded(open).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, n, cx)))
         })
     };
+    let mono = cx.theme().mono_font_family.clone();
+    // What a program said, on a ground of its own.
+    let block = || div().mb(theme::CLOSE).px(theme::NEAR).py(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted)
+        .font_family(mono.clone()).text_size(theme::SMALL).line_height(theme::CODE_LINE);
     let place = match &done.what {
+        What::Printed { asked, quiet, text } => {
+            let words = div()
+                .children((!asked.is_empty()).then(|| div().text_color(cx.theme().foreground).child(secret::whole("asked", asked, cx))))
+                .children((!quiet.is_empty()).then(|| div().font_family(cx.theme().font_family.clone()).child(quiet.clone())))
+                .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)));
+            // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
+            place.child(block().child(words.overflow_y_scrollbar().id(ElementId::from(format!("printed-{key}-{n}"))).max_h(theme::PRINTED)))
+        }
         What::Line { label, .. } => {
             let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
             let place = place.when(done.depth > 0, |d| d.pl(theme::SMALL_ICON + theme::CLOSE));
@@ -831,7 +934,6 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
         }
         What::Step(step) => {
             let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
-            let mono = cx.theme().mono_font_family.clone();
             let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(mono.clone()).text_size(theme::SMALL));
             // A long folder is cut before the name of the file, and a long message before the hash of the commit.
             let file = matches!(step.kind, Kind::Read | Kind::Changed) && !step.rest.is_empty();
@@ -858,19 +960,9 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
             };
             let took = div().flex_none().text_size(theme::SMALL).child(step.took.clone());
             let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(words)).child(took);
-            let lines = (!step.last.is_empty()).then(|| {
-                div()
-                    .ml(theme::SMALL_ICON + theme::CLOSE)
-                    .mb(theme::CLOSE)
-                    .px(theme::NEAR)
-                    .py(theme::CLOSE)
-                    .rounded(theme::SURFACE_RADIUS)
-                    .bg(cx.theme().muted)
-                    .font_family(mono)
-                    .text_size(theme::SMALL)
-                    .line_height(theme::CODE_LINE)
-                    .child(secret::whole("last", &step.last, cx))
-            });
+            // They stay until the whole is there.
+            let whole = done.open == Some(true) && next.is_some_and(|next| matches!(next.done, Some(Done { what: What::Printed { .. }, .. })));
+            let lines = (!step.last.is_empty() && !whole).then(|| block().ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
             place.child(line).children(lines)
         }
     };
@@ -1259,6 +1351,7 @@ mod tests {
                     What::Step(step) => [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into(),
                     What::Text => row.body.to_string(),
                     What::Note(note) => note.to_string(),
+                    What::Printed { asked, quiet, text } => format!("{asked} | {quiet} | {text}"),
                 };
                 format!("{}{what}{}", "  ".repeat(done.depth), if done.open.is_some() { " >" } else { "" })
             }
@@ -1279,6 +1372,37 @@ mod tests {
         let rows = page(vec![message(1, "user", "Count"), worked, thought(3, "Counting", true), thought(4, "", false)]);
         assert_eq!(read(&rows), ["Count", "Worked for 4 min · 2 files >", "Done.", "Thought for 3 s · Counting >", "Yes.", "Thought for 3 s", "Yes."]);
         assert_eq!(rows[2].ended.as_deref(), Some("14:05 · 4 min"));
+    }
+
+    #[test]
+    fn a_step_opens_to_what_came_back_when_it_is_over() {
+        let step = |id: &str, kind, text: &str| Step { id: id.into(), ..Step::new(kind, text) };
+        let now = |runs, step| Now { step, runs };
+        let list = [
+            now(false, step("a", Kind::Ran, "make")),
+            now(false, step("b", Kind::Changed, "a.rs")),
+            now(false, step("", Kind::Ran, "ls")),
+            now(false, step("c", Kind::Used, "TaskStop")),
+            now(false, Step { failed: true, ..step("d", Kind::Used, "TaskStop") }),
+            now(true, step("e", Kind::Ran, "")),
+        ];
+        assert_eq!(
+            read(&steps(NOW, &list)),
+            ["  Ran make >", "  Changed a.rs", "  Ran ls", "  Stopped a background task >", "  Failed stopping a background task >", "  Running a command"]
+        );
+        let live = |steps: &[Now]| Live { doing: Some(Doing::Works), steps: steps.to_vec(), ..Live::default() };
+        let mut following = Following::fixed(live(&list));
+        assert_eq!(following.unfold_step(2), Some(("a".into(), 1)));
+        let output = |text: Option<&str>, cut| came_back(Ok(Some(Output { asked: "make all".into(), text: text.map(Into::into), cut })));
+        following.printed(2, vec![row(NOW, 3, 2, output(Some("ok"), 120), Vec::new())]);
+        assert_eq!(read(&following.steps(&[]))[..2], ["  Ran make >", "    make all | … 120 earlier lines | ok"]);
+        // It stays open while the agent goes on, and closes with a click.
+        following.show(Picture::of(live(&[&list[..], &[now(false, step("f", Kind::Ran, "ls"))]].concat())));
+        assert_eq!(read(&following.steps(&[])).len(), 8);
+        assert_eq!(following.unfold_step(2), None);
+        assert_eq!(read(&following.steps(&[])).len(), 7);
+        assert!(matches!(output(None, 0), What::Printed { quiet, .. } if quiet.contains("does not say")));
+        assert!(matches!(came_back(Err("ben is offline.".into())), What::Note(why) if *why == *"ben is offline."));
     }
 
     #[test]

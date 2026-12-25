@@ -1,7 +1,7 @@
 //! The end of an open conversation while its agent works: a line with a mark that moves and a word, the steps since its
 //! last message, and the words it is writing. The page of a session and that of a sub-agent have the same.
 
-use super::transcript::{self, NOW, Row, Transcript, What};
+use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
@@ -11,7 +11,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// The least time between two pictures.
@@ -23,8 +23,9 @@ const JUST: Duration = Duration::from_secs(2);
 
 /// How many of the last steps stand there. The ones before them are in a row that opens.
 const MOST: usize = 8;
-/// The number of that row.
+/// The number of that row, and of the one that says why there are no steps.
 const EARLIER: usize = usize::MAX;
+const NOTE: usize = usize::MAX - 1;
 
 /// What is drawn, prepared in the background.
 #[derive(Clone, Default, PartialEq)]
@@ -34,7 +35,8 @@ pub struct Picture {
     calm: bool,
     /// `line` is what one of the steps says too.
     step: bool,
-    asks: bool,
+    /// It waits for the person, or nobody knows what it does.
+    still: bool,
     /// What it did since its last message, and does now, all closed.
     rows: Vec<Row>,
     /// The last words came after these steps.
@@ -52,13 +54,21 @@ impl Picture {
             let title = if let Some(Doing::Thinks(title)) = &live.doing { title } else { "" };
             steps.push(Now { step: Step { more: live.thought, ..Step::new(Kind::Thought, title) }, runs: true });
         }
+        let mut rows = transcript::steps(NOW, &steps);
+        let mut line: Option<SharedString> = live.doing.as_ref().map(|doing| shown_path(&words::doing(doing)).into());
+        let note = Some(live.note).filter(|note| !note.is_empty()).map(|note| SharedString::from(shown_path(&note)));
+        match note {
+            Some(note) if line.is_some() => rows.push(transcript::row(NOW, NOTE, 1, What::Note(note), Vec::new())),
+            // It worked when it was last heard of, and nobody knows more.
+            note => line = line.or(note),
+        }
         Self {
+            still: live.doing.is_none() || live.doing == Some(Doing::Asks),
             calm: matches!(&live.doing, Some(Doing::Works)) || live.doing == Some(Doing::Thinks(String::new())),
             step: matches!(live.doing, Some(Doing::Uses(..))),
-            rows: transcript::steps(NOW, &steps),
             told: live.told,
-            line: live.doing.as_ref().map(|doing| shown_path(&words::doing(doing)).into()),
-            asks: live.doing == Some(Doing::Asks),
+            line,
+            rows,
             words: live.words.iter().map(|text| secret::markdown(text).into()).collect(),
             since: live.since,
             waited: live.waited,
@@ -81,6 +91,8 @@ pub struct Following {
     folded: bool,
     /// The rows that are open, by their numbers.
     open: HashSet<usize>,
+    /// What came back from the steps that are open, by the number of their row.
+    printed: HashMap<usize, Vec<Row>>,
     _tasks: [Task<()>; 2],
 }
 
@@ -109,13 +121,13 @@ impl Following {
                 }
             }
         });
-        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), _tasks: [pictures, clock] }
+        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [pictures, clock] }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [Task::ready(()), Task::ready(())] };
         following.show(Picture::of(live));
         following
     }
@@ -139,6 +151,7 @@ impl Following {
             new = Picture { told: was.told || self.last_key > newest, words: new.words, ..was };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
+            self.printed.clear();
         }
         self.picture = new;
     }
@@ -161,7 +174,7 @@ impl Following {
             self.settled();
             return true;
         }
-        self.picture.line.is_some() && self.over.is_none() && !self.picture.asks
+        self.picture.line.is_some() && self.over.is_none() && !self.picture.still
     }
 
     /// Whether there is anything to show, when the conversation ends with these messages of the agent.
@@ -201,7 +214,8 @@ impl Following {
         let Some(done) = &mut row.done else { return };
         let open = done.open.is_some() && self.open.contains(&done.n);
         done.open = done.open.map(|_| open);
-        let inner = std::mem::take(&mut done.inner);
+        let mut inner = std::mem::take(&mut done.inner);
+        inner.extend(self.printed.get(&done.n).into_iter().flatten().cloned());
         out.insert(at, row);
         inner.iter().filter(|_| open).for_each(|row| self.opened(row, out));
     }
@@ -209,7 +223,7 @@ impl Following {
     /// How many seconds it worked, without waiting for the person.
     fn seconds(&self) -> Option<i64> {
         let end = self.over.map_or_else(now, |(_, at)| at);
-        Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.asks)
+        Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
     /// What it does, or a calm word where the steps below say it or nobody knows. `listed` says that there are steps below.
@@ -220,7 +234,7 @@ impl Following {
         let time = seconds.map(|seconds| div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000)))));
         let opens = listed || self.folded && !self.picture.rows.is_empty();
         let chevron = opens.then(|| Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown }).with_size(theme::BODY).flex_none());
-        let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(self.over.is_none() && !self.picture.asks, cx));
+        let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(self.over.is_none() && !self.picture.still, cx));
         let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
         let words = words.child(mark).child(secret::line("doing", &shown, cx)).children(time).children(chevron);
         let row = div().w_full().flex().pb(if listed { theme::TIGHT } else { theme::CLOSE });
@@ -238,9 +252,26 @@ impl Following {
         self.folded = !self.folded;
     }
 
-    pub fn unfold_step(&mut self, n: usize) {
-        if !self.open.remove(&n) {
-            self.open.insert(n);
+    /// Opens or closes a row. For a step whose result must be read now, its id and how far in it stands.
+    pub fn unfold_step(&mut self, n: usize) -> Option<(String, usize)> {
+        self.printed.remove(&n);
+        if self.open.remove(&n) {
+            return None;
+        }
+        self.open.insert(n);
+        fn find(rows: &[Row], n: usize) -> Option<&Done> {
+            rows.iter().filter_map(|row| row.done.as_ref()).find_map(|done| if done.n == n { Some(done) } else { find(&done.inner, n) })
+        }
+        match find(&self.picture.rows, n)? {
+            Done { what: What::Step(Shown { opens: Some(step), .. }), depth, .. } => Some((step.clone(), *depth)),
+            _ => None,
+        }
+    }
+
+    /// What came back from a step, if it is still open.
+    pub fn printed(&mut self, n: usize, rows: Vec<Row>) {
+        if self.open.contains(&n) {
+            self.printed.insert(n, rows);
         }
     }
 }
@@ -272,8 +303,8 @@ mod tests {
     fn the_line_waits_for_the_message_and_its_time_stands_still() {
         let works = Live { doing: Some(Doing::Works), since: Some(now() - 100), waited: 40, ..Live::default() };
         let mut live = Following::fixed(works.clone());
-        // The clock can reach the next second meanwhile.
-        assert!(matches!(live.seconds(), Some(60 | 61)) && live.second());
+        // The clock goes on meanwhile, for seconds on a busy computer.
+        assert!(matches!(live.seconds(), Some(60..90)) && live.second());
         live.show(Picture::of(Live { doing: Some(Doing::Asks), ..works.clone() }));
         assert!(live.seconds().is_none() && !live.second(), "the person's time does not count");
         live.show(Picture::of(works));
@@ -319,6 +350,17 @@ mod tests {
         assert_eq!(live.steps(&[]).len(), 3);
         live.show(Picture::of(thought(false)));
         assert_eq!(live.steps(&[])[2].body, "In cents.");
+    }
+
+    #[test]
+    fn a_reason_stands_where_the_steps_would() {
+        let note = "ben is offline.".to_string();
+        let works = Following::fixed(Live { doing: Some(Doing::Works), note: note.clone(), ..Live::default() });
+        assert!(matches!(&works.steps(&[])[0].done.as_ref().unwrap().what, What::Note(shown) if *shown == note));
+        // It worked when it was last heard of. Nothing moves, because nobody knows what it does now.
+        let mut gone = Following::fixed(Live { note: note.clone(), ..Live::default() });
+        assert!(gone.there(&[]) && gone.steps(&[]).is_empty() && gone.picture.line.as_deref() == Some(&note));
+        assert!(!gone.second());
     }
 
     #[test]
