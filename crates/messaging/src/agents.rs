@@ -1,11 +1,12 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
+use crate::codex;
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{BufRead, ErrorKind, Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -93,7 +94,7 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
 }
 
 /// False when one of the two cannot be read.
-fn older(version: &str, needed: &str) -> bool {
+pub fn older(version: &str, needed: &str) -> bool {
     let parts = |version: &str| version.split('-').next()?.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>();
     parts(version).zip(parts(needed)).is_some_and(|(version, needed)| version < needed)
 }
@@ -155,6 +156,12 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
 pub fn start_codex(folder: &Path, text: &str) -> Res<String> {
+    codex_exec(None, folder, text)
+}
+
+/// Starts a new session, or lets a finished one go on. Returns once Codex says which session it is. It runs to its end
+/// without AgentMind, also when AgentMind closes.
+pub fn codex_exec(session: Option<&str>, folder: &Path, text: &str) -> Res<String> {
     if !run("codex", &["login", "status"], None, QUICK)?.ok {
         return Err("Codex is not signed in on this computer. Run codex login there.".into());
     }
@@ -165,15 +172,20 @@ pub fn start_codex(folder: &Path, text: &str) -> Res<String> {
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, text, &log, file));
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(session, folder, text, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String> {
+fn codex_thread(session: Option<&str>, folder: &Path, text: &str, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
-        command.args(["exec", "--json", "-"]).current_dir(folder).stdin(Stdio::piped());
+        command.arg("exec");
+        if let Some(session) = session {
+            // It goes on also where no repository is, as the session did.
+            command.args(["resume", "--skip-git-repo-check", session]);
+        }
+        command.args(["--json", "-"]).current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
         Ok(())
     })?;
@@ -187,16 +199,22 @@ fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String
         // Lossy, because a message from Windows itself is not UTF-8.
         let printed = String::from_utf8_lossy(&std::fs::read(log)?).into_owned();
         if let Some(id) = thread_id(&printed) {
-            std::thread::spawn(move || child.wait()); // Collects the process when it ends.
+            let running = id.clone();
+            codex::began(&running);
+            std::thread::spawn(move || {
+                let _ = child.wait(); // Collects the process when it ends.
+                codex::ended(&running);
+            });
             return Ok(id);
         }
         if ended {
-            return Err(format!("Codex could not start the task: {}", printed.trim()).into());
+            let what = if session.is_some() { "continue this session" } else { "start the task" };
+            return Err(format!("Codex could not {what}: {}", printed.trim()).into());
         }
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Codex did not start the task in time.".into());
+            return Err("Codex did not start in time.".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -247,51 +265,6 @@ fn needs_you(row: &Value) -> Option<String> {
         None if row["status"] == "waiting" || row["state"] == "blocked" => "It needs you before it can continue.".into(),
         None => return None,
     })
-}
-
-/// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open.
-// shortcut: that folder is not documented, use a session list command when Codex has one.
-pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
-    let locks = home.join("thread-writer-locks");
-    let open: Vec<String> = std::fs::read_dir(&locks)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| is_locked(&entry.path()))
-        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".lock")?.to_string()))
-        .filter(|id| id.len() == 36) // Not `.coordination.lock`.
-        .collect();
-    if open.is_empty() {
-        return Vec::new(); // Skips listing every transcript.
-    }
-    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
-    open.into_iter()
-        .map(|id| {
-            let rollout = rollouts.iter().find(|(_, path)| path.to_string_lossy().contains(&format!("{id}.jsonl")));
-            let meta = rollout.and_then(|(_, path)| first_row(path)).unwrap_or_default();
-            LiveSession {
-                agent: Agent::Codex,
-                cwd: meta["payload"]["cwd"].as_str().unwrap_or_default().into(),
-                busy: None,
-                started_at: None,
-                needs_you: None,
-                can_send: true,
-                blocked: None,
-                session: id,
-            }
-        })
-        .collect()
-}
-
-/// A crash leaves the file behind without its lock, so the file alone proves nothing.
-fn is_locked(path: &Path) -> bool {
-    File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
-}
-
-fn first_row(path: &Path) -> Option<Value> {
-    let mut line = String::new();
-    ingest::open(path, 0).ok()?.read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
 }
 
 struct Output {
@@ -490,36 +463,5 @@ endLocal & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#;
         let pnpm = r#"@IF EXIST "%~dp0\node.exe" ( "%~dp0\node.exe" "%~dp0\5\codex.js" %* ) ELSE ( node "%~dp0\5\codex.js" %* )"#;
         assert_eq!(shim_target(pnpm), Some(r"5\codex.js"));
         assert_eq!(shim_target(r#"@"%~dp0\..\codex.cmd" %*"#), None);
-    }
-
-    #[test]
-    fn codex_sessions_are_the_locked_ones() {
-        let home = std::env::temp_dir().join(format!("agentmind-codex-{}", std::process::id()));
-        let (locks, day) = (home.join("thread-writer-locks"), home.join("sessions/2026/01/02"));
-        std::fs::create_dir_all(&locks).unwrap();
-        std::fs::create_dir_all(&day).unwrap();
-        let id = |n: u8| format!("00000000-0000-7000-8000-00000000000{n}");
-        let mut held = Vec::new();
-        for (n, source) in [(1, "cli"), (2, "vscode"), (3, "cli")] {
-            let row = format!(r#"{{"type":"session_meta","payload":{{"cwd":"/w{n}","source":"{source}"}}}}"#);
-            let file = day.join(format!("rollout-2026-01-02T03-04-05-{}.jsonl", id(n)));
-            if n == 1 {
-                // Codex keeps an old transcript compressed until something is added to it.
-                let packed = ruzstd::encoding::compress_to_vec((row + "\n").as_bytes(), ruzstd::encoding::CompressionLevel::Fastest);
-                std::fs::write(file.with_extension("jsonl.zst"), packed).unwrap();
-            } else {
-                std::fs::write(file, row + "\n").unwrap();
-            }
-            let lock = File::create(locks.join(format!("{}.lock", id(n)))).unwrap();
-            if n != 3 {
-                lock.lock().unwrap();
-                held.push(lock);
-            }
-        }
-        let mut got: Vec<_> = codex_sessions(&home).into_iter().map(|s| (s.session, s.cwd, s.can_send)).collect();
-        got.sort();
-        drop(held);
-        std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), true)]);
     }
 }
