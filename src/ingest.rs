@@ -5,7 +5,7 @@ use crate::secrets::clean;
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
-use crate::turns::{Turn, Why};
+use crate::turns::{Rights, Turn, Why};
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -257,8 +257,10 @@ impl Ingester {
             return Ok(false);
         }
         let key = plain.to_string_lossy();
-        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1), |r| r.get(0))? {
+        // A Codex session without `rights` is from a graph that did not look for them.
+        let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3
+            AND (?4 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, agent != Agent::Codex), |r| r.get(0))? {
             self.seen.insert(path.into(), state);
             return Ok(false);
         }
@@ -408,6 +410,12 @@ impl Ingester {
         let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
+        }
+        if agent == Agent::Codex && pass.last.rights.is_none() {
+            if start > 0 {
+                pass.last = codex_turns(path, pass.src.offset)?;
+            }
+            pass.last.rights.get_or_insert(None);
         }
         if !pass.subagent && pass.last != known {
             pass.last.save(&tx, &pass.src.session)?;
@@ -889,8 +897,13 @@ fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
 fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
     match row["type"].as_str() {
-        Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
-            pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
+        Some(kind @ ("session_meta" | "turn_context")) => {
+            if pass.src.cwd.is_empty() {
+                pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
+            }
+            if kind == "turn_context" {
+                pass.last.rights = Some(Rights::of_codex(p));
+            }
         }
         Some("event_msg") => {
             let at = row["timestamp"].as_str().unwrap_or_default();
@@ -939,6 +952,20 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// How the last turn went, from the part of a transcript that was read when nobody kept it.
+fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
+    static TURNS: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
+    let (mut pass, mut line, mut rows) = (Pass::new(Source::default(), None), Vec::new(), open(path, 0)?.take(end));
+    while rows.read_until(b'\n', &mut line)? > 0 {
+        if TURNS.is_match(&line) {
+            codex_events(&serde_json::from_slice(&line).unwrap_or_default(), &mut pass);
+        }
+        line.clear();
+    }
+    Ok(pass.last)
 }
 
 /// A turn of Codex ended with an error. The limit that is used up was named before that.
@@ -1289,6 +1316,8 @@ mod tests {
         assert_eq!(read_codex(ends("server_overloaded")), Some((Error, None)));
         read_codex(limits(12.));
         assert_eq!(read_codex(ends("api_key_spend_limit_exceeded")), Some((Credit, None)));
+        let context = json!({"type":"turn_context","timestamp":"2026-12-24T01:30:00.000Z","payload":{"sandbox_policy":{"type":"workspace-write"}}});
+        File::options().append(true).open(&codex).unwrap().write_all(format!("{context}\n").as_bytes()).unwrap();
 
         let (id, copilot) = ("c1", dir.join("session-state/c1/events.jsonl"));
         let mut read_copilot = |kind: &str, data: Value| read(Agent::Copilot, id, &copilot, json!({"type":kind,"data":data}));
@@ -1296,6 +1325,16 @@ mod tests {
         assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
         assert_eq!(read_copilot("session.error", json!({"errorType":"quota"})), Some((Credit, None)));
         assert_eq!(read_copilot("session.error", json!({"errorType":"query"})), Some((Error, None)));
+
+        // A graph from before the turns were kept looks for the last one once, and stores no message again.
+        let kept = "SELECT session || why || rights || started || ended FROM turn WHERE started <> ''";
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        let before = column(&store, kept);
+        assert!(before[0].contains("creditwrite2026"), "{before:?}");
+        store.conn.execute_batch("DELETE FROM turn WHERE started <> ''").unwrap();
+        assert!(Ingester::new().file(&mut store, Agent::Codex, &codex).is_ok() && column(&store, kept) == before);
+        let looked = store.conn.total_changes();
+        assert!(!Ingester::new().file(&mut store, Agent::Codex, &codex).unwrap() && store.conn.total_changes() == looked);
 
         // A transcript that is written anew says all of it again.
         std::fs::write(&claude, format!("{}\n", user("2026-12-24T02:00:00.000Z", "Fix the cart"))).unwrap();
