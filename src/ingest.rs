@@ -240,6 +240,8 @@ pub struct Ingester {
     seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
+    /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
+    pub(crate) only_notes: bool,
 }
 
 impl Ingester {
@@ -372,6 +374,7 @@ impl Ingester {
             }
             for (i, event) in events.into_iter().enumerate() {
                 match event {
+                    Event::Called(_) | Event::Returned(..) | Event::Edited(_) | Event::Ran(..) if self.only_notes => {}
                     Event::Called(id) => {
                         rows.insert(row_start, line.clone());
                         pass.src.calls.push((id, row_start));
@@ -402,7 +405,7 @@ impl Ingester {
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
                         pass.worked = false;
-                        said_in(&tx, &mut pass, who, &text, &at, &key)?
+                        said_in(&tx, &mut pass, who, if self.only_notes { "" } else { &text }, &at, &key)?
                     }
                     Event::Worked => {
                         if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
@@ -427,7 +430,7 @@ impl Ingester {
                 last_at = last_at.max(at.clone());
             }
         }
-        if !last_at.is_empty() && !pass.subagent {
+        if !last_at.is_empty() && !pass.subagent && !self.only_notes {
             let (session, project) = (pass.session.clone(), self.project(&tx, &pass.src.cwd)?);
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
@@ -447,6 +450,7 @@ impl Ingester {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
         }
         pass.src.used = Some(used);
+        pass.src.noted |= start == 0;
         let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
         index_now(&tx)?;

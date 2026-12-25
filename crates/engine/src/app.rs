@@ -327,7 +327,22 @@ impl App {
     }
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
+        if matches!(place, Place::Latest | Place::Around(_))
+            && let Err(e) = self.note_old_work(session)
+        {
+            eprintln!("agentmind: could not look for thoughts and steps in an old transcript: {e}");
+        }
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
+    }
+
+    /// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. The graph is
+    /// free for others while its transcript is read.
+    fn note_old_work(&self, session: &str) -> crate::agents::Res<()> {
+        let old = steps::unnoted(&self.graph()?.store().conn, session)?;
+        if let Some(notes) = old.map(|old| old.read()).transpose()?.flatten() {
+            notes.save(&mut self.graph()?.store())?;
+        }
+        Ok(())
     }
 
     /// What the agent did before a message, in its order. Most of it is read from the agent's transcript now, because the
