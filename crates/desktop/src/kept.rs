@@ -25,6 +25,9 @@ pub struct Kept {
     pub archived: BTreeMap<String, i64>,
     /// None of these works or needs the person: that has a sign of its own.
     pub unread: BTreeSet<String>,
+    /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
+    #[serde(skip)]
+    missed: Option<String>,
 }
 
 /// Why this session can be neither archived nor marked as unread now: it already says that it wants or will want the person.
@@ -100,20 +103,33 @@ impl Kept {
         }
     }
 
-    /// Marks the sessions of this computer that finished their work since `before`, but not the one on screen, and takes the
-    /// mark from those that work or need the person again. Says whether there were any.
-    pub fn notice(&mut self, before: &[Arc<Session>], now: &[Arc<Session>], on_screen: Option<&str>) -> bool {
+    /// Marks the sessions of this computer that finished their work since `before`, and takes the mark from those that work or
+    /// need the person again. The one on the page gets no mark while the person is `here` and sees it. Says whether there
+    /// were any.
+    pub fn notice(&mut self, before: &[Arc<Session>], now: &[Arc<Session>], page: Option<&str>, here: bool) -> bool {
         let worked = |s: &&Arc<Session>| s.computer.is_none() && Column::of(s) == Column::Working;
         let worked: BTreeSet<&str> = before.iter().filter(worked).map(|s| s.id.as_str()).collect();
         let was = self.unread.clone();
         for session in now {
             if stays(session).is_some() {
                 self.unread.remove(&session.id);
-            } else if worked.contains(session.id.as_str()) && on_screen != Some(&session.id) {
-                self.unread.insert(session.id.clone());
+            } else if worked.contains(session.id.as_str()) {
+                let open = page == Some(&session.id);
+                if !(open && here) {
+                    self.unread.insert(session.id.clone());
+                }
+                if open && !here {
+                    self.missed = Some(session.id.clone());
+                }
             }
         }
         self.unread != was
+    }
+
+    /// The person is back in the window, with this session on the page. Says whether that took a mark away. One that they
+    /// set themselves stays.
+    pub fn back(&mut self, page: Option<&str>) -> bool {
+        self.missed.take().is_some_and(|id| page == Some(&id) && self.unread.remove(&id))
     }
 
     /// `session` has the title that its agent gave it. That one comes back with an empty name.
@@ -219,21 +235,36 @@ pub(crate) mod tests {
         let at = |state| ["seen", "a", "b"].map(|id| Arc::new(session(id, 1, state)));
         let theirs = |state| [Arc::new(Session { computer: Some("Studio".into()), ..session("theirs", 1, state) })];
         let (busy, free) = (at(State::Working), at(State::Ready));
-        assert!(!kept.notice(&[], &free, None) && !kept.notice(&free, &busy, None), "only an end of work counts");
-        assert!(!kept.notice(&theirs(State::Working), &theirs(State::Ready), None), "a teammate's work is not this person's");
-        assert!(kept.notice(&busy, &free, Some("seen")));
+        assert!(!kept.notice(&[], &free, None, true) && !kept.notice(&free, &busy, None, true), "only an end of work counts");
+        assert!(!kept.notice(&theirs(State::Working), &theirs(State::Ready), None, true), "a teammate's work is not this person's");
+        assert!(kept.notice(&busy, &free, Some("seen"), true));
         assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["a", "b"]);
 
         kept.mark(&free[1]);
         kept.mark(&free[0]);
         assert_eq!(kept.unread.iter().collect::<Vec<_>>(), ["b", "seen"]);
-        assert!(kept.notice(&free, &busy, None) && kept.unread.is_empty(), "the ring says enough");
+        assert!(kept.notice(&free, &busy, None, true) && kept.unread.is_empty(), "the ring says enough");
         kept.mark(&busy[0]);
         assert!(kept.unread.is_empty());
 
         kept.mark(&free[0]);
         kept.archive(&free[0], 2);
         assert!(kept.unread.is_empty(), "the archive takes the mark away");
+    }
+
+    #[test]
+    fn a_session_that_finished_behind_another_app_is_unread_until_the_person_is_back() {
+        let at = |state| [Arc::new(session("open", 1, state))];
+        let mut kept = Kept::default();
+        assert!(kept.notice(&at(State::Working), &at(State::Ready), Some("open"), false) && kept.unread.contains("open"));
+        assert!(kept.back(Some("open")) && kept.unread.is_empty());
+
+        kept.mark(&at(State::Ready)[0]);
+        assert!(!kept.back(Some("open")) && kept.unread.contains("open"), "the person set this one");
+
+        kept.notice(&at(State::Ready), &at(State::Working), Some("open"), false);
+        kept.notice(&at(State::Working), &at(State::Ready), Some("open"), false);
+        assert!(!kept.back(None) && kept.unread.contains("open"), "another page is on screen");
     }
 
     #[test]

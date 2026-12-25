@@ -70,7 +70,7 @@ Taken out of the sidebar and the board by a person, on this computer. Nothing is
 _Avoid_: Deleted, hidden, closed
 
 **Unread**:
-Finished its work while it was not on screen, or marked so by a person, on this computer. Opening the session ends it.
+Finished its work while it was not on screen or another app was in front, or marked so by a person, on this computer. Opening the session ends it.
 _Avoid_: New, unseen, notification
 
 **Fork**:

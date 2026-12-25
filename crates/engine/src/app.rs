@@ -13,7 +13,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
-use agentmind_sync::{self as sync, Near, Network};
+use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
@@ -269,7 +269,7 @@ impl App {
     pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await),
-            None => changed_files(&self.graph()?.main, session, compare),
+            None => Ok(changed_files(&self.graph()?.main, session, compare)?.files),
         }
     }
 
@@ -285,14 +285,12 @@ impl App {
     /// The diffs of some changed files, in their order. Each can fail on its own.
     pub fn diffs(&self, session: &str, compare: &Compare, files: &[FileChange]) -> Reply<Vec<Reply<Diff>>> {
         let diffs: Vec<Reply<changes::Diff>> = match self.elsewhere(session)? {
-            // shortcut: asks for one file after the other, ask for all in one message once teams wait for this.
-            Some((computer, there)) => self.team.ask(&computer, async |team| {
-                let mut diffs = Vec::new();
-                for file in files {
-                    diffs.push(team.diff(&computer, &there, compare.clone(), &file.path).await.map_err(text));
-                }
-                Ok(diffs)
-            })?,
+            // shortcut: one question for each file over one connection, ask for all in one message once teams wait for this.
+            Some((computer, there)) => {
+                let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+                let diffs = self.team.ask(&computer, async |team| team.diffs(&computer, &there, compare, &paths).await)?;
+                diffs.into_iter().map(|diff| diff.map_err(text)).collect()
+            }
             None => {
                 let (folder, compare) = compared(&self.graph()?.main, session, compare)?;
                 changes::diffs(&folder, &compare, files).map_err(text)?
@@ -484,7 +482,7 @@ pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
 
 /// The folder of a session on this computer, and what is compared there. The list and its diffs must begin at the same
 /// commit, so both ask this.
-pub(crate) fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
+fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<(PathBuf, Compare)> {
     let folder = folder(store, session)?;
     if *compare != Compare::Session {
         return Ok((folder, compare.clone()));
@@ -498,14 +496,14 @@ pub(crate) fn compared(store: &Mutex<Store>, session: &str, compare: &Compare) -
     Ok((folder, scope))
 }
 
-pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
+pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
     let (folder, scope) = compared(store, session, compare)?;
-    let files = changes::changed_files(&folder, &scope).map_err(text)?;
-    if *compare != Compare::Session {
-        return Ok(files);
+    let mut files = changes::changed_files(&folder, &scope).map_err(text)?;
+    if *compare == Compare::Session {
+        let edited = graph::files(&held(store).conn, session).map_err(text)?;
+        files = changes::session_files(&folder, files, &edited).map_err(text)?;
     }
-    let edited = graph::files(&held(store).conn, session).map_err(text)?;
-    changes::session_files(&folder, files, &edited).map_err(text)
+    Ok(Changed { folder, scope, files })
 }
 
 /// A file's name as it may be drawn.

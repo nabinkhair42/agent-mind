@@ -81,7 +81,7 @@ pub struct NewTask {
     reading: Task<()>,
     agent: Menu,
     /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
-    from: Option<Arc<Session>>,
+    from: task::Origin,
     text: Entity<TextareaState>,
     stage: Stage,
     /// How the last start ended, when that did not lead to its session: an error, or good to know.
@@ -135,21 +135,24 @@ impl NewTask {
             cx.subscribe_in(&agent, window, |this, _, _: &SelectEvent<SearchableVec<Choice>>, window, cx| this.chose(window, cx)),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, from: None, text, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, from: task::Origin::default(), text, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
-    /// Forks this session with the next task, or starts anew. Not while a task starts, nor after one that failed: it is
-    /// still to be sent again.
+    /// Forks this session with the next task, or starts anew.
     pub fn go_on_from(&mut self, session: Option<Arc<Session>>) {
-        if self.stage == Stage::Writing && (session.is_some() || !matches!(self.told, Some(Err(_)))) {
-            // What a start had to say stays readable for whoever comes back to it.
-            self.told = self.told.take().filter(|_| session.is_none());
-            self.from = session;
+        // What the start of a plain task had to say stays readable for whoever comes back to it.
+        if self.from.choose(session, self.stage != Stage::Writing) {
+            self.told = None;
         }
+    }
+
+    /// Whether the text will go to a fork.
+    pub fn forks(&self) -> bool {
+        self.from.now.is_some()
     }
 
     /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
@@ -241,14 +244,14 @@ impl NewTask {
     }
 
     fn with(&self, cx: &App) -> Option<Agent> {
-        if let Some(session) = &self.from {
+        if let Some(session) = &self.from.now {
             return session.agent;
         }
         self.agent.read(cx).selected_value().and_then(|name| Agent::named(name))
     }
 
     fn obstacle(&self, cx: &App) -> Option<String> {
-        if self.from.is_some() {
+        if self.forks() {
             return task::too_long(&self.text.read(cx).value());
         }
         task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &self.text.read(cx).value())
@@ -256,7 +259,7 @@ impl NewTask {
 
     fn ready(&self, cx: &App) -> bool {
         let written = !self.text.read(cx).value().trim().is_empty();
-        self.stage == Stage::Writing && written && (self.from.is_some() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
+        self.stage == Stage::Writing && written && (self.forks() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -266,7 +269,7 @@ impl NewTask {
         let Some(agent) = self.with(cx) else { return };
         let text = self.text.read(cx).value().to_string();
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
-        let (project, begin): (String, Begin) = match (&self.from, self.at(cx), self.folder(cx)) {
+        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
             (Some(session), ..) => {
                 let id = session.id.clone();
                 (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
@@ -294,7 +297,10 @@ impl NewTask {
                 match started {
                     Ok(_) => this.stage = stage,
                     Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
-                    Err(e) => (this.stage, this.told) = (stage, Some(Err(e))),
+                    Err(e) => {
+                        (this.stage, this.told) = (stage, Some(Err(e)));
+                        this.from.ended(false);
+                    }
                 }
                 cx.emit(Ended);
                 cx.notify();
@@ -325,7 +331,8 @@ impl NewTask {
 
     /// The task runs and no longer belongs to this page.
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
-        (self.stage, self.told, self.from) = (Stage::Writing, told, None);
+        (self.stage, self.told) = (Stage::Writing, told);
+        self.from.ended(true);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         cx.notify();
     }
@@ -333,13 +340,14 @@ impl NewTask {
     /// What the person should know now, in the line of the agent.
     fn known(&self, cx: &App) -> Option<String> {
         let agent = words::agent(self.with(cx)).unwrap_or_default();
+        let next = if self.from.next.is_some() { " Your fork comes next." } else { "" };
         match &self.stage {
             Stage::Writing => self.obstacle(cx),
             Stage::Starting => {
-                let there = self.at(cx).filter(|c| c.id != HERE && self.from.is_none()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
-                Some(format!("Starting {agent}{there}. This can take half a minute."))
+                let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
             }
-            Stage::Started(_) => Some(format!("{agent} started. Its session opens in a moment.")),
+            Stage::Started(_) => Some(format!("{agent} started. Its session {}.{next}", if next.is_empty() { "opens in a moment" } else { "comes to the board" })),
         }
     }
 
@@ -397,7 +405,7 @@ impl NewTask {
                     .tooltip("Start a new task instead")
                     .disabled(self.stage != Stage::Writing)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        (this.from, this.told) = (None, None);
+                        this.go_on_from(None);
                         this.focus(window, cx);
                         cx.notify();
                     })),
@@ -407,7 +415,7 @@ impl NewTask {
 
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let from = self.from.clone().map(|session| self.origin(&session, cx));
+        let from = self.from.now.clone().map(|session| self.origin(&session, cx));
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",

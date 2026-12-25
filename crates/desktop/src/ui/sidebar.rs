@@ -36,6 +36,8 @@ const BUTTON: Pixels = px(22.);
 #[derive(Clone, PartialEq)]
 pub enum Go {
     NewTask,
+    /// The same page as it was left, with how the last start ended.
+    Task,
     Search,
     Board,
     Project(String),
