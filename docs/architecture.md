@@ -96,7 +96,7 @@ A follow-up is a row in the queue with the status waiting, sending, given, sent 
 - When the session is closed by the time it gets there, it waits in that computer's queue and goes out once the session is open again. After 6 days without an answer it shows as failed here, with the words that it can still arrive.
 - When a follow-up was delivered, a trigger takes the words out of its row and out of its earlier tries, in the same step, because they can hold a secret. The row stays: `again`, `key` and `arrived` still say which failure is over and which message was found. Rows from before that are emptied once, by the thread that keeps the queue.
 - The row stays in the sender's queue until the other computer says that the agent has the message, or why not.
-- A follow-up from another computer names its sender, and never counts as the words of the person at this one.
+- A follow-up from another computer names its sender, and does not count as the words of the person at this one, unless they called that computer theirs too ([decision 0017](adr/0017-my-other-computer.md)). The note `mine:<id>` in `meta` says so, and is never shared.
 - `agentmind tell` writes such a row for another agent session (`told`, the id of the session that wrote it). It goes by the rules for what the person here writes, but it never counts as their words: it ends no pause, it cannot go into a running turn, and the person can only remove it.
 - A task can only start in a folder where an agent has already worked.
 

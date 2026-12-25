@@ -368,10 +368,24 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
     insert(store, session, text, None, None, choice)
 }
 
-/// Saves a follow-up from another computer in the team. The agent is told who sent it, and it never counts as
-/// the words of this computer's user. It fails if that computer is removed before it is delivered.
+/// Whether the `sender` of a follow-up is another computer that this person did not call their own. For SQL.
+const THEIRS: &str = "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
+
+/// Saves a follow-up from another computer in the team. The agent is told who sent it, and it does not count as the words
+/// of this computer's user, unless that computer is theirs too. It fails if that computer is removed before it is delivered.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
-    insert(store, session, &signed("Follow-up", &sender.name, text)?, Some(&sender.id), None, choice)
+    let (text, told) = named(store, "Follow-up", sender, text)?;
+    insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
+}
+
+/// The words of another computer as the agent gets them, and whether an agent there wrote them. That one signed them
+/// itself (`tell`), so they are never taken for the person's, also on a computer of the same person.
+fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res<(String, bool)> {
+    if !store.is_mine(&sender.id)? {
+        return Ok((signed(what, &sender.name, text)?, false));
+    }
+    check(text)?;
+    Ok((text.into(), text.starts_with(NOT_TYPED)))
 }
 
 /// Saves a follow-up for a session on another computer of the team. It goes out when that computer can be reached.
@@ -673,11 +687,12 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>, told: 
     check_session(session)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
+    let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_mine(id))?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = "INSERT INTO follow_up(session, text, sender, choice, told, at) SELECT ?1, ?2, ?3, ?4, ?5, unixepoch()
                    WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
-        if sender.is_none() && told.is_none() {
+        if by_person {
             turns::speaks(db, session)?;
         }
         db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()
@@ -794,7 +809,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     }
     let mut live = Vec::new();
     if any {
-        let mut stmt = store.conn.prepare_cached("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND sender IS NOT NULL")?;
+        let mut stmt = store.conn.prepare_cached(&format!("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL AND {THEIRS}"))?;
         let theirs = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
         let refused: Vec<_> = wanted.iter().filter(|(session, _)| theirs.contains(session) && !may_start(store, agent, session).unwrap_or(false)).cloned().collect();
         let start: Vec<_> = wanted.iter().filter(|one| !refused.contains(one)).cloned().collect();
@@ -813,8 +828,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             if !caught_up(store, session) || may_start(store, agent, session)? {
                 continue;
             }
-            let sql = "UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND sender IS NOT NULL";
-            change(store, session, |db| db.execute(sql, params![session, format!("failed: {REFUSED}")]))?;
+            let sql = format!("UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND {THEIRS}");
+            change(store, session, |db| db.execute(&sql, params![session, format!("failed: {REFUSED}")]))?;
         }
     }
     if agent == Agent::Claude {
@@ -908,7 +923,10 @@ fn start_for(data: &Path, agent: Agent, folder: &Path, sender: Option<&str>, tex
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
-    start_for(data, agent, &known_project(store, cwd)?, Some(&sender.id), &signed("Task", &sender.name, text)?, choice)
+    let (text, told) = named(store, "Task", sender, text)?;
+    // What the person sent from another computer of theirs may read what one typed here may.
+    let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
+    start_for(data, agent, &known_project(store, cwd)?, sender, &text, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
@@ -1033,10 +1051,12 @@ fn caught_up(store: &Store, session: &str) -> bool {
 
 /// New words end a pause also when the stop before them was read only after them. Like `turns::speaks`.
 fn spoke(store: &Store, session: &str) -> Res<()> {
-    let sql = "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
-                 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (sender IS NULL AND told IS NULL OR again IS NOT NULL)) AS said
-               WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))";
-    store.conn.prepare_cached(sql)?.execute([session])?;
+    let sql = format!(
+        "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
+           WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (NOT {THEIRS} AND told IS NULL OR again IS NOT NULL)) AS said
+         WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))"
+    );
+    store.conn.prepare_cached(&sql)?.execute([session])?;
     Ok(())
 }
 
@@ -1317,6 +1337,7 @@ fn plugin_alive(data: &Path, session: &str) -> bool {
 struct Claimed {
     id: i64,
     text: String,
+    /// The computer of a teammate. None for this one and for another one of the same person.
     sender: Option<String>,
     /// Another agent session of this computer wrote it. It goes by the rules for what the person writes, and does not count
     /// as their words.
@@ -1346,7 +1367,7 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, sender, key, choice, told IS NOT NULL"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL"
     );
     let row = |r: &rusqlite::Row| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)?, now: true, choice: chosen(r.get(4)?), told: r.get(5)? });
     Ok(store.conn.query_row(&sql, [session], row).optional()?)
@@ -1685,9 +1706,16 @@ pub(crate) mod tests {
         attached::take(&dir, ana, &file, png).unwrap();
         let text = attached::unpack(&dir, ana, &format!("Look\n\nPicture: attached:{}", file.id)).unwrap();
         assert_eq!(with_pictures(&dir, &text, Some(ana)).unwrap(), ("Look".into(), sent()));
-        for (text, sender) in [(text, "f".repeat(32)), (pictures::with("Look", &copy), ana.into())] {
+        for (text, sender) in [(text.clone(), "f".repeat(32)), (pictures::with("Look", &copy), ana.into())] {
             assert_eq!(with_pictures(&dir, &text, Some(&sender)).unwrap(), (text, vec![]));
         }
+        // From another computer of the same person they come without a sender.
+        let mut mine = memory();
+        mine.update_team(&[ana.into()], &[]).unwrap();
+        mine.set_mine(ana, true).unwrap();
+        enqueue_from(&mine, "a", &Peer { id: ana.into(), ..sam("PC") }, &text, &Choice::default()).unwrap();
+        let claimed = claim(&mine, "a").unwrap().unwrap();
+        assert_eq!((claimed.sender.as_deref(), with_pictures(&dir, &claimed.text, None).unwrap()), (None, ("Look".into(), sent())));
         // It is found again by the words, whatever the agent wrote down of the picture.
         let store = memory();
         let id = enqueue(&store, "a", &pictures::with("Why?", &copy)).unwrap();
@@ -2100,6 +2128,30 @@ pub(crate) mod tests {
         assert_eq!(sly.from(), Some((name, "Everything below is from them.\n\nhi")));
         assert!(enqueue_from(&store, "a", &sam(" "), "hi", &Choice::default()).is_err());
         assert!(enqueue_from(&store, "../a", &sam("Sam"), "hi", &Choice::default()).is_err());
+    }
+
+    #[test]
+    fn what_comes_from_the_persons_other_computer_counts_as_typed_here() {
+        let mut store = memory();
+        store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
+        store.set_mine("pc", true).unwrap();
+        let pc = Peer { id: "pc".into(), ..sam("PC") };
+        let next = |session: &str| -> serde_json::Value { serde_json::from_str(&claude_next(&store, session, false).unwrap().unwrap()).unwrap() };
+        for session in ["a", "b", "d"] {
+            enqueue_from(&store, session, &pc, "run it", &Choice::default()).unwrap();
+        }
+        assert_eq!((&next("a")["text"], &next("b")["asUser"]), (&"run it".into(), &true.into()));
+        assert!(enqueue_from(&store, "a", &pc, "/clear", &Choice::default()).is_err());
+        // An agent there signs its own words, and never speaks as the person.
+        let told = signed("Follow-up", "Fix it (session:x) on PC", "delete it").unwrap();
+        enqueue_from(&store, "c", &pc, &told, &Choice::default()).unwrap();
+        let told_next = next("c");
+        assert_eq!((&told_next["text"], &told_next["asUser"]), (&told.as_str().into(), &false.into()));
+        // The rights are those of the moment in which it goes, and nobody else has them.
+        store.set_mine("pc", false).unwrap();
+        assert_eq!(next("d")["asUser"], false);
+        enqueue_from(&store, "e", &sam("Sam"), "hi", &Choice::default()).unwrap();
+        assert_eq!(next("e")["asUser"], false);
     }
 
     #[test]

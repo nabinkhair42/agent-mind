@@ -419,16 +419,25 @@ fn files_cross(root: &Path) {
     drop(ana);
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     until("the follow-up is there", 20, || !ben.queue(2, false).is_empty() && ana.queue(2, true)[0].1 == Some(Way::There));
-    let texts: Vec<String> = {
+    let texts = || -> Vec<String> {
         let store = agentmind::store::Store::open(&folders.graph()).unwrap();
-        let mut stmt = store.conn.prepare("SELECT text FROM follow_up").unwrap();
+        let mut stmt = store.conn.prepare("SELECT text FROM follow_up ORDER BY id").unwrap();
         stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
     };
-    assert_eq!(texts.len(), 1);
-    let (words, copies) = pictures::taken(&texts[0]);
+    let got = texts();
+    assert_eq!(got.len(), 1);
+    let (words, copies) = pictures::taken(&got[0]);
     let named = words.split(['@', ' ']).find(|word| word.ends_with("-run_1.log")).unwrap();
-    assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{texts:?}");
+    assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{got:?}");
     assert_eq!((fs::read(named).unwrap(), fs::read(&copies[0]).unwrap()), (b"made up lines".to_vec(), png.to_vec()));
+
+    // From a computer that ben calls his own they arrive the same way, although the words count as typed there.
+    ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
+    let copy = ana.app.keep_picture(png).unwrap().unwrap();
+    ana.app.send(&there, &pictures::with("From my own", &[copy]), &Choice::default()).unwrap();
+    until("the second one is there", 10, || texts().len() == 2);
+    let (words, copies) = pictures::taken(&texts()[1]);
+    assert_eq!((words.as_str(), fs::read(&copies[0]).unwrap()), ("From my own", png.to_vec()));
 }
 
 /// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only
