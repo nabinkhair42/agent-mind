@@ -395,17 +395,18 @@ const SUMS: &str = "sum(fresh), sum(cached), sum(written), sum(output), sum(reas
 
 /// None when nothing is known about it.
 pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
-    let mut usage = Usage::default();
-    usage.models = conn
+    let mut models: Vec<(String, Tokens)> = conn
         .prepare_cached(&format!("SELECT model, {SUMS} FROM usage WHERE session = ?1 GROUP BY model"))?
         .query_map([session], |r| Ok((r.get(0)?, Tokens::of(r, 1)?)))?
         .collect::<Result<_>>()?;
-    usage.models.iter().for_each(|(_, tokens)| usage.total += *tokens);
-    usage.models.sort_by_key(|(_, tokens)| -tokens.total());
-    usage.window = conn
+    models.sort_by_key(|(_, tokens)| -tokens.total());
+    let mut total = Tokens::default();
+    models.iter().for_each(|(_, tokens)| total += *tokens);
+    let window = conn
         .prepare_cached("SELECT used, size FROM context WHERE session = ?1 AND used > 0")?
         .query_row([session], |r| Ok(Window { used: r.get(0)?, size: r.get(1)? }))
         .optional()?;
+    let usage = Usage { total, models, window };
     Ok((usage != Usage::default()).then_some(usage))
 }
 
