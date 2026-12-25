@@ -577,8 +577,6 @@ impl Ingester {
         let Run { command, cwd, from, output } = run;
         static PRINTED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
-        static FOLDER: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"(?:\bcd|\bgit\s+-C|\bworkdir\\?["']?\s*:)\s*\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#).unwrap());
         if !can_commit(command) {
             return Ok(());
         }
@@ -590,7 +588,7 @@ impl Ingester {
         let mut found: Vec<(String, String, String)> = Vec::new(); // Repository, hash, first line.
         let squeezed = squeeze(command);
         let mut roots = Vec::new();
-        for folder in std::iter::once(cwd.clone()).chain(FOLDER.captures_iter(command).map(|c| join(&cwd, &c[1]))) {
+        for folder in std::iter::once(cwd.clone()).chain(folders(command).map(|folder| join(&cwd, folder))) {
             if let Some(root) = self.root(&folder)
                 && !roots.contains(&root)
             {
@@ -985,6 +983,20 @@ pub(crate) fn can_commit(command: &str) -> bool {
     static COMMITS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").unwrap());
     COMMITS.is_match(command)
+}
+
+/// The folders that a command goes to. Only in quotes can one have a space.
+// shortcut: `my\ shop` is not read, add it when an agent writes paths like that.
+fn folders(command: &str) -> impl Iterator<Item = &str> {
+    static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+        let quoted = r#"\\?"([^"\n]+)"|'([^'\n]+)'"#;
+        let plain = r#"\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#;
+        // A quote right behind `cd` is the end of a text.
+        let (goes, workdir) = (r"\b(?:cd|git\s+-C)", r#"\bworkdir\\?["']?\s*:"#);
+        Regex::new(&format!(r"(?:{goes}\s+|{workdir}\s*)(?:{quoted})|(?:{goes}|{workdir})\s*{plain}")).unwrap()
+    });
+    // In JSON the quote at the end has a backslash before it.
+    FOLDER.captures_iter(command).filter_map(|c| c.iter().skip(1).flatten().next()).map(|folder| folder.as_str().trim_end_matches('\\'))
 }
 
 /// The files a patch in Codex's format changes.
@@ -2057,6 +2069,26 @@ mod tests {
         append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
         ingester.file(&mut store, Agent::Claude, &path).unwrap();
         assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_in_quotes_can_have_a_space() {
+        let named = |command| folders(command).collect::<Vec<_>>();
+        assert_eq!(named(r#"cd "/work/my shop" && git -C 'my blog' commit; cd shop/ && cd "$HOME"/x"#), ["/work/my shop", "my blog", "shop/", "$HOME"]);
+        assert_eq!(named(r#"{"cmd":"cd \"/work/my shop\" && git commit","workdir":"C:\\my work\\shop"}"#), ["/work/my shop", r"C:\\my work\\shop"]);
+        assert_eq!(named(r#"echo "a cd" && cd /work/shop && git commit -m "Add it""#), ["/work/shop"]);
+        assert_eq!(named(r#"workdir: 'shop', cd C:\work\shop; cd "/work"#), ["shop", r"C:\work\shop", "/work"]);
+
+        let (dir, mut store) = setup("space");
+        let (shop, path) = (dir.join("my shop"), dir.join(format!("{A}.jsonl")));
+        run_git(&shop, &["init", "-q"]);
+        let at = now(&store);
+        write(&path, &[bash(&at, "c1", &dir, "cd \"my shop\" && git commit -qm 'Add the first coupon'"), result(&at, "c1", "")]);
+        run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "Add the first coupon"]);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'").len(), 1);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
