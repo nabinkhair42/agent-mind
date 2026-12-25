@@ -208,7 +208,7 @@ How much a model can have in front of it at once. A session shows how full it is
 _Avoid_: Memory, limit
 
 **Usage**:
-The tokens that sessions used in a time, by agent and by model.
+The tokens that sessions used in a time, by hour or day, by type, by agent and by model.
 _Avoid_: Cost, spending, consumption
 
 **Knowledge graph**:

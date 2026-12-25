@@ -2,13 +2,13 @@
 
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
-use super::{Page, card, heading, line, row};
+use super::{Page, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::settings::CLOSING;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 pub fn page(shared: &Shared, cx: &App) -> Div {
@@ -19,9 +19,7 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
 fn window(shared: Shared, cx: &App) -> Div {
     let now = shared.layout.get().look;
     let looks = ToggleGroup::new("look")
-        .single()
         .accessibility_label("Look")
-        .gap(px(2.))
         .children(Look::ALL.map(|(name, look)| Toggle::new(name).label(name).checked(look == now)))
         // A click on the present look would leave none chosen.
         .on_click(move |chosen, window, cx| {
@@ -29,9 +27,7 @@ fn window(shared: Shared, cx: &App) -> Div {
                 shared.look(Look::ALL[ix].1, window, cx);
             }
         });
-    // Its own ground, so that the looks which are not chosen are buttons too.
-    let looks = div().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(looks);
-    let look = line("Look", div(), looks);
+    let look = line("Look", div(), choice(looks, cx));
     // On a Mac it does what every Mac app does.
     let closing = (!cfg!(target_os = "macos")).then(|| row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx));
     card("Window", None, std::iter::once(look).chain(closing).map(IntoElement::into_any_element), None, cx)

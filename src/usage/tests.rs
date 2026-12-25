@@ -1,5 +1,6 @@
 use super::*;
 use crate::ingest::Ingester;
+use crate::usage_by_time::{Past, used};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -159,13 +160,13 @@ fn a_graph_from_before_tokens_is_counted_once() {
     made.read(Agent::Claude, "s1/subagents/agent-a.jsonl", &[said("m2", [5, 0, 0, 1])]);
     let want = made.of("s1");
     made.1.conn.execute_batch("DELETE FROM usage; DELETE FROM context; UPDATE source SET counted = 0").unwrap();
-    assert!(!totals(&made.1.conn, 1, |_| false).unwrap().complete);
+    assert!(waits(&made.1.conn).unwrap());
     rows.push(said("m3", [1, 0, 0, 1]));
     made.read(Agent::Claude, "s1.jsonl", &rows);
     assert_eq!(made.of("s1"), Usage::default(), "it waits for the whole transcript");
     assert!(!fill(&mut made.1, Duration::from_secs(60), &mut HashSet::new()).unwrap());
     assert_eq!(made.of("s1").total.fresh, want.total.fresh + 1);
-    assert!(totals(&made.1.conn, 1, |_| false).unwrap().complete);
+    assert!(!waits(&made.1.conn).unwrap());
     rows.push(said("m4", [1, 0, 0, 1]));
     made.read(Agent::Claude, "s1.jsonl", &rows);
     assert_eq!(made.of("s1").total.fresh, want.total.fresh + 2);
@@ -183,29 +184,28 @@ fn a_transcript_that_cannot_be_read_now_is_counted_later() {
     std::fs::create_dir(&file).unwrap();
     assert!(!fill(&mut made.1, Duration::from_secs(60), &mut unread).unwrap(), "it does not try it again and again");
     assert_eq!((made.of("s1").total.fresh, made.of("s2").total.fresh, unread.len()), (0, 5, 1));
-    assert!(!totals(&made.1.conn, 1, |_| false).unwrap().complete);
+    assert!(waits(&made.1.conn).unwrap());
 
     std::fs::remove_dir(&file).unwrap();
     std::fs::rename(&aside, &file).unwrap();
     unread.clear();
     assert!(!fill(&mut made.1, Duration::from_secs(60), &mut unread).unwrap());
     assert_eq!((made.of("s1").total.fresh, unread.len()), (10, 0));
-    assert!(totals(&made.1.conn, 1, |_| false).unwrap().complete);
+    assert!(!waits(&made.1.conn).unwrap());
 }
 
 #[test]
-fn totals_go_by_day_agent_model_and_project_and_to_teammates() {
-    let mut made = Made::new("totals");
-    let today: String = made.1.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).unwrap();
-    let mut new = said("m1", [10, 0, 0, 1]);
-    new["timestamp"] = json!(today);
-    let mut future = said("m3", [500, 0, 0, 1]);
-    future["timestamp"] = json!("2999-01-01T00:00:00Z");
-    made.read(Agent::Claude, "s1.jsonl", &[said("m2", [100, 0, 0, 1]), new, future]);
-    let sums = totals(&made.1.conn, 1, |_| false).unwrap();
-    assert_eq!((sums.total, sums.days.len()), (tokens([10, 0, 0, 1, 0]), 1));
-    assert_eq!((sums.agents[0].0.as_str(), sums.models[0].0.as_str()), ("claude", "claude-opus-5-5"));
-    assert!(sums.projects[0].0.contains("shop"));
+fn what_a_session_used_goes_to_teammates() {
+    let mut made = Made::new("teammates");
+    let [now, earlier]: [String; 2] = ["0 hours", "-3 hours"].map(|ago| made.1.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [ago], |r| r.get(0)).unwrap());
+    let mut rows = [said("m0", [100, 0, 0, 1]), said("m1", [10, 0, 0, 1]), said("m2", [20, 0, 0, 1]), said("m3", [500, 0, 0, 1])];
+    for (row, at) in rows[1..].iter_mut().zip([now.as_str(), &earlier, "2999-01-01T00:00:00Z"]) {
+        row["timestamp"] = json!(at);
+    }
+    made.read(Agent::Claude, "s1.jsonl", &rows);
+    let sums = |store: &Store, apart: &dyn Fn(i64) -> bool| used(&store.conn, Past::Hours(24), apart).unwrap().sums(None, None);
+    let ours = sums(&made.1, &|_| false);
+    assert_eq!((ours.total, ours.times.iter().filter(|hour| hour.total() > 0).count()), (tokens([30, 0, 0, 2, 0]), 2));
 
     let mut theirs = Store::open(Path::new(":memory:")).unwrap();
     theirs.update_team(&["a".into()], &[]).unwrap();
@@ -216,8 +216,8 @@ fn totals_go_by_day_agent_model_and_project_and_to_teammates() {
     assert_eq!(of(&theirs.conn, "session:@1/s1").unwrap().unwrap(), made.of("s1"));
     let body: String = theirs.conn.query_row("SELECT body FROM node WHERE id = 'session:@1/s1'", [], |r| r.get(0)).unwrap();
     assert_eq!(body, "claude-opus-5-5\n\nclaude", "the numbers are no text to search");
-    assert_eq!(totals(&theirs.conn, 1, |_| false).unwrap().agents, sums.agents);
-    assert_eq!(totals(&theirs.conn, 1, |n| n == 1).unwrap().total, Tokens::default());
+    assert_eq!(sums(&theirs, &|_| false), ours, "with its hours");
+    assert_eq!(sums(&theirs, &|n| n == 1).total, Tokens::default());
 
     // A teammate can write anything.
     let mut batch = made.1.changes(0).unwrap();

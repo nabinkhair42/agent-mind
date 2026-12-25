@@ -48,7 +48,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
-| Usage in Settings: the tokens of today, 7 days and 30 days, and by agent and model, with the sessions of the team | Built. Looked at on macOS with made-up numbers |
+| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team | Built. Looked at on macOS with made-up numbers |
 
 ### Session view
 
@@ -181,7 +181,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
 - **New tasks start in Claude Code or Codex only.**
-- **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. A teammate's session tells its latest 200 days and models. [Working with the agents](agents.md#tokens) has the rest.
+- **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. A teammate's session tells the hours of its last day and before that whole days, at most 200 lines. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
 ## Quality targets
