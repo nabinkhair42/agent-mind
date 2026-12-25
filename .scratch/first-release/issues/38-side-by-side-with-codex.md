@@ -13,7 +13,7 @@ On 25 December 2026 the owner opened one finished Claude Code session in both ap
 - [ ] **Writing to a finished session** is [issue 37](37-write-to-a-finished-session.md)
 - [ ] **"Finished" stands twice,** in the header and in the prompt box. The header keeps it; the box shows the agent, and the model and effort where they are known
 - [ ] **Time of a message.** Codex shows it below a message of the person. Ours shows it on hover and focus
-- [ ] **What the agent did.** "Worked for 6 min" opens only when files or commits are known. The steps are [issue 32](32-what-the-agent-did.md)
+- [x] **What the agent did.** "Worked for 6 min" opens to the thoughts and steps: [issue 32](32-what-the-agent-did.md)
 
 ## Better in AgentMind, to keep
 

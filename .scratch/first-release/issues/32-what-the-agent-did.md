@@ -2,15 +2,15 @@
 
 **What to build:** Between two messages a person sees at a glance what runs now, what changed, what failed and how long it took.
 
-**Blocked by:** None. Built in `thinking`
+**Blocked by:** None
 
-**Status:** claimed
+**Status:** finished on 25 December 2026, except for what runs right now, which is [issue 35](35-smooth-follow-ups.md)
 
 The owner, on 25 December 2026: this part might need more rework, without a picture in mind yet. They said "traces"; the lead takes this to be the line "Worked for 4 min" and what opens below it.
 
 - [x] Two different proposals, dark and light: closed, open, running, one failed step, 60 steps
 - [x] The owner chose: on 25 December 2026 they said to take Codex as the reference for every such decision, which is A
-- [ ] It is built, and `docs/design.md` describes it
+- [x] It is built, and `docs/design.md` describes it
 
 ## The two proposals
 

@@ -125,6 +125,8 @@ Each column shows something else, because each needs something else from the per
 | Ready | Its last message | Files and lines changed |
 | Finished | One panel for all of them, with a row for each session and a thin line between two rows. A row shows its commits, or how many follow-ups wait | Nothing |
 
+A session that is out of credit says so in the footer, in quiet grey, with the time if its agent named one: "Out of credit until 14:05". Beside it stands how many follow-ups wait.
+
 A session that waits while its agents still work stands in Working, because nobody has to do anything yet. The ring on its card stands beside "2 agents working", and it still takes a follow-up. When it asks the person something, it stands in Needs you, with the same line.
 
 Show only what is known. Never fill a gap with invented text.
