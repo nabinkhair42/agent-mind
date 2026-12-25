@@ -26,10 +26,10 @@ fn main() {
 }
 
 fn row(mode: &str, text: &str) -> String {
-    let at = json!({ "type": "user", "permissionMode": mode, "origin": { "kind": "human" }, "promptSource": "typed", "cwd": env::var("PROJECT").unwrap(), "message": { "content": text } });
-    let mut row = at;
-    // Later than any follow-up in this test.
-    row["timestamp"] = json!("2099-01-01T00:00:00.000Z");
+    let now = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ')";
+    let at: String = rusqlite::Connection::open_in_memory().unwrap().query_row(now, [], |r| r.get(0)).unwrap();
+    let project = env::var("PROJECT").unwrap();
+    let row = json!({ "type": "user", "timestamp": at, "permissionMode": mode, "origin": { "kind": "human" }, "cwd": project, "message": { "content": text } });
     format!("{row}\n")
 }
 

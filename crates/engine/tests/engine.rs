@@ -23,12 +23,22 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
+/// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
 login) ;;
 exec) cat > "$FAKE/codex-task"; echo '{"type":"thread.started","thread_id":"44444444-4444-4444-4444-444444444444"}' ;;
-*) printf '%s|' "$@" >> "$FAKE/codex-got" ;;
+*) printf '%s|' "$@" >> "$FAKE/codex-got"
+  text=$(printf %s "${4#--message=}" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+  at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
+  for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$3.jsonl"; do
+    {
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
+      printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"text":"%s"}]}}\n' "$at" "$text"
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}\n' "$at"
+    } >> "$file"
+  done ;;
 esac
 "#;
 
@@ -255,7 +265,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(mod_file("commands"), r#"[{"name":"compact","description":"Shorten it","source":"builtin"}]"#).unwrap();
     until(60, &|find| {
         fs::write(mod_file("alive"), "").unwrap();
-        find(ASKS).is_some_and(|s| s.blocked.is_none())
+        find(ASKS).is_some_and(|s| s.needs_you.is_some() && s.blocked.is_none())
     });
     assert_eq!(app.commands(&asks).unwrap(), [Run { name: "compact".into(), about: "Shorten it".into() }]);
     app.send(&asks, "/compact now").unwrap();
@@ -342,7 +352,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
-    assert_eq!(app.files(&team[1].id, cwd).unwrap(), ["key.pem", "post.md"].map(|name| name.to_string()));
+    let mut names = app.files(&team[1].id, cwd).unwrap();
+    names.sort(); // Git names the new ones first.
+    assert_eq!(names, ["key.pem", "post.md"]);
     for folder in [root.to_str().unwrap(), &format!("{cwd}/../shop"), shop.to_str().unwrap(), "/"] {
         assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
     }
@@ -383,7 +395,6 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
-    fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
@@ -408,7 +419,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.queued == 0));
     assert!(got().ends_with("Too late?|"), "{}", got());
     let mine = format!("@1/{OPEN}");
-    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "Go on alone"));
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));

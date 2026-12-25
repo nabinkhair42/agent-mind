@@ -813,8 +813,13 @@ fn texts(content: &Value) -> impl Iterator<Item = &str> {
 
 fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
-    // Rows from before Claude Code recorded an origin have none.
-    let human = |row: &Value| matches!(row["origin"]["kind"].as_str(), None | Some("human"));
+    // Rows from before Claude Code recorded an origin have none. A mod hands over follow-ups, and that of AgentMind also
+    // those of teammates.
+    let human = |row: &Value| match row["origin"]["kind"].as_str() {
+        None | Some("human") => true,
+        Some("plugin") => row["origin"]["asUser"] == true || row["origin"]["name"] == "agentmind",
+        _ => false,
+    };
     // Beside each prompt, and in a row of its own when the person chose another one.
     if let Some(mode) = row["permissionMode"].as_str().filter(|_| !pass.subagent && row["isSidechain"] != true) {
         pass.last.rights = Some(Rights::of_claude(mode));
@@ -830,7 +835,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let queued = &row["attachment"];
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
             if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
-                out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", text, true)));
+                out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", unframed(text), true)));
             }
         }
         Some(who @ ("user" | "assistant")) => {
@@ -859,7 +864,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             // Nobody types to a subagent: its prompts come from the agent that leads it.
             if human(row) || pass.subagent {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
-                out.extend(texts(content).filter_map(|text| said(who, text, typed)));
+                out.extend(texts(content).filter_map(|text| said(who, unframed(text), typed)));
             }
             for part in content.as_array().into_iter().flatten() {
                 match part["type"].as_str() {
@@ -1072,6 +1077,12 @@ fn imported(path: &Path, thread: &str) -> Option<bool> {
     let list: Value = serde_json::from_str(&std::fs::read_to_string(list).ok()?).ok()?;
     let record = list["records"].as_array()?.iter().find(|r| r["imported_thread_id"] == thread)?;
     Some(record["source_path"].as_str().is_some_and(|p| Path::new(p).exists()))
+}
+
+/// Without what Claude Code writes around a follow-up of a teammate, which comes as the message of a mod.
+fn unframed(text: &str) -> &str {
+    let Some(text) = text.strip_prefix("The agentmind plugin sent a message:\n") else { return text };
+    text.rsplit_once("\n\nThis is how Claude Code surfaces ").map_or(text, |(text, _)| text)
 }
 
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
@@ -1578,6 +1589,31 @@ mod tests {
         let mut typed = messages(&store);
         typed.sort();
         assert_eq!(typed, ["<pasted_content id=\"1\">log</pasted_content> what is this?", "also this", "typed in an older version"]);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn follow_ups_through_the_mod_are_theirs() {
+        let (dir, mut store) = setup("mod");
+        let at = now(&store);
+        let path = dir.join(format!("{A}.jsonl"));
+        let framed = |text: &str| format!("The agentmind plugin sent a message:\n{text}\n\nThis is how Claude Code surfaces a prompt a plugin submits.");
+        let row = |origin: Value, text: &str| json!({"type":"user","timestamp":at,"origin":origin,"message":{"content":text}});
+        let queued = |origin: Value, text: &str| {
+            json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","origin":origin,"prompt":text}})
+        };
+        let ours = || json!({"kind":"plugin","name":"agentmind"});
+        write(&path, &[
+            row(json!({"kind":"plugin","name":"agentmind","asUser":true}), "a my own"),
+            row(ours(), &framed("b of Ben\n\nin two parts")),
+            queued(ours(), &framed("c of Ben, while it works")),
+            row(json!({"kind":"plugin","name":"other"}), "d of another mod"),
+        ]);
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        let mut typed = messages(&store);
+        typed.sort();
+        assert_eq!(typed, ["a my own", "b of Ben\n\nin two parts", "c of Ben, while it works"]);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
