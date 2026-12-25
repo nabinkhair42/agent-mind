@@ -7,7 +7,8 @@ use agentmind_desktop::app::Tokens;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::skeleton::Skeleton;
@@ -43,6 +44,16 @@ pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button
 pub fn icon(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
     let name = name.into();
     Button::new(id).ghost().size(theme::BUTTON).rounded(theme::RADIUS).icon(icon.into().with_size(theme::ICON)).accessibility_label(name.clone()).tooltip(name)
+}
+
+/// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not move.
+pub fn asking(alert: AlertDialog, title: impl Into<SharedString>, about: impl Into<SharedString>, verb: &'static str, cx: &App) -> AlertDialog {
+    alert.title(title.into()).description(about.into()).confirm().ok_text(verb).width(theme::QUESTION).centered().entrance(DialogEntrance::Fade).p(theme::PAGE).rounded(theme::CARD_RADIUS).bg(cx.theme().popover)
+}
+
+/// The same before something is gone for good. Its button is red.
+pub fn asking_to_lose(alert: AlertDialog, title: impl Into<SharedString>, about: impl Into<SharedString>, verb: &'static str, cx: &App) -> AlertDialog {
+    asking(alert, title, about, verb, cx).ok_variant(ButtonVariant::Danger)
 }
 
 /// For a row, a sentence or a toast.

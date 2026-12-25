@@ -154,7 +154,7 @@ impl Composer {
             act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });
         let remove = removable.then(|| {
-            act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.remove(id, window, cx)))
+            act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(id, window, cx)))
         });
         // While it is edited the place of its buttons stays free, so its text does not move.
         let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);

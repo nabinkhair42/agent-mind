@@ -737,6 +737,19 @@ pub fn looked(files: usize, searches: usize, running: bool) -> (&'static str, St
     }
 }
 
+/// `2026-01-31 14:05` in full, for the pointer: `Saturday, 31 January 2026 at 14:05`.
+pub fn moment(at: &str) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let Some((day, time)) = at.split_once(' ') else { return at.into() };
+    let mut parts = day.split('-').filter_map(|p| p.parse::<usize>().ok());
+    let (Some(year @ 1..), Some(month @ 1..=12), Some(date)) = (parts.next(), parts.next(), parts.next()) else { return at.into() };
+    // Sakamoto's way: a year begins in March, so that a leap day is its last one.
+    let y = if month < 3 { year - 1 } else { year };
+    let weekday = (y + y / 4 - y / 100 + y / 400 + [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month - 1] + date) % 7;
+    format!("{}, {date} {} {year} at {time}", DAYS[weekday], MONTHS[month - 1])
+}
+
 /// `2026-01-31` as `31 Jan`.
 fn date(day: &str) -> Option<String> {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -954,6 +967,7 @@ mod tests {
         assert_eq!(["Now", "59 min", "23 h", "3 d", "2 mo"], [59, 3599, 86_399, 260_000, 5_300_000].map(|s| ago(now - s, now)));
         assert_eq!(clock("2026-01-31 14:05", "2026-01-31"), "14:05");
         assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
+        assert_eq!(["2026-12-25 13:23", "2024-02-29 09:00", ""].map(moment), ["Friday, 25 December 2026 at 13:23", "Thursday, 29 February 2024 at 09:00", ""]);
         assert_eq!([0, 999, 1_204, 25_638, 1_000_000].map(number), ["0", "999", "1,204", "25,638", "1,000,000"]);
         assert_eq!([count(1, "file"), count(1_204, "file")], ["1 file", "1,204 files"]);
         let worked = |seconds, files, commits, steps| worked(seconds, files, commits, steps).unwrap_or_default();

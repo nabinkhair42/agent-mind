@@ -131,7 +131,7 @@ impl Usage {
     }
 
     /// The name of the page, whose tokens it shows, of which time, and the button that reads them again.
-    fn top(&self, cx: &Context<Self>) -> Div {
+    fn top(&self, window: &Window, cx: &Context<Self>) -> Div {
         let chosen = self.chosen;
         let times = ToggleGroup::new("time")
             .accessibility_label("Time")
@@ -156,9 +156,13 @@ impl Usage {
             let from = (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
             h_flex().min_w_0().gap(theme::TIGHT).child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx)).children(from)
         });
-        // In a narrow window the times go below the rest.
-        let left = h_flex().flex_grow(1.).min_w_0().flex_wrap().gap_x(theme::APART).gap_y(theme::CLOSE).child(heading(Page::Usage, cx).p_0()).children(menus).child(div().ml_auto().child(again));
-        h_flex().flex_wrap().gap_x(theme::CLOSE).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE).child(left).child(choice(times, cx))
+        let (name, times) = (heading(Page::Usage, cx).p_0(), choice(times, cx));
+        let top = h_flex().flex_wrap().justify_between().gap_x(theme::NEAR).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE);
+        if window.viewport_size().width < theme::NARROW {
+            // Each on a line of its own, and none for the button alone.
+            return top.child(h_flex().w_full().justify_between().child(name).child(again)).children(menus).child(times);
+        }
+        top.child(h_flex().min_w_0().gap(theme::APART).child(name).children(menus)).child(h_flex().gap(theme::CLOSE).child(times).child(again))
     }
 
     /// The total with the part of each agent, and beside it the chart.
@@ -283,7 +287,7 @@ impl Render for Usage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
         let failed = self.failed.as_ref().map(|why| say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx));
-        let top = self.top(cx);
+        let top = self.top(window, cx);
         let page = v_flex().w_full().child(top).children(failed);
         let Some((used, _)) = &self.read[self.shown] else {
             return page.children(self.failed.is_none().then(|| still_loading("usage", "Adding up the tokens", window, cx)));

@@ -5,6 +5,7 @@ use super::sidebar::Go;
 use super::updates::Updates;
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow, Shell, ToggleChanges, ToggleSidebar};
 use crate::theme;
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::kbd::Kbd;
@@ -232,7 +233,7 @@ pub fn shortcuts(window: &mut Window, cx: &mut App) {
             let key = Kbd::binding_for_action(action, Some(place), window);
             h_flex().h(theme::NAV_ROW).justify_between().child(name).children(key)
         });
-        dialog.title("Keyboard shortcuts").w(theme::SHORTCUTS).child(v_flex().text_size(theme::BODY).children(rows))
+        dialog.entrance(DialogEntrance::Fade).centered().rounded(theme::CARD_RADIUS).title("Keyboard shortcuts").w(theme::SHORTCUTS).child(v_flex().text_size(theme::BODY).children(rows))
     });
 }
 

@@ -10,7 +10,7 @@ use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -73,6 +73,18 @@ impl Agents {
         .detach();
     }
 
+    fn ask_to_remove(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let this = this.clone();
+            let about = "Follow-ups then wait until a Claude Code session is closed. You can add it again.";
+            parts::asking_to_lose(alert, "Remove the add-on?", about, "Remove", cx).on_ok(move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.change(AddOn::Remove, cx));
+                true
+            })
+        });
+    }
+
     fn change(&mut self, change: AddOn, cx: &mut Context<Self>) {
         (self.changing, self.failed) = (true, None);
         cx.notify();
@@ -120,12 +132,12 @@ impl Agents {
         let add_on = add_on.map(|change| {
             let icon = if change == AddOn::Remove { IconName::Close } else { IconName::Plus };
             let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
-            button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))).flex_none()
+            button.on_click(cx.listener(move |this, _, window, cx| if change == AddOn::Remove { this.ask_to_remove(window, cx) } else { this.change(change, cx) })).flex_none()
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
         let failed = failed.map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
-        let text = v_flex().flex_1().min_w_0().gap(theme::CLOSE).child(line).children(step);
-        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(h_flex().gap(theme::APART).child(text).children(add_on)).children(command).children(failed);
+        let text = v_flex().flex_1().min_w(theme::SETTING).gap(theme::CLOSE).child(line).children(step);
+        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::NEAR).child(text).children(add_on)).children(command).children(failed);
         card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
 }

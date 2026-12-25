@@ -1,0 +1,248 @@
+//! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself is neither
+//! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
+
+use crate::agents::{collect, launch, read};
+use crate::{Agent, Blocked, MAX_BYTES, Res, has_transcript, is_id, known_project};
+use agentmind::store::{Store, clip, quote};
+use agentmind::turns::{self, Why};
+use agentmind::{mcp, secrets};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Below the two minutes after which Claude Code ends a command of its own, so that the answer of the graph still arrives.
+pub const ANSWER_TIME: Duration = Duration::from_secs(100);
+/// Longest answer, in characters. A few sentences are asked for.
+const ANSWER: usize = 8000;
+/// How many messages the graph answers with, as `read_session` does.
+const MESSAGES: u32 = 30;
+/// How long a question for another computer waits for the engine, which looks every second, and then for the answer. The
+/// two together stay below the two minutes as well.
+const ENGINE: Duration = Duration::from_secs(5);
+const THERE: Duration = Duration::from_secs(105);
+/// Only the engine has the connection to the team, and a command is a program of its own. A row is gone once the command
+/// has its answer.
+const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, computer TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL,
+  at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
+const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
+Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
+
+/// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
+/// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
+pub fn answer(store: &Store, session: &str, question: &str, limit: Duration) -> Result<String, String> {
+    ask(store, session, question, limit).map_err(|e| one_line(&e.to_string()))
+}
+
+fn one_line(why: &str) -> String {
+    clip(&secrets::clean(why).split_whitespace().collect::<Vec<_>>().join(" "), 300)
+}
+
+/// A question for a session on another computer.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub id: i64,
+    pub computer: String,
+    /// As that computer knows the session.
+    pub session: String,
+    pub text: String,
+}
+
+/// The same as `answer` for a session on another computer of the team, whose engine gives it to the one here.
+pub fn answer_there(store: &Store, computer: &str, session: &str, question: &str) -> Result<String, String> {
+    ask_there(store, computer, session, question, ENGINE, THERE).unwrap_or_else(|e| Err(e.to_string())).map_err(|why| one_line(&why))
+}
+
+fn ask_there(store: &Store, computer: &str, session: &str, question: &str, engine: Duration, limit: Duration) -> Res<Result<String, String>> {
+    check(question)?;
+    store.conn.execute_batch(QUESTIONS)?;
+    let sql = "INSERT INTO question(computer, session, text, at) VALUES (?1, ?2, ?3, unixepoch()) RETURNING id";
+    let id: i64 = store.conn.query_row(sql, params![computer, session, secrets::clean(question)], |r| r.get(0))?;
+    let begun = Instant::now();
+    let answer = loop {
+        let row = store.conn.query_row("SELECT taken, answer, why FROM question WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        break match row? {
+            (_, Some(answer), _) => Ok(answer),
+            (_, _, Some(why)) => Err(why),
+            (false, ..) if begun.elapsed() > engine => Err("It is on another computer, and AgentMind does not run here to ask that one.".into()),
+            _ if begun.elapsed() > engine + limit => Err("Its computer did not answer in time.".into()),
+            _ => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+    };
+    store.conn.execute("DELETE FROM question WHERE id = ?1", [id])?;
+    Ok(answer)
+}
+
+/// Takes the questions for other computers. Those of a command that was ended go away here.
+pub fn questions(store: &Store) -> Res<Vec<Asked>> {
+    store.conn.execute_batch(QUESTIONS)?;
+    // Most of the time there is none, and only a look locks nobody out.
+    if !store.conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM question)")?.query_row([], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    store.conn.execute("DELETE FROM question WHERE at < unixepoch() - 600", [])?;
+    let mut stmt = store.conn.prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text")?;
+    let asked = stmt.query_map([], |r| Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)? }))?;
+    Ok(asked.collect::<Result<_, _>>()?)
+}
+
+/// Gives the command that waits the answer of the other computer, or why there is none.
+pub fn told(store: &Store, id: i64, answer: Result<String, String>) -> Res<()> {
+    let (answer, why) = match answer {
+        Ok(answer) => (Some(clip(&secrets::clean(&answer), ANSWER)), None),
+        Err(why) => (None, Some(why)),
+    };
+    store.conn.execute("UPDATE question SET answer = ?2, why = ?3 WHERE id = ?1", params![id, answer, why])?;
+    Ok(())
+}
+
+fn check(question: &str) -> Res<()> {
+    if question.trim().is_empty() || question.len() > MAX_BYTES { Err("The question is empty or too long.".into()) } else { Ok(()) }
+}
+
+fn ask(store: &Store, session: &str, question: &str, limit: Duration) -> Res<String> {
+    check(question)?;
+    // The transcripts of helpers can carry the session's id too, and lie deeper.
+    let source = store.conn.query_row("SELECT path, cwd FROM source WHERE session = ?1 AND cwd <> '' ORDER BY length(path) LIMIT 1", [session], |r| Ok((r.get(0)?, r.get(1)?)));
+    let (path, cwd): (String, String) = source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
+    let (agent, program, args) = match Agent::of_source(&path) {
+        Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
+        Agent::Claude => ("Claude Code", "claude", claude(session)),
+        Agent::Codex => ("Codex", "codex", codex(session)),
+        _ => return Err("Its agent cannot answer from a copy that changes nothing.".into()),
+    };
+    if let Some(pause) = turns::paused(&store.conn)?.get(session).filter(|pause| pause.why == Why::Credit)
+        && let Some(until) = pause.until
+    {
+        let until: String = store.conn.query_row("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get(0))?;
+        return Err(format!("It is out of credit until {until}.").into());
+    }
+    let (out, err) = run(program, &args, &known_project(store, &cwd)?, &format!("{FRAME}{question}"), limit)?;
+    match said(&out) {
+        Some(Ok(answer)) if !answer.trim().is_empty() => Ok(clip(secrets::clean(answer.trim()).as_ref(), ANSWER)),
+        Some(Err(why)) => Err(format!("{agent} says: {why}").into()),
+        _ => Err(format!("{agent} gave no answer. {}", err.trim()).into()),
+    }
+}
+
+/// `--safe-mode` leaves out the person's hooks, plugins and MCP servers, and the options after it those of an organization.
+fn claude(session: &str) -> Vec<&str> {
+    let mut args = vec!["--safe-mode", "-p", "--resume", session, "--fork-session", "--no-session-persistence"];
+    args.extend(["--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--permission-mode", "dontAsk"]);
+    args.extend(["--output-format", "stream-json", "--verbose"]);
+    args
+}
+
+/// Without the person's configuration there are no MCP servers, which would run outside of the sandbox. Codex has no
+/// option for no tools at all: what is left can read, and write nothing.
+fn codex(session: &str) -> Vec<&str> {
+    let mut args = vec!["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox=read-only"];
+    args.extend(["-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\""]);
+    args.extend(["--disable=shell_tool", "--disable=apps", "--disable=plugins", "--disable=hooks", "--disable=multi_agent"]);
+    args.extend(["fork", session, "-"]);
+    args
+}
+
+/// The answer among the rows that either agent prints, or the error that ended its turn.
+fn said(printed: &str) -> Option<Result<String, String>> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let rows = printed.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let mut said = rows.filter_map(|row| match row["type"].as_str()? {
+        "result" if row["is_error"] == true => Some(Err(text(&row["result"]))),
+        "result" => Some(Ok(text(&row["result"]))),
+        "item.completed" if row["item"]["type"] == "agent_message" => Some(Ok(text(&row["item"]["text"]))),
+        "turn.failed" => Some(Err(text(&row["error"]["message"]))),
+        _ => None,
+    });
+    said.next_back()
+}
+
+/// What a program prints until it ends, to both of its outputs.
+fn run(program: &str, args: &[&str], folder: &Path, input: &str, limit: Duration) -> Res<(String, String)> {
+    let mut child = launch(program, &|command| {
+        command.args(args).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        Ok(())
+    })?;
+    let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = input.to_string();
+        std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    }
+    let deadline = Instant::now() + limit;
+    while child.try_wait()?.is_none() {
+        if Instant::now() > deadline {
+            end(&mut child);
+            return Err(format!("It did not answer within {} seconds.", limit.as_secs()).into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok((collect(out), collect(err)))
+}
+
+/// Ends a program with everything it started: what npm installs is a script, and the agent behind it would go on.
+fn end(child: &mut Child) {
+    // `launch` gave it a group of its own.
+    #[cfg(unix)]
+    let mut all = Command::new("/bin/kill");
+    #[cfg(unix)]
+    all.args(["-KILL", "--", &format!("-{}", child.id())]);
+    #[cfg(windows)]
+    let mut all = Command::new("taskkill");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(all.args(["/T", "/F", "/PID", &child.id().to_string()]), 0x0800_0000); // CREATE_NO_WINDOW
+    let _ = all.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The answer as the agent that asked gets it. Without one, the graph's record of the session, and why. `node` is the id
+/// that the session has in the graph.
+pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Res<String> {
+    Ok(match answer {
+        Ok(answer) => format!("{}\n\nA copy of the session answers:\n{}", mcp::QUOTES, quote(&answer)),
+        Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what the knowledge graph has:\n\n{}", mcp::QUOTES, store.session(node, MESSAGES)?),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_for_another_computer_goes_through_the_engine() {
+        let folder = std::env::temp_dir().join(format!("agentmind-question-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("graph.db");
+        let store = Store::open(&path).unwrap();
+        let ask = |engine| ask_there(&store, "ben", "s1", "password=zebrafish1 Why?", Duration::from_millis(engine), Duration::from_secs(20)).unwrap();
+        assert!(ask(0).unwrap_err().contains("does not run here"));
+        assert_eq!(questions(&store).unwrap(), [], "nobody waits for it any more");
+
+        for answer in [Ok("Because of password=zebrafish1".to_string()), Err("ben: It is out of credit.".into())] {
+            let (path, given) = (path.clone(), answer.clone());
+            let engine = std::thread::spawn(move || {
+                let store = Store::open(&path).unwrap();
+                let asked = loop {
+                    if let Some(asked) = questions(&store).unwrap().pop() {
+                        break asked;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                assert_eq!((asked.computer.as_str(), asked.session.as_str(), asked.text.as_str()), ("ben", "s1", "password=[secret removed: password] Why?"));
+                assert_eq!(questions(&store).unwrap(), [], "it is taken once");
+                told(&store, asked.id, given).unwrap();
+            });
+            assert_eq!(ask(20_000), answer.map(|_| "Because of password=[secret removed: password]".into()));
+            engine.join().unwrap();
+        }
+        assert!(!store.conn.query_row("SELECT EXISTS (SELECT 1 FROM question)", [], |r| r.get::<_, bool>(0)).unwrap(), "nothing stays");
+        drop(store);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

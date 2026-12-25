@@ -137,7 +137,7 @@ impl Archived {
         let folder = Icon::new(IconName::Folder);
         let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
         let which = (self.count > 0).then(|| {
-            let row = h_flex().min_w_0().pb(theme::NEAR).gap(theme::CLOSE).child(quiet("Show")).child(Picker::draw(&self.project, "", folder, None, false, cx));
+            let row = h_flex().flex_wrap().min_w_0().pb(theme::NEAR).gap(theme::CLOSE).child(quiet("Show")).child(Picker::draw(&self.project, "", folder, None, false, cx));
             row.child(quiet("on")).child(Picker::draw(&self.computer, "", icons::computer(here), None, false, cx))
         });
         let page = v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Archived, cx)).children(which).child(tray);

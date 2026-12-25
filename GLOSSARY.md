@@ -127,6 +127,14 @@ _Avoid_: New, unseen, notification
 A new session that goes on from another one with all it knows. The other one stays as it is.
 _Avoid_: Branch, duplicate
 
+**Ask**:
+What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.
+_Avoid_: Query, consult
+
+**Tell**:
+What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from.
+_Avoid_: Delegate, hand off
+
 ### Screens
 
 **Board**:

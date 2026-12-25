@@ -1,7 +1,7 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
-use super::files::{PictureRead, chip, in_line, sent_pictures};
+use super::files::{PictureRead, chip, in_line, leads, sent_pictures};
 use super::links::Rich;
 use super::preview::on_rest;
 use super::{Backend, OpenSession, Shared, icons, parts, secret};
@@ -19,6 +19,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle, markdown_ast::Node};
@@ -56,7 +57,9 @@ pub struct Row {
     pub body: SharedString,
     /// How many pictures the person sent with it.
     pictures: usize,
-    /// The agent's message as it was read, so after the secret filter. This is what Copy gives.
+    /// The time below it in full, for the pointer.
+    moment: SharedString,
+    /// The message as it was read, so after the secret filter. This is what Copy gives.
     copy: Option<SharedString>,
     /// The words that the person sent, to know them again.
     plain: Option<Arc<str>>,
@@ -118,7 +121,7 @@ pub struct Shown {
     took: SharedString,
     /// The last lines of a failed one.
     last: SharedString,
-    /// The path to show the changes of, as the graph has it.
+    /// The path of the file, as the graph has it.
     file: Option<String>,
     /// By which what came back is read when somebody opens the step.
     pub opens: Option<String>,
@@ -713,8 +716,9 @@ fn rows(page: Page) -> Rows {
     let mut rows = Vec::with_capacity(page.messages.len());
     for m in page.messages {
         let you = m.who == "user";
-        let copy = (!you).then(|| m.body.clone().into());
         let (pictures, words) = if you { split(&m.body) } else { (0, m.body.as_str()) };
+        // Not the quotes that AgentMind put below it.
+        let copy = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
         let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
@@ -728,8 +732,9 @@ fn rows(page: Page) -> Rows {
             let done = Done { n: 0, depth: 0, what: What::Line { label: label.into(), thought }, open: opens.then_some(false), inner: Vec::new() };
             Row { key: m.key, done: Some(done), ..Row::default() }
         }));
+        let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), body, pictures, copy, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }
@@ -739,10 +744,10 @@ fn shown(text: &str) -> SharedString {
     secret::markdown(&mention::told(text)).into()
 }
 
-/// What Copy gives below a message: only below an answer, which is the last thing the agent said before the person did.
+/// What Copy gives below a message: a person's, or an answer, which is the last thing the agent said before the person did.
 fn copied(rows: &[Row], ix: usize) -> Option<&SharedString> {
     let next = rows[ix + 1..].iter().find(|row| row.done.is_none());
-    rows[ix].copy.as_ref().filter(|_| next.is_none_or(|next| next.you))
+    rows[ix].copy.as_ref().filter(|_| rows[ix].you || next.is_none_or(|next| next.you))
 }
 
 /// The end of the rows that close with the one at `ix`.
@@ -873,7 +878,8 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         rest: rest.into(),
         took: if thought { String::new() } else { words::took(step.ms) }.into(),
         last: if step.failed { step.more.clone() } else { String::new() }.into(),
-        file: (step.kind == Kind::Changed && !step.failed && !runs && !step.text.is_empty()).then(|| step.text.clone()),
+        // An agent also "reads" pages on the web.
+        file: (matches!(step.kind, Kind::Read | Kind::Changed) && !step.failed && !runs && !step.text.is_empty() && !step.text.contains("://")).then(|| step.text.clone()),
         opens: (step.opens() && !runs).then(|| step.id.clone()),
     }
 }
@@ -961,6 +967,10 @@ fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &Ap
             let label = [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ");
             let words = match &step.file {
                 _ if done.open.is_some() => button(label).child(words).into_any_element(),
+                Some(path) if step.kind == Kind::Read => {
+                    let named = div().id("read").min_w_0().child(button(format!("Show {}", step.text)).child(words));
+                    leads(&view.read(cx).rich.files, path.clone(), None, named).into_any_element()
+                }
                 Some(path) => {
                     let (view, path) = (view.clone(), path.clone());
                     let show = move |_: &ClickEvent, _: &mut Window, cx: &mut App| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone())));
@@ -996,13 +1006,13 @@ fn icon(step: &Shown) -> Icon {
 /// The text of a row, which is ready near the view.
 fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
     match view.read(cx).texts.get(&row.id()) {
-        Some(ready) => prose(TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone())), view, cx),
-        None => prose(TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()), None, view, cx),
+        Some(ready) => prose(TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone())), view, &view.read(cx).rich, cx),
+        None => prose(TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()), None, view, &view.read(cx).rich, cx),
     }
 }
 
 /// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready.
-pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>, view: &Entity<Transcript>, cx: &App) -> TextView {
+pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>, view: &Entity<Transcript>, rich: &Rich, cx: &App) -> TextView {
     let theme = cx.theme();
     let mut wide = StyleRefinement::default();
     // One that is too wide scrolls in itself, after its cells have wrapped.
@@ -1053,7 +1063,7 @@ pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>
         })
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
-    view.read(cx).rich.show(text, from)
+    rich.show(text, from)
 }
 
 /// A session that a person named in a message.
@@ -1144,10 +1154,10 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     // While the agent goes on, its last message is no answer yet, and the next one follows it.
     let this = view.read(cx);
     let goes_on = row.key >= 0 && ix + 1 == rows.len() && this.lives && this.tail.taken() == 0;
-    let copy = copied(rows, ix).filter(|_| !goes_on);
+    let copy = copied(rows, ix).filter(|_| row.you || !goes_on);
     let below = rows.get(ix + 1).map(|next| next.you).or(goes_on.then_some(false)).map_or(px(0.), |next| between(row.you, next));
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
-    let below = if copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
+    let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
     let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = text_of(row, view, cx);
@@ -1172,13 +1182,22 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     };
     // Copy and the times stand in the free space below the message, so nothing moves.
     let quiet = |below: Pixels| div().absolute().right_0().bottom(below).h(theme::AFTER_YOU).flex().items_center().text_size(theme::SMALL).text_color(theme.muted_foreground);
-    let ended = row.ended.clone().map(|ended| quiet(below - theme::COPY).child(ended));
+    let dated = |id: &'static str, words: SharedString| {
+        let moment = row.moment.clone();
+        div().id((id, row.key as u64)).child(words).when(!moment.is_empty(), |d| d.tooltip(move |window, cx| Tooltip::new(moment.clone()).build(window, cx)))
+    };
+    let ended = row.ended.clone().map(|ended| quiet(below - theme::COPY).child(dated("ended", ended)));
     let hidden = !window.last_input_was_keyboard();
     // One that is on its way has words about it there.
-    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).child(row.time.clone()));
     let copy = copy.map(|text| {
-        let button = Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label("Copy the answer");
-        let button = div().child(button).when(!last && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)));
+        let name = if row.you { "Copy the message" } else { "Copy the answer" };
+        let button = Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label(name);
+        div().child(button.when(row.you, |button| button.xsmall())).when((row.you || !last) && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)))
+    });
+    let (mine, copy) = if row.you { (copy, None) } else { (None, copy) };
+    // The time keeps its place at the edge of the bubble when Copy comes beside it.
+    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).gap(theme::TIGHT).children(mine).child(dated("said-at", row.time.clone().into())));
+    let copy = copy.map(|button| {
         // One quiet line in the free space below the answer. The icon stands below the first letter of the text.
         h_flex().absolute().left(-theme::COPY_SIDE).bottom(below - theme::COPY).gap(theme::TIGHT).child(button)
     });
@@ -1430,7 +1449,7 @@ mod tests {
         let said: Vec<usize> = (0..rows.len()).filter(|ix| rows[*ix].done.is_none()).collect();
         assert!(said.len() < rows.len(), "lines of work stand between them");
         let copied: Vec<_> = said.iter().map(|ix| copied(&rows, *ix).map(|text| text.as_str())).collect();
-        assert_eq!(copied, [None, None, Some(answer), None, Some("Done.")]);
+        assert_eq!(copied, [Some("Q1"), None, Some(answer), Some("Q2"), Some("Done.")]);
         // What is drawn has marks for the kit in it, which nobody wants to paste.
         assert_ne!(rows[said[2]].body, answer);
     }
@@ -1498,7 +1517,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let folders = agentmind_engine::Folders { data: root, ..Default::default() };
         let backend = std::sync::Arc::new(agentmind_desktop::app::App::open(folders).unwrap());
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::default(), busy: Rc::default(), layout: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)) };
+        let shared = Shared { backend, drafts: Default::default(), saving: Rc::default(), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)) };
         cx.update(gpui_kit::init);
         let (view, cx) = cx.add_window_view(|_, cx| Transcript::new(shared, Rich::new(cx), ListAlignment::Bottom, cx));
         cx.simulate_resize(size(px(800.), px(500.)));

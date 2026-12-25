@@ -89,6 +89,8 @@ pub const BRANCH: Pixels = px(180.);
 pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
+/// A question before something happens.
+pub const QUESTION: Pixels = px(400.);
 /// The list of keyboard shortcuts.
 pub const SHORTCUTS: Pixels = px(380.);
 /// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
@@ -193,7 +195,7 @@ pub const COMPOSER_RADIUS: Pixels = px(22.);
 /// How far the composer lies over what is above it, so that this goes on behind its round corners.
 pub const OVERLAP: Pixels = COMPOSER_RADIUS;
 /// In Settings: the least a row's text takes before its control goes below it, and a field.
-pub const SETTING: Pixels = px(220.);
+pub const SETTING: Pixels = px(120.);
 pub const SETTING_ROW: Pixels = px(60.);
 pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
@@ -350,8 +352,8 @@ const LIGHT: Colors = Colors {
     normal: "#1c1c1c1f",
     normal_hover: "#1c1c1c18",
     danger: "#c0142e",
-    danger_fill: "#c0142e1a",
-    danger_hover: "#c0142e29",
+    danger_fill: "#c0142e",
+    danger_hover: "#a81127",
     added: "#166b2f",
     removed_tint: "#9c0018b8",
     added_tint: "#00401ab8",
@@ -382,8 +384,8 @@ const DARK: Colors = Colors {
     normal: "#ededed1f",
     normal_hover: "#ededed18",
     danger: "#ff7b7d",
-    danger_fill: "#ff7b7d24",
-    danger_hover: "#ff7b7d33",
+    danger_fill: "#c9253d",
+    danger_hover: "#b31f35",
     added: "#5bc97b",
     removed_tint: "#ffa3a4b0",
     added_tint: "#7ce89aa0",
@@ -591,12 +593,12 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         (c.normal_hover, vec![&mut to.button_secondary_hover, &mut to.button_secondary_active]),
         (c.danger_fill, vec![&mut to.button_danger]),
         (c.danger_hover, vec![&mut to.button_danger_hover, &mut to.button_danger_active]),
-        (c.on_filled, vec![&mut to.primary_foreground, &mut to.button_primary_foreground]),
+        (c.on_filled, vec![&mut to.primary_foreground, &mut to.button_primary_foreground, &mut to.button_danger_foreground]),
         (c.removed_tint, vec![&mut to.danger]),
         (c.added_tint, vec![&mut to.success]),
         (c.secret, vec![&mut to.skeleton]),
         // The one chart, on the page Usage, says its colors itself, so these names carry the colors the kit has none for.
-        (c.danger, vec![&mut to.chart_1, &mut to.button_danger_foreground]),
+        (c.danger, vec![&mut to.chart_1]),
         (c.added, vec![&mut to.chart_2]),
         (c.composer, vec![&mut to.chart_3]),
         (c.bubble, vec![&mut to.chart_4]),
@@ -645,9 +647,7 @@ mod tests {
         for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
             let clear = "#00000000";
             let mut pairs = vec![(c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
-            pairs.extend([c.filled, c.filled_top, c.filled_hover, c.filled_hover_top].map(|below| (c.on_filled, below, clear)));
-            // A dialog lies on the grey of the page.
-            pairs.extend([c.danger_fill, c.danger_hover].map(|state| (c.danger, c.canvas, state)));
+            pairs.extend([c.filled, c.filled_top, c.filled_hover, c.filled_hover_top, c.danger_fill, c.danger_hover].map(|below| (c.on_filled, below, clear)));
             for state in [clear, c.hover] {
                 pairs.push((c.label, c.side, state));
                 pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));

@@ -1,0 +1,28 @@
+# A copy of a session answers another agent, and the graph when no copy can
+
+An agent asks another session with `agentmind ask <session> "<question>"`. AgentMind starts a copy of that session which can use no tool and is saved nowhere, puts the question to it and prints what it says. The session itself is neither interrupted nor changed, and gets no new message. When no copy can answer, the command prints what the knowledge graph has about the session, after one sentence that says why: it is out of credit until a time, it did not answer in time, its agent has no such copy, or its computer cannot be reached. The command still ends well then, because the agent has something to work with.
+
+It is a command because every agent can run one, and nobody sets up our MCP server for an agent. The text behind a session that a person names with `#` says how to call it.
+
+A session on another computer of the team answers in the same way. The question goes over the team's connection, the computer that has the session makes the copy there, and the answer comes back. Nothing of it is shared or enters the graph. There, at most two such copies run at a time.
+
+Work is something else than a question. `agentmind tell <session> "<text>"` puts a follow-up into the session's own queue, where it waits until the session is free. It begins with a line that says which session it is from and that no person typed it.
+
+## Considered options
+
+- **Asking the live session through its queue:** rejected for questions. The answer would come only when the session is free, which can take hours, while the agent that asks waits. The question and the answer would stand in the person's conversation, and take room in its context for good. A copy knows the same and answers at once. For work this is reversed: a copy has no hands, and the work belongs into the session that goes on with it. So `tell` waits.
+- **Only the graph:** rejected as the first answer. It has what was said and changed, but not what the agent read and thought, and it answers no question. It stays the second answer, because it costs nothing and is always there.
+- **A copy that may read files:** rejected. It would answer better about the code of today, but what it may read without a question depends on the person's settings, and it would take longer. The agent that asks can read files itself.
+- **OpenCode's fork:** rejected. Its server saves the copy among the person's sessions, so it would show up in OpenCode and on the board, and a copy that cannot be deleted because of a crash would stay. OpenCode, Copilot, Antigravity and Kiro are answered by the graph.
+- **A2A, the open protocol between agents:** not now. It expects every agent to be a web service with an address, and none of these is one. A command and our own encrypted connection do the same with nothing to set up.
+- **`ask` as a tool of our MCP server:** not now. The server answers one request after the other and knows only the graph, so a question would hold it up for a minute and a half.
+
+## Consequences
+
+- **A question costs credit of the person whose session answers.** The copy reads the whole conversation once more, and with other tools than before, so the agent's cache does not help. The text behind a tagged session says to ask only when the quote is not enough. Everyone in a team can ask every session of the team.
+- The copy knows what the session knew when it was last written down, not what it does at this moment.
+- Claude Code gives the copy no tools at all. Codex has no option for that: a few of its tools stay, which can read, and its sandbox refuses every change.
+- Codex starts the copy without the person's own configuration, because MCP servers from there would run outside of the sandbox. A session that uses a model provider from that configuration is answered by the graph.
+- An agent whose commands run in a sandbox has to run this one outside of it, because it needs the network and AgentMind's folder. Some agents ask the person first.
+- Two agents could go on telling each other things for ever, so one session can tell others ten times in an hour. A copy can run no command, so it cannot ask on.
+- **What a session is told goes by the rules for what its person writes.** So an agent with few rights can give work to a session with more, and nobody has to confirm that. The first line, the queue in which the person sees it and the limit are all that stands between.

@@ -986,7 +986,7 @@ impl Changes {
 }
 
 /// The kit's list tells us about Escape and passes it on. Without this it would also leave the session.
-fn leave_files(list: Div) -> Div {
+pub fn leave_files(list: Div) -> Div {
     list.key_context("FileList").on_action(|_: &LeaveFiles, _, _| {})
 }
 
@@ -1075,7 +1075,7 @@ pub fn note(title: Option<&'static str>, text: impl Into<SharedString>, cx: &App
 }
 
 /// One quiet line above the content it is about.
-fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement + use<> {
+pub fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .id("strip")
         .role(Role::Status)
@@ -1126,7 +1126,7 @@ fn about(row: &Row, cx: &App) -> Div {
 }
 
 /// Cut at its start, because the nearest folder says the most.
-fn folder(path: String, cx: &App) -> Div {
+pub fn folder(path: String, cx: &App) -> Div {
     let quiet = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(theme::SMALL);
     quiet.text_color(cx.theme().muted_foreground).child(path)
 }
