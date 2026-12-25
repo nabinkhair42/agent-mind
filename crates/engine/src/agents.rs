@@ -45,6 +45,7 @@ pub struct Folders {
     pub copilot: PathBuf,
     /// Google's folder, where Antigravity keeps its conversations.
     pub gemini: PathBuf,
+    pub kiro: PathBuf,
     /// VS Code's user data folder.
     pub vscode: PathBuf,
 }
@@ -74,6 +75,7 @@ impl Folders {
             opencode_state: xdg("XDG_STATE_HOME", ".local/state")?,
             copilot: folder("COPILOT_HOME", ".copilot")?,
             gemini: home.join(".gemini"),
+            kiro: folder("KIRO_HOME", ".kiro")?,
             vscode,
         };
         create_private(&found.data)?;
@@ -83,7 +85,13 @@ impl Folders {
 
     /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
-        transcripts(&[(Agent::Claude, &self.claude), (Agent::Codex, &self.codex), (Agent::Copilot, &self.copilot), (Agent::Antigravity, &self.gemini)])
+        transcripts(&[
+            (Agent::Claude, &self.claude),
+            (Agent::Codex, &self.codex),
+            (Agent::Copilot, &self.copilot),
+            (Agent::Antigravity, &self.gemini),
+            (Agent::Kiro, &self.kiro),
+        ])
     }
 
     pub fn homes(&self) -> messaging::Homes {
@@ -321,6 +329,13 @@ impl Agents {
     /// Starts a task on this computer and returns its session's id.
     pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
         let id = messaging::start(store, agent, folder, task)?;
+        self.wake();
+        Ok(format!("session:{id}"))
+    }
+
+    /// Goes on from a session of this computer in a new one, and returns its id.
+    pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, task: &str) -> Res<String> {
+        let id = messaging::fork(store, &folders.homes(), agent, bare(session), task)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
@@ -652,7 +667,7 @@ mod tests {
     fn another_look_finds_what_is_new_and_stores_nothing_twice() {
         let root = std::env::temp_dir().join(format!("agentmind-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), ..Default::default() };
+        let folders = Folders { data: root.join("data"), claude: root.join("claude"), codex: root.join("codex"), opencode: root.join("opencode"), copilot: root.join("copilot"), gemini: root.join("gemini"), kiro: root.join("kiro"), ..Default::default() };
         let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
         for folder in [&folders.data, &folders.opencode, &project, &day] {
             std::fs::create_dir_all(folder).unwrap();
@@ -696,7 +711,7 @@ mod tests {
         let all = || import::agents(&store.conn).unwrap();
         let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
         let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
-        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false)]);
+        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false)]);
 
         // One look at which nothing is new, after which the reader knows the files from memory.
         agents.wake();
@@ -711,7 +726,7 @@ mod tests {
         assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
         let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
         assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
-        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None)]);
+        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None)]);
 
         std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
         std::fs::write(project.join("d.jsonl"), said("Remove the cart")).unwrap();

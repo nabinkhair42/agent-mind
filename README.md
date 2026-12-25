@@ -12,7 +12,7 @@ You need [Rust](https://rustup.rs) and git.
 cargo run --release -p agentmind-cli -- scan
 ```
 
-This reads your Claude Code, Codex, OpenCode, GitHub Copilot and Antigravity sessions into `~/.agentmind`. Nothing leaves your computer. Then:
+This reads your Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity and Kiro sessions into `~/.agentmind`. Nothing leaves your computer. Then:
 
 ```bash
 cargo run --release -p agentmind-cli -- recent

@@ -3,11 +3,12 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Sent};
+use super::icons::{self, mark};
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{Arranged, Changes, Place, Source};
+use super::{Shared, ToggleChanges, folded, header, header_side, secret, still, window_buttons};
+use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
 use agentmind_desktop::graph::{Session, State};
@@ -69,6 +70,7 @@ impl SessionView {
             cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
+            cx.subscribe_in(&changes, window, Self::show_commits),
             cx.subscribe_in(&transcript, window, Self::show_file),
             cx.subscribe_in(&of_agent, window, Self::show_file),
             // The tab says how many there are.
@@ -108,6 +110,12 @@ impl SessionView {
         }
         self.tab = Tab::Changes;
         self.changes.update(cx, |changes, cx| changes.show_file(path.clone(), window, cx));
+        cx.notify();
+    }
+
+    fn show_commits(&mut self, _: &Entity<Changes>, _: &ShowCommits, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Commits;
+        self.commits.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
@@ -182,8 +190,12 @@ impl SessionView {
             _ => Place::Here,
         };
         let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        let (edited, committed) = (!detail.files.is_empty(), !list.is_empty());
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
-        self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
+        self.changes.update(cx, |changes, cx| {
+            changes.remember(edited, committed, cx);
+            changes.show(Source { session, place, commit: None }, window, cx);
+        });
     }
 
     /// Only while the conversation is on the screen.
@@ -211,8 +223,26 @@ impl SessionView {
 
     /// There is room for the conversation or for the changes, not for both.
     fn narrow(&self, window: &Window) -> bool {
-        let sidebar = if folded(&self.shared, window) { px(0.) } else { theme::SIDEBAR };
-        window.viewport_size().width - sidebar < theme::NARROW
+        self.page_width(window) < theme::NARROW
+    }
+
+    fn page_width(&self, window: &Window) -> Pixels {
+        window.viewport_size().width - if folded(&self.shared, window) { px(0.) } else { theme::SIDEBAR }
+    }
+
+    /// The state beside the title. Where the title needs the room, only the agent's icon, and the words under the pointer.
+    fn state(&self, window: &Window, cx: &App) -> AnyElement {
+        let (session, theme) = (&self.session, cx.theme());
+        let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole;
+        let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
+        let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
+        let badge = h_flex().flex_none().gap(theme::CLOSE).px(px(7.)).py(px(2.)).rounded(px(6.)).bg(theme.muted).text_color(theme.muted_foreground);
+        if room >= theme::WITH_STATE {
+            return badge.child(mark(session.agent, cx)).child(words::state(session)).into_any_element();
+        }
+        let words = SharedString::from(format!("{} · {}", words::agent(session.agent).unwrap_or("Unknown agent"), words::state(session)));
+        let badge = badge.h(px(24.)).id("state").role(Role::Image).aria_label(words.clone());
+        badge.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).child(icons::agent(session.agent).with_size(theme::MARK)).into_any_element()
     }
 
     fn changes_seen(&self, window: &Window) -> bool {
@@ -285,7 +315,7 @@ impl SessionView {
         let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {
                 // Over the open menu it would hide the first rows.
-                if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+                if super::in_menu(window) {
                     return cx.new(|_| EmptyView).into();
                 }
                 Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
@@ -296,23 +326,13 @@ impl SessionView {
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let session = &self.session;
         let content = h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(10.))
             .text_size(theme::SMALL)
             .child(self.title(window, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(7.))
-                    .py(px(2.))
-                    .rounded(px(6.))
-                    .bg(cx.theme().muted)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(words::state(session)),
-            )
+            .child(self.state(window, cx))
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
             // The title is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));
@@ -433,8 +453,8 @@ impl Render for SessionView {
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
-        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the system draws none.
-        let buttons = cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. });
+        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the app draws them at the right.
+        let buttons = cfg!(windows) || !window_buttons(window, cx)[1].is_empty();
         let (above, inside) = if buttons { (Some(header), None) } else { (None, Some(header)) };
         let shared = self.shared.clone();
         page.children(above).child(

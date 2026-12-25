@@ -69,6 +69,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         opencode_state: folder("opencode-state"),
         copilot: folder("copilot"),
         gemini: folder("gemini"),
+        kiro: folder("kiro"),
         vscode: folder("vscode"),
     };
     fs::create_dir_all(&folders.data).unwrap();
@@ -134,7 +135,7 @@ fn computers_connect_and_come_back_by_themselves() {
     unsafe {
         // No agent can be found.
         std::env::set_var("PATH", &root);
-        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             std::env::set_var(var, root.join("home"));
         }
         std::env::set_var("SHELL", root.join("none"));
@@ -315,6 +316,18 @@ fn follow_ups_wait(root: &Path) {
     ana.app.remove(&ana.app.computers()[1].id.clone()).unwrap();
     assert!(ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.app.send(&there, "six").unwrap_err().contains("no longer in the team"));
+
+    // Ben removes her as well. They connect again when both want it, and nothing from before goes out once more.
+    let others = |one: &Computer| one.app.computers().into_iter().filter(|c| c.id != HERE).collect::<Vec<_>>();
+    until("ben hears that he was removed", 10, || others(&ben).iter().any(|c| ben.app.link(&c.id) == Link::Removed));
+    for one in [&ana, &ben] {
+        others(one).iter().for_each(|c| one.app.remove(&c.id).unwrap()); // Also the made-up one, or they would have a team.
+    }
+    let before = (ana.queue(2, true), ben.queue(2, false));
+    ana.app.join(&ben.app.invite().unwrap()).unwrap();
+    until("they are one team again", 15, || [&ana, &ben].into_iter().all(|one| others(one).iter().any(|c| c.online)));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!((ana.queue(2, true), ben.queue(2, false)), before);
 }
 
 /// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only

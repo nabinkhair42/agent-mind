@@ -1,7 +1,7 @@
 //! The archived sessions, the latest first.
 
 use super::super::session_menu::{Asked, What};
-use super::super::{Down, Open, Shared, Up, now, panel, secret};
+use super::super::{Down, Open, Shared, Up, icons::mark, now, panel, secret};
 use super::{Go, Page, column, heading, line, named, quiet_button, say};
 use crate::theme;
 use agentmind_desktop::board::difference;
@@ -134,7 +134,7 @@ impl Archived {
             }
         };
         let last = ix + 1 >= self.rows.len();
-        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().border)).when(!last, |d| d.rounded_b(px(0.)));
+        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().sidebar_accent)).when(!last, |d| d.rounded_b(px(0.)));
         let tray = panel::tray(cx).w_full().pt_0().rounded_t(px(0.)).when(!last, |d| d.pb_0().rounded_b(px(0.)));
         column(tray.child(surface.child(row))).into_any_element()
     }
@@ -153,7 +153,7 @@ impl Archived {
                 cx.stop_propagation();
                 this.unarchive(ix, window, cx);
             }));
-        let below = div().truncate().text_color(theme.muted_foreground).child(about);
+        let below = h_flex().gap(theme::CLOSE).child(mark(session.agent, cx)).child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(about));
         line(secret::line("title", &session.title, cx), below, button)
             .id(("archived", ix))
             .role(Role::Button)

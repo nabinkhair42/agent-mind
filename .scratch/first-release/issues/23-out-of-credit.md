@@ -14,6 +14,8 @@
 ## Facts
 
 - AgentMind stores no login and never switches accounts. The person does that in the agent.
+- [The research of 25 December](../research-credit-kiro-antigravity.md) says how each agent reports a used-up limit, with links, and proposes the smallest build. Nothing in it was tried with a running agent.
+- Claude Code and Codex name the time of the reset in the transcript. OpenCode does so only sometimes, Copilot never.
 - How each agent reports it is in `src/turns.rs` and [docs/agents.md](../../../docs/agents.md#after-a-stop-an-error-or-used-up-credit).
 
 ## For the owner

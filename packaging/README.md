@@ -39,7 +39,7 @@ Two things only a person can check, because they need the window's close button 
 
 ## Status
 
-On 24 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image and `check.sh` passed on it: the window showed 1.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no real signature.
+On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit d0a7db1 and `check.sh` passed on it: the window showed 2.4 seconds after launch on a very busy Mac (1.3 seconds the day before), and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no real signature.
 
 ## Icon
 
@@ -51,7 +51,7 @@ The mark is two sessions that overlap, with what they both know in the part they
 | Windows | `icon/agentmind.ico`, 16 to 256 pixels |
 | Linux | `icon/agentmind.svg` and `icon/agentmind.png`, 512 pixels |
 
-macOS 26 and later can also show a light, a dark and a tinted version. That needs a file from Apple's [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons), which does not exist yet. On Windows, `crates/desktop/build.rs` puts the icon into the program file too; it was not seen in a real taskbar. No package has been built since the icon was added.
+macOS 26 and later can also show a light, a dark and a tinted version. That needs a file from Apple's [Icon Composer](https://developer.apple.com/design/human-interface-guidelines/app-icons), which does not exist yet. On Windows, `crates/desktop/build.rs` puts the icon into the program file too; it was not seen in a real taskbar. The Mac package has it.
 
 ## Signing a release
 

@@ -23,7 +23,7 @@ The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
 **Follow-up**:
-A message for a session that already exists. It waits until the session is free.
+A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt
 
 **Command**:
@@ -80,6 +80,14 @@ _Avoid_: Favorite, starred
 Taken out of the sidebar and the board by a person, on this computer. Nothing is deleted, and it comes back when something happens in it. A finished session is not archived by itself.
 _Avoid_: Deleted, hidden, closed
 
+**Unread**:
+Finished its work while it was not on screen or another app was in front, or marked so by a person, on this computer. Opening the session ends it.
+_Avoid_: New, unseen, notification
+
+**Fork**:
+A new session that goes on from another one with all it knows. The other one stays as it is.
+_Avoid_: Branch, duplicate
+
 ### Screens
 
 **Board**:
@@ -115,6 +123,10 @@ _Avoid_: Organization, group
 **Invite**:
 A code that adds one computer to a team, once.
 _Avoid_: Link, key
+
+**Key**:
+What a computer proves with that it is the same one as before. One that comes back after it was removed gets a new key, so it counts as a new computer.
+_Avoid_: Identity, certificate
 
 **Look for computers**:
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.

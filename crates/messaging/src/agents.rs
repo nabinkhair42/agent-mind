@@ -77,8 +77,8 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
-    if agent == Agent::Antigravity {
-        // Nothing says how to ask it for its version, and its sessions are only read.
+    if matches!(agent, Agent::Antigravity | Agent::Kiro) {
+        // Nothing says how to ask Antigravity for its version, `kiro` opens an editor, and their sessions are only read.
         return Ok(AgentState::NotFound);
     }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
@@ -134,12 +134,18 @@ fn no_plugin() -> Blocked {
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
-pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
+/// `from` is the session that the new one goes on from, as a copy.
+pub fn start_claude(folder: &Path, from: Option<&str>, text: &str) -> Res<String> {
     if !run("claude", &["auth", "status"], None, QUICK)?.ok {
         return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
     }
+    let mut args = vec!["--bg"];
+    if let Some(session) = from {
+        args.extend(["--resume", session, "--fork-session"]);
+    }
     // Everything after `--` is the prompt, even if it looks like an option.
-    let printed = run("claude", &["--bg", "--", text], Some(folder), SLOW)?.checked()?;
+    args.extend(["--", text]);
+    let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
     let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
@@ -162,7 +168,7 @@ pub fn start_opencode() -> Res<()> {
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
-pub fn start_codex(folder: &Path, text: &str) -> Res<String> {
+pub fn start_codex(folder: &Path, from: Option<&str>, text: &str) -> Res<String> {
     if !run("codex", &["login", "status"], None, QUICK)?.ok {
         return Err("Codex is not signed in on this computer. Run codex login there.".into());
     }
@@ -173,15 +179,16 @@ pub fn start_codex(folder: &Path, text: &str) -> Res<String> {
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, text, &log, file));
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, from, text, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(folder: &Path, text: &str, log: &Path, file: File) -> Res<String> {
+fn codex_thread(folder: &Path, from: Option<&str>, text: &str, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
-        command.args(["exec", "--json", "-"]).current_dir(folder).stdin(Stdio::piped());
+        command.args(["exec", "--json"]).args(from.iter().flat_map(|session| ["fork", *session])).arg("-");
+        command.current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
         Ok(())
     })?;

@@ -48,7 +48,7 @@ What stays as it is:
 - A removed computer that has not heard of the removal still counts its old team, and tells it to whoever joins it then. The window shows that larger number before the two confirm.
 - If a teammate lost its graph and somebody new joins before it has heard of this computer again, the two need an invite between them.
 - A changed AgentMind in the former team could refuse the joining computer while the digits are compared, and take it back before it joins. The sizes on the screen would then be too small. Counting again after both confirmed would nearly close this, and needs a sentence for the person.
-- If a computer invites somebody and joins another team in the same second, two teams can still become one.
+- If a computer invites somebody and joins another team in the same second, two teams no longer become one: while it joins, it lets nobody in. That also holds when the answer of the other team is lost and this computer gets a team before its next try, a second or days later. One rare gap is left, found by reading: the other computer goes offline just as its answer is lost, comes back, joins a third team, and uses a new invite of this computer before this one has called it again, which takes up to ten minutes. Then the two teams become one.
 
 Where it differs from the design:
 
@@ -74,9 +74,11 @@ Once connected, the same computer stays in the list with "Connect" and "Your tea
 
 Not tried: the packaged app, and the question of macOS about the local network. Finding worked in a program started from a terminal, which macOS may treat otherwise, and the test could not see whether macOS asked. Closing only the window of the Mac app was not tried either.
 
-Two computers that **both** removed each other cannot connect again, neither nearby nor with an invite: each one refuses the key of the other. That was so before this feature.
+Two computers that **both** removed each other can connect again, nearby and with an invite. This was written on 25 December 2026. [Decision 0004](../../../docs/adr/0004-direct-team-sync.md#two-that-removed-each-other) has the rules. If the first try says to press Connect on the other computer, do that. It passes the sync tests. Nobody tried it in two windows.
 
 ## To do on a real Windows PC
+
+[The first test](../../../docs/first-team-test.md) already tries a team with the firewall closed and on a Public network, with the `agentmind` command. That command cannot look for computers, so all rows below are still to do.
 
 Nobody has tried this on Windows. It needs the packaged app of the same version on a PC and on a Mac, both on one Wi-Fi, and best without a team on either. Use made-up sessions as in [the first test](../../../docs/first-team-test.md), because connected computers share everything.
 

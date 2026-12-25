@@ -13,13 +13,13 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
-const AGENTS: [Agent; 5] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity];
+const AGENTS: [Agent; 6] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro];
 
 pub struct Agents {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
-    found: [Option<AgentState>; 5],
+    found: [Option<AgentState>; 6],
     /// Installs the mod, when this app came with it.
     install: Option<String>,
     checking: bool,
@@ -75,7 +75,7 @@ impl Agents {
     }
 
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
-        quiet_button(("again", ix), "Check again", cx).xsmall().px(theme::CLOSE).loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        quiet_button(("again", ix), "Check again", cx).small().loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {

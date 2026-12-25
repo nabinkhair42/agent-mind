@@ -226,7 +226,7 @@ pub fn live_sessions(homes: &Homes, agent: Agent) -> Res<Vec<LiveSession>> {
         Agent::Codex => Ok(agents::codex_sessions(&homes.codex)),
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
-        Agent::Antigravity => Ok(Vec::new()),
+        Agent::Antigravity | Agent::Kiro => Ok(Vec::new()),
     }
 }
 
@@ -388,7 +388,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
-        Agent::Codex | Agent::Antigravity => Vec::new(),
+        Agent::Codex | Agent::Antigravity | Agent::Kiro => Vec::new(),
     }
 }
 
@@ -551,8 +551,7 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res
 
 /// The id becomes part of a file name and can come from another device.
 fn check_session(session: &str) -> Res<()> {
-    let plain = !session.is_empty() && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if plain { Ok(()) } else { Err("That session does not exist.".into()) }
+    if is_id(session) { Ok(()) } else { Err("That session does not exist.".into()) }
 }
 
 /// Every follow-up for one session, in the order in which they go.
@@ -656,7 +655,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text, *now),
         Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text, *now, turns::went_on(&store.conn, &session.session)?),
-        Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
@@ -666,8 +665,8 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
     check(text)?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, text),
-        Agent::Codex => agents::start_codex(&folder, text),
+        Agent::Claude => agents::start_claude(&folder, None, text),
+        Agent::Codex => agents::start_codex(&folder, None, text),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
@@ -675,6 +674,34 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str) -> Res<String> {
     start(store, agent, cwd, &signed("Task", sender, text)?)
+}
+
+/// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
+pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
+    check(text)?;
+    let mut stmt = store.conn.prepare("SELECT cwd, path FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let found = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let (cwd, _) = found.first().filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // Claude Code deletes its transcripts after some weeks, and the task would then begin without them.
+    if agent == Agent::Claude && !found.iter().any(|(_, path)| Path::new(path).file_stem().is_some_and(|name| name == session) && Path::new(path).exists()) {
+        return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
+    }
+    match agent {
+        Agent::Claude => agents::start_claude(&known_project(store, cwd)?, Some(session), text),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text),
+        Agent::OpenCode => {
+            let copy = opencode::fork(&homes.opencode, session)?;
+            // Through the queue, so an answer that gets lost makes no second copy.
+            enqueue(store, &copy, text)?;
+            Ok(copy)
+        }
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
+    }
+}
+
+/// Such an id can be part of a file name, a web address and a command. It is never read as an option.
+fn is_id(session: &str) -> bool {
+    session.starts_with(|c: char| c.is_ascii_alphanumeric()) && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The folder the graph is in. None for a graph in memory.
@@ -690,6 +717,10 @@ fn check(text: &str) -> Res<()> {
     }
     if start.starts_with(['/', '!']) {
         return Err("This cannot start with / or !, because an agent can read that as a command. Put a word before it.".into());
+    }
+    // No program can be started with one in its arguments, and a failed follow-up would pause those behind it.
+    if text.contains('\0') {
+        return Err("This contains a character that no agent can take. Type it again instead of pasting it.".into());
     }
     if text.len() > MAX_BYTES {
         return Err("This is too long. Keep it under 30,000 characters.".into());
@@ -1504,7 +1535,10 @@ pub(crate) mod tests {
     #[test]
     fn empty_oversized_and_command_like_text_is_refused() {
         let store = memory();
-        for text in ["/clear", " \u{feff}/clear", "\n!ls"] {
+        for id in ["-x", "--resume", "../x", ""] {
+            assert!(enqueue(&store, id, "hi").is_err(), "{id:?} would be read as an option or a path");
+        }
+        for text in ["/clear", " \u{feff}/clear", "\n!ls", "one\0two"] {
             assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", &sam("Sam"), text).is_err());
         }
         assert!(enqueue(&store, "a", " \n").is_err());

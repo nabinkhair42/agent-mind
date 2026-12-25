@@ -23,5 +23,7 @@ From antigravity.google/docs and what its files look like. Closed source.
 
 The reader is built and tested with made-up rows. Two things need a computer where someone is signed in to Antigravity:
 
-- Whether rows of the agent's answers are really called `PLANNER_RESPONSE`. If not, only what the person typed is shown, with the files and commits.
-- Whether `agentapi send-message` waits while the agent is busy. Until that is known, AgentMind sends nothing to Antigravity.
+- Whether rows of the agent's answers are really called `PLANNER_RESPONSE`. Several users report it independently, Google does not document it.
+- Whether `agentapi send-message` waits while the agent is busy. Users report that it does not and joins the running turn, and that it reports success for unknown conversations too. AgentMind sends nothing to Antigravity yet.
+
+Details and links: [the research of 25 December](../research-credit-kiro-antigravity.md).

@@ -16,7 +16,7 @@ struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
 gpui_kit::assets::icon_assets!(More, [
-    Archive, ArchiveRestore, ArrowUpRight, Bot, CircleDashed, Columns2, CornerDownLeft, CornerDownRight, Download, File, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, Pin, PinOff, SquareArrowRight, SquareDot, SquareKanban,
+    Archive, ArchiveRestore, ArrowUpRight, Bot, CircleDashed, Columns2, CornerDownLeft, CornerDownRight, Download, Eye, File, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, Pin, PinOff, Split, SquareArrowRight, SquareDot, SquareKanban,
     SquareMinus, SquarePlus, TextWrap, Trash, UnfoldVertical,
 ]);
 
@@ -47,12 +47,18 @@ pub fn agent(agent: Option<Agent>) -> Icon {
         Some(Agent::OpenCode) => Icon::empty().path("agents/opencode.svg"),
         Some(Agent::Copilot) => Icon::empty().path("agents/githubcopilot.svg"),
         Some(Agent::Antigravity) => Icon::empty().path("agents/antigravity.svg"),
+        Some(Agent::Kiro) => Icon::empty().path("agents/kiro.svg"),
         None => Icon::new(IconName::SquareTerminal),
     }
 }
 
-/// An agent's mark in quiet grey, which says its name when the pointer rests on it.
+/// An agent's mark in quiet grey, with its name.
 pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
+    named(of, agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+}
+
+/// The icon of an agent, which says the agent's name when the pointer rests on it.
+pub fn named(of: Option<Agent>, icon: Icon) -> impl IntoElement + use<> {
     let name = SharedString::from(words::agent(of).unwrap_or("Unknown agent"));
     div()
         .id("mark")
@@ -60,5 +66,5 @@ pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
         .role(Role::Image)
         .aria_label(name.clone())
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-        .child(agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+        .child(icon)
 }
