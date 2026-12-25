@@ -321,6 +321,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.go_on(&open).unwrap();
     assert_eq!(paused(&app, OPEN), None);
 
+    // The person can start one in any folder, also where no agent has worked.
+    let new = root.join("new");
+    let task = || app.start_task(HERE, Agent::Codex, new.to_str().unwrap(), "Begin a shop", &Default::default());
+    assert!(task().is_err_and(|e| e.contains("no longer there")));
+    fs::create_dir(&new).unwrap();
+    task().unwrap();
+    assert_eq!(fs::canonicalize(fs::read_to_string(root.join("codex-in")).unwrap().trim()).unwrap(), new.canonicalize().unwrap());
+
     // A task in a worktree of its own, which the team never hears of.
     fs::write(shop.join("draft.rs"), "draft\n").unwrap();
     let starts = app.starts(cwd).unwrap();

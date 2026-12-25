@@ -1,7 +1,7 @@
 //! Tasks in a worktree of their own. All of it is asked for by the person at this computer: the team has no way to it, and
 //! `docs/adr/0008-worktrees.md` says what else it never does.
 
-use crate::app::{App, HERE, Reply, folder, shown_path, text};
+use crate::app::{App, Reply, folder, shown_path, text, there};
 use crate::graph::{self, Agent, Worktree};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
@@ -35,9 +35,7 @@ impl App {
     /// Starts a task on this computer in a new worktree, with a new branch that begins at `start`, one of `starts`. What is
     /// not committed on the branch that is checked out comes along.
     pub fn start_in_worktree(&self, agent: Agent, project: &str, start: &str, task: &str, choice: &Choice) -> Reply<String> {
-        if !self.folders(HERE)?.iter().any(|folder| folder.path == project) {
-            return Err("That project is no longer there. Choose another one.".into());
-        }
+        there(project)?;
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let id: String = store.conn.query_row("SELECT lower(hex(randomblob(4)))", [], |r| r.get(0)).map_err(text)?;
         let repository = Path::new(project).ancestors().find(|folder| folder.join(".git").exists()).ok_or("This project has no git repository.")?;

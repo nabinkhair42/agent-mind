@@ -731,13 +731,10 @@ impl App {
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
-        if self.folders(HERE)?.iter().any(|known| known.path == folder) {
-            return self.agents.start_in(&self.folders, agent, Path::new(folder), task, choice).map_err(|e| hide(&text(e)));
-        }
-        // Its own connection, because the agent can take half a minute.
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        // Any folder, because the person at this computer chose it.
+        let folder = there(folder)?;
         // The reason can repeat what the agent printed.
-        self.agents.start_task(&self.folders, &store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
+        self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
     /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
@@ -751,6 +748,10 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+pub(crate) fn there(folder: &str) -> Reply<&Path> {
+    Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())
 }
 
 /// The numbers of the computers that were removed or disconnected, here or there.
