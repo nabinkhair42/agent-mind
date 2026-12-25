@@ -4,7 +4,7 @@
 
 **Blocked by:** `prompt-engine`, which changes the same queue
 
-**Status:** built in the engine (branch `follow-up-errors`), the window is not
+**Status:** resolved. Tried with stand-in agents only
 
 - [x] **Copilot in VS Code:** after any error in a session, VS Code accepts a follow-up but does not start it until a person retries there. AgentMind says so, or lets VS Code go on first
 - [x] **Codex:** AgentMind hands over the next follow-up only when the one before is done, so a used-up limit takes one and not all

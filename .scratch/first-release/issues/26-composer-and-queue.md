@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved. Dragging rows was not tried by hand
 
 The owner: the composer "is not that great", and the queued messages "don't look like that" in Codex.
 
