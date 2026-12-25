@@ -236,7 +236,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 ### After a stop, an error or used-up credit
 
-The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or by writing something new. In VS Code both also repeat a failed turn, because nothing else moves its queue.
+The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
 
 | Agent | Out of credit | Time of new credit | Stopped by the person |
 |---|---|---|---|
@@ -328,6 +328,8 @@ Where each agent keeps a picture that a person sent, which `src/pictures.rs` rea
 A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, the id for `read_session`, and how to [ask that session or give it work](#one-session-asks-another). Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
+
+When a task goes on with a session in another agent, that agent gets more, because it cannot open the session and nobody should have to explain everything again. `App::hand_over` gives it from the knowledge graph: the folder and the branch, the commits and edited files, the first message of the person and their latest ones, and the last messages of both. It is a quote like the short one, goes through the secret filter, and has at most about 12,000 characters, so that it fits into one task with the person's own words. What the agent thought and what its commands printed is not in the graph, so it is not in the text either.
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 

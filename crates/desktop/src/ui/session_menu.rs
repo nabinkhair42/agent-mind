@@ -23,6 +23,8 @@ pub enum What {
     Mark,
     /// Goes on from it in a new session.
     Fork,
+    /// Goes on with its work in a new task of another agent.
+    HandOver,
     /// Archives it, or brings it back.
     Archive,
     /// Brings the work of its worktree into the main checkout.
@@ -49,6 +51,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Mark => ("Mark as unread", IconName::Eye),
         // The kit's one points up.
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
+        What::HandOver => ("Continue in another agent", IconName::Forward),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
         What::Archive => ("Archive", IconName::Archive),
         What::BringBack => ("Bring work back", IconName::FolderDown),
@@ -77,7 +80,7 @@ pub fn menu<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: 
 
 /// `there` says that the folder of the session exists.
 fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Session, there: bool, shared: &Shared, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    let archived = shared.kept().archived.contains_key(&session.id);
+    let (archived, next) = (shared.kept().archived.contains_key(&session.id), shared.next_agent(session));
     let red = theme::danger(cx.theme());
     let item = |what: What, letter: &'static str, why: Option<&'static str>| {
         let (from, id) = (from.clone(), session.id.clone());
@@ -101,7 +104,12 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
             let menu = if can_fork(session) { menu.separator().item(item(What::Fork, "", Some(why))) } else { menu };
             menu.separator().item(open)
         }
-        Some(path) => menu.when(forks(session), |menu| menu.separator().item(item(What::Fork, "", None))).separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| places(menu, &path)),
+        Some(path) => menu
+            .when(forks(session) || next.is_some(), |menu| menu.separator())
+            .when(forks(session), |menu| menu.item(item(What::Fork, "", None)))
+            .when(next.is_some(), |menu| menu.item(item(What::HandOver, "", None)))
+            .separator()
+            .submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| places(menu, &path)),
     };
     let menu = match session.worktree.as_ref().filter(|tree| there && tree.main.is_some()) {
         None => menu,

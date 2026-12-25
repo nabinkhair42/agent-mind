@@ -13,7 +13,7 @@ use agentmind::live::MOST_STEPS;
 use agentmind::pictures;
 use agentmind::steps;
 pub use agentmind::steps::Output;
-pub use agentmind::store::QUOTED;
+pub use agentmind::store::{QUOTED, clip};
 use agentmind::store::{Store, held};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
@@ -692,6 +692,14 @@ impl App {
         let program = if here { messaging::in_shell() } else { "agentmind".into() };
         let mention = self.graph()?.store().mention(session, &program).map_err(text)?.ok_or("AgentMind does not know this session.")?;
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The text with which another agent goes on with the work of a session of this computer. Asks git for the branch.
+    pub fn hand_over(&self, session: &str) -> Reply<String> {
+        let place = folder(&self.graph()?.main, session).map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default();
+        let branch = self.branches(session).ok().flatten().map(|(branch, _)| branch).unwrap_or_default();
+        let text = self.graph()?.store().hand_over(session, &place, &branch).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+        Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
     /// Whether a text goes as a command. OpenCode and VS Code can take ten seconds to list theirs, so for them a text that

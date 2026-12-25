@@ -521,6 +521,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(mention.contains(&format!("\n> session: session:{}\n", there.split_once('/').unwrap().1)) && mention.contains("\n> project: "), "{mention}");
     assert!(app.mention(&asks, false).unwrap().contains(&format!("\n> session: {asks}\n")));
     assert!(app.mention("session:gone", true).is_err());
+    let all = app.hand_over(&asks).unwrap();
+    for part in [&format!("\n> session: {asks}\n"), &format!("\n> folder: {}\n", shop.display()), "\n> branch: ", "\n> files edited, latest first: cart.rs\n", "\n> user: Add coupons with password="] {
+        assert!(all.contains(part) && !all.contains("zebrafish1"), "{part} in {all}");
+    }
 
     assert!(app.commands(&there).unwrap().is_empty() && app.send(&there, "/compact", &Choice::default()).is_err());
 

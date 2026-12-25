@@ -10,7 +10,7 @@ use std::sync::Arc;
 pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Option<&'a Folder> {
     let same = last.and_then(|(project, path)| {
         let named = || folders.iter().filter(|f| f.project == *project);
-        named().find(|f| f.path == *path).or_else(|| only(named()))
+        named().find(|f| f.path == *path).or_else(|| folders.iter().find(|f| f.path == *path)).or_else(|| only(named()))
     });
     same.or_else(|| only(folders.iter()))
 }
@@ -39,6 +39,28 @@ pub fn can_fork(session: &Session) -> bool {
         Some(Agent::OpenCode) => session.state != State::Finished,
         _ => false,
     }
+}
+
+/// The agents that AgentMind can start a task with.
+pub const STARTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+/// The other agent that can go on with the work of a session of this computer, of those that are installed. The one that
+/// the person chose last comes first.
+pub fn next_agent(session: &Session, installed: &[Agent], last: &str) -> Option<Agent> {
+    session.folder.as_ref().filter(|_| session.computer.is_none())?;
+    let others = || installed.iter().copied().filter(|agent| Some(*agent) != session.agent);
+    others().find(|agent| agent.name() == last).or_else(|| others().next())
+}
+
+/// The words with which a task goes on with the session of this `name`, and what the box held below them. `before` is the
+/// name of the one that stood there: when nothing was written to it, the new one takes its place.
+pub fn go_on_with(name: &str, held: &str, before: Option<&str>) -> String {
+    let words = |name: &str| format!("Continue the work of {name}");
+    let held = held.trim();
+    if held.is_empty() || [Some(name), before].into_iter().flatten().any(|name| held == words(name)) {
+        return words(name) + " ";
+    }
+    if held.starts_with(&words(name)) { held.into() } else { format!("{} \n\n{held}", words(name)) }
 }
 
 /// The session that the next task goes on from. None for a plain task.
@@ -220,6 +242,7 @@ mod tests {
         assert_eq!(recall(&all, "api", "/moved/api").as_deref(), Some("/a/api"));
         assert_eq!(recall(&all, "shop", "/moved/shop"), None, "two have this name");
         assert_eq!(recall(&all, "gone", "/a/gone"), None);
+        assert_eq!(recall(&all, "other name", "/a/api").as_deref(), Some("/a/api"));
         assert_eq!(super::recall(&all, None), None);
         assert_eq!(super::recall(&all[..1], None), Some(&all[0]));
     }
@@ -239,6 +262,27 @@ mod tests {
         assert!(forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished)));
         assert!([Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), Some(Agent::Cursor), None].into_iter().all(|agent| !forks(&with(agent, State::Ready))));
         assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
+    }
+
+    #[test]
+    fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
+        let of = |agent| Session { agent: Some(agent), folder: Some("/a/shop".into()), ..crate::kept::tests::session("a", 1, State::Finished) };
+        let (claude, open_code) = (of(Agent::Claude), of(Agent::OpenCode));
+        assert_eq!(next_agent(&claude, &STARTS, "claude"), Some(Agent::Codex));
+        assert_eq!(next_agent(&claude, &[Agent::Claude], ""), None, "no other one is installed");
+        assert_eq!([next_agent(&open_code, &STARTS, "codex"), next_agent(&open_code, &STARTS, "")], [Some(Agent::Codex), Some(Agent::Claude)]);
+        assert_eq!(next_agent(&Session { computer: Some("Studio".into()), ..claude.clone() }, &STARTS, ""), None);
+        assert_eq!(next_agent(&Session { folder: None, ..claude }, &STARTS, ""), None);
+    }
+
+    #[test]
+    fn going_on_with_a_session_keeps_what_was_written() {
+        let one = go_on_with("@One", "", None);
+        assert_eq!(one, "Continue the work of @One ");
+        assert_eq!(go_on_with("@One", &one, Some("@One")), one, "asked twice");
+        assert_eq!(go_on_with("@Two", &one, Some("@One")), "Continue the work of @Two ");
+        assert_eq!(go_on_with("@One", "Continue the work of @One but faster", Some("@One")), "Continue the work of @One but faster");
+        assert_eq!(go_on_with("@Two", "Fix the cart", None), "Continue the work of @Two \n\nFix the cart");
     }
 
     #[test]

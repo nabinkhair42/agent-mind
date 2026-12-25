@@ -135,6 +135,10 @@ _Avoid_: Query, consult
 What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from.
 _Avoid_: Delegate, hand off
 
+**Continue in another agent**:
+To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. The session stays as it is.
+_Avoid_: Hand-over, migrate, transfer, switch
+
 ### Screens
 
 **Board**:

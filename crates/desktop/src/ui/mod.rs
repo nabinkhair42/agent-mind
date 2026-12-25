@@ -35,9 +35,10 @@ pub use shell::Shell;
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
-use agentmind_desktop::graph::{Hit, Session};
+use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
+use agentmind_desktop::task::next_agent;
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
@@ -111,6 +112,8 @@ pub struct Shared {
     pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
+    /// The agents on this computer that can start a task. Empty until they have answered.
+    pub starters: Rc<RefCell<Vec<Agent>>>,
     /// All sessions with the names they have here, the latest first, to name one in a text.
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// Pins, own names and the archive.
@@ -140,6 +143,11 @@ impl Shared {
             cx.background_spawn(async move { Drafts::save(&drafts) }).await;
         })
         .detach();
+    }
+
+    /// The other agent that can go on with the work of a session.
+    pub fn next_agent(&self, session: &Session) -> Option<Agent> {
+        next_agent(session, &self.starters.borrow(), &self.last.borrow().agent)
     }
 
     pub fn save_kept(&self, cx: &App) {

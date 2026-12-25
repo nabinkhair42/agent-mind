@@ -367,7 +367,7 @@ mod tests {
         let png = png.into_inner();
         let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: root.join("data"), ..Default::default() }).unwrap());
         // `saving` keeps the drafts of this test out of the person's own folder.
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), starters: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
         cx.update(gpui_kit::init);
         let of = |id: &str, computer: Option<&str>| Target::Session { id: id.into(), agent: "Claude Code", project: "shop".into(), folder: shop.to_str().map(Into::into), computer: computer.map(Into::into) };
         let (chooser, cx) = cx.add_window_view(|window, cx| {
