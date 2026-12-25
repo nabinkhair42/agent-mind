@@ -127,10 +127,6 @@ impl Composer {
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
-        // Why the add-on could not be added is old once something else is missing, or nothing.
-        if let Some(before) = self.session.as_ref().filter(|s| !other && words::lacks(s) != words::lacks(&session)) {
-            self.shared.drafts().forgive(&before.id);
-        }
         self.session = Some(session);
         if other {
             (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
@@ -464,7 +460,7 @@ impl Composer {
 
     /// Adds the add-on to Claude Code, or switches it on.
     fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
+        let Some(id) = self.session.as_ref().map(|session| add_on(session.as_ref())) else { return };
         self.adding = true;
         self.shared.drafts().forgive(&id);
         cx.notify();
@@ -501,6 +497,11 @@ impl Composer {
             }
         })
     }
+}
+
+/// Where the drafts keep why the add-on could not be added. It is old once something else is missing, or nothing.
+fn add_on(session: &Session) -> String {
+    format!("{} {}", session.id, session.blocked.as_deref().unwrap_or_default())
 }
 
 /// The tray behind the top edge of the box.
@@ -592,7 +593,10 @@ impl Render for Composer {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let empty = self.input.read(cx).value().trim().is_empty();
-        let trouble = self.shared.drafts().problem(&session.id).cloned();
+        let trouble = {
+            let drafts = self.shared.drafts();
+            drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
+        };
         // What stands in the line, all of it for the pointer, and what can be done about it.
         let (line, step) = match words::notice(&session, &self.queue, &self.today) {
             _ if editing => (Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string())), None),
