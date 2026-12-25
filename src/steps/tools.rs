@@ -1,0 +1,95 @@
+//! What an agent does with a tool, by the names that each one gives its tools, and how the tool ended.
+
+use super::Kind;
+use crate::ingest::{patched, unescape_patch};
+use regex::Regex;
+use serde_json::Value;
+use std::sync::LazyLock;
+
+/// What an agent does with one of its tools, and with what: a command, a file as the agent names it, the words
+/// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Clean it first
+/// and put it on one line after that: the filter finds the middle of a key only on lines of its own.
+/// Codex writes the input as a text with JSON in it. The text is empty while the input is not known, and only a tool that
+/// has no kind of its own is told by its name.
+pub fn tool(name: &str, input: &Value) -> (Kind, String) {
+    let parsed = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let fields = parsed.as_ref().unwrap_or(input);
+    let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
+    let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" | "executebash" => {
+            // As a list it is a program and its arguments, mostly a shell and what it runs.
+            let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let text = match list[..] {
+                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => command.into(),
+                [] => field(&["command", "cmd", "CommandLine"]),
+                _ => list.join(" "),
+            };
+            (Kind::Ran, text)
+        }
+        "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
+            (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
+        }
+        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query"])),
+        "applypatch" | "patch" => {
+            let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
+            (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
+        }
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
+        }
+        "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
+        "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),
+        _ => (Kind::Used, String::new()),
+    };
+    // It reads a page and not a file, which only its input says.
+    let kind = if text.is_empty() && name.eq_ignore_ascii_case("webfetch") { Kind::Used } else { kind };
+    // `mcp__<server>__<tool>` is a tool of another program.
+    if text.is_empty() && kind == Kind::Used { (kind, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
+}
+
+/// What one finished item of Codex was, with what, and what it printed.
+pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    Some(match item["type"].as_str() {
+        Some("CommandExecution") => {
+            let parsed = list(&item["parsed_cmd"]);
+            // What Codex itself takes a command for.
+            let (kind, text) = match &parsed[..] {
+                [one] if one["type"] == "read" => tool("read", one),
+                [one] if one["type"] == "search" => tool("search", one),
+                _ => tool("shell", item),
+            };
+            let command = if text.is_empty() { tool("shell", item) } else { (kind, text) };
+            (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
+        }
+        Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
+        Some("McpToolCall") => {
+            let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
+            (Kind::Used, name, item["error"]["message"].as_str().unwrap_or_default())
+        }
+        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
+        Some("FileChange") => {
+            let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
+            (Kind::Changed, files.join(", "), item["stderr"].as_str().unwrap_or_default())
+        }
+        _ => return None,
+    })
+}
+
+/// Older sessions of Codex say the exit code of a command in words.
+pub(crate) fn exits_badly(output: &str) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").unwrap());
+    CODE.captures(output).is_some_and(|code| &code[1] != "0")
+}
+
+/// Whether a tool of Copilot failed, and what it printed.
+pub(crate) fn copilot_end(d: &Value) -> (bool, &str) {
+    let failed = d["success"] == false || d["shellExecution"]["exitCode"].as_i64().is_some_and(|code| code != 0);
+    (failed, d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default())
+}
+
+/// The text of a tool's output, which is either a string or a list of parts.
+pub(crate) fn texts(content: &Value) -> String {
+    let parts = content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+    content.as_str().into_iter().chain(parts).collect::<Vec<_>>().join("\n")
+}
