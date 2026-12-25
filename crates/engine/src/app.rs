@@ -3,7 +3,7 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Found, Graph, LiveMap, Page, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 use agentmind::store::{Store, held};
@@ -311,7 +311,7 @@ impl App {
         graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
     }
 
-    pub fn search(&self, query: &str) -> Reply<Vec<Found>> {
+    pub fn search(&self, query: &str) -> Reply<Vec<graph::Found>> {
         self.graph()?.search(query).map_err(text)
     }
 

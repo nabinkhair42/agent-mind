@@ -56,7 +56,7 @@ fn main() {
         .detach();
         let bounds = WindowBounds::centered(None, size(px(600.), px(800.)), cx);
         let options = WindowOptions { window_bounds: Some(bounds), ..Default::default() };
-        let open = |window: &mut Window, cx: &mut App| {
+        let open = move |window: &mut Window, cx: &mut App| {
             let panel = cx.new(|cx| {
                 let mut panel = Changes::new(backend, Layout::default(), window, cx);
                 panel.remember(lost, lost, cx);

@@ -571,7 +571,7 @@ mod tests {
         let all = || import::agents(&store.conn).unwrap();
         let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
         let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
-        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false)]);
+        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false)]);
 
         // One look at which nothing is new, after which the reader knows the files from memory.
         agents.wake();
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
         let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
         assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
-        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None)]);
+        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None)]);
 
         std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
         std::fs::write(project.join("d.jsonl"), said("Remove the cart")).unwrap();
