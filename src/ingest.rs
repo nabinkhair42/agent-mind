@@ -6,6 +6,7 @@ use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::models::Choice;
 use crate::pictures;
+use crate::rollout;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
@@ -138,17 +139,23 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
 }
 
 /// Codex compresses a transcript after a week without use, and unpacks it again when its session goes on.
-fn packed(path: &Path) -> bool {
+pub(crate) fn packed(path: &Path) -> bool {
     path.to_string_lossy().ends_with(".jsonl.zst")
 }
 
 /// The name a transcript has when it is not compressed. The graph knows it by this one.
-fn plain(path: &Path) -> PathBuf {
+pub(crate) fn plain(path: &Path) -> PathBuf {
     if packed(path) { path.with_extension("") } else { path.to_path_buf() }
 }
 
-/// The text of a transcript, compressed or not, from `offset` on.
+/// The text of a transcript, compressed or not, from `offset` on. One of Codex comes with the part of another transcript
+/// that it goes on from.
 pub fn open(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
+    rollout::open(path, offset)?.map_or_else(|| open_alone(path, offset), Ok)
+}
+
+/// The text of one file.
+pub(crate) fn open_alone(path: &Path, offset: u64) -> io::Result<Box<dyn BufRead>> {
     let mut file = File::open(path)?;
     if !packed(path) {
         file.seek(SeekFrom::Start(offset))?;
@@ -306,13 +313,22 @@ impl Ingester {
         if self.seen.get(path) == Some(&state) {
             return Ok(false);
         }
-        let key = plain.to_string_lossy();
+        let (key, found) = (plain.to_string_lossy(), state);
+        if agent == Agent::Codex {
+            let mut known = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+            let known = known.query_map([session_id(agent, &plain)], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+            if rollout::replaced(path, known.into_iter()) {
+                self.seen.insert(path.into(), found);
+                return Ok(false);
+            }
+            state.0 += rollout::before(path)?;
+        }
         // A session without `used`, or one of Codex without `rights`, is from a graph that did not look for them.
         let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4)
             AND (?5 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
         let helper = agent == Agent::Claude && parent_session(path).is_some();
         if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex), |r| r.get(0))? {
-            self.seen.insert(path.into(), state);
+            self.seen.insert(path.into(), found);
             return Ok(false);
         }
         let changed = self.read(store, agent, path, &plain, state);
@@ -343,7 +359,11 @@ impl Ingester {
             Some(agent) => !agent.load(&tx)?,
             None => false,
         };
-        let rewritten = src.offset > 0 && (unknown || fingerprint(&tail) != src.hash);
+        // Codex goes on in a new file after an edit, without the messages that the edit took away. An older AgentMind took
+        // that file for a session of its own.
+        let edited = rollout::edited(plain).filter(|session| agent == Agent::Codex && (src.offset == 0 || src.session != *session));
+        let wrong = edited.is_some().then(|| format!("session:{}", src.session));
+        let rewritten = edited.is_some() || src.offset > 0 && (unknown || fingerprint(&tail) != src.hash);
         if rewritten {
             src = Source::default();
             tail.clear();
@@ -361,11 +381,14 @@ impl Ingester {
         }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
         if let Some(owner) = pass.owner().filter(|_| rewritten) {
-            steps::forget(&tx, &owner)?;
-            pass.stale = tx
-                .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
-                .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
-                .collect::<Result<_, _>>()?;
+            for owner in std::iter::once(owner).chain(wrong) {
+                steps::forget(&tx, &owner)?;
+                let stale = tx
+                    .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
+                    .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                pass.stale.extend(stale);
+            }
         }
         if rewritten && !pass.subagent {
             // Forgetting the subagents' files has them read again, so their edits come back.
@@ -1076,6 +1099,7 @@ pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
         // `brain/<id>/.system_generated/logs/transcript.jsonl`
         Agent::Antigravity => folder(3),
         Agent::Kiro => kiro::session_id(plain),
+        Agent::Codex if let Some(session) = rollout::edited(plain) => session,
         _ => {
             let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
             // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
@@ -1169,6 +1193,10 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 pass.last.answers(at);
             } else if who == "user" && texts(content).any(|text| text.starts_with("[Request interrupted")) {
                 pass.last.stops(at, Why::Stopped, None);
+            }
+            // It writes this alone when a copy goes on that ends with something else than an answer.
+            if who == "assistant" && row["message"]["model"] == "<synthetic>" && texts(content).eq(["No response requested."]) {
+                return out;
             }
             // Nobody types to a subagent: its prompts come from the agent that leads it.
             if human(row) || pass.subagent {
