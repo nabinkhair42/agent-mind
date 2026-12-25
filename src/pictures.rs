@@ -227,7 +227,7 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
         }
         // Version 2 has the bytes in `data`, version 1 an address.
         Agent::OpenCode => list(row).filter(|file| is_picture(&file["mime"])).map(|file| file["data"].as_str().map_or_else(|| at(file["url"].as_str()), Named::Here)).collect(),
-        Agent::Antigravity | Agent::Kiro => Vec::new(),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
     }
 }
 

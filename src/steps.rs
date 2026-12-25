@@ -3,6 +3,7 @@
 //! and is read there when somebody opens the line.
 
 use crate::ingest::{Agent, Ingester, can_commit, open, patched, unescape_patch};
+use crate::cursor;
 use crate::kiro;
 use crate::opencode;
 use crate::pictures;
@@ -525,13 +526,13 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
             (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
         }
-        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query"])),
+        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query", "glob_pattern", "search_term"])),
         "applypatch" | "patch" => {
             let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" => {
-            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile", "target_file", "target_notebook"]))
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
         "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),
@@ -598,6 +599,12 @@ impl Found {
             // Whether one failed is known from a single source only, see `docs/agents.md`, and its row comes when it has ended.
             Agent::Kiro => {
                 for (name, input) in kiro::tools(row) {
+                    self.begin(&Value::Null, at, Some(name), input);
+                }
+            }
+            // Its rows never say what came back.
+            Agent::Cursor => {
+                for (_, name, input) in cursor::tools(row) {
                     self.begin(&Value::Null, at, Some(name), input);
                 }
             }
@@ -1205,6 +1212,23 @@ mod tests {
         ];
         read(&mut store, Agent::Kiro, &path, &rows);
         assert_eq!(words(&before(&store, "Counted.").unwrap()), ["Changed src/a.rs"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cursors_steps_are_read() {
+        let (dir, mut store) = setup("cursor");
+        let row = |role: &str, content: Value| json!({"role":role,"message":{"content":content}});
+        let uses = |name: &str, input: Value| json!({"type":"tool_use","id":null,"name":name,"input":input});
+        let path = dir.join("agent-transcripts").join("a").join("a.jsonl");
+        let rows = [
+            row("user", json!([{"type":"text","text":"<user_query>Test it</user_query>"}])),
+            row("assistant", json!([uses("Shell", json!({"command":"cargo test"})), uses("Glob", json!({"glob_pattern":"*.rs"})), uses("Delete", json!({"path":"src/old.rs"}))])),
+            row("assistant", json!([{"type":"text","text":"It works."}])),
+        ];
+        read(&mut store, Agent::Cursor, &path, &rows);
+        assert_eq!(words(&before(&store, "It works.").unwrap()), ["Ran cargo test", "Searched *.rs", "Changed src/old.rs"]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

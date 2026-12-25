@@ -73,6 +73,8 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         copilot: folder("copilot"),
         gemini: folder("gemini"),
         kiro: folder("kiro"),
+        cursor: folder("cursor"),
+        cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };
     fs::create_dir_all(&folders.data).unwrap();

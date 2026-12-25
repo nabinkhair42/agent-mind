@@ -219,7 +219,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into), add_on: None };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
-        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro) => ("", &FollowUps::Ready),
+        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor) => ("", &FollowUps::Ready),
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
             return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
@@ -251,6 +251,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
             match agent {
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
                 Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
+                Agent::Cursor => Standing { line: format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ), ..Standing::default() },
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
                     let (needs, how, command) = match loads_alone(version) {
@@ -469,6 +470,7 @@ mod tests {
         let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
+        assert_eq!(line(Agent::Cursor), format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ));
         assert_eq!(line(Agent::Copilot), "Ready");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));

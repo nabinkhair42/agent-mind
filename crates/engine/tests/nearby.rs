@@ -20,6 +20,8 @@ fn open(root: &Path, name: &str) -> App {
         copilot: folder("copilot"),
         gemini: folder("gemini"),
         kiro: folder("kiro"),
+        cursor: folder("cursor"),
+        cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };
     std::fs::create_dir_all(&folders.data).unwrap();

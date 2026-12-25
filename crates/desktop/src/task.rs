@@ -165,7 +165,7 @@ mod tests {
         let with = |agent, state| Session { agent, ..crate::kept::tests::session("a", 1, state) };
         assert!(forks(&with(Some(Agent::Claude), State::Finished)) && forks(&with(Some(Agent::Codex), State::Working)));
         assert!(forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished)));
-        assert!([Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), None].into_iter().all(|agent| !forks(&with(agent, State::Ready))));
+        assert!([Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), Some(Agent::Cursor), None].into_iter().all(|agent| !forks(&with(agent, State::Ready))));
         assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
     }
 
