@@ -89,7 +89,8 @@ fn connect(home: &Path) -> Res<Option<Host>> {
 fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     let Some(mut host) = connect(home)? else { return Ok(None) };
     let read = host.call("thread/read", json!({ "threadId": session, "includeTurns": false }));
-    Ok(read.is_ok_and(|read| read["thread"]["status"]["type"] != "notLoaded").then_some(host))
+    let open = |read: Value| matches!(read["thread"]["status"]["type"].as_str(), Some("idle" | "active" | "systemError"));
+    Ok(read.is_ok_and(open).then_some(host))
 }
 
 /// Notes which open sessions are in this server, and so take words into a running turn.
@@ -110,8 +111,10 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
 /// runs to its end, but what the model is writing it begins again. False means that nothing was sent,
 /// because no turn runs in this server or it takes none.
 pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
-    let Some(mut host) = with(home, session)? else { return Ok(false) };
-    let last = host.call("thread/turns/list", json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }))?;
+    // Until the words leave, every fault means that they go the normal way.
+    let Ok(Some(mut host)) = with(home, session) else { return Ok(false) };
+    let last = host.call("thread/turns/list", json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }));
+    let last = last.unwrap_or_default();
     let turn = &last["data"][0];
     if turn["status"] != "inProgress" {
         return Ok(false);
@@ -220,7 +223,7 @@ impl Told {
             "imageView" => Some(("view".into(), json!({ "path": item["path"] }))),
             _ => None,
         };
-        let mut out: Vec<Did> = self.writes.take().map(Did::Ends).into_iter().collect();
+        let mut out = self.cut();
         out.extend(used.map(|(name, input): (String, Value)| uses(id, &name, &input)));
         out
     }
@@ -238,7 +241,16 @@ impl Told {
     }
 
     fn writes(&mut self, did: Did, id: String) -> Vec<Did> {
-        self.writes.replace(id).map(Did::Ends).into_iter().chain([did]).collect()
+        let mut out = self.cut();
+        self.writes = Some(id);
+        out.push(did);
+        out
+    }
+
+    /// The model writes it again, so it goes. Its last word could also be a piece of a secret.
+    fn cut(&mut self) -> Vec<Did> {
+        let Some(id) = self.writes.take() else { return Vec::new() };
+        vec![Did::Says { id: id.clone(), text: String::new(), more: false }, Did::Ends(id)]
     }
 }
 
@@ -285,11 +297,15 @@ mod tests {
         let next = after("item/reasoning/summaryPartAdded", json!({ "itemId": "r", "summaryIndex": 2 }));
         assert_eq!((next.doing, next.thought), (Some(Doing::Thinks(String::new())), String::new()));
         assert_eq!(after("item/started", json!({ "item": command })).doing, Some(Doing::Uses(Kind::Ran, "ls".into())));
-        assert_eq!(after("item/completed", json!({ "item": command })).doing, Some(Doing::Thinks(String::new())));
+        assert_eq!(after("item/completed", json!({ "item": command })).doing, Some(Doing::Works));
         after("item/started", json!({ "item": { "type": "agentMessage", "id": "m", "text": "" } }));
         assert_eq!(after("item/agentMessage/delta", json!({ "itemId": "m", "delta": "Three apples so far, " })).words, ["Three apples so far,"]);
         let whole = json!({ "type": "agentMessage", "id": "m", "text": "Three apples so far, all red." });
         assert_eq!(after("item/completed", json!({ "item": whole })).words, ["Three apples so far, all red."]);
+        // A follow-up joins. What it was writing it writes again, and it could end in a piece of a secret.
+        after("item/started", json!({ "item": { "type": "agentMessage", "id": "n", "text": "" } }));
+        assert_eq!(after("item/agentMessage/delta", json!({ "itemId": "n", "delta": "The key ghp_a1B2" })).words[1..], ["The key"]);
+        assert_eq!(after("item/started", json!({ "item": { "type": "userMessage", "id": "u" } })).words, ["Three apples so far, all red."]);
         assert_eq!(after("turn/completed", json!({})).doing, None);
         assert_eq!(told.joined(&json!({ "status": "completed" })).len(), 1);
     }
