@@ -7,6 +7,8 @@ mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
 
+use agentmind::ingest::Ingester;
+use agentmind::opencode::Database;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use agentmind::turns::{self, Why};
@@ -647,6 +649,11 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     let Ok(mut live) = live else { return Ok(0) };
     late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
     give_up(store, &live, &late)?;
+    // After the agent gave its state, so that a stop until then is seen.
+    live.retain(|s| {
+        let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, &s.session))).unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
+        read.inspect_err(|e| eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}")).is_ok()
+    });
     if agent == Agent::Codex {
         // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
         live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
@@ -756,6 +763,40 @@ fn waiting(store: &Store) -> Res<Vec<String>> {
 fn source(store: &Store, session: &str) -> Res<Option<(String, String)>> {
     let mut stmt = store.conn.prepare_cached("SELECT path, cwd FROM source WHERE session = ?1 LIMIT 1")?;
     Ok(stmt.query_row([session], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+}
+
+/// Reads what a session wrote down until now, if it has a follow-up that would go. The reader can be behind, most of all
+/// right after the start, and a stop that it has not seen yet would not hold the follow-up back.
+fn catch_up(store: &Store, session: &str) -> Res<()> {
+    spoke(store, session)?;
+    let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
+    if !goes(&store.conn, session)? {
+        return Ok(());
+    }
+    let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+    let paths = stmt.query_map([session], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+    let (mut own, mut ingester) = (Store::open(Path::new(graph))?, Ingester::new());
+    for path in &paths {
+        let agent = Agent::of_source(path);
+        if let (Agent::OpenCode, Some((db, id))) = (agent, path.rsplit_once('#')) {
+            let Some(db) = Database::open(Path::new(db))? else { continue };
+            if let Some(session) = db.sessions.iter().find(|s| s.id == id) {
+                db.read(&mut ingester, &mut own, session)?;
+            }
+        } else if Path::new(path).exists() {
+            ingester.file(&mut own, agent, Path::new(path))?;
+        }
+    }
+    spoke(store, session)
+}
+
+/// New words end a pause also when the stop before them was read only after them. Like `turns::speaks`.
+fn spoke(store: &Store, session: &str) -> Res<()> {
+    let sql = "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
+                 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (sender IS NULL OR again IS NOT NULL)) AS said
+               WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))";
+    store.conn.prepare_cached(sql)?.execute([session])?;
+    Ok(())
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
@@ -1070,6 +1111,31 @@ pub(crate) mod tests {
 
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
         LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
+    }
+
+    #[test]
+    fn a_transcript_is_read_before_its_follow_up_goes() {
+        let dir = std::env::temp_dir().join(format!("agentmind-messaging-behind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "22222222-2222-2222-2222-222222222222";
+        let file = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
+        let write = |kinds: &[&str]| {
+            let row = |kind: &&str| serde_json::json!({ "timestamp": "2099-01-01T00:00:00.000Z", "type": "event_msg", "payload": { "type": kind, "reason": "interrupted" } });
+            std::fs::write(&file, kinds.iter().map(|kind| format!("{}\n", row(kind))).collect::<String>()).unwrap();
+        };
+        write(&["task_started"]);
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        agentmind::ingest::Ingester::new().file(&mut store, Agent::Codex, &file).unwrap();
+        write(&["task_started", "turn_aborted"]);
+        assert!(catch_up(&store, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
+        enqueue(&store, id, "hi").unwrap();
+        catch_up(&store, id).unwrap();
+        assert!(turns::stopped(&store.conn, id).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        assert!(catch_up(&store, id).is_ok(), "one that is gone says nothing more");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn statuses(store: &Store, session: &str) -> Vec<String> {
