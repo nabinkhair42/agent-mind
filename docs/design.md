@@ -157,7 +157,7 @@ They live in `crates/desktop/src/ui/parts.rs`. Use them on every page, and do no
 | It waits for you, or there is something new for you | Blue dot | Needs you, unread, an add-on that is missing, a computer that left the team and needs a new invite |
 | It goes on by itself | Grey ring that turns | Working, Connecting, Removing, Looking, a follow-up that is being sent |
 | It worked, or it can be reached | Green dot | Online, a toast that says something is done |
-| It failed | Red dot | Failed, a toast with a reason |
+| It failed | Red dot | Failed, "Stopped with an error", a toast with a reason |
 | Nothing happens, and nothing has to be done | Grey dot | Ready, Finished, Offline, Out of credit |
 
 Only the ring moves: one calm turn after the other. It stands still when the system asks for less motion.
@@ -190,6 +190,8 @@ Each column shows something else, because each needs something else from the per
 | Finished | One panel for all of them, with a row for each session and a thin line between two rows. A row shows its commits, or how many follow-ups wait | Nothing |
 
 A session that is out of credit says so in the footer, in quiet grey, with the time if its agent named one: "Out of credit until 14:05". Beside it stands how many follow-ups wait.
+
+A session whose last turn ended with an error says "Stopped with an error" in red, in the footer, in its row in Finished and in the badge on its page. It stays in its column, and the words go as soon as it works again.
 
 A session that waits while its agents still work stands in Working, because nobody has to do anything yet. The ring on its card stands beside "2 agents working", and it still takes a follow-up. When it asks the person something, it stands in Needs you, with the same line.
 

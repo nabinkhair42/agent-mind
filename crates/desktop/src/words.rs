@@ -430,6 +430,13 @@ pub fn asks(session: &Session) -> Option<&str> {
     })
 }
 
+pub const BROKE: &str = "Stopped with an error";
+
+/// Its last turn ended with an error, and nothing goes on by itself.
+pub fn broke(session: &Session) -> bool {
+    session.paused == Some(Paused::Error) && matches!(session.state, State::Ready | State::Open | State::Finished) && matches!(Column::of(session), Column::Ready | Column::Finished)
+}
+
 /// That the account of a session has no credit left, and until when if its agent said it.
 pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
     match session.paused.as_ref()? {
@@ -499,6 +506,7 @@ pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
         Column::NeedsYou => asks(session).unwrap_or(Column::NeedsYou.name()),
+        _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
         Column::Finished if session.state == State::Looking => "Looking for it",
@@ -780,6 +788,9 @@ mod tests {
         assert_eq!(held(&claude, one, "").unwrap().whole, "You stopped Claude Code. Write in the session once, then this is sent.");
         assert_eq!(says(&codex, one), Some(("You stopped Codex".into(), Some(Step::Continue))));
         assert_eq!((says(&codex, &[]), short(&codex)), (None, Some("Goes on in shop".into())), "nothing waits");
+        let error = paused(Agent::Claude, Paused::Error);
+        assert_eq!([state(&error), state(&Session { state: State::Working, ..error.clone() }), state(&Session { agents_working: 1, ..error.clone() })], [BROKE, "Working", "Working"]);
+        assert_eq!([&Session { state: State::Finished, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
         let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
         assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), None)));
         assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");

@@ -279,6 +279,7 @@ impl Board {
         let ring = || sign(Tone::Busy, cx);
         let agents = words::agents_working(session);
         let credit = words::out_of_credit(session, &self.today);
+        let broke = words::broke(session).then_some(words::BROKE);
         let line = agents.clone().map(|agents| {
             let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
             let icon = if waits { ring() } else { div().flex_none().child(icon).into_any_element() };
@@ -311,9 +312,10 @@ impl Board {
                 let tone = Tone::of(session);
                 small().child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
             }),
-            _ if let Some(credit) = &credit => {
+            _ if let Some(why) = credit.as_deref().or(broke) => {
                 let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
-                Some(small().child(div().min_w_0().flex_1().truncate().child(credit.clone())).children(count))
+                let words = div().min_w_0().flex_1().truncate().child(why.to_string());
+                Some(small().children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
             }
             _ if !followup.is_empty() => Some(
                 small()
@@ -333,7 +335,7 @@ impl Board {
         // Inside the card, because the column cuts off what is beside it.
         let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
         let asks = words::asks(session).unwrap_or_default();
-        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
+        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().or(broke).unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
             panel::tray(cx)
                 .relative()
                 .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -419,6 +421,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
         _ if session.queued > 0 => waiting(session),
+        _ if words::broke(session) => words::BROKE.into(),
         // Another computer's commits may simply not be known here.
         0 if session.state == State::Elsewhere => String::new(),
         0 => "No commits".into(),
@@ -460,7 +463,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
                         .text_color(theme.muted_foreground)
                         // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
                         .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(icons::worktree(session, cx)).children(computer(session, cx)))
-                        .child(quiet(commits, cx)),
+                        .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
                 ),
         )
 }

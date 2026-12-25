@@ -5,6 +5,7 @@ use super::secret;
 use crate::theme;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
@@ -86,6 +87,7 @@ impl Tone {
             Column::NeedsYou => Self::Bad,
             // The session itself can wait while its agents work.
             Column::Working => Self::Busy,
+            _ if words::broke(session) => Self::Bad,
             _ if session.state == State::Looking => Self::Busy,
             _ => Self::Calm,
         }
