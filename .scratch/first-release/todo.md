@@ -15,7 +15,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Pictures and files in the prompt box | `attachments` | In work |
 | Another model and strength in an open session | `models` | In work |
 | What the reviewers found in the window | `window-fixes` | In work |
-| What the reviewers found in the engine | `engine-fixes` | In work |
+| What the reviewers found in the engine | none, merged | Sessions follow their project when it gets a git remote; a new repository is noticed; the words of a delivered follow-up are deleted; a finished Claude Code session without its transcript says so; folders with spaces and Git Bash paths. Left: try Git Bash on Windows; a project pinned under its old name loses the pin |
 | Tokens used (issue 39) | `usage` | In work: research for each agent, then a first page |
 | Finding, disconnecting and reconnecting computers (issue 39) | none, merged | Built: AgentMind looks on every network in two ways at once, and one open firewall should be enough. Not proven between the real Mac and PC. When it fails, `finding.log` from both computers says why |
 | A running session as it happens, thinking and steps (issue 39) | none, merged | Finished. Every step shows within half a second, also without the add-on. Left, by hand: real agents, the moving star, less motion. The owner decides whether a teammate's session shows its steps too |
