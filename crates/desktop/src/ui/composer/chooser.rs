@@ -1,9 +1,9 @@
 //! The list that floats above the box: the files of the project after `@`, the sessions after `#`, the agent's commands after
 //! `/`, and what `+` offers. The cursor stays in the text all the time, so one can go on typing.
 
-use super::{Field, outside, tipped};
+use super::{Field, looks, outside, tipped};
 use crate::theme;
-use crate::ui::{Shared, command, icons};
+use crate::ui::{Shared, command, icons, parts::Tone};
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
 use agentmind_desktop::drafts::{Named, Sessions};
 use agentmind_desktop::graph::{Found, Hit, Session};
@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InlineToken, InputContent, InputEvent, InputToken, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::component::live_region::LiveRegion;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Theme, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
@@ -140,6 +140,8 @@ impl Row {
 pub struct Chooser {
     shared: Shared,
     text: Entity<TextareaState>,
+    /// Finds the colors of the text.
+    looks: Task<()>,
     target: Option<Target>,
     /// None until they have been read.
     files: Option<Reply<Arc<Files>>>,
@@ -166,22 +168,27 @@ pub struct Chooser {
     from: Option<(String, String)>,
     /// The box and its buttons, where a click does not close the list.
     around: Bounds<Pixels>,
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl Chooser {
     pub fn new(shared: Shared, text: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch = [
             cx.subscribe_in(text, window, |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::Change => this.follow(true, cx),
+                InputEvent::Change => {
+                    this.looks = looks::color(&this.text, cx);
+                    this.follow(true, cx)
+                }
                 InputEvent::Blur => drop(this.close(cx)),
                 _ => {}
             }),
             // The cursor can leave the word without a change.
             cx.observe(text, |this, _, cx| this.follow(false, cx)),
+            cx.observe_global::<Theme>(|this, cx| this.looks = looks::color(&this.text, cx)),
         ];
         Self {
             shared,
+            looks: looks::color(text, cx),
             text: text.clone(),
             target: None,
             files: None,
@@ -832,8 +839,10 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
             }
             None => (Icon::new(Lucide::File), name.clone()),
         };
-        let chip = InputToken::new(token).icon(icon.text_color(cx.theme().muted_foreground)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY);
-        let chip = if token.is_selected() { chip } else { chip.bg(theme::idle(cx.theme())) };
+        let blue = Tone::You.color(cx.theme());
+        let words = theme::on_tint(blue, cx.theme());
+        let chip = InputToken::new(token).icon(icon.text_color(words)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY).text_color(words);
+        let chip = if token.is_selected() { chip } else { chip.bg(theme::tint(blue)) };
         div().id("named").h(token.line_height()).flex().items_center().child(chip).tooltip(outside(whole))
     })
 }

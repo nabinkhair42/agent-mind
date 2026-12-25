@@ -41,12 +41,12 @@ pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button
 /// Only an icon. Its name is the tooltip, and what a screen reader says.
 pub fn icon(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
     let name = name.into();
-    Button::new(id).ghost().small().size(theme::BUTTON).icon(icon.into()).accessibility_label(name.clone()).tooltip(name)
+    Button::new(id).ghost().size(theme::BUTTON).rounded(theme::RADIUS).icon(icon.into().with_size(theme::ICON)).accessibility_label(name.clone()).tooltip(name)
 }
 
 /// For a row, a sentence or a toast.
 pub fn small(button: Button) -> Button {
-    button.h(theme::SMALL_BUTTON).px(theme::CLOSE).rounded(theme::SMALL_RADIUS)
+    button.h(theme::SMALL_BUTTON).rounded(theme::MENU_ROW_RADIUS)
 }
 
 /// A button that starts something. While that runs, its icon is a spinner of the same size, and it cannot be pressed again.

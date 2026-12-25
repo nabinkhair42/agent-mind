@@ -490,6 +490,7 @@ impl Shell {
             None => {
                 let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
                 cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
+                cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)).detach();
                 view
             }
         };

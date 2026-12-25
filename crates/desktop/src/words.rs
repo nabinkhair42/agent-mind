@@ -311,6 +311,7 @@ pub fn brief(why: &str) -> String {
         Some(Blocked::UpdateClaude) => "Update Claude Code first".into(),
         Some(Blocked::UpdateCodex) => "Update Codex first".into(),
         Some(Blocked::FolderGone) => "Its folder is gone".into(),
+        Some(Blocked::TranscriptGone) => "Claude Code no longer has it".into(),
         Some(Blocked::FolderNotTrusted) => "Its folder is not trusted yet".into(),
         Some(Blocked::OpenElsewhere) => "It is open somewhere else".into(),
         Some(Blocked::BackgroundOff) => "Background sessions are switched off".into(),
