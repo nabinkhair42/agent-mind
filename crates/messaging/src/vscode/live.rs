@@ -48,7 +48,7 @@ impl Chat {
             let mut parts = Vec::new();
             turn["responseParts"].as_array().into_iter().flatten().for_each(|part| self.part(part, &mut parts));
             let over: Vec<String> = parts.iter().filter_map(|did| if let Did::Ends(id) = did { Some(id.clone()) } else { None }).collect();
-            parts.retain(|did| !matches!(did, Did::Says { id, .. } if over.contains(id)));
+            parts.retain(|did| !matches!(did, Did::Says { id, .. } | Did::Thinks { id, .. } if over.contains(id)));
             out.extend(at(parts, None));
         }
         out
@@ -81,7 +81,9 @@ impl Chat {
             }
             "chat/toolCallComplete" => {
                 self.tools.remove(&id);
-                out.extend([Did::Ends(id), if action["requiresResultConfirmation"] == true { Did::Asks(ask) } else { Did::Ends(ask) }]);
+                let output = action["result"]["error"]["message"].as_str().unwrap_or_default().into();
+                let over = if action["result"]["success"] == false { Did::Fails { id, output } } else { Did::Ends(id) };
+                out.extend([over, if action["requiresResultConfirmation"] == true { Did::Asks(ask) } else { Did::Ends(ask) }]);
             }
             "chat/inputRequested" => out.push(Did::Asks(action["request"]["id"].as_str().unwrap_or_default().into())),
             "chat/inputCompleted" => out.push(Did::Ends(text("requestId"))),

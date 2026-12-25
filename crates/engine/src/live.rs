@@ -5,8 +5,8 @@ use crate::app::App;
 use crate::graph::{SILENT, SubAgentState, agent_state};
 use agentmind::ingest::Agent;
 use agentmind::live::{Did, Turn, now, seconds, told};
-pub use agentmind::live::{Doing, Live};
-use agentmind::steps::transcript;
+pub use agentmind::live::{Doing, Live, Now};
+use agentmind::steps::{Kind, inside, transcript};
 use agentmind::team::from_computer;
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
@@ -30,11 +30,13 @@ const REST: Duration = Duration::from_secs(1);
 const LOST: Duration = Duration::from_secs(5);
 const NONE: Duration = Duration::from_secs(30);
 /// How far before the end of a transcript the reading begins. Only the last turn matters.
-const BACK: u64 = 256 << 10;
+const BACK: u64 = 1 << 20;
 /// The most that is read at once. The rest follows with the next look.
 const MOST: u64 = 16 << 20;
 /// How long the state of a session can be older than its transcript, in seconds.
 const BEHIND: i64 = 10;
+/// How much later than an agent's stream its transcript can be before the stream counts as stuck, in seconds.
+const STUCK: i64 = 5;
 /// How long an agent that nobody lists can be silent and still count as working, in seconds.
 // shortcut: a tool that runs longer looks finished until its next row, find out whether the agent runs if that matters.
 const UNLISTED: i64 = 120;
@@ -75,12 +77,21 @@ impl App {
 
 type Stream = (Receiver<(Did, i64)>, Arc<()>);
 
+struct Source {
+    agent: Agent,
+    path: String,
+    /// The folder of the session.
+    cwd: String,
+    /// OpenCode has a database instead.
+    tail: Option<Tail>,
+}
+
 struct Page {
     id: String,
     /// The session it belongs to, which is the page itself for a session.
     lead: String,
     /// Where it is read, and when to look for that again.
-    source: Option<(Agent, Option<Tail>)>,
+    source: Option<Source>,
     look_again: Instant,
     /// When the person last said something, which is when the turn began if nothing says it better.
     began: Option<i64>,
@@ -116,29 +127,39 @@ impl Page {
         let open = app.agents.open(&self.lead);
         self.read(&app);
         self.listen(&app, open.is_some());
-        let turn = self.streamed.as_mut().unwrap_or(&mut self.file);
         let now = now();
         let asks = self.id == self.lead && open.as_ref().is_some_and(|open| open.needs_you.is_some());
-        if asks && turn.runs() {
-            turn.take(Did::Asks("person".into()), now);
-        } else if self.asks {
-            turn.take(Did::Ends("person".into()), now);
+        for turn in [Some(&mut self.file), self.streamed.as_mut()].into_iter().flatten() {
+            if asks && turn.runs() {
+                turn.take(Did::Asks("person".into()), now);
+            } else if self.asks {
+                turn.take(Did::Ends("person".into()), now);
+            }
         }
         self.asks = asks;
+        // A stream can be there and say nothing, for example when the agent began without the add-on. The transcript goes on.
+        let late = |stream: &Turn| self.file.runs() && self.file.last > stream.last + if stream.runs() { STUCK } else { 0 };
+        let stream = self.streamed.as_ref().filter(|stream| !late(stream));
         // What it said is in its transcript now, so the conversation need not wait for the next round.
-        if std::mem::replace(&mut self.said, turn.said) < turn.said {
+        let said = self.said();
+        if std::mem::replace(&mut self.said, said) < said {
             app.agents.read_now();
         }
-        let live = turn.live(now);
+        let mut live = stream.unwrap_or(&self.file).live(now);
+        // Codex says all of a running turn again to a page that opens, and nobody else does.
+        if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
+            live.steps = stream.steps(Some(&self.file));
+        }
+        let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
+        for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
+            now.step.text = inside(&now.step.text, cwd).into();
+        }
         // These have no list of open sessions, or only one in VS Code.
-        let listed = !matches!(self.source, Some((Agent::Copilot | Agent::Antigravity, _)));
-        let pause = if self.streamed.is_some() { STREAM } else { LOOK };
-        if self.streamed.is_some() || works(&self.file, self.helper(), listed, open.as_ref(), now) {
+        let listed = !matches!(self.source, Some(Source { agent: Agent::Copilot | Agent::Antigravity, .. }));
+        let pause = if stream.is_some() { STREAM } else { LOOK };
+        if stream.is_some() || works(&self.file, self.helper(), listed, open.as_ref(), now) {
             // Nobody saw what it does, only that it is busy.
-            let unseen = live.doing.is_none() && self.streamed.is_none();
-            if unseen {
-                self.ask(&app);
-            }
+            let unseen = live.doing.is_none() && stream.is_none();
             let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
             return Some((live, pause));
         }
@@ -150,27 +171,29 @@ impl Page {
         if !busy {
             return Live::default();
         }
-        self.ask(app);
-        Live { doing: Some(Doing::Works), since: self.began, ..Live::default() }
-    }
-
-    /// Asks from time to time when the turn began, for a turn that nothing else says it of.
-    fn ask(&mut self, app: &App) {
         if self.look_again <= Instant::now() {
             (self.began, self.look_again) = (asked(app, &self.id), Instant::now() + LOST);
         }
+        Live { doing: Some(Doing::Works), since: self.began, ..Live::default() }
     }
 
-    /// What is new in the transcript. A new session has none until its agent writes and the reader found it.
+    fn said(&self) -> u32 {
+        self.file.said + self.streamed.as_ref().map_or(0, |stream| stream.said)
+    }
+
+    /// What is new in the transcript. A new session has none until its agent writes and the reader found it, and one that
+    /// goes on can go on in another file.
     fn read(&mut self, app: &App) {
-        if self.source.is_none() && self.look_again <= Instant::now() {
-            self.look_again = Instant::now() + REST;
+        if self.look_again <= Instant::now() && (self.source.is_none() || now() - self.file.last > BEHIND) {
+            self.look_again = Instant::now() + if self.source.is_none() { REST } else { LOST };
             self.began = asked(app, &self.id);
-            let found = app.graph().ok().and_then(|graph| transcript(&graph.store().conn, &self.id).ok()).and_then(|(path, helper)| Some((path?, helper)));
-            self.file = Turn::since(self.began);
-            self.source = found.map(|(path, helper)| (Agent::of_source(&path), path, helper)).map(|(agent, path, helper)| (agent, (agent != Agent::OpenCode).then(|| Tail::new(path.into(), helper))));
+            if let Some(found) = app.graph().ok().and_then(|graph| Source::find(&graph.store().conn, &self.id))
+                && self.source.as_ref().is_none_or(|source| source.path != found.path)
+            {
+                (self.file, self.source) = (Turn::since(self.began), Some(found));
+            }
         }
-        let Some((agent, Some(tail))) = &mut self.source else { return };
+        let Some(Source { agent, tail: Some(tail), .. }) = &mut self.source else { return };
         let (anew, rows) = tail.rows();
         if anew {
             self.file = Turn::since(self.began);
@@ -179,8 +202,8 @@ impl Page {
             let at = time(&row).unwrap_or_else(now);
             told(*agent, &row, tail.helper).into_iter().for_each(|did| self.file.take(did, at));
         }
-        if anew && self.streamed.is_none() {
-            self.said = self.file.said; // The conversation has this already.
+        if anew {
+            self.said = self.said(); // The conversation has this already.
         }
     }
 
@@ -189,23 +212,16 @@ impl Page {
         if let Some((stream, _)) = &self.stream {
             loop {
                 match stream.try_recv() {
-                    Ok((did, at)) => {
-                        let first = self.streamed.is_none();
-                        let turn = self.streamed.get_or_insert_default();
-                        turn.take(did, at);
-                        if first {
-                            self.said = turn.said;
-                        }
-                    }
+                    Ok((did, at)) => self.streamed.get_or_insert_default().take(did, at),
                     Err(TryRecvError::Empty) => return,
                     Err(TryRecvError::Disconnected) => break,
                 }
             }
             self.stream = None;
             self.ask_again = Instant::now() + if self.streamed.take().is_some() { LOST } else { NONE };
-            self.said = self.file.said;
+            self.said = self.said();
         }
-        let Some((agent, _)) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
+        let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
         let (tell, stream) = channel();
         let (agent, homes) = (*agent, app.folders.homes());
         let own = self.id.rsplit(['/', ':']).next().unwrap_or_default().to_string();
@@ -218,6 +234,16 @@ impl Page {
             }
         });
         self.stream = Some((stream, wanted));
+    }
+}
+
+impl Source {
+    fn find(conn: &Connection, id: &str) -> Option<Self> {
+        let (path, helper) = transcript(conn, id).ok()?;
+        let path = path?;
+        let cwd = conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |row| row.get(0)).ok()?;
+        let agent = Agent::of_source(&path);
+        Some(Self { agent, tail: (agent != Agent::OpenCode).then(|| Tail::new((&path).into(), helper)), path, cwd })
     }
 }
 
@@ -310,7 +336,6 @@ mod tests {
     use super::*;
     use crate::Folders;
     use agentmind::ingest::Ingester;
-    use agentmind::steps::Kind;
     use agentmind::store::Store;
     use serde_json::json;
     use std::fs;
@@ -379,7 +404,7 @@ mod tests {
         };
         let add = |path: &PathBuf, ago: i64, role: &str, part: Value| {
             let row = json!({ "type": role, "sessionId": lead, "cwd": "/none/shop", "timestamp": stamp(ago), "isSidechain": path == &helper,
-                "message": { "role": role, "stop_reason": if part["type"] == "tool_use" { json!("tool_use") } else { json!("end_turn") }, "content": [part] } });
+                "message": { "role": role, "stop_reason": if part["type"] == "tool_use" || part["stop_reason"] == "tool_use" { json!("tool_use") } else { json!("end_turn") }, "content": [part] } });
             fs::OpenOptions::new().append(true).create(true).open(path).unwrap().write_all(format!("{row}\n").as_bytes()).unwrap();
         };
         let says = |text: &str| json!({ "type": "text", "text": text });
@@ -420,12 +445,32 @@ mod tests {
         let ran = |command: &str| Some(Doing::Uses(Kind::Ran, command.into()));
         add(&session, 0, "assistant", runs("a", "ls basket"));
         until(&told, &|live| live.doing == ran("ls basket"));
+        // There is no add-on, and the reader does not run. Each row is on the page in time, and what was done stays there.
+        let answer = |id: &str, failed: bool, text: &str| json!({ "type": "tool_result", "tool_use_id": id, "is_error": failed, "content": text });
+        let read_file = json!({ "type": "tool_use", "id": "c", "name": "Read", "input": { "file_path": "/none/shop/src/cart.rs" } });
+        let words = |live: &Live| live.words == ["I look closer."];
+        let shown = |live: &Live| live.steps.iter().map(|now| (now.step.text.clone(), now.runs, now.step.failed)).collect::<Vec<_>>();
+        let step = |text: &str, runs, failed| (text.to_string(), runs, failed);
+        let rows: [(&str, Value, &dyn Fn(&Live) -> bool); 4] = [
+            ("user", answer("a", true, "No such basket"), &|live| shown(live) == [step("ls basket", false, true)] && live.steps[0].step.more == "No such basket"),
+            ("assistant", json!({ "type": "thinking", "thinking": "It has another name." }), &|live| live.steps.len() == 2 && live.doing == Some(Doing::Works)),
+            ("assistant", says("I look closer."), &|live| words(live) && live.told && live.steps.len() == 2),
+            ("assistant", read_file, &|live| words(live) && !live.told && shown(live) == [step("src/cart.rs", true, false)]),
+        ];
+        for (role, part, right) in rows {
+            let mut row = part.clone();
+            row["stop_reason"] = json!("tool_use");
+            add(&session, 0, role, row);
+            let written = Instant::now();
+            until(&told, right);
+            assert!(written.elapsed() < Duration::from_millis(500), "{part} took {:?}", written.elapsed());
+        }
         add(&helper, 0, "assistant", runs("b", "wc -l basket"));
         until(&helps, &|live| live.doing == ran("wc -l basket"));
         // The list of agents gets the same from the reader, without another look at any file.
         assert_eq!(read(&mut store).get(&sub_agent), ran("wc -l basket").as_ref());
         add(&helper, 0, "assistant", says("Three."));
-        assert_eq!(until(&helps, &|live| live.doing.is_none()), Live::default());
+        assert_eq!(until(&helps, &|live| live.doing.is_none()), Live { words: vec!["Three.".into()], ..Live::default() });
         assert!(read(&mut store).is_empty());
         // Nothing of it is in the graph.
         let found: i64 = store.conn.query_row("SELECT count(*) FROM node WHERE body LIKE '%basket%' OR label LIKE '%ls basket%'", [], |r| r.get(0)).unwrap();

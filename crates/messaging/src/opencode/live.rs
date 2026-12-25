@@ -137,7 +137,8 @@ impl Session {
             "session.tool.called" => self.tools.get(&id).map(|name| uses(&id, name, &data["input"])).into_iter().collect(),
             "session.tool.success" | "session.tool.failed" => {
                 self.tools.remove(&id);
-                vec![Did::Ends(id)]
+                let output = data["error"]["message"].as_str().unwrap_or_default().into();
+                vec![if kind.ends_with("failed") { Did::Fails { id, output } } else { Did::Ends(id) }]
             }
             "permission.asked" => vec![Did::Asks(id)],
             "permission.replied" => vec![Did::Ends(text("requestID"))],

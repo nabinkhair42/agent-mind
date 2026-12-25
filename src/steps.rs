@@ -322,9 +322,7 @@ impl Stretch {
         let mut steps = found.steps();
         // Agents name a file that they read by its whole path. One that they changed has the name that the graph knows.
         for step in steps.iter_mut().filter(|step| step.kind == Kind::Read) {
-            if let Some(name) = step.text.strip_prefix(&self.cwd).and_then(|name| name.strip_prefix(['/', '\\'])).filter(|_| !self.cwd.is_empty()) {
-                step.text = name.into();
-            }
+            step.text = inside(&step.text, &self.cwd).into();
         }
         Ok(there.then_some(steps))
     }
@@ -445,8 +443,7 @@ impl Found {
                 match row["type"].as_str() {
                     Some("tool.execution_start") => drop(self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"])),
                     Some("tool.execution_complete") => {
-                        let failed = d["success"] == false || d["shellExecution"]["exitCode"].as_i64().is_some_and(|code| code != 0);
-                        let output = d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default();
+                        let (failed, output) = copilot_end(d);
                         self.end(&d["toolCallId"], at, failed, output.into());
                     }
                     _ => {}
@@ -482,7 +479,6 @@ impl Found {
 
     fn codex(&mut self, row: &Value, at: &str) {
         let (p, item) = (&row["payload"], &row["payload"]["item"]);
-        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
         match (row["type"].as_str(), p["type"].as_str()) {
             // It only waits for a command that is there already.
             (Some("response_item"), Some("function_call")) if p["name"] == "write_stdin" => {}
@@ -491,40 +487,15 @@ impl Found {
                 self.begin(&p["call_id"], at, p["name"].as_str(), input);
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-                static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").unwrap());
                 let output = texts(&p["output"]);
-                let failed = CODE.captures(&output).is_some_and(|code| &code[1] != "0");
-                self.end(&p["call_id"], at, failed, output);
+                self.end(&p["call_id"], at, exits_badly(&output), output);
             }
             (Some("event_msg"), Some("web_search_end")) => drop(self.begin(&Value::Null, at, Some("search"), p)),
             // Newer sessions have a row for each finished step, with its times.
             (Some("event_msg"), Some("item_completed")) => {
                 let id = &item["id"];
-                let (kind, text, output) = match item["type"].as_str() {
-                    Some("CommandExecution") => {
-                        self.unpacked = true;
-                        let parsed = list(&item["parsed_cmd"]);
-                        // What Codex itself takes a command for.
-                        let (kind, text) = match &parsed[..] {
-                            [one] if one["type"] == "read" => tool("read", one),
-                            [one] if one["type"] == "search" => tool("search", one),
-                            _ => tool("shell", item),
-                        };
-                        let command = if kind == Kind::Used { tool("shell", item) } else { (kind, text) };
-                        (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
-                    }
-                    Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
-                    Some("McpToolCall") => {
-                        let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
-                        (Kind::Used, name, item["error"]["message"].as_str().unwrap_or_default())
-                    }
-                    Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
-                    Some("FileChange") => {
-                        let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
-                        (Kind::Changed, files.join(", "), item["stderr"].as_str().unwrap_or_default())
-                    }
-                    _ => return,
-                };
+                let Some((kind, text, output)) = codex_item(item) else { return };
+                self.unpacked |= item["type"] == "CommandExecution";
                 let range = match id.as_str().and_then(|id| self.known.get(id)) {
                     Some((range, _)) => range.clone(),
                     None => self.push(id, at, kind, &text),
@@ -587,26 +558,78 @@ impl Found {
     }
 
     fn steps(self) -> Vec<Step> {
-        let shown = |mut step: Step| {
-            if step.kind == Kind::Thought {
-                // As a whole, because half a secret is not recognized.
-                let more = clean_body(&step.more);
-                let (title, rest) = titled(&more);
-                (step.text, step.more) = (clip(title, 80), rest.into());
-            } else {
-                (step.text, step.more) = (clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300), last_lines(&step.more));
-            }
-            step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
-            step
-        };
         let script = |step: &Step| self.unpacked && step.kind == Kind::Used && step.text == "exec";
-        let nothing = |step: &Step| step.kind == Kind::Thought && step.ms.is_none() && step.text.is_empty() && step.more.is_empty();
         self.steps.iter().filter(|step| !script(step)).cloned().map(shown).filter(|step| !nothing(step)).collect()
     }
 }
 
+/// What one finished item of Codex was, with what, and what it printed.
+pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    Some(match item["type"].as_str() {
+        Some("CommandExecution") => {
+            let parsed = list(&item["parsed_cmd"]);
+            // What Codex itself takes a command for.
+            let (kind, text) = match &parsed[..] {
+                [one] if one["type"] == "read" => tool("read", one),
+                [one] if one["type"] == "search" => tool("search", one),
+                _ => tool("shell", item),
+            };
+            let command = if kind == Kind::Used { tool("shell", item) } else { (kind, text) };
+            (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
+        }
+        Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
+        Some("McpToolCall") => {
+            let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
+            (Kind::Used, name, item["error"]["message"].as_str().unwrap_or_default())
+        }
+        Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
+        Some("FileChange") => {
+            let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
+            (Kind::Changed, files.join(", "), item["stderr"].as_str().unwrap_or_default())
+        }
+        _ => return None,
+    })
+}
+
+/// Older sessions of Codex say the exit code of a command in words.
+pub(crate) fn exits_badly(output: &str) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").unwrap());
+    CODE.captures(output).is_some_and(|code| &code[1] != "0")
+}
+
+/// Whether a tool of Copilot failed, and what it printed.
+pub(crate) fn copilot_end(d: &Value) -> (bool, &str) {
+    let failed = d["success"] == false || d["shellExecution"]["exitCode"].as_i64().is_some_and(|code| code != 0);
+    (failed, d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default())
+}
+
+/// A step as it may be shown.
+pub(crate) fn shown(mut step: Step) -> Step {
+    if step.kind == Kind::Thought {
+        // As a whole, because half a secret is not recognized.
+        let more = clean_body(&step.more);
+        let (title, rest) = titled(&more);
+        (step.text, step.more) = (clip(title, 80), rest.into());
+    } else {
+        (step.text, step.more) = (clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300), last_lines(&step.more));
+    }
+    step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
+    step
+}
+
+/// A thought of which nothing is known.
+pub(crate) fn nothing(step: &Step) -> bool {
+    step.kind == Kind::Thought && step.ms.is_none() && step.text.is_empty() && step.more.is_empty()
+}
+
+/// The path of a file as somebody in the folder of the session names it.
+pub fn inside<'a>(path: &'a str, folder: &str) -> &'a str {
+    path.strip_prefix(folder).and_then(|name| name.strip_prefix(['/', '\\'])).filter(|_| !folder.is_empty()).unwrap_or(path)
+}
+
 /// The text of a tool's output, which is either a string or a list of parts.
-fn texts(content: &Value) -> String {
+pub(crate) fn texts(content: &Value) -> String {
     let parts = content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
     content.as_str().into_iter().chain(parts).collect::<Vec<_>>().join("\n")
 }

@@ -269,7 +269,7 @@ impl Ingester {
     pub fn doing(&mut self) -> HashMap<String, Doing> {
         let now = live::now();
         self.turns.retain(|_, turn| turn.runs() && now - turn.last < LONGEST_TOOL);
-        self.turns.iter().filter_map(|(id, turn)| Some((id.clone(), turn.live(now).doing?))).collect()
+        self.turns.iter().filter_map(|(id, turn)| Some((id.clone(), turn.doing()?))).collect()
     }
 
     /// Reads whatever was added to one transcript since last time. Returns false if nothing was.

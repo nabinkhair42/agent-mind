@@ -2,12 +2,13 @@
 //! graph. Every source, a transcript that grows or an agent's own stream, tells the same few things ([`Did`]), and a
 //! [`Turn`] makes one picture of them ([`Live`]).
 
-use crate::ingest::{Agent, claude_running, said, texts};
+use crate::ingest::{Agent, Event, claude_running, said, texts};
 use crate::secrets::{clean, unfinished};
-use crate::steps::{Kind, thought, titled, tool};
+use crate::steps::{self, Kind, Step, thought, thought_id, titled, tool};
 use crate::store::{BODY, clean_body, clip};
 use rusqlite::Connection;
 use serde_json::Value;
+use std::cell::OnceCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One thing a source tells. An `id` is the source's own, and texts are as they come: `Turn` cleans them.
@@ -19,14 +20,16 @@ pub enum Did {
     /// `more` adds to the text of the same id, and otherwise this is all of it.
     Thinks { id: String, text: String, more: bool },
     Says { id: String, text: String, more: bool },
-    /// It said something to its end, which is in the transcript.
-    Said,
+    /// It thought this, and for so many milliseconds. A second one with the same id adds what the first did not know.
+    Thought { id: String, text: String, ms: Option<i64> },
     /// It uses a tool, see `steps::tool`. The same id again says it better.
     Uses { id: String, kind: Kind, about: String },
     /// It waits for the person.
     Asks(String),
     /// The thought, the words, the tool or the question with this id is over.
     Ends(String),
+    /// The same for a tool that failed, with what it printed.
+    Fails { id: String, output: String },
     /// The real end of the turn.
     Over,
 }
@@ -52,12 +55,23 @@ pub struct Live {
     pub doing: Option<Doing>,
     /// What it thinks, without the title. Empty when the agent keeps it to itself.
     pub thought: String,
+    /// What it did since its last words, and what still runs.
+    pub steps: Vec<Now>,
+    /// Its last words came after these steps, or come now. They go into the conversation together.
+    pub told: bool,
     /// What it says and the conversation does not have yet. Some of it can be there already.
     pub words: Vec<String>,
     /// When the turn began, in seconds since 1970.
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
+}
+
+/// A step of the turn that runs.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Now {
+    pub step: Step,
+    pub runs: bool,
 }
 
 /// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
@@ -78,7 +92,17 @@ struct Part {
     id: String,
     what: What,
     text: String,
+    began: i64,
     done: Option<i64>,
+}
+
+/// A step as its source tells it. It is cleaned once, when somebody looks at it.
+struct Taken {
+    id: String,
+    began: i64,
+    runs: bool,
+    step: Step,
+    shown: OnceCell<Step>,
 }
 
 /// One turn of an agent while it runs.
@@ -89,6 +113,11 @@ pub struct Turn {
     asked: Option<i64>,
     waited: i64,
     parts: Vec<Part>,
+    steps: Vec<Taken>,
+    /// It said something after `steps`. The next step begins a new list.
+    told: bool,
+    /// When the source began to tell, until it said something. What was done before stands in the agent's record only.
+    heard: i64,
     /// How often it said something to its end. The transcript has something new when this grows.
     pub said: u32,
     /// Its last sign of life, in seconds since 1970.
@@ -114,27 +143,45 @@ impl Turn {
     pub fn take(&mut self, did: Did, at: i64) {
         self.last = self.last.max(at);
         match did {
-            Did::Rested => *self = Self { said: self.said, last: self.last, ..Self::default() },
-            Did::Began => *self = Self { runs: true, since: Some(at), said: self.said, last: self.last, ..Self::default() },
+            Did::Rested => *self = Self { said: self.said, last: self.last, heard: at, ..Self::default() },
+            Did::Began => *self = Self { runs: true, since: Some(at), said: self.said, last: self.last, heard: self.heard, ..Self::default() },
             // Without its beginning, a piece could be the rest of a secret.
             Did::Thinks { id, more: true, .. } | Did::Says { id, more: true, .. } if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
             Did::Thinks { id, text, more } => self.write(id, What::Thought, text, more, at),
             Did::Says { id, text, more } => self.write(id, What::Words, text, more, at),
-            Did::Uses { id, kind, about } => self.write(id, What::Tool(kind), about, false, at),
+            Did::Uses { id, kind, about } => {
+                self.uses(&id, kind, &about, at);
+                self.write(id, What::Tool(kind), about, false, at);
+            }
+            Did::Thought { id, text, ms } => {
+                self.goes(at);
+                self.thought(id, text, ms, at);
+            }
             Did::Asks(id) => {
                 self.write(id, What::Question, String::new(), false, at);
                 self.asked.get_or_insert(at);
             }
-            Did::Said => {
-                self.said += 1;
-                self.parts.retain(|part| part.what != What::Thought);
+            Did::Fails { id, output } => {
+                self.take(Did::Ends(id.clone()), at);
+                for taken in self.steps.iter_mut().filter(|taken| taken.id == id) {
+                    (taken.step.failed, taken.step.more, taken.shown) = (true, output.clone(), OnceCell::new());
+                }
             }
             Did::Ends(id) => {
+                for taken in self.steps.iter_mut().filter(|taken| taken.id == id && taken.runs) {
+                    (taken.runs, taken.step.ms, taken.shown) = (false, Some((at - taken.began) * 1000), OnceCell::new());
+                }
+                if let Some(ix) = self.parts.iter().position(|part| part.id == id && part.what == What::Thought) {
+                    let part = self.parts.remove(ix);
+                    self.thought(part.id, part.text, Some((at - part.began) * 1000).filter(|ms| *ms > 0), at);
+                }
                 for part in self.parts.iter_mut().filter(|part| part.id == id && part.done.is_none()) {
                     part.done = Some(at);
-                    self.said += (part.what == What::Words) as u32;
+                    let says = part.what == What::Words && !part.text.trim().is_empty();
+                    self.said += says as u32;
+                    self.told |= says;
                 }
-                self.parts.retain(|part| part.done.is_none() || matches!(part.what, What::Thought | What::Words));
+                self.parts.retain(|part| part.done.is_none() || part.what == What::Words);
                 if !self.parts.iter().any(|part| part.what == What::Question)
                     && let Some(asked) = self.asked.take()
                 {
@@ -149,6 +196,7 @@ impl Turn {
                     self.said += 1;
                 }
                 self.parts.retain(|part| part.what == What::Words);
+                self.steps.clear();
                 (self.runs, self.since, self.asked, self.waited) = (false, None, None, 0);
             }
         }
@@ -162,23 +210,103 @@ impl Turn {
             part.text = text;
             return;
         }
-        if !self.runs {
-            // It goes on by itself, or its beginning was missed.
-            (self.runs, self.since) = (true, self.since.or(Some(at)));
-        }
+        self.goes(at);
         let same = |part: &&mut Part| part.id == id && part.done.is_none() && std::mem::discriminant(&part.what) == std::mem::discriminant(&what);
         if let Some(part) = self.parts.iter_mut().find(same) {
             if more { part.text += &text } else { part.text = text }
             part.what = what;
             return;
         }
-        let writes = matches!(what, What::Thought | What::Words);
-        self.parts.retain(|part| match part.what {
-            What::Thought => !writes,
-            What::Words => part.done.is_none_or(|done| at - done < KEPT),
-            _ => true,
-        });
-        self.parts.push(Part { id, what, text, done: None });
+        if matches!(what, What::Thought | What::Words)
+            && let Some(ix) = self.parts.iter().position(|part| part.what == What::Thought)
+        {
+            // Nobody said that it is whole, so it could end in a piece of a secret.
+            let part = self.parts.remove(ix);
+            self.thought(part.id, unfinished(&part.text), Some((at - part.began) * 1000).filter(|ms| *ms > 0), at);
+        }
+        self.parts.retain(|part| part.what != What::Words || part.done.is_none_or(|done| at - done < KEPT));
+        self.parts.push(Part { id, what, text, began: at, done: None });
+    }
+
+    /// It works, also when it goes on by itself or its beginning was missed.
+    fn goes(&mut self, at: i64) {
+        if !self.runs {
+            (self.runs, self.since) = (true, self.since.or(Some(at)));
+        }
+    }
+
+    /// Where the step with this id stands, or the place for a new one.
+    fn place(&mut self, id: &str) -> (usize, bool) {
+        if let Some(ix) = self.steps.iter().position(|taken| taken.id == id && !id.is_empty()) {
+            return (ix, true);
+        }
+        if std::mem::take(&mut self.told) {
+            self.heard = 0;
+            self.steps.retain(|taken| taken.runs);
+        }
+        (self.steps.len(), false)
+    }
+
+    /// Every file of a patch is a step of its own.
+    fn uses(&mut self, id: &str, kind: Kind, about: &str, at: i64) {
+        let (ix, known) = self.place(id);
+        let began = if known { self.steps[ix].began } else { at };
+        self.steps.retain(|taken| !known || taken.id != id);
+        let texts = about.split(if kind == Kind::Changed { ", " } else { "\0" });
+        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step::new(kind, text), shown: OnceCell::new() });
+        self.steps.splice(ix..ix, taken);
+    }
+
+    fn thought(&mut self, id: String, text: String, ms: Option<i64>, at: i64) {
+        let (ix, known) = self.place(&id);
+        if !known {
+            self.steps.push(Taken { id, began: at, runs: false, step: Step::new(Kind::Thought, ""), shown: OnceCell::new() });
+        }
+        let taken = &mut self.steps[ix];
+        taken.step.ms = taken.step.ms.or(ms);
+        if !text.is_empty() {
+            taken.step.more = text;
+        }
+        taken.shown = OnceCell::new();
+    }
+
+    /// The steps, together with what the agent's record says about the same turn: how a tool ended, and what was done before
+    /// the source began to tell.
+    pub fn steps(&self, record: Option<&Turn>) -> Vec<Now> {
+        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && a.step.text == b.step.text;
+        let before = record.filter(|record| !record.told || self.told).into_iter().flat_map(|record| &record.steps);
+        let before = before.filter(|taken| taken.began < self.heard && !self.steps.iter().any(|own| same(own, taken)));
+        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| !known.runs && same(known, taken))).unwrap_or(taken));
+        // Codex names the commands that a script ran, so the script itself is no step.
+        let shown = before.chain(own).filter(|taken| taken.runs || (taken.step.kind, taken.step.text.as_str()) != (Kind::Used, "exec"));
+        shown.map(|taken| Now { step: taken.shown().clone(), runs: taken.runs }).filter(|now| !steps::nothing(&now.step)).collect()
+    }
+
+    /// Its words are the last thing, whole or not.
+    fn speaks(&self) -> bool {
+        self.told || self.parts.iter().any(|part| part.what == What::Words && part.done.is_none())
+    }
+
+    /// What it does at this moment. None while it does not work.
+    pub fn doing(&self) -> Option<Doing> {
+        if !self.runs {
+            return None;
+        }
+        let thinks = self.parts.iter().find(|part| part.what == What::Thought);
+        let title = match thinks {
+            Some(part) => clip(titled(&unfinished(&part.text)).0, 80),
+            None => self.steps.iter().rfind(|taken| taken.step.kind == Kind::Thought && !self.speaks()).map_or(String::new(), |taken| taken.shown().text.clone()),
+        };
+        let step = self.parts.iter().rev().find_map(|part| if let What::Tool(kind) = part.what { Some((kind, about(kind, &part.text))) } else { None });
+        let agents = self.parts.iter().filter(|part| part.what == What::Tool(Kind::Asked)).count();
+        Some(match step {
+            _ if self.asked.is_some() => Doing::Asks,
+            _ if !title.is_empty() => Doing::Thinks(title),
+            Some((Kind::Asked, _)) if agents > 1 => Doing::Agents(agents),
+            Some((kind, about)) => Doing::Uses(kind, about),
+            None if thinks.is_some() => Doing::Thinks(String::new()),
+            None => Doing::Works,
+        })
     }
 
     /// `now` is in seconds since 1970.
@@ -190,19 +318,14 @@ impl Turn {
         if !self.runs {
             return Live { words, ..Live::default() };
         }
-        let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown);
-        let (title, text) = thought.as_deref().map(titled).unwrap_or_default();
-        let step = self.parts.iter().rev().find_map(|part| if let What::Tool(kind) = part.what { Some((kind, about(kind, &part.text))) } else { None });
-        let agents = self.parts.iter().filter(|part| part.what == What::Tool(Kind::Asked)).count();
-        let doing = match step {
-            _ if self.asked.is_some() => Doing::Asks,
-            _ if !title.is_empty() => Doing::Thinks(clip(title, 80)),
-            Some((Kind::Asked, _)) if agents > 1 => Doing::Agents(agents),
-            Some((kind, about)) => Doing::Uses(kind, about),
-            None if thought.is_some() => Doing::Thinks(String::new()),
-            None => Doing::Works,
-        };
-        Live { doing: Some(doing), thought: text.into(), words, since: self.since, waited: self.waited }
+        let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited }
+    }
+}
+
+impl Taken {
+    fn shown(&self) -> &Step {
+        self.shown.get_or_init(|| steps::shown(self.step.clone()))
     }
 }
 
@@ -240,13 +363,22 @@ pub fn uses(id: &str, name: &str, input: &Value) -> Did {
 pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
     let mut out = Vec::new();
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let speaks = |text: &Value| text.as_str().is_some_and(|text| !text.trim().is_empty());
-    // It stands in the transcript when it is over.
+    let place = format!("{}{}", row["timestamp"], row["step_index"]);
+    // Both stand in the transcript when they are over.
     let thinks = |out: &mut Vec<Did>| {
-        if let Some((text, _)) = thought(agent, row) {
-            out.extend([Did::Thinks { id: String::new(), text, more: false }, Did::Ends(String::new())]);
+        let id = thought_id(row).filter(|_| agent == Agent::Codex).unwrap_or_default();
+        out.extend(thought(agent, row).map(|(text, ms)| Did::Thought { id: id.into(), text, ms }));
+    };
+    // What the conversation shows of it, see `ingest::said`.
+    let speaks = |out: &mut Vec<Did>, texts: &[&str]| {
+        for (n, text) in texts.iter().enumerate() {
+            if let Some(Event::Said(_, text)) = said("assistant", text, false) {
+                let id = format!("{place}/{n}");
+                out.extend([Did::Says { id: id.clone(), text, more: false }, Did::Ends(id)]);
+            }
         }
     };
+    let ends = |id: &Value, failed: bool, output: String| if failed { Did::Fails { id: text(id), output } } else { Did::Ends(text(id)) };
     match agent {
         Agent::Claude => {
             if (row["isSidechain"] == true && !helper) || row["isMeta"] == true || row["isCompactSummary"] == true {
@@ -256,14 +388,17 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
             let parts = |kind: &'static str| content.as_array().into_iter().flatten().filter(move |part| part["type"] == kind);
             match row["type"].as_str() {
                 Some("user") => {
-                    out.extend(parts("tool_result").map(|part| Did::Ends(text(&part["tool_use_id"]))));
+                    out.extend(parts("tool_result").map(|part| {
+                        let failed = part["is_error"] == true;
+                        ends(&part["tool_use_id"], failed, if failed { steps::texts(&part["content"]) } else { String::new() })
+                    }));
                     if texts(content).any(|text| said("user", text, true).is_some()) {
                         out.push(Did::Began);
                     }
                 }
                 Some("assistant") => {
                     thinks(&mut out);
-                    out.extend(texts(content).any(|text| !text.trim().is_empty()).then_some(Did::Said));
+                    speaks(&mut out, &texts(content).collect::<Vec<_>>());
                     out.extend(parts("tool_use").map(|part| uses(&text(&part["id"]), &text(&part["name"]), &part["input"])));
                 }
                 Some("system") if row["subtype"] == "turn_duration" => out.push(Did::Over),
@@ -274,18 +409,29 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
             }
         }
         Agent::Codex => {
-            let p = &row["payload"];
+            let (p, item) = (&row["payload"], &row["payload"]["item"]);
             match (row["type"].as_str(), p["type"].as_str()) {
                 (Some("event_msg"), Some("task_started")) => out.push(Did::Began),
                 (Some("event_msg"), Some("task_complete" | "turn_aborted")) => out.push(Did::Over),
-                (Some("response_item"), Some("reasoning")) => thinks(&mut out),
-                (Some("response_item"), Some("message")) if p["role"] == "assistant" => out.push(Did::Said),
+                (Some("response_item"), Some("message")) if p["role"] == "assistant" => speaks(&mut out, &texts(&p["content"]).collect::<Vec<_>>()),
+                // It only waits for a command that is there already.
+                (Some("response_item"), Some("function_call")) if p["name"] == "write_stdin" => {}
                 (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
                     let input = p["arguments"].as_str().and_then(|text| serde_json::from_str(text).ok());
                     out.push(uses(&text(&p["call_id"]), &text(&p["name"]), input.as_ref().unwrap_or(&p["input"])));
                 }
-                (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => out.push(Did::Ends(text(&p["call_id"]))),
-                _ => {}
+                (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                    let output = steps::texts(&p["output"]);
+                    out.push(ends(&p["call_id"], steps::exits_badly(&output), output));
+                }
+                _ => {
+                    thinks(&mut out);
+                    // Its own row says better what a step was, and names each command of a script.
+                    if let Some((kind, about, output)) = steps::codex_item(item).filter(|_| p["type"] == "item_completed") {
+                        let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
+                        out.extend([Did::Uses { id: text(&item["id"]), kind, about }, ends(&item["id"], failed, output.into())]);
+                    }
+                }
             }
         }
         Agent::Copilot => {
@@ -295,31 +441,35 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
                 Some("user.message") if d["agentAuthored"] != true && d["isAutopilotContinuation"] != true => out.push(Did::Began),
                 Some("assistant.message") => {
                     thinks(&mut out);
-                    out.extend(speaks(&d["content"]).then_some(Did::Said));
+                    speaks(&mut out, &[d["content"].as_str().unwrap_or_default()]);
                     // An answer that asks for no tool is the last one of its turn.
                     if d["toolRequests"].as_array().is_none_or(Vec::is_empty) {
                         out.push(Did::Over);
                     }
                 }
                 Some("tool.execution_start") => out.push(uses(&text(&d["toolCallId"]), &text(&d["toolName"]), &d["arguments"])),
-                Some("tool.execution_complete") => out.push(Did::Ends(text(&d["toolCallId"]))),
+                Some("tool.execution_complete") => {
+                    let (failed, output) = steps::copilot_end(d);
+                    out.push(ends(&d["toolCallId"], failed, output.into()));
+                }
                 Some("abort") => out.push(Did::Over),
                 _ => {}
             }
         }
         // It does not write when a tool ends or a turn does: the next row says so, or an answer without a tool.
         Agent::Antigravity => {
-            out.push(Did::Ends("step".into()));
+            out.push(Did::Ends(String::new()));
             if row["source"] == "USER_EXPLICIT" {
                 out.push(Did::Began);
             } else if row["type"] == "PLANNER_RESPONSE" {
                 thinks(&mut out);
-                let says = speaks(&row["content"]);
-                out.extend(says.then_some(Did::Said));
+                let before = out.len();
+                speaks(&mut out, &[row["content"].as_str().unwrap_or_default()]);
+                let says = out.len() > before;
                 let calls = row["tool_calls"].as_array().map(Vec::as_slice).unwrap_or_default();
                 for call in calls {
                     let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object()).unwrap_or(&Value::Null);
-                    out.push(uses("step", &text(&call["name"]), input));
+                    out.push(uses("", &text(&call["name"]), input));
                 }
                 out.extend((says && calls.is_empty()).then_some(Did::Over));
             }
@@ -391,11 +541,44 @@ mod tests {
         for (agent, rows) in sessions {
             let live = |count: usize| after(agent, &rows[..count]).live(9);
             assert_eq!((live(1).doing, live(1).since), (Some(Doing::Works), Some(1)), "{agent:?}");
-            assert_eq!((live(2).doing, live(2).thought.as_str()), (Some(Doing::Thinks(String::new())), "I look."), "{agent:?}");
-            assert_eq!(live(3).doing, ran("ls"), "{agent:?}");
-            assert_eq!((live(4).doing, live(4).since), (Some(Doing::Thinks(String::new())), Some(1)), "{agent:?}");
-            assert_eq!(live(5), Live::default(), "{agent:?}");
+            // It is over when it stands there, and stays as a step.
+            assert_eq!((live(2).doing, live(2).steps[0].step.more.as_str()), (Some(Doing::Works), "I look."), "{agent:?}");
+            assert_eq!((live(3).doing, live(3).steps[1].runs), (ran("ls"), true), "{agent:?}");
+            assert_eq!((live(4).doing, live(4).steps[1].runs, live(4).since), (Some(Doing::Works), false, Some(1)), "{agent:?}");
+            assert_eq!(live(4).steps.iter().map(|now| now.step.kind).collect::<Vec<_>>(), [Kind::Thought, Kind::Ran], "{agent:?}");
+            let words = if agent == Agent::Codex { vec![] } else { vec!["Three.".to_string()] };
+            assert_eq!(live(5), Live { words, ..Live::default() }, "{agent:?}");
         }
+    }
+
+    #[test]
+    fn steps_stay_until_the_words_that_they_led_to_and_failed_ones_say_why() {
+        let uses = |id: &str, kind, about: &str| Did::Uses { id: id.into(), kind, about: about.into() };
+        let shown = |steps: Vec<Now>| steps.into_iter().map(|now| format!("{} {} {} {}", now.step.text, now.runs, now.step.failed, now.step.more)).collect::<Vec<_>>();
+        let mut turn = Turn::default();
+        turn.take(Did::Began, 10);
+        turn.take(uses("a", Kind::Ran, "make"), 10);
+        turn.take(uses("b", Kind::Changed, "cart.rs, till.rs"), 11);
+        turn.take(Did::Fails { id: "a".into(), output: "No rule. ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2".into() }, 13);
+        assert_eq!(shown(turn.live(13).steps), ["make false true No rule. [secret removed: GitHub token]", "cart.rs true false ", "till.rs true false "]);
+        assert_eq!(turn.live(13).steps[0].step.ms, Some(3000));
+        turn.take(says("w", "It does not build.", false), 14);
+        turn.take(Did::Ends("w".into()), 14);
+        assert!(turn.live(14).told && turn.live(14).steps.len() == 3, "they go when the conversation has the words");
+        turn.take(uses("c", Kind::Read, "Makefile"), 15);
+        assert_eq!((shown(turn.live(15).steps), turn.live(15).told), (vec!["cart.rs true false ".into(), "till.rs true false ".into(), "Makefile true false ".into()], false));
+
+        // A page opened at 12, so its stream does not know what was over by then, nor how a tool ended.
+        let (mut stream, mut record) = (Turn::default(), Turn::default());
+        [Did::Rested, Did::Began].into_iter().for_each(|did| stream.take(did, 12));
+        record.take(Did::Began, 10);
+        for (id, about, at) in [("a", "ls", 10), ("b", "make", 11)] {
+            record.take(uses(id, Kind::Ran, about), at);
+        }
+        stream.take(uses("b", Kind::Ran, "make"), 12);
+        record.take(Did::Ends("a".into()), 11);
+        record.take(Did::Fails { id: "b".into(), output: "No rule.".into() }, 13);
+        assert_eq!(shown(stream.steps(Some(&record))), ["ls false false ", "make false true No rule."]);
     }
 
     #[test]
@@ -446,7 +629,7 @@ mod tests {
             let (begin, rest) = whole.split_at(at);
             for (first, next, id) in [(thinks("t", begin, false), thinks("t", rest, true), "t"), (says("w", begin, false), says("w", rest, true), "w")] {
                 let mut turn = Turn::default();
-                let shown = |turn: &Turn| [turn.live(1).thought, turn.live(1).words.concat()].concat();
+                let shown = |turn: &Turn| [turn.live(1).thought, turn.live(1).words.concat(), turn.live(1).steps.into_iter().map(|now| now.step.more).collect()].concat();
                 for did in [first, next.clone()] {
                     turn.take(did, 1);
                     let shown = shown(&turn);

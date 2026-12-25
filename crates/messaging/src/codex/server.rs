@@ -193,7 +193,12 @@ impl Told {
             "item/started" => self.began(&params["item"]),
             "item/completed" => self.ended(&params["item"]),
             "item/agentMessage/delta" => vec![Did::Says { id, text: text("delta"), more: true }],
-            "item/reasoning/summaryPartAdded" => self.writes(Did::Thinks { id: part.clone(), text: String::new(), more: false }, part),
+            "item/reasoning/summaryPartAdded" => {
+                // The part before it is whole.
+                let mut out: Vec<Did> = self.writes.take_if(|writes| writes.starts_with(&format!("{id}/"))).map(Did::Ends).into_iter().collect();
+                out.extend(self.writes(Did::Thinks { id: part.clone(), text: String::new(), more: false }, part));
+                out
+            }
             "item/reasoning/summaryTextDelta" => vec![Did::Thinks { id: part, text: text("delta"), more: true }],
             "serverRequest/resolved" => vec![Did::Ends(format!("ask/{}", params["requestId"]))],
             // The terminal answers these. Somebody who joins later gets them again.
@@ -239,7 +244,10 @@ impl Told {
             _ => (text("id"), None),
         };
         self.writes.take_if(|writes| *writes == id);
-        whole.into_iter().chain([Did::Ends(id)]).collect()
+        // The same words as in a transcript, see `steps::codex_item`.
+        let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["exitCode"].as_i64().is_some_and(|code| code != 0);
+        let output = ["aggregatedOutput", "error"].iter().find_map(|name| item[name].as_str().or(item[name]["message"].as_str())).unwrap_or_default();
+        whole.into_iter().chain([if failed { Did::Fails { id, output: output.into() } } else { Did::Ends(id) }]).collect()
     }
 
     fn writes(&mut self, did: Did, id: String) -> Vec<Did> {
