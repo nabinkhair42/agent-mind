@@ -5,6 +5,7 @@ use super::commits::Commits;
 use super::composer::{Composer, Did};
 use super::icons::{self, mark};
 use super::marks::Marks;
+use super::parts::{self, Tone};
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, header_side, now, secret, still, window_buttons};
@@ -288,13 +289,13 @@ impl SessionView {
         let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole;
         let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
         let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
-        let badge = h_flex().flex_none().gap(theme::CLOSE).px(px(7.)).py(px(2.)).rounded(px(6.)).bg(theme.muted).text_color(theme.muted_foreground);
+        let (tone, beside) = (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
         if room >= theme::WITH_STATE {
-            return badge.child(mark(session.agent, cx)).child(words::state(session)).into_any_element();
+            return beside.child(mark(session.agent, cx)).child(parts::badge(tone, words::state(session), cx)).into_any_element();
         }
         let words = SharedString::from(format!("{} · {}", words::agent(session.agent).unwrap_or("Unknown agent"), words::state(session)));
-        let badge = badge.h(px(24.)).id("state").role(Role::Image).aria_label(words.clone());
-        badge.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).child(icons::agent(session.agent).with_size(theme::MARK)).into_any_element()
+        let beside = beside.h(theme::SMALL_BUTTON).id("state").role(Role::Image).aria_label(words.clone()).child(icons::agent(session.agent).with_size(theme::MARK));
+        beside.child(parts::sign(tone, cx)).tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).into_any_element()
     }
 
     fn changes_seen(&self, window: &Window) -> bool {
@@ -308,10 +309,7 @@ impl SessionView {
             (_, false) => "Show the changes",
             (false, true) => "Hide the changes",
         };
-        Button::new("toggle-changes")
-            .ghost()
-            .icon(IconName::PanelRight)
-            .accessibility_label(words)
+        parts::icon("toggle-changes", IconName::PanelRight, words)
             .tooltip_with_action(words, &ToggleChanges, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)))
     }
@@ -319,7 +317,7 @@ impl SessionView {
     /// Gives the panel the whole width, and back.
     fn widen(&self, cx: &mut Context<Self>) -> Button {
         let (icon, words) = if self.whole { (IconName::Minimize, "Show the conversation too") } else { (IconName::Maximize, "Use the whole width") };
-        Button::new("widen").ghost().flex_none().icon(icon).accessibility_label(words).tooltip(words).on_click(cx.listener(|this, _, _, cx| {
+        parts::icon("widen", icon, words).flex_none().on_click(cx.listener(|this, _, _, cx| {
             this.whole ^= true;
             cx.notify();
         }))

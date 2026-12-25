@@ -8,6 +8,8 @@
 mod changes_view;
 #[path = "../src/ui/panel.rs"]
 mod panel;
+#[path = "../src/ui/parts.rs"]
+mod parts;
 #[path = "../src/ui/secret.rs"]
 mod secret;
 #[path = "../src/theme.rs"]
@@ -15,7 +17,7 @@ mod theme;
 #[path = "../src/ui/icons.rs"]
 mod icons;
 mod ui {
-    pub(crate) use crate::{panel, secret};
+    pub(crate) use crate::{panel, parts, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};

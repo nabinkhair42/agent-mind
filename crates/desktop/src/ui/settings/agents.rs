@@ -1,7 +1,8 @@
 //! Which agents this computer has, and whether follow-ups reach them.
 
+use super::super::parts::{self, Tone};
 use super::super::{Shared, icons::mark};
-use super::{Page, card, heading, quiet_button};
+use super::{Page, card, heading, still_loading};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
@@ -9,7 +10,7 @@ use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -87,7 +88,7 @@ impl Agents {
     }
 
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
-        quiet_button(("again", ix), "Check again", cx).small().loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        parts::starts(parts::small(parts::normal(("again", ix), "Check again")), assets::IconName::RefreshCw, self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
@@ -101,9 +102,7 @@ impl Agents {
         let Standing { needs, line, step, command, add_on } = self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
-        let needs = needs.map(|needs| {
-            h_flex().gap(theme::CLOSE).child(div().size(theme::DOT).rounded_full().bg(theme.link)).child(needs)
-        });
+        let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
         let command = command.map(|command| {
             h_flex()
                 .gap(theme::CLOSE)
@@ -119,8 +118,8 @@ impl Agents {
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
         let step = step.map(|step| div().text_color(cx.theme().muted_foreground).child(step));
         let add_on = add_on.map(|change| {
-            let words = if self.changing { change.doing() } else { change.name() };
-            let button = quiet_button("add-on", words, cx).small().disabled(self.changing);
+            let icon = if change == AddOn::Remove { IconName::Close } else { IconName::Plus };
+            let button = parts::starts(parts::small(parts::normal("add-on", change.name())), icon, self.changing);
             h_flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))))
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
@@ -135,7 +134,7 @@ fn named(agent: Agent, cx: &App) -> Div {
 }
 
 impl Render for Agents {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (mut here, mut others) = (Vec::new(), Vec::new());
         for (ix, state) in self.found.iter().enumerate() {
             match state {
@@ -146,8 +145,7 @@ impl Render for Agents {
         }
         // Those who have not answered yet have no panel, so none jumps from one place to another.
         let last = if self.found.contains(&None) {
-            let looking = div().id("looking").role(Role::Status).py(theme::NEAR).child("Looking for agents on this computer.");
-            Some(card("Agents", None, [looking.into_any_element()], None, cx))
+            Some(card("Agents", None, [still_loading("agents", "Looking for agents on this computer", window, cx)], None, cx))
         } else {
             let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
             (!others.is_empty()).then(|| card("Not found on this computer", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))

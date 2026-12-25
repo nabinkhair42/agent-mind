@@ -2,6 +2,7 @@
 
 use super::board::Board;
 use super::new_task::{Ended, NewTask as TaskPage};
+use super::parts::{self, Toast, Tone};
 use super::results::{self, Results};
 use super::session_menu::{Asked, What};
 use super::session_view::SessionView;
@@ -14,17 +15,18 @@ use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The toast about a new task. There is one at a time.
+const TASK: &str = "task";
 
 /// "2 min" on a card must not stay "2 min".
 const CLOCK: Duration = Duration::from_secs(30);
@@ -59,6 +61,8 @@ pub struct Shell {
     changed: async_channel::Sender<()>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
+    /// The person asked to read it again.
+    trying: bool,
     _watch: Vec<Subscription>,
 }
 
@@ -149,14 +153,23 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, _watch: watch }
+        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, trying: false, _watch: watch }
     }
 
     fn refresh(&self) {
         let _ = self.changed.try_send(());
     }
 
+    fn try_again(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        parts::starts(parts::normal(id, "Try again"), assets::IconName::RefreshCw, self.trying).on_click(cx.listener(|this, _, _, cx| {
+            this.trying = true;
+            this.refresh();
+            cx.notify();
+        }))
+    }
+
     fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.trying = false;
         // What was read before is worth more than an error in its place.
         self.stale = overview.as_ref().err().filter(|_| matches!(self.overview, Some(Ok(_)))).cloned();
         if self.stale.is_some() {
@@ -228,6 +241,9 @@ impl Shell {
         }
         self.sort(true, window, cx);
         let gone = self.shared.kept().archived.contains_key(id);
+        if *what == What::Archive {
+            self.archived(id, gone, window, cx);
+        }
         if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
             if self.writing {
                 self.session = None;
@@ -236,6 +252,26 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// It is out of sight at once, so a toast says where it went and brings it back.
+    fn archived(&self, id: &str, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let key = SharedString::from(format!("archived {id}"));
+        if !gone {
+            return Toast::close(&key, window, cx);
+        }
+        let title = self.sessions.iter().find(|s| s.id == id).map_or(String::new(), |s| s.title.clone());
+        let (this, asked) = (cx.weak_entity(), Asked { id: id.into(), what: What::Archive });
+        let undo = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                // It comes back by itself when its agent works again.
+                let still = this.shared.kept().archived.contains_key(&asked.id);
+                if still {
+                    this.asked(&asked, window, cx);
+                }
+            });
+        };
+        Toast::new(key, Tone::Good, "Archived").about(title).act("Undo", undo).show(window, cx);
     }
 
     /// `session` has the title that its agent gave it.
@@ -328,6 +364,7 @@ impl Shell {
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
+        self.watch(window, cx);
         cx.notify();
     }
 
@@ -345,12 +382,18 @@ impl Shell {
         self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
-        self.watch(cx);
+        self.watch(window, cx);
         cx.notify();
     }
 
-    /// Settings and a new task cover the open session, and then nobody sees what its agent does.
-    fn watch(&self, cx: &mut Context<Self>) {
+    /// Settings and a new task cover the open session, and then nobody sees what its agent does. How a new task starts is
+    /// seen on its own page, and from every other one in a toast.
+    fn watch(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writing && self.settings.is_none() {
+            Toast::close(&TASK.into(), window, cx);
+        } else if self.task.read(cx).starts() {
+            self.tell(Tone::Busy, "Starting the task", "", ("Show", Go::Task), window, cx);
+        }
         let seen = !self.writing && self.settings.is_none();
         self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, cx)));
     }
@@ -375,7 +418,7 @@ impl Shell {
                 self.settings = Some(settings);
             }
         }
-        self.watch(cx);
+        self.watch(window, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Settings(page), cx));
         match &self.settings {
             Some(settings) if folded(&self.shared, window) => settings.focus_handle(cx).focus(window, cx),
@@ -401,7 +444,7 @@ impl Shell {
             let page = Go::Session(id);
             self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             view.update(cx, |view, cx| view.focus(window, cx));
-            self.watch(cx);
+            self.watch(window, cx);
             return cx.notify();
         }
         let project = self.project.clone().filter(|_| self.session.is_some());
@@ -413,7 +456,7 @@ impl Shell {
             return;
         }
         (self.writing, self.settings) = (true, None);
-        self.watch(cx);
+        self.watch(window, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
         self.task.update(cx, |task, cx| {
             task.refresh(window, cx);
@@ -437,30 +480,26 @@ impl Shell {
             // The person chose a fork meanwhile, and stays to write it.
             self.task.update(cx, |task, cx| task.focus(window, cx));
         }
-        self.tell(Notification::success(title).title("Task started"), "Open", Go::Session(id), window, cx);
+        self.tell(Tone::Good, "Task started", title, ("Open", Go::Session(id)), window, cx);
     }
 
     fn ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.arrive(window, cx);
-        let note = match self.task.read(cx).told().cloned() {
+        let (tone, title, about) = match self.task.read(cx).told().cloned() {
             None => return,
             Some(_) if self.writing && self.settings.is_none() => return self.task.update(cx, |task, cx| task.focus(window, cx)),
-            Some(Ok(good)) => Notification::info(good),
-            Some(Err(why)) => Notification::error(why).title("New task"),
+            Some(Ok(good)) => (Tone::Good, "Task started", good),
+            Some(Err(why)) => (Tone::Bad, "The task did not start", why),
         };
-        self.tell(note, "Show", Go::Task, window, cx);
+        self.tell(tone, title, about, ("Show", Go::Task), window, cx);
     }
 
-    fn tell(&self, note: Notification, verb: &'static str, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+    fn tell(&self, tone: Tone, title: &'static str, about: impl Into<SharedString>, (verb, go): (&'static str, Go), window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let note = note.action(move |_, _, cx| {
-            let (this, go) = (this.clone(), go.clone());
-            Button::new("go").small().label(verb).on_click(cx.listener(move |note, _, window, cx| {
-                note.dismiss(window, cx);
-                let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));
-            }))
-        });
-        window.push_notification(note, cx);
+        let act = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.go(go.clone(), window, cx));
+        };
+        Toast::new(TASK, tone, title).about(about).act(verb, act).show(window, cx);
     }
 
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -524,18 +563,13 @@ impl Shell {
             .child(div().min_w_0().truncate().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(of(&self.project)))
             .children(open.map(|n| div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(format!("{n} open"))))
             .children(self.project.is_some().then(|| {
-                Button::new("all-projects")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .accessibility_label("Show all projects")
-                    .tooltip("Show all projects")
+                parts::icon("all-projects", IconName::Close, "Show all projects")
                     .on_click(cx.listener(|this, _, window, cx| this.show_board(None, window, cx)))
             }));
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let message = |title: &str, text: String| {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
@@ -543,10 +577,9 @@ impl Shell {
             Empty::new().h_full().header(header)
         };
         match &self.overview {
-            None => super::board::loading(&self.shared, window, cx).into_any_element(),
+            None => super::board::loading(&self.shared, window, cx),
             Some(Err(e)) => {
-                let retry = Button::new("retry").outline().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh()));
-                message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(retry)).into_any_element()
+                message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(self.try_again("retry", cx))).into_any_element()
             }
             Some(Ok(overview)) if overview.sessions.is_empty() => message(
                 "No sessions yet",
@@ -617,6 +650,9 @@ pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl In
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.settings.is_some() || !self.writing && self.session.is_none() {
+            parts::keep_clear(None, window, cx);
+        }
         let page = match (&self.settings, &self.session) {
             (Some(settings), _) => settings.clone().into_any_element(),
             _ if self.writing => self.task.clone().into_any_element(),
@@ -642,7 +678,7 @@ impl Render for Shell {
                 .border_color(cx.theme().border)
                 .child(Icon::new(IconName::CircleAlert).small().text_color(theme::danger(cx.theme())))
                 .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
-                .child(Button::new("again").outline().small().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh())))
+                .child(self.try_again("again", cx))
         });
         let (beside, over) = (!folded(&self.shared, window), self.over);
         let sidebar = div().flex_none().w(theme::SIDEBAR).h_full().child(still(&self.sidebar, window));
@@ -653,12 +689,10 @@ impl Render for Shell {
             1 => format!("{words}. 1 other session needs you"),
             n => format!("{words}. {n} other sessions need you"),
         };
-        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).size(theme::DOT).rounded_full().bg(cx.theme().link));
+        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
         // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
-        let toggle = Button::new("sidebar-toggle")
-            .ghost()
+        let toggle = parts::icon("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
             .size(theme::TOGGLE)
-            .icon(Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())))
             .track_focus(&self.toggle)
             .tab_index(-1)
             .accessibility_label(label)

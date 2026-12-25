@@ -494,7 +494,7 @@ impl Composer {
             }
             Step::OpenCode => {
                 let path = path.filter(|_| folder::has_code())?;
-                small_button("open-code", "Open VS Code", cx).on_click(move |_, _, _| folder::open_in_code(path.clone())).into_any_element()
+                small_button("open-code", "Open VS Code", cx).on_click(move |_, window, cx| folder::open_in_code(path.clone(), window, cx)).into_any_element()
             }
         })
     }

@@ -1,8 +1,8 @@
 //! The archived sessions, the latest first.
 
 use super::super::session_menu::{Asked, What};
-use super::super::{Down, Open, Shared, Up, icons::mark, now, panel, secret};
-use super::{Go, Page, column, heading, line, named, quiet_button, say};
+use super::super::{Down, Open, Shared, Up, icons::mark, now, panel, parts, secret};
+use super::{Go, Page, column, heading, line, named, say};
 use crate::theme;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
@@ -144,7 +144,7 @@ impl Archived {
         let about = format!("{} · {}", words::project(&session.project), since("Archived", at, now()));
         let label = format!("{}, {about}", session.title);
         let lit = ix == self.cursor && self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let button = quiet_button(("unarchive", ix), "Unarchive", cx)
+        let button = parts::normal(("unarchive", ix), "Unarchive")
             .accessibility_label(format!("Unarchive {}", session.title))
             // Tab goes from the rows to the button of the one the arrow keys are on.
             .tab_stop(ix == self.cursor)

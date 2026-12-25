@@ -45,7 +45,6 @@ pub const BUTTON: Pixels = px(28.);
 pub const SMALL_BUTTON: Pixels = px(24.);
 pub const BUTTON_SIDE: Pixels = px(10.);
 /// The word for a state on its tint.
-#[allow(dead_code)]
 pub const BADGE: Pixels = px(20.);
 /// Toasts lie at the bottom right, this wide and this far from the edges.
 pub const TOAST: Pixels = px(356.);

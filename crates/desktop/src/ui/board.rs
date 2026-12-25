@@ -1,6 +1,7 @@
 //! The first screen: every session as a panel, in one column for each state.
 
 use super::icons::mark;
+use super::parts::{self, Tone, sign};
 use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
@@ -10,8 +11,7 @@ use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -276,12 +276,12 @@ impl Board {
         // The session itself waits, and only its agents work.
         let waits = column == Column::Working && session.state != State::Working;
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
-        let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
+        let ring = || sign(Tone::Busy, cx);
         let agents = words::agents_working(session);
         let credit = words::out_of_credit(session, &self.today);
         let line = agents.clone().map(|agents| {
             let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
-            let icon = if waits { ring() } else { div().flex_none().child(icon) };
+            let icon = if waits { ring() } else { div().flex_none().child(icon).into_any_element() };
             h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
         });
         let body = if column == Column::Working && !waits {
@@ -308,10 +308,8 @@ impl Board {
 
         let footer = match column {
             Column::NeedsYou => words::asks(session).map(|asks| {
-                let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
-                small()
-                    .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
-                    .child(div().min_w_0().truncate().text_color(color).child(asks.to_string()))
+                let tone = Tone::of(session);
+                small().child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
             }),
             _ if let Some(credit) = &credit => {
                 let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
@@ -470,7 +468,7 @@ fn waiting(session: &Session) -> String {
 
 /// The dot has its word beside it only under the pointer; a card has no room for more.
 fn new(cx: &App) -> Stateful<Div> {
-    session_menu::unread(cx).id("unread").tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
+    div().flex_none().id("unread").child(sign(Tone::You, cx)).tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
 }
 
 fn quiet(text: String, cx: &App) -> Div {
@@ -529,12 +527,14 @@ fn column_width(page: Pixels) -> Pixels {
 }
 
 /// The board's own shape while the first reading takes place.
-pub fn loading(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let (quiet, width) = (cx.theme().muted, column_width(page_width(shared, window)));
+pub fn loading(shared: &Shared, window: &mut Window, cx: &mut App) -> AnyElement {
+    let width = column_width(page_width(shared, window));
+    let shape = parts::shape("board", window, cx, |cx| shape(width, cx).into_any_element());
+    div().id("loading").role(Role::Status).aria_label("Reading your sessions").size_full().child(shape).into_any_element()
+}
+
+fn shape(width: Pixels, cx: &App) -> Div {
     h_flex()
-        .id("loading")
-        .role(Role::Status)
-        .aria_label("Reading your sessions")
         .size_full()
         .items_start()
         .overflow_hidden()
@@ -553,7 +553,7 @@ pub fn loading(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement +
                         .font_weight(FontWeight::MEDIUM)
                         .child(column.name()),
                 )
-                .child(v_flex().gap(theme::NEAR).children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet))))
+                .child(v_flex().gap(theme::NEAR).children((0..2).map(|_| parts::block(theme::CARD_GUESS, theme::TRAY_RADIUS, cx))))
         }))
 }
 

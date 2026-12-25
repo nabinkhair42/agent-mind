@@ -1,7 +1,7 @@
 //! What was imported from the agents, and where AgentMind keeps it.
 
-use super::super::{Shared, folder, icons::mark, now};
-use super::{Note, Page, card, heading, line, quiet_button, say};
+use super::super::{Shared, folder, icons::mark, now, parts};
+use super::{Note, Page, card, heading, line, say, still_loading};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::import::Import;
@@ -9,15 +9,15 @@ use agentmind_desktop::settings::{folder_size, imported, look, room, unread};
 use agentmind_desktop::words;
 use agentmind_engine::Folders;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Between two looks at the import, while it reads and otherwise.
+/// Between two looks at the import, while it reads and otherwise. It can also be started elsewhere.
 const FAST: Duration = Duration::from_millis(300);
-const SLOW: Duration = Duration::from_secs(3);
+const SLOW: Duration = Duration::from_secs(1);
 
 pub struct Imports {
     shared: Shared,
@@ -25,8 +25,8 @@ pub struct Imports {
     folder: Option<Result<(PathBuf, u64), String>>,
     /// None until it was read.
     import: Option<Result<Import, String>>,
-    /// The person asked for another look on this page.
-    asked: bool,
+    /// It read while this page was open, so what it found is news.
+    seen: bool,
     _measuring: Task<()>,
     _importing: Task<()>,
 }
@@ -46,7 +46,7 @@ impl Imports {
             });
         });
         let importing = Self::follow(shared.backend.clone(), false, cx);
-        Self { shared, folder: None, import: None, asked: false, _measuring: measuring, _importing: importing }
+        Self { shared, folder: None, import: None, seen: false, _measuring: measuring, _importing: importing }
     }
 
     /// Keeps the import up to date while the page is open. `again` first asks for another look.
@@ -61,15 +61,16 @@ impl Imports {
                     backend.import()
                 });
                 let import = import.await;
-                let pause = if import.as_ref().is_ok_and(|import| import.reading) { FAST } else { SLOW };
+                let reading = import.as_ref().is_ok_and(|import| import.reading);
                 let shown = this.update(cx, |this, cx| {
+                    this.seen |= reading;
                     this.import = Some(import);
                     cx.notify();
                 });
                 if shown.is_err() {
                     return;
                 }
-                cx.background_executor().timer(pause).await;
+                cx.background_executor().timer(if reading { FAST } else { SLOW }).await;
             }
         })
     }
@@ -78,12 +79,11 @@ impl Imports {
         if let Some(Ok(import)) = &mut self.import {
             (import.reading, import.found) = (true, None);
         }
-        self.asked = true;
         self._importing = Self::follow(self.shared.backend.clone(), true, cx);
         cx.notify();
     }
 
-    fn imports(&self, cx: &mut Context<Self>) -> Div {
+    fn imports(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let foot = Some("AgentMind finds and imports all sessions by itself. Secrets it recognizes are removed before anything is stored.");
         let import = match &self.import {
             Some(Ok(import)) => import,
@@ -91,12 +91,10 @@ impl Imports {
                 let why = say("import-problem", Err(format!("What was imported cannot be read. {why}").into()), cx).py(theme::NEAR);
                 return card("Agents", None, [why.into_any_element()], foot, cx);
             }
-            None => &Import::default(),
+            None => return card("Agents", None, [still_loading("import", "Looking for sessions on this computer", window, cx)], foot, cx),
         };
-        let state = div().id("import-state").role(Role::Status).font_features(theme::numbers()).children(look(import, self.asked));
-        let again = quiet_button("import-again", "Import again", cx)
-            .small()
-            .disabled(self.import.is_none() || import.reading)
+        let state = div().id("import-state").role(Role::Status).font_features(theme::numbers()).children(look(import, self.seen));
+        let again = parts::starts(parts::small(parts::normal("import-again", "Import again")), assets::IconName::RefreshCw, import.reading)
             .on_click(cx.listener(|this, _, _, cx| this.import_again(cx)));
         let state = h_flex().flex_none().gap(theme::NEAR).child(state).child(again).into_any_element();
 
@@ -130,7 +128,7 @@ impl Imports {
             Some(Err(why)) => (Err(format!("The folder cannot be read. {why}").into()), None),
             Some(Ok((path, size))) => (Ok(format!("{} · {}", shown_path(&path.display().to_string()), room(*size)).into()), Some(path.clone())),
         };
-        let open = path.clone().map(|path| quiet_button("show-data", format!("Show in {}", folder::FILES), cx).on_click(move |_, _, cx| folder::show(path.clone(), cx)));
+        let open = path.clone().map(|path| parts::normal("show-data", format!("Show in {}", folder::FILES)).on_click(move |_, window, cx| folder::show(path.clone(), window, cx)));
         let mut note = say("data-note", note, cx);
         if let Some(path) = path {
             // Cut in the middle, so the name of the folder and the size stay.
@@ -143,7 +141,7 @@ impl Imports {
 }
 
 impl Render for Imports {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().w_full().child(heading(Page::Import, cx)).child(v_flex().gap(theme::NEAR).child(self.imports(cx)).child(self.here(cx)))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex().w_full().child(heading(Page::Import, cx)).child(v_flex().gap(theme::NEAR).child(self.imports(window, cx)).child(self.here(cx)))
     }
 }

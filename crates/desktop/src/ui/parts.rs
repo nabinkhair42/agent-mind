@@ -1,8 +1,6 @@
 //! The parts that every page shares: buttons, the sign of a state, toasts, and the shapes of what still loads. Their
 //! sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in docs/design.md.
 
-#![allow(dead_code)] // Until every page uses them.
-
 use super::secret;
 use crate::theme;
 use agentmind_desktop::board::Column;
@@ -244,6 +242,8 @@ impl Render for Toast {
             _ => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);
+        // In a pile of toasts a higher one would stand out behind the others, so only a reason has more lines.
+        let about = if self.tone == Tone::Bad { secret::lines("about", &self.about, 5, cx) } else { secret::line("about", &self.about, cx) };
         let said = LiveRegion::new("said", format!("{}. {}", self.title, self.about));
         let said = if self.tone == Tone::Bad { said.assertive() } else { said };
         let words = v_flex()
@@ -252,7 +252,7 @@ impl Render for Toast {
             .gap(px(2.))
             .line_height(line)
             .child(div().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
-            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(secret::lines("about", &self.about, 5, cx))));
+            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(about)));
         let act = self.act.clone().map(|(verb, act)| {
             let key = key.clone();
             small(normal("act", verb)).on_click(move |_, window, cx| {

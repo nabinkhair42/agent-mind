@@ -279,6 +279,10 @@ impl NewTask {
         .detach();
     }
 
+    pub fn starts(&self) -> bool {
+        self.stage != Stage::Writing
+    }
+
     /// The session of the task that just started.
     pub fn session(&self) -> Option<&str> {
         if let Stage::Started(id) = &self.stage { Some(id) } else { None }

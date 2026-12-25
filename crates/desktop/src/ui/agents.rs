@@ -1,7 +1,7 @@
 //! The agents a session started. Opening one shows its conversation in the same place, with a way back.
 
 use super::transcript::Transcript;
-use super::{Back, Down, Open, Shared, Up, now, secret, still};
+use super::{Back, Down, Open, Shared, Up, now, parts, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
@@ -9,9 +9,7 @@ use agentmind_desktop::app::{SubAgents, shown_path};
 use agentmind_desktop::graph::{SubAgentState, Session, State, SubAgent};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -242,14 +240,10 @@ impl Agents {
 
     fn one(&self, agent: &SubAgent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (quiet, no_end) = (cx.theme().muted_foreground, self.no_end);
-        let back = Button::new("back-to-agents")
-            .ghost()
-            .h(theme::SEND)
-            .px(theme::CLOSE)
-            .rounded(theme::ROW_RADIUS)
+        let back = parts::quiet("back-to-agents", "Agents")
+            .icon(IconName::ArrowLeft)
             .accessibility_label("Back to the agents")
             .tooltip_with_action("Back to the agents", &Back, Some("Shell"))
-            .child(h_flex().gap(px(6.)).text_size(theme::BODY).text_color(quiet).child(Icon::new(IconName::ArrowLeft).with_size(theme::SMALL_ICON)).child("Agents"))
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         let time = words::agent_time(agent, &self.found.today, now());
         let doing = [words::agent_state(agent.state).to_string(), time].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -286,7 +280,7 @@ fn state(state: SubAgentState, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mark = |icon: Icon| icon.with_size(theme::SMALL_ICON).flex_none().text_color(theme.muted_foreground).into_any_element();
     match state {
-        SubAgentState::Working => div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(theme.foreground)).into_any_element(),
+        SubAgentState::Working => div().flex_none().child(parts::spinner(theme::SMALL_ICON, theme.muted_foreground)).into_any_element(),
         SubAgentState::Finished => mark(Icon::new(IconName::Check)),
         SubAgentState::Unknown => mark(Icon::new(assets::IconName::CircleDashed)),
     }
