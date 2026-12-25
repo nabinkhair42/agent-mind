@@ -41,7 +41,7 @@ OpenCode:
 - The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
 - Version 2 has `session_v2`, `session_message` and `session_part`. Version 1 has `session`, `message` and `part`, and version 2 copies them when it first starts. AgentMind reads version 2 when its tables exist, otherwise version 1. Version 1 was checked against OpenCode's source, not by running it.
 - Version 1 can change a part without moving its session, so the reader looks at every part. With 3,000 sessions that takes a fifth of a second. The slower the answer, the longer the engine rests before it asks again, up to half a minute.
-- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished.
+- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished. Its words grow for as long: its session takes the time at which the message was completed, so the board looks at the last line again.
 - A message that changes twice in the same millisecond, or while the clock is set back, can be missed until it changes again.
 - Reading can leave `opencode.db-shm` and `opencode.db-wal` beside the database. SQLite needs them for a database of this kind, OpenCode uses the same two, and the database itself is not changed.
 - A message's parts can be in `session_part`, in the message itself, or in both.
@@ -349,15 +349,29 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 - The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
 - A graph from before this looks once at the last megabyte of each transcript. A session whose last turn is longer than that shows its model after its next turn.
 
-**Changing the model of a session that already runs**, from the documentation only. Nothing of this is built or tried.
+**Changing the model of a session that exists.** The choice goes with the next follow-up. Built from documentation and public source, and run with stand-ins only: no real session was changed.
 
-| Agent | From outside |
-|---|---|
-| Claude Code | No command does it for an open session. The mod could [send single requests to another model](https://code.claude.com/docs/en/plugins/mods/events.md) in `turn.step`, but the session would still show the old one. It could also run `/model` with `$.command.run`, but a typed `/model <name>` [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view). |
-| Codex | Not with `codex queue`: its help says that queued messages use the thread's model. The app server's `turn/start` takes `model` and `effort` for that turn and all later ones, but a session that is open in a terminal is locked by that program, so a second server should not write to it. |
-| OpenCode | Yes, the model and its variant: [`POST /api/session/<id>/model`](https://github.com/sst/opencode/blob/dev/packages/protocol/src/groups/session.ts), from the next request on. |
-| Copilot in VS Code | Yes, for each message: a message in `chat/pendingMessageSet` [can name its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts). AgentMind names none, and that leaves the model as it is: the protocol's text speaks of the host's default, but [the host of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) changes the model only when a message names one. Read in its source, not tried. |
-| Copilot in the terminal | Its SDK has `session.model.switchTo` and `session.model.setReasoningEffort`, but whether they reach a session that a person opened was not checked. |
+| Agent | When | How |
+|---|---|---|
+| Claude Code | A finished session that never ran in the background | `--model=<id> --effort=<effort>` beside `--resume <id> --bg`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
+| Codex | A finished session | `codex exec resume` with `--model=<id>` and `-c model_reasoning_effort="<effort>"` |
+| Codex | Open in Codex's shared server | [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `model` and `effort`, and `codex queue` only after its answer. It is marked experimental |
+| OpenCode 2 | Free, while its server runs | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
+| Copilot in VS Code | Open in the editor | The queued message [names its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts), with the effort in `config.thinkingLevel`. The list is in the state of `ahp-root://` |
+
+Not possible, and the window says so:
+
+- **An open Claude Code session.** No command changes it. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), and the mod can otherwise only read the model.
+- **A Claude Code session that ran in the background before**, so also one that AgentMind continued once: any option beside `--resume` [makes a copy of it](https://code.claude.com/docs/en/agent-view) instead of going on.
+- **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
+- **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
+
+What surprised:
+
+- [VS Code's host](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) keeps the old model without a word when a message names one it does not offer. AgentMind compares the id and the effort with the host's own list right before it sends, and refuses.
+- The change in Codex and in OpenCode counts for everything that follows in that session, also for what the person writes there. Folder, sandbox and permissions are not named in the request and stay.
+- A follow-up with a choice never goes into a running turn, because that turn keeps its model.
+- Claude Code asks for its next follow-up itself and has no place for a model. If a waiting one was chosen for another model than the one before it, it fails with the reason instead of going out with the wrong one. A `/model` that a person types between two follow-ups with the same choice is not noticed.
 
 ## Forking a session
 
@@ -373,7 +387,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
 - What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
-- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses.
+- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
 
@@ -381,6 +395,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 
 - npm installs Codex as `codex.cmd`, a script for cmd.exe. That refuses line breaks, stops at 8,191 characters and, when Node is not in npm's own folder, runs a `node.exe` that lies in the project. AgentMind reads which file the script starts and starts that itself. Any other kind of `.cmd` is refused.
 - The Claude Code mod asks for `USERPROFILE` before `HOME`, because Git Bash can set `HOME` to a folder that `agentmind` does not use.
+- Claude Code runs its commands in Git Bash there, which writes `C:\Users` as `/c/Users`. The reader turns that back to find the repository of a commit.
 - Codex puts a patch in its transcript as it is or inside JSON, where every backslash of a Windows path is doubled.
 - When a Codex installed with npm does not answer in time, AgentMind ends the Node program it started. The Codex program behind it can go on, also on macOS and Linux.
 

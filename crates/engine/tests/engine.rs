@@ -597,6 +597,11 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let gone = |s: &Session| !s.goes_on && s.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone);
     assert!(app.overview().unwrap().sessions.iter().any(|s| s.id == open && gone(s)));
     fs::rename(&away, &shop).unwrap();
+    // Claude Code deletes old transcripts. The graph keeps what it read, but nothing can go on from there.
+    let asks = || app.overview().unwrap().sessions.iter().find(|s| s.id == format!("session:{ASKS}")).map(|s| (s.goes_on, s.blocked.clone())).unwrap();
+    assert_eq!(asks(), (true, None));
+    fs::remove_file(project.join(format!("{ASKS}.jsonl"))).unwrap();
+    assert_eq!(asks(), (false, Some(Blocked::TranscriptGone.to_string())));
 
     fs::write(root.join("hang"), "").unwrap();
     std::thread::sleep(Duration::from_secs(4)); // Until it is asked again.

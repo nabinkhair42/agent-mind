@@ -115,6 +115,9 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
     // The transcript of a helper can carry the session's id too.
     let own = |q: &Quiet| q.transcript.file_stem().is_some_and(|name| name == q.session.as_str());
     found.retain(|q| Agent::of_source(&q.transcript.to_string_lossy()) == Agent::Claude && own(q) && !plugin_alive(data, &q.session));
+    // One session can have had two, and the first of them can be gone.
+    found.sort_by_cached_key(|q| (q.session.clone(), !q.transcript.exists()));
+    found.dedup_by(|next, first| next.session == first.session);
     Ok(found)
 }
 
@@ -159,6 +162,9 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
     offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
     if !quiet.folder.is_dir() {
         return Err(Blocked::FolderGone.into());
+    }
+    if !quiet.transcript.exists() {
+        return Err(Blocked::TranscriptGone.into());
     }
     if let Err(why) = goes_on() {
         return Err(why.into());

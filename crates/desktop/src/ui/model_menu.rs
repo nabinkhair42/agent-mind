@@ -24,6 +24,7 @@ use std::time::Duration;
 const REST: Duration = Duration::from_millis(250);
 
 type Take = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Pick = Rc<dyn Fn(Picked, &mut App)>;
 
 #[derive(Clone)]
 pub enum Row {
@@ -36,7 +37,7 @@ pub enum Row {
 #[derive(Clone, Default)]
 pub struct Item {
     pub name: SharedString,
-    pub icon: Option<Icon>,
+    pub icon: Option<Box<Icon>>,
     /// Quiet words at its end.
     pub note: Option<SharedString>,
     /// It is what holds now.
@@ -56,7 +57,7 @@ impl Row {
 }
 
 /// The models with their strengths. The first ones stand here, and the rest behind a last row.
-pub fn models(all: &[Model], now: &Picked, pick: Rc<dyn Fn(Picked, &mut App)>) -> Vec<Row> {
+pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     let row = |model: &Model| {
         let same = now.model.as_ref().is_some_and(|now| now.id == model.id);
         let take = |effort: Option<String>| {
@@ -235,8 +236,8 @@ impl Menu {
         let note = item.note.clone().map(|note| div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note));
         let label = format!("{}{}", item.name, item.note.as_ref().map(|note| format!(", {note}")).unwrap_or_default());
         let end = match item.beside.is_empty() {
-            false => icon(IconName::ChevronRight).text_color(quiet).into_any_element(),
-            true => div().flex_none().when(chevrons, |d| d.w(theme::SMALL_ICON)).into_any_element(),
+            false => Some(icon(IconName::ChevronRight).text_color(quiet).into_any_element()),
+            true => chevrons.then(|| div().flex_none().w(theme::SMALL_ICON).into_any_element()),
         };
         let row = picker::menu_row(h_flex().id((SharedString::from(format!("choice-{level}")), ix)))
             .flex_none()
@@ -248,11 +249,11 @@ impl Menu {
             .when(!item.beside.is_empty(), |d| d.aria_expanded(open))
             .when(lit && self.keyed() == level, |d| d.aria_active_descendant())
             .when(lit, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
-            .children(item.icon.clone().map(|icon| icon.with_size(theme::ICON).flex_none()))
+            .children(item.icon.clone().map(|icon| (*icon).with_size(theme::ICON).flex_none()))
             .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
             .children(note)
             .children(item.now.then(|| icon(IconName::Check)))
-            .child(end)
+            .children(end)
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| this.pointed(level, ix, event.position, cx)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.light(level, ix, true, cx);

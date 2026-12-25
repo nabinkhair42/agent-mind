@@ -253,6 +253,20 @@ fn a_finished_session_goes_on_once_as_itself() {
     deliver(&store, &homes, Agent::Claude).unwrap();
     assert_eq!(why(&store, IDS[3]), Some(Blocked::BackgroundOff));
     fs::remove_file(root.join("off")).unwrap();
+    // Claude Code deletes old transcripts.
+    let old = root.join("projects/old").join(format!("{}.jsonl", IDS[3]));
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::rename(transcript(IDS[3]), &old).unwrap();
+    enqueue(&store, IDS[3], "gone").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::TranscriptGone), None));
+    // One of two is enough.
+    reader.file(&mut store, Agent::Claude, &old).unwrap();
+    fs::rename(&old, transcript(IDS[3])).unwrap();
+    enqueue(&store, IDS[3], "moved").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    reader.file(&mut store, Agent::Claude, &transcript(IDS[3])).unwrap();
+    again();
     fs::remove_dir_all(&project).unwrap();
     enqueue(&store, IDS[3], "two").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();

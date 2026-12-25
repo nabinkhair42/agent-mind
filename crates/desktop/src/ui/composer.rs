@@ -3,6 +3,7 @@
 //! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
 
 pub mod chooser;
+mod looks;
 mod queue;
 
 use super::model_menu::{self, Opener, Row};
@@ -597,7 +598,8 @@ pub fn field(ringed: bool, cx: &App) -> Div {
 
 /// The text itself, as high as the words that stand there when nobody can write.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>) -> Textarea {
-    let field = chooser::with_chips(Textarea::new(text), chooser);
+    let pasted = text.clone();
+    let field = chooser::with_chips(Textarea::new(text), chooser).on_paste(move |item, window, cx| looks::paste(&pasted, item, window, cx));
     field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
@@ -729,7 +731,6 @@ impl Render for Composer {
                 let effort = shown.effort.as_deref().map(words::effort);
                 let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
                 let words = model_menu::label(name, effort, cx);
-                // Its icon stands where the one of the words stands.
                 let button = picker::button("Model", icons::agent(session.agent), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
                 Some(div().min_w_0().ml(-theme::CLOSE).child(Opener::draw(&self.opener, "Model", &cx.entity(), rows, button, cx)).into_any_element())
             }
@@ -760,6 +761,9 @@ impl Render for Composer {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
+            // The icon of the model's button stands where that of the words does, and its left edge is not cut off.
+            .ml(-theme::CLOSE)
+            .pl(theme::CLOSE)
             .gap(theme::APART)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)

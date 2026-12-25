@@ -1,7 +1,7 @@
 //! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu.
 
 use super::picker::{self, Chosen};
-use super::model_menu::{self, Item, Opener, Row};
+use super::model_menu::{self, Item, Opener, Pick, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Model, Reply};
 use agentmind_desktop::graph::Agent;
@@ -110,10 +110,10 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let agents = AGENTS.into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
-        Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(icons::agent(Some(each))), now: each == agent, take: Some(Rc::new(take)), ..Item::default() })
+        Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), ..Item::default() })
     });
     let view = this.clone();
-    let pick: Rc<dyn Fn(Picked, &mut App)> = Rc::new(move |picked, cx| view.update(cx, |this, cx| this.pick(picked, cx)));
+    let pick: Pick = Rc::new(move |picked, cx| view.update(cx, |this, cx| this.pick(picked, cx)));
     let below = match list {
         None => vec![Row::Line("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(format!("The models cannot be listed. {why}").into())],

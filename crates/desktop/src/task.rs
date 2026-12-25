@@ -139,7 +139,7 @@ pub fn main_models(all: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
     }
     // "GPT 6.3 Astra" is the "GPT Astra" of version 6.3.
     let parts = |model: &Model| {
-        let (numbers, words): (Vec<String>, Vec<String>) = model.name.split(' ').map(String::from).partition(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+        let (numbers, words): (Vec<String>, Vec<String>) = crate::words::model(&model.name).split(' ').map(String::from).partition(|word| word.starts_with(|c: char| c.is_ascii_digit()));
         let version: Vec<u32> = numbers.iter().flat_map(|number| number.split('.')).filter_map(|part| part.parse().ok()).collect();
         (words, version)
     };

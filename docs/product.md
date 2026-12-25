@@ -50,6 +50,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Feature | Status |
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
+| Files and sessions are blue chips in the box and chips in the sent message; Markdown and code have their colors while they are written, and pasted code becomes a block of code | Built and seen in the window with made-up sessions |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
@@ -99,6 +100,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
+| Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a finished Claude Code session that never ran in the background; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task on this computer in a new worktree with a branch of its own, from a branch that the person chooses. What is not committed on the current branch comes along | Built; tested with real git and stand-in agents on macOS |
