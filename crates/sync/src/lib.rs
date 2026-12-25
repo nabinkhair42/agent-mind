@@ -15,7 +15,7 @@ pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, Paused, RETRY};
 
 use agentmind::store::{Store, held};
-use agentmind::team::Peer;
+use agentmind::team::{Apart, Peer};
 use data_encoding::HEXLOWER;
 use exchange::Told;
 use invites::Made;
@@ -68,6 +68,10 @@ const RAN_OUT: VarInt = VarInt::from_u32(4);
 /// The secret filter has not cleaned the graph yet.
 const NOT_READY: VarInt = VarInt::from_u32(5);
 const TWO_TEAMS: VarInt = VarInt::from_u32(6);
+/// The person here broke the connection, and can connect again. An older AgentMind shows this computer as offline.
+const DISCONNECTED: VarInt = VarInt::from_u32(7);
+
+const GONE: &str = "That computer is not in the team.";
 
 /// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -80,6 +84,10 @@ pub enum Link {
     Online,
     /// AgentMind is closed there, or one of the two computers has no network.
     Offline,
+    /// The person here broke the connection. `Team::reconnect` ends that.
+    Disconnected,
+    /// The person there did.
+    DisconnectedThere,
     /// It no longer knows this computer, because somebody removed it from the team.
     Removed,
     /// It can be reached, but the two cannot work together. A sentence for the user.
@@ -91,10 +99,17 @@ impl Link {
         matches!(self, Self::FirstSync(_) | Self::Online)
     }
 
+    /// Nothing travels between the two before a person does something, so its sessions leave the lists.
+    pub fn apart(&self) -> bool {
+        matches!(self, Self::Disconnected | Self::DisconnectedThere | Self::Removed)
+    }
+
     /// Why the computer with this name cannot be used, as a sentence.
     pub fn problem(&self, name: &str) -> Option<String> {
         match self {
             Self::Offline => Some(format!("{name} is offline. Try again when AgentMind is open there.")),
+            Self::Disconnected => Some(format!("{name} is not connected.")),
+            Self::DisconnectedThere => Some(format!("{name} is not connected. Press Reconnect there.")),
             Self::Removed => Some(format!("{name} no longer knows this computer. Ask for a new invite.")),
             Self::Stopped(why) => Some(why.clone()),
             Self::Connecting | Self::FirstSync(_) | Self::Online => None,
@@ -294,10 +309,34 @@ impl Team {
     /// The copy of the graph it already has cannot be taken back or erased.
     pub async fn remove(&self, computer: &str) -> Res<()> {
         if self.peer(computer).await?.is_none() {
-            return Err("That computer is not in the team.".into());
+            return Err(GONE.into());
         }
         let id = [computer.to_string()];
         self.shut_out(&self.db(move |s| Ok(s.update_team(&[], &id)?)).await?);
+        Ok(())
+    }
+
+    /// Breaks the connection to a computer. Nothing is sent to it or taken from it until `reconnect`, also after a restart.
+    pub async fn disconnect(&self, computer: &str) -> Res<()> {
+        let id = computer.to_string();
+        self.peer(computer).await?.ok_or(GONE)?;
+        // First, so that no connection can begin after the others are closed.
+        self.db(move |s| Ok(s.disconnect(&id)?)).await?;
+        self.hang_up(&[computer.into()], DISCONNECTED);
+        self.changed.send_replace(());
+        Ok(())
+    }
+
+    /// Connects again to a computer that `disconnect` was called for.
+    pub async fn reconnect(&self, computer: &str) -> Res<()> {
+        let id = computer.to_string();
+        self.peer(computer).await?.ok_or(GONE)?;
+        self.db(move |s| Ok(s.reconnect(&id)?)).await?;
+        self.touch(computer, |t| {
+            t.link = Link::Connecting;
+            t.called.notify_one();
+        });
+        self.changed.send_replace(());
         Ok(())
     }
 
@@ -306,17 +345,17 @@ impl Team {
             return;
         }
         // Open invites end by themselves, because `Made` counts the removals: the removed computer may have seen them.
-        self.hang_up(removed);
+        self.hang_up(removed, REFUSED);
         // Tell the others now instead of at the next interval.
         self.wake.send_replace(());
         self.changed.send_replace(());
     }
 
-    fn hang_up(&self, on: &[String]) {
+    fn hang_up(&self, on: &[String], why: VarInt) {
         held(&self.open).retain(|(id, conn)| {
             let Some(conn) = conn.upgrade() else { return false };
             if on.contains(id) {
-                conn.close(REFUSED, b"");
+                conn.close(why, b"");
             }
             !on.contains(id)
         });
@@ -334,11 +373,15 @@ impl Team {
 
     /// The other computers of the team, as this one knows them now.
     pub async fn computers(&self) -> Res<Vec<Near>> {
-        let peers = self.peers().await?;
+        let peers: Vec<_> = self.db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, peer))).collect()).await?;
         let near = held(&self.near);
         Ok(peers
             .into_iter()
-            .map(|peer| {
+            .map(|(apart, peer)| {
+                if let Some(who) = apart {
+                    let link = if who == Apart::Here { Link::Disconnected } else { Link::DisconnectedThere };
+                    return Near { peer, link, live: Live::default() };
+                }
                 let Some(touch) = near.get(&peer.id) else { return Near { peer, link: Link::Connecting, live: Live::default() } };
                 let link = match (&touch.link, &touch.stuck) {
                     (Link::Online, Some(why)) => Link::Stopped(why.clone()),

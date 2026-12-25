@@ -22,6 +22,7 @@ use std::time::SystemTime;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
+mod apart;
 mod nearby;
 mod reconnect;
 mod two_teams;

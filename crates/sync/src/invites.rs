@@ -2,7 +2,7 @@
 
 use crate::contact::{address, closed_with, keep_address, other_version, possible, receive, send};
 use crate::questions::{Ask, News, question};
-use crate::{ASK, CONNECT_WAIT, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id, write_key};
+use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, MAX_ADDRESSES, MAX_SHORT, OTHER_VERSION, MESSAGE_WAIT, RAN_OUT, REFUSED, REMOVED, Res, TWO_TEAMS, Team, USED, clean_name, random_id, write_key};
 use agentmind::store::held;
 use agentmind::team::Peer;
 use data_encoding::BASE64URL_NOPAD;
@@ -236,6 +236,7 @@ impl Team {
                 }
                 _ if closed_with(&conn, TWO_TEAMS) => return two_teams(),
                 _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
+                _ if closed_with(&conn, DISCONNECTED) => return Err(format!("{they} is not connected to this one. Press Reconnect there.").into()),
                 _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, REFUSED) => {
                     return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
@@ -317,8 +318,12 @@ impl Team {
                     self.tell();
                     return Ok(Err(TWO_TEAMS));
                 }
-                if let Some(made) = held(&self.invites).get_mut(&knock.secret).filter(|made| made.check(removed.len()).is_ok()) {
-                    made.member = true;
+                // The person here broke the connection, so it needs an invite like everybody else.
+                let apart = self.is_disconnected(&id).await?;
+                match held(&self.invites).get_mut(&knock.secret).filter(|made| made.check(removed.len()).is_ok()) {
+                    Some(made) => made.member = true,
+                    None if apart => return Ok(Err(DISCONNECTED)),
+                    None => {}
                 }
             } else {
                 let mut invites = held(&self.invites);
@@ -354,7 +359,7 @@ impl Team {
             s.name_peer(&id, &name)?;
             Ok(s.former()?)
         });
-        self.hang_up(&former.await?);
+        self.hang_up(&former.await?, REFUSED);
         self.wake.send_replace(());
         self.changed.send_replace(());
         Ok(())

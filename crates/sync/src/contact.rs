@@ -1,9 +1,9 @@
 //! Contact with the other computers: who is online, where they are, who may talk to this one, and how messages travel.
 
 use crate::questions::{Ask, Fate, Live, News, question, said};
-use crate::{ASK, CONNECT_WAIT, Error, HELLO_WAIT, JOIN, Link, MAX_ADDRESSES, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, REFUSED, Res, SILENCE, SYNC, Team, log_once};
+use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, Link, MAX_ADDRESSES, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, GONE, REFUSED, Res, SILENCE, SYNC, Team, log_once};
 use agentmind::store::{Store, held};
-use agentmind::team::Peer;
+use agentmind::team::{Apart, Peer};
 use iroh::endpoint::{ConnectError, Connection, ConnectionError, Incoming, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, TransportAddr};
 use serde::{Serialize, de::DeserializeOwned};
@@ -216,6 +216,7 @@ impl Team {
             }
             let there = id.to_string();
             let look = self.db(move |s| {
+                s.note_apart(&there, false)?;
                 Ok((s.note_refusal(&there, false)?, s.cursor(&there)? < last))
             });
             let (back, behind) = look.await.unwrap_or_default();
@@ -244,8 +245,14 @@ impl Team {
         }
     }
 
-    /// Why a teammate ended the connection. Notes it when that computer does not know this one.
+    /// Why a teammate ended the connection. Notes it when that computer does not know this one, or a person broke the connection.
     async fn hung_up(&self, conn: &Connection, peer: &Peer) -> Link {
+        if closed_with(conn, DISCONNECTED) || closed_with(conn, REFUSED) {
+            let (id, apart) = (peer.id.clone(), closed_with(conn, DISCONNECTED));
+            if let Err(e) = self.db(move |s| Ok(s.note_apart(&id, apart)?)).await {
+                eprintln!("agentmind: that a teammate disconnected this computer was not saved: {e}");
+            }
+        }
         if closed_with(conn, REFUSED) {
             let id = peer.id.clone();
             let noted = self.db(move |s| {
@@ -254,7 +261,7 @@ impl Team {
             });
             if let Ok((former, removed)) = noted.await {
                 // It can have refused only now, long after somebody new joined.
-                self.hang_up(&former);
+                self.hang_up(&former, REFUSED);
                 return if removed { Link::Removed } else { unheard(&peer.name) };
             }
         }
@@ -262,7 +269,10 @@ impl Team {
     }
 
     pub(crate) async fn connect(&self, id: &str, protocol: &[u8]) -> Res<(Connection, Peer)> {
-        let peer = self.peer(id).await?.ok_or("This computer has not joined that computer. Ask its user for an invite.")?;
+        let peer = self.peer(id).await?.ok_or(GONE)?;
+        if self.is_disconnected(id).await? {
+            return Err(cut(Link::Disconnected, &peer.name));
+        }
         if self.is_former(id).await? {
             return Err(cut(Link::Removed, &peer.name));
         }
@@ -307,6 +317,11 @@ impl Team {
         Ok(self.db(|s| Ok(s.former()?)).await?.iter().any(|former| former == id))
     }
 
+    pub(crate) async fn is_disconnected(&self, id: &str) -> Res<bool> {
+        let id = id.to_string();
+        Ok(self.db(move |s| Ok(s.apart(&id)?)).await? == Some(Apart::Here))
+    }
+
     /// Who is on the other end, or None if it is not in the team. Everything but joining starts here.
     async fn admitted(&self, conn: &Connection) -> Res<Option<Peer>> {
         let id = conn.remote_id().to_string();
@@ -320,7 +335,11 @@ impl Team {
             open.push((id.clone(), conn.weak_handle()));
         }
         let peer = if self.is_former(&id).await? { None } else { self.peer(&id).await? };
-        if peer.is_some() {
+        if let Some(peer) = &peer {
+            if self.is_disconnected(&id).await? {
+                conn.close(DISCONNECTED, b"");
+                return Err(cut(Link::Disconnected, &peer.name));
+            }
             if !self.db(|s| Ok(is_clean(s))).await? {
                 conn.close(NOT_READY, b"");
                 return Err("Nothing is shared until AgentMind has cleaned the history on this computer. That happens by itself.".into());
@@ -344,6 +363,7 @@ impl Team {
             let peer = match self.admitted(&conn).await {
                 Ok(Some(peer)) => peer,
                 Ok(None) => return conn.close(REFUSED, b""),
+                Err(e) if e.is::<Cut>() => return, // It calls again and again.
                 Err(e) => return eprintln!("agentmind: {e}"),
             };
             drop(place);
@@ -396,6 +416,7 @@ pub(crate) fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer)
         // This computer heard of it from another member, who had no chance yet to tell it.
         _ if closed_with(conn, REFUSED) && synced_at.is_empty() => unheard(name),
         _ if closed_with(conn, REFUSED) => Link::Removed,
+        _ if closed_with(conn, DISCONNECTED) => Link::DisconnectedThere,
         _ if closed_with(conn, NOT_READY) => Link::Stopped(format!("{name} is still cleaning its history. It connects by itself when that is done.")),
         _ => Link::Offline,
     }
