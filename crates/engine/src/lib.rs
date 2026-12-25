@@ -9,4 +9,5 @@ mod team;
 pub mod worktrees;
 
 pub use agents::Folders;
+pub use agentmind_messaging::github;
 pub use agentmind_sync::Network;

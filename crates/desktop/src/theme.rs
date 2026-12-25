@@ -69,7 +69,7 @@ pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
-/// The title of a session in the header, and its menu.
+/// The longest title of a session in the header, and the width of its menu.
 pub const TITLE: Pixels = px(280.);
 /// At most this much of the name of a branch in the header.
 pub const BRANCH: Pixels = px(180.);
@@ -147,6 +147,14 @@ pub const MARKS_FADE: Pixels = px(40.);
 pub const CARD_WIDTH: Pixels = px(320.);
 pub const CARD_LINE: Pixels = px(20.);
 pub const CARD_RADIUS: Pixels = px(14.);
+/// The card below a link: its width, the height of what it says about a pull request, and the state in it.
+pub const LINK_CARD_WIDTH: Pixels = px(360.);
+pub const LINK_CARD: Pixels = px(124.);
+pub const LINK_STATE: Pixels = px(24.);
+/// In the light and the dark look.
+const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
+/// The most height of a picture in a conversation.
+pub const PICTURE: Pixels = px(360.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
@@ -396,6 +404,11 @@ pub fn added(theme: &Theme) -> Hsla {
     theme.chart_2
 }
 
+/// A merged pull request, as people know it from GitHub.
+pub fn merged(theme: &Theme) -> Hsla {
+    gpui_kit::rgb(if theme.is_dark() { MERGED[1] } else { MERGED[0] }).into()
+}
+
 pub fn composer(theme: &Theme) -> Hsla {
     theme.chart_3
 }
@@ -549,6 +562,8 @@ mod tests {
             }
             pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
             pairs.extend([(c.danger, c.composer, clear), (c.ink, c.composer, clear), (c.ink, c.raised, c.selected)]);
+            let merged = format!("#{:06x}", MERGED[(look == "dark") as usize]);
+            pairs.push((&merged, c.raised, clear));
             for (text, below, state) in pairs {
                 let found = contrast(parse(text), over(parse(state), parse(below)));
                 assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
