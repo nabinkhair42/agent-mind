@@ -246,7 +246,7 @@ impl Board {
         let id = session.id.clone();
         let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.selected = Some(id.clone());
-            cx.emit(OpenSession { id: id.clone(), message: None });
+            cx.emit(OpenSession { id: id.clone(), hit: None });
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
@@ -491,7 +491,7 @@ impl Render for Board {
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| {
                 if let Some(id) = this.selected.clone() {
-                    cx.emit(OpenSession { id, message: None });
+                    cx.emit(OpenSession { id, hit: None });
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))

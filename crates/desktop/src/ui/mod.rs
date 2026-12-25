@@ -33,7 +33,7 @@ pub use shell::Shell;
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
-use agentmind_desktop::graph::Session;
+use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
 use agentmind_desktop::working::Working;
@@ -157,11 +157,11 @@ impl Shared {
     }
 }
 
-/// Opens a session, at one message when it was found by searching.
+/// Opens a session, at the message, commit or file that was found by searching.
 #[derive(Clone)]
 pub struct OpenSession {
     pub id: String,
-    pub message: Option<i64>,
+    pub hit: Option<Hit>,
 }
 
 /// The page has the whole window, because the person chose so or because the window is narrow.

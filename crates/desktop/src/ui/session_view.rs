@@ -11,10 +11,10 @@ use super::parts::{self, Tone};
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
-use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
+use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, note};
 use crate::theme;
 use agentmind_desktop::app::{Detail, Link};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -37,6 +37,10 @@ pub struct SessionView {
     shared: Shared,
     session: Arc<Session>,
     detail: Option<Detail>,
+    /// Why it could not be read, while there is none.
+    failed: Option<String>,
+    /// The commit or file that a search found, until the session was read.
+    wanted: Option<Hit>,
     /// The changes were not asked for, because nobody could see them.
     unread: bool,
     detail_task: Task<()>,
@@ -92,6 +96,13 @@ impl SessionView {
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
+            // Files can change without the session saying so, for example in the person's editor.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.unread = true;
+                    cx.notify();
+                }
+            }),
             // The tab says how many there are.
             cx.observe(&changes, |_, _, cx| cx.notify()),
             cx.observe(&commits, |_, _, cx| cx.notify()),
@@ -106,6 +117,8 @@ impl SessionView {
             shared,
             session,
             detail: None,
+            failed: None,
+            wanted: None,
             unread: false,
             detail_task: Task::ready(()),
             clock: None,
@@ -134,6 +147,20 @@ impl SessionView {
         cx.notify();
     }
 
+    fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hit) = self.wanted.take() else { return };
+        let name = hit.text.replace(['\u{2}', '\u{3}'], "");
+        if hit.kind == "file" {
+            return self.show_file(&name, window, cx);
+        }
+        if !self.changes_seen(window) {
+            self.toggle_changes(window, cx);
+        }
+        self.tab = Tab::Commits;
+        self.commits.update(cx, |commits, cx| commits.open_named(&name, window, cx));
+        cx.notify();
+    }
+
     fn show_commits(&mut self, _: &Entity<Changes>, _: &ShowCommits, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = Tab::Commits;
         self.commits.focus_handle(cx).focus(window, cx);
@@ -144,8 +171,10 @@ impl SessionView {
         &self.session
     }
 
-    pub fn open(&mut self, session: Arc<Session>, message: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, session: Arc<Session>, hit: Option<Hit>, window: &mut Window, cx: &mut Context<Self>) {
         self.session = session.clone();
+        let message = hit.as_ref().and_then(|hit| hit.message);
+        (self.wanted, self.failed) = (hit.filter(|_| message.is_none()), None);
         (self.detail, self.tab, self.whole) = (None, Tab::Changes, false);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
@@ -242,10 +271,15 @@ impl SessionView {
                     this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));
-                    this.detail = Some(detail);
+                    (this.detail, this.failed) = (Some(detail), None);
                     this.show_changes(window, cx);
+                    this.show_wanted(window, cx);
                 }
-                Err(e) => eprintln!("agentmind: could not read the session: {e}"),
+                Err(e) => {
+                    eprintln!("agentmind: could not read the session: {e}");
+                    this.failed = Some(e);
+                    cx.notify();
+                }
             });
         });
     }
@@ -312,7 +346,7 @@ impl SessionView {
     /// The state beside the title. Where the title needs the room, only the agent's icon, and the words under the pointer.
     fn state(&self, window: &Window, cx: &App) -> AnyElement {
         let (session, theme) = (&self.session, cx.theme());
-        let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole;
+        let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole && !buttons_at_right(window, cx);
         let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
         let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
         let (tone, beside) = (Tone::of(session), h_flex().flex_none().gap(theme::CLOSE).text_color(theme.muted_foreground));
@@ -490,10 +524,14 @@ impl SessionView {
             let row = div().relative().flex_1().h_full().child(self.tabs(window, cx).absolute().inset_0().pr(theme::NEAR));
             TitleBar::new().window_controls(false).h(theme::HEADER).pl(px(10.)).bg(canvas).border_b_0().child(row)
         });
-        let body = match self.tab {
-            Tab::Changes => still(&self.changes, window),
-            Tab::Commits => still(&self.commits, window),
-            Tab::Agents => still(&self.agents, window),
+        let body = match (self.tab, &self.failed) {
+            (Tab::Changes | Tab::Commits, Some(why)) if self.detail.is_none() => {
+                let retry = parts::normal("retry", "Try again").icon(assets::IconName::RefreshCw).on_click(cx.listener(|this, _, window, cx| this.read(window, cx)));
+                note(Some("The session cannot be read"), why.clone(), cx).child(retry.mt(theme::CLOSE)).into_any_element()
+            }
+            (Tab::Changes, _) => still(&self.changes, window),
+            (Tab::Commits, _) => still(&self.commits, window),
+            (Tab::Agents, _) => still(&self.agents, window),
         };
         v_flex()
             .size_full()
@@ -513,6 +551,11 @@ impl SessionView {
             .child(div().absolute().inset_0().child(still(&self.marks, window)))
             .child(self.composer.clone())
     }
+}
+
+/// Always on Windows, and on Linux when the app draws them there. The page header then goes over the panel too.
+fn buttons_at_right(window: &Window, cx: &App) -> bool {
+    cfg!(windows) || !window_buttons(window, cx)[1].is_empty()
 }
 
 impl Focusable for SessionView {
@@ -539,9 +582,8 @@ impl Render for SessionView {
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
-        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the app draws them at the right.
-        let buttons = cfg!(windows) || !window_buttons(window, cx)[1].is_empty();
-        let (above, inside) = if buttons { (Some(header), None) } else { (None, Some(header)) };
+        // The changes reach the top of the page, unless the window's own buttons are there.
+        let (above, inside) = if buttons_at_right(window, cx) { (Some(header), None) } else { (None, Some(header)) };
         let shared = self.shared.clone();
         page.children(above).child(
             div().flex_1().min_h_0().child(

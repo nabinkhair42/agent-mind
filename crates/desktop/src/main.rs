@@ -11,7 +11,7 @@ use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout};
 use agentmind_engine::Folders;
 use agentmind_engine::start::{Start, VERSION, start};
-use gpui_kit::component::{ActiveTheme as _, TitleBar};
+use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -222,6 +222,8 @@ struct Refused(Rc<Main>);
 impl Render for Refused {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = div().id("refused").role(Role::Status).text_size(theme::BODY).text_color(cx.theme().foreground);
-        div().size_full().flex().items_center().justify_center().child(text.children(self.0.shared.borrow().as_ref().err().cloned()))
+        let text = text.children(self.0.shared.borrow().as_ref().err().cloned());
+        // With the window's own buttons on Windows and Linux.
+        v_flex().size_full().child(TitleBar::new()).child(div().flex_1().flex().items_center().justify_center().child(text))
     }
 }

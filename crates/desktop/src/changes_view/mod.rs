@@ -160,14 +160,7 @@ impl Focusable for Changes {
 impl Changes {
     pub fn new(backend: Arc<app::App>, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let [diff, next_diff] = [(); 2].map(|_| cx.new(|cx| DiffState::new([], cx)));
-        let mut watch = vec![
-            // Files can change without the session saying so, for example in the person's editor. A commit cannot.
-            cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && !matches!(this.compare, Compare::Commit(_)) {
-                    this.refresh(window, cx);
-                }
-            }),
-        ];
+        let mut watch = Vec::new();
         for diff in [&diff, &next_diff] {
             // It learns its width and its colors only while it is drawn, and then has to be drawn again.
             watch.push(cx.observe(diff, |_, _, cx| cx.notify()));

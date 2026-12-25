@@ -4,7 +4,7 @@ use super::live::{Following, Picture};
 use super::files::{PictureRead, sent_pictures};
 use super::links::Rich;
 use super::{Shared, icons, parts, secret};
-use crate::theme;
+use crate::{changes_view, theme};
 use agentmind_desktop::app::{Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
@@ -13,6 +13,7 @@ use agentmind_desktop::live::Now;
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::words;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
@@ -1091,7 +1092,13 @@ impl Render for Transcript {
         let empty = self.rows.is_empty() && !self.lives;
         match &self.answer {
             None => return div().id("opening").role(Role::Status).aria_label("Opening the conversation").size_full().child(parts::shape("conversation", window, cx, shape)).into_any_element(),
-            Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
+            Some(Err(e)) if empty => {
+                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.task.is_some()).on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh(cx);
+                    cx.notify();
+                }));
+                return changes_view::note(Some("The conversation cannot be read"), e.clone(), cx).child(retry.mt(theme::CLOSE)).into_any_element();
+            }
             Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }

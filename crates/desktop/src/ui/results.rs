@@ -209,8 +209,8 @@ impl Results {
 
     pub fn open(&mut self, row: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(row.unwrap_or(self.selected)) {
-            Some(Row::Session(s) | Row::More(_, s)) => cx.emit(OpenSession { id: s.id.clone(), message: None }),
-            Some(Row::Hit(hit, s)) => cx.emit(OpenSession { id: s.id.clone(), message: hit.message }),
+            Some(Row::Session(s) | Row::More(_, s)) => cx.emit(OpenSession { id: s.id.clone(), hit: None }),
+            Some(Row::Hit(hit, s)) => cx.emit(OpenSession { id: s.id.clone(), hit: Some(hit.clone()) }),
             Some(Row::Command(command)) => match command.does {
                 Does::NewTask => cx.emit(Go::NewTask),
                 // Looking shows this computer to the network, so that is left to the button on the page.

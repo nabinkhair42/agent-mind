@@ -445,7 +445,7 @@ impl Shell {
             Go::Search => self.search(window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
-            Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
+            Go::Session(id) => self.open(OpenSession { id, hit: None }, window, cx),
             Go::Settings(page) => self.open_settings(page, window, cx),
             Go::Back => self.back(window, cx),
             // The sidebar opens it itself.
@@ -473,7 +473,7 @@ impl Shell {
                 view
             }
         };
-        view.update(cx, |view, cx| view.open(session, open.message, window, cx));
+        view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
         self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
@@ -570,7 +570,7 @@ impl Shell {
         });
         if self.writing && self.settings.is_none() {
             if !forks {
-                return self.open(OpenSession { id, message: None }, window, cx);
+                return self.open(OpenSession { id, hit: None }, window, cx);
             }
             // The person chose a fork meanwhile, and stays to write it.
             self.task.update(cx, |task, cx| task.focus(window, cx));
@@ -599,7 +599,7 @@ impl Shell {
 
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.sidebar.read(cx).beside(step) {
-            self.open(OpenSession { id, message: None }, window, cx);
+            self.open(OpenSession { id, hit: None }, window, cx);
         }
     }
 
@@ -875,7 +875,8 @@ impl Render for Shell {
                     (true, _) => d.child(sidebar).child(page),
                     (false, true) => d
                         .child(page)
-                        .child(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close))
+                        // Below the header, because the window's own buttons are there.
+                        .child(div().absolute().inset_0().top(theme::HEADER).occlude().on_mouse_down(MouseButton::Left, close))
                         .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
                     (false, false) => d.child(page),
                 }

@@ -3,7 +3,7 @@
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, shown_path, unsure};
 use crate::board::Column;
 use crate::worktrees::Left;
-use crate::graph::{Agent, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
+use crate::graph::{Agent, Commit, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -489,6 +489,12 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
     if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
+/// The commit that a search calls "1a2b3c4 Add the coupon".
+pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
+    let id = name.split(' ').next().filter(|id| !id.is_empty())?;
+    commits.iter().position(|commit| commit.hash.starts_with(id))
+}
+
 /// What a person sees of it at once, beside its title.
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
@@ -756,6 +762,9 @@ mod tests {
         let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
         assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
         assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
+
+        let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit { hash: hash.into(), message: "Add the coupon".into(), at: String::new() });
+        assert_eq!(["9f8e7d6 Add the coupon", "0000000 Gone", ""].map(|name| commit_of(&commits, name)), [Some(1), None, None]);
 
         let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
         assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
