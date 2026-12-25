@@ -16,7 +16,7 @@ mod queue;
 mod tell;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
+pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
 pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};

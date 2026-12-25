@@ -300,7 +300,8 @@ fn add_on(app: &Path) -> Option<(PathBuf, PathBuf)> {
     let (installed, add_on) = if cfg!(target_os = "macos") {
         (app.starts_with("/Applications"), folder.parent()?.join("Resources/claude-mod"))
     } else if cfg!(windows) {
-        (true, folder.join("claude-mod"))
+        // Written by the installer. Without it, this is a folder that can be deleted any day.
+        (folder.join("uninstall.exe").is_file(), folder.join("claude-mod"))
     } else {
         (true, folder.parent()?.join("share/agentmind/claude-mod"))
     };
@@ -308,12 +309,23 @@ fn add_on(app: &Path) -> Option<(PathBuf, PathBuf)> {
     (installed && add_on.is_dir() && program.is_file()).then_some((add_on, program))
 }
 
+fn here() -> Option<(PathBuf, PathBuf)> {
+    add_on(&std::env::current_exe().ok()?)
+}
+
+/// After an install in another place, or an update: Claude Code goes on with the add-on of this app, if it had one.
+pub fn move_add_on(backend: &App) {
+    if let Some((add_on, program)) = here() {
+        backend.move_claude_mod(&add_on, &program);
+    }
+}
+
 /// Does what the person clicked. Takes up to a minute.
 pub fn change_add_on(backend: &App, change: AddOn) -> Reply<()> {
     if change == AddOn::Remove {
         return backend.remove_claude_mod();
     }
-    let place = std::env::current_exe().ok().and_then(|app| add_on(&app));
+    let place = here();
     backend.add_claude_mod(place.as_ref().map(|(add_on, program)| (add_on.as_path(), program.as_path())))
 }
 

@@ -121,6 +121,8 @@ impl Main {
             }
         })
         .detach();
+        let backend = shared.backend.clone();
+        cx.background_spawn(async move { agentmind_desktop::settings::move_add_on(&backend) }).detach();
         let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
         cx.on_app_quit(move |cx| {
             Drafts::save(&drafts);

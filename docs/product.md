@@ -165,7 +165,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 
 The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows. There, the command line also shared a team with a Mac program on the same computer. The owner runs the app on a Windows PC. iPhone and Android are on hold.
 
-`packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. `packaging/windows/on-mac.sh` makes a zip with the app for Windows, without a signature. The Linux package and the Windows installer are drafted and have not been built; `packaging/README.md` has the details.
+`packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. `packaging/windows/on-mac.sh` makes the installer for Windows, without a signature: it puts AgentMind into its own folder, the Start menu and Windows' list of apps, and was tried in Wine only. The Linux package is drafted and has not been built; `packaging/README.md` has the details.
 
 ## Limits we accept
 

@@ -114,6 +114,12 @@ impl App {
         Ok(())
     }
 
+    /// As `messaging::move_mod`. Nothing to say when it fails: Settings show what the add-on needs.
+    pub fn move_claude_mod(&self, folder: &Path, program: &Path) {
+        let _ = messaging::move_mod(folder, program);
+        self.agents.wake();
+    }
+
     pub fn remove_claude_mod(&self) -> Reply<()> {
         let done = messaging::remove_mod().map_err(|e| hide(&text(e)));
         self.agents.wake();

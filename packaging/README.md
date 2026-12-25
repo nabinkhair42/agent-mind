@@ -7,9 +7,9 @@ These scripts turn the finished programs into something a person can install and
 | macOS | `packaging/macos/build.sh` | disk image with `AgentMind.app`, and the package for updates |
 | Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu |
 | Windows | `packaging/windows/build.ps1` | installer |
-| Windows, for a test, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | zip, and the package for updates |
+| Windows, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | installer, and the package for updates |
 
-Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4 and Inno Setup.
+Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4. Both ways to the Windows installer need [NSIS](https://nsis.sourceforge.io) 3, on a Mac from `brew install makensis`.
 
 Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`. It needs one tool: `cargo install cargo-about --locked --features cli`. It stops when a dependency brings a license that is not in `about.toml`.
 
@@ -19,7 +19,7 @@ Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`
 
 The version stands in one place: `version` below `[workspace.package]` in `Cargo.toml`. The programs, `Info.plist`, the details of the Windows program and the names of all packages take it from there.
 
-1. Change it, and run `cargo update --workspace`, because the scripts want a `Cargo.lock` that fits.
+1. Change it, and run `cargo update --workspace`, because the scripts want a `Cargo.lock` that fits. Give the add-on the same version, in `crates/messaging/claude-mod/.claude-plugin/plugin.json`; a test fails until you do.
 2. Build the packages with the scripts above, on their systems. Besides what a person installs, `build.sh` and `on-mac.sh` make `AgentMind-<version>-<system>-<processor>.tar.gz`. That is what a running AgentMind downloads. `build.ps1` does not make one yet.
 3. Make the signed list. The address is the folder on the server where the packages will lie:
    `cargo run --release -p agentmind-desktop --example release -- <key file> <version> <address> <packages for updates> > versions`
@@ -56,12 +56,23 @@ The Claude Code mod and MCP settings store the full path of `agentmind`, so it m
 | Linux | `/usr/bin/agentmind` | `/usr/share/agentmind/claude-mod` |
 | Windows | `%LOCALAPPDATA%\Programs\AgentMind\agentmind.exe` | `%LOCALAPPDATA%\Programs\AgentMind\claude-mod` |
 
-On macOS the path is right only after the app is moved to Applications. Do not store the path of an app that still runs from the disk image or from Downloads.
+On macOS the path is right only after the app is moved to Applications, and on Windows only for an app that the installer put there, with `uninstall.exe` beside it. AgentMind offers the add-on in no other place.
+
+When Claude Code has the add-on of an AgentMind in another folder, or of an older version, the installed AgentMind moves it to itself when it starts (`move_mod` in `crates/messaging/src/agents.rs`). That covers a folder that was only unpacked and then deleted. It never adds the add-on for someone who does not have it. A session that AgentMind started in the background keeps the path it was started with.
 
 ## Why these formats
 
 - **Linux: `.deb`.** An [AppImage](https://docs.appimage.org/reference/architecture.html) runs from a temporary folder, so the path of `agentmind` would not last. The `.deb` needs only tools that Debian already has, and it names the system libraries it needs. Other systems, such as Fedora, are not covered yet.
-- **Windows: [Inno Setup](https://jrsoftware.org/isinfo.php).** It is one short file, installs without an administrator, and may be used free of charge. [MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes) installs into a folder named after the full package name, which includes the version, and must be signed. [WiX 7](https://docs.firegiant.com/wix/osmf/) asks for a fee from projects that earn money.
+- **Windows: [NSIS](https://nsis.sourceforge.io).** One short script makes the installer on Windows and on a Mac, it installs without an administrator, and may be used free of charge. Inno Setup runs only on Windows. [MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes) installs into a folder named after the full package name, which includes the version, and must be signed. [WiX 7](https://docs.firegiant.com/wix/osmf/) asks for a fee from projects that earn money.
+
+## The Windows installer
+
+`packaging/windows/agentmind.nsi` installs for one person: the programs in `%LOCALAPPDATA%\Programs\AgentMind`, an entry in the Start menu, and one in the list of installed apps, from where Windows removes it. A double click installs without a question and ends with "Open AgentMind". `/S` installs without a window.
+
+- **A new version over an old one:** run the new installer. It does not have to stop AgentMind, or the `agentmind` beside an open session: it renames the programs that run and deletes them at the next install.
+- **Removing it** asks the person to quit AgentMind first. It deletes only what was installed. The data in `.agentmind` stays, and so does the add-on in Claude Code; the first page says to take that away before.
+- **`side.bmp`** is the picture on the last page: the icon on light grey, 328 x 628, twice the size that Windows shows at 100 %.
+- An update that AgentMind installs by itself does not change the version in Windows' list of apps.
 
 ## The window of the Mac disk image
 
@@ -80,9 +91,9 @@ Two things only a person can check, because they need the window's close button 
 
 ## Status
 
-On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. `on-mac.sh` made the zip for Windows. In Wine, that app starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `packaging/linux/build.sh` and `build.ps1` were read, but have not run on their systems. There is no real signature.
+On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. In Wine, the app that `on-mac.sh` builds starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `packaging/linux/build.sh` and `build.ps1` were read, but have not run on their systems. There is no real signature.
 
-Since then the Windows program also carries its name and version, which `crates/desktop/build.rs` writes. That and the packages for updates were not built for Windows yet.
+On 26 December 2026 the Windows installer was tried in Wine 11.23: a first install, an install over programs that run, removing while the window's program runs (refused) and after it ended, and removing while only `agentmind` runs. Files that it did not install stayed. Nobody has run it on a real Windows PC yet.
 
 ## Icon
 
@@ -124,7 +135,7 @@ Today the Mac app is signed "ad hoc", which means only that it was not changed s
 | OV certificate from a certificate company | 150 to 300 USD a year | everywhere; the key must be on a hardware token or in the company's cloud |
 | Microsoft Store, as MSIX | free | everywhere, but it needs a second package format |
 
-Except in the Store, new files can still show a warning until enough people have downloaded them. The more expensive EV certificate no longer avoids that. Sign both programs and the installer. Inno Setup does it with its [`SignTool`](https://jrsoftware.org/ishelp/topic_setup_signtool.htm) setting.
+Except in the Store, new files can still show a warning until enough people have downloaded them. The more expensive EV certificate no longer avoids that. Sign both programs, the installer and `uninstall.exe`. NSIS does the last two with [`!finalize` and `!uninstfinalize`](https://nsis.sourceforge.io/Docs/Chapter5.html).
 
 SignPath fits this project best once the repository is public and a first release exists.
 

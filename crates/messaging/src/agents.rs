@@ -73,6 +73,8 @@ type Last<T> = Mutex<Option<(Instant, T)>>;
 static STATES: Mutex<BTreeMap<&str, Arc<Last<AgentState>>>> = Mutex::new(BTreeMap::new());
 /// Why Claude Code's sessions without a mod have none.
 static NO_MOD: Last<Blocked> = Mutex::new(None);
+/// Held while the mod is added or moved, so that two changes never mix.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 /// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
 /// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
@@ -140,14 +142,12 @@ pub fn loads_alone(version: &str) -> bool {
 /// Adds the mod to Claude Code, or switches it on. Changes the person's settings, so only after their click. `place` is the
 /// folder of the mod and the `agentmind` program, which Claude Code remembers. Doing it twice changes nothing.
 pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let done = match claude_mod()? {
         FollowUps::ModOff => change(&["enable", ADD_ON]),
         FollowUps::ModMissing => {
-            let paths = place.and_then(|(folder, program)| Some((folder.to_str()?, program.to_str()?)));
-            let (folder, program) = paths.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
-            change(&["install", "agentmind", "--marketplace", folder, "--config", &format!("program={program}")])
+            let (folder, program) = place.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
+            install(folder, program)
         }
         _ => Ok(()),
     };
@@ -155,9 +155,38 @@ pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
     done
 }
 
+/// Moves a mod that the person added before to this AgentMind, when Claude Code still has the one of an AgentMind elsewhere,
+/// whose folder may be gone, or an older one. Never adds it for someone who does not have it, and leaves one that is off.
+pub fn move_mod(folder: &Path, program: &Path) -> Res<()> {
+    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let list = |args: &[&str]| run("claude", &[&["plugin"], args, &["list", "--json"]].concat(), None, QUICK)?.checked();
+    let plugins: Vec<Value> = serde_json::from_str(&list(&[])?)?;
+    let Some(plugin) = plugins.iter().find(|p| p["id"] == ADD_ON && p["enabled"] == true) else { return Ok(()) };
+    let markets: Vec<Value> = serde_json::from_str(&list(&["marketplace"])?)?;
+    // One that does not come from a folder was not added by AgentMind.
+    let Some(from) = markets.iter().find(|m| m["name"] == "agentmind").and_then(|m| m["path"].as_str()) else { return Ok(()) };
+    let same = Path::new(from).canonicalize().is_ok_and(|from| folder.canonicalize().is_ok_and(|folder| from == folder));
+    if same && !older(plugin["version"].as_str().unwrap_or_default(), env!("CARGO_PKG_VERSION")) {
+        return Ok(());
+    }
+    let done = take_out().and_then(|_| install(folder, program));
+    forget();
+    done
+}
+
+fn install(folder: &Path, program: &Path) -> Res<()> {
+    let paths = folder.to_str().zip(program.to_str());
+    let (folder, program) = paths.ok_or("AgentMind lies in a folder whose name Claude Code cannot read.")?;
+    change(&["install", "agentmind", "--marketplace", folder, "--config", &format!("program={program}")])
+}
+
+fn take_out() -> Res<()> {
+    change(&["uninstall", ADD_ON]).and_then(|_| change(&["marketplace", "remove", "agentmind"]))
+}
+
 /// Takes the mod away again, with everything that `add_mod` wrote into Claude Code's settings.
 pub fn remove_mod() -> Res<()> {
-    let done = change(&["uninstall", ADD_ON]).and_then(|_| change(&["marketplace", "remove", "agentmind"]));
+    let done = take_out();
     forget();
     done
 }
@@ -653,6 +682,13 @@ fn shim_target(script: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Else `move_mod` would add it again at each start, or never.
+    #[test]
+    fn the_mod_has_the_version_of_agentmind() {
+        let manifest: Value = serde_json::from_str(include_str!("../claude-mod/.claude-plugin/plugin.json")).unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn the_mod_is_on_off_or_missing() {

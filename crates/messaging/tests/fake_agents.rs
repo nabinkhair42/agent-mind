@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, queued, remove_mod, send_now, session_models, session_modes, start, start_from, stop, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, queued, remove_mod, send_now, session_models, session_modes, start, start_from, stop, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,7 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
+        ("claude", "plugin") if args[1..] == ["marketplace", "list", "--json"] => print!("{}", fs::read_to_string(file("markets")).unwrap()),
         ("claude", "plugin") if args[1] == "list" => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
         ("claude", "plugin") => {
             fs::File::options().append(true).create(true).open(file("changed")).unwrap().write_all(format!("{got}\n").as_bytes()).unwrap();
@@ -251,6 +252,28 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let changes = "plugin|uninstall|agentmind@agentmind|\nplugin|marketplace|remove|agentmind|\n\
         plugin|install|agentmind|--marketplace|/my apps/claude-mod|--config|program=/my apps/agentmind|\nplugin|enable|agentmind@agentmind|\n";
     assert_eq!(read("changed"), changes);
+
+    // An AgentMind that is installed takes over from one that was only unpacked, or an older one, and from nobody else.
+    let (app, unpacked) = (root.join("app"), root.join("unpacked"));
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&unpacked).unwrap();
+    let program = app.join("agentmind");
+    let now = env!("CARGO_PKG_VERSION");
+    let moved = |enabled: bool, version: &str, market: Value| {
+        fs::write(root.join("plugins"), json!([{"id": "agentmind@agentmind", "enabled": enabled, "version": version}]).to_string()).unwrap();
+        fs::write(root.join("markets"), json!([market]).to_string()).unwrap();
+        fs::write(root.join("changed"), "").unwrap();
+        move_mod(&app, &program).unwrap();
+        read("changed").lines().count() == 3
+    };
+    let from = |folder: &Path| json!({"name": "agentmind", "source": "directory", "path": folder});
+    assert!(!moved(true, now, from(&app)), "it is this one");
+    assert!(moved(true, "0.1.0", from(&app)), "an older one");
+    assert!(moved(true, now, from(&unpacked)), "another folder");
+    assert!(read("changed").ends_with(&format!("|--marketplace|{}|--config|program={}|\n", app.display(), program.display())));
+    assert!(moved(true, now, from(&root.join("deleted"))), "a folder that is gone");
+    assert!(!moved(false, now, from(&unpacked)), "the person switched it off");
+    assert!(!moved(true, now, json!({"name": "agentmind", "source": "github", "repo": "someone/agentmind"})), "not from a folder");
 
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
