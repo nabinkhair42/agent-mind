@@ -1,5 +1,9 @@
 //! Codex's sessions: which are open, which can go on, and the way in for a follow-up to each.
 
+mod server;
+
+pub use server::listen;
+
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, Res};
 use agentmind::{ingest, models::Choice, store::Store, turns};

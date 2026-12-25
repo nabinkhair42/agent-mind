@@ -115,7 +115,7 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     });
     let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
     let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
-    result("dispatchAction", answer).map(drop)
+    host.result("dispatchAction", answer).map(drop)
 }
 
 /// The host that has the session, and its chat.
@@ -126,14 +126,6 @@ fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
         Some((host, chat))
     };
     ask(user_data, Instant::now() + LIMIT, find).next()
-}
-
-/// What a request gave, or why it was refused.
-fn result(method: &str, mut answer: Value) -> Res<Value> {
-    match answer.get("error") {
-        Some(error) => Err(format!("VS Code refused {method}: {}", error["message"].as_str().unwrap_or("no reason given")).into()),
-        None => Ok(answer["result"].take()),
-    }
 }
 
 /// The id Copilot files the transcript under. The editor gives a session an id of its own and names Copilot's only
@@ -158,15 +150,17 @@ fn file_path(uri: &str) -> String {
     path.strip_prefix('/').filter(|rest| rest.as_bytes().get(1) == Some(&b':')).map_or(path.clone(), str::to_string)
 }
 
-/// One connection to an agent host, after the handshake.
-struct Host {
+/// One JSON-RPC conversation over a WebSocket, after the handshake. Codex's server speaks the same way.
+pub struct Host {
+    /// For what goes wrong.
+    app: &'static str,
     /// Its address or the path of its socket.
     name: String,
-    stream: BufReader<Box<dyn Stream>>,
+    pub stream: BufReader<Box<dyn Stream>>,
     next_id: u64,
 }
 
-trait Stream: Read + Write + Send + Until {}
+pub trait Stream: Read + Write + Send + Until {}
 impl<T: Read + Write + Send + Until> Stream for T {}
 
 impl Host {
@@ -176,8 +170,8 @@ impl Host {
             (None, Some(path)) => (path, Box::new(Timed::new(socket(path)?, ends)?)),
             (None, None) => return Err("the endpoint names no address".into()),
         };
-        let mut host = Self { name: name.clone(), stream: BufReader::new(stream), next_id: 0 };
-        host.handshake(&endpoint.token)?;
+        // The token goes in the query, as the editor requires.
+        let mut host = Self::open("VS Code", name.clone(), stream, &format!("/?tkn={}", endpoint.token))?;
         // The host takes a second connection with the same id for the first one that comes back.
         static CLIENTS: AtomicU32 = AtomicU32::new(0);
         let client = format!("agentmind-{}-{}", std::process::id(), CLIENTS.fetch_add(1, Ordering::Relaxed));
@@ -189,26 +183,27 @@ impl Host {
         Ok(host)
     }
 
-    /// The WebSocket opening handshake. The token goes in the query, as the editor requires. The key only has to be
-    /// 16 bytes: it guards against caches, which a connection on this computer does not pass.
-    fn handshake(&mut self, token: &str) -> Res<()> {
+    /// The WebSocket opening handshake. The key only has to be 16 bytes: it guards against caches, which a connection on
+    /// this computer does not pass.
+    pub fn open(app: &'static str, name: String, stream: Box<dyn Stream>, path: &str) -> Res<Self> {
+        let mut host = Self { app, name, stream: BufReader::new(stream), next_id: 0 };
         let request = format!(
-            "GET /?tkn={token} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWNsaWVudA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWNsaWVudA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        self.stream.get_mut().write_all(request.as_bytes())?;
+        host.stream.get_mut().write_all(request.as_bytes())?;
         let mut line = String::new();
-        let mut head = self.stream.by_ref().take(1 << 16);
+        let mut head = host.stream.by_ref().take(1 << 16);
         head.read_line(&mut line)?;
         if !line.contains(" 101 ") {
-            return Err(format!("VS Code refused the connection: {}", line.trim()).into());
+            return Err(format!("{app} refused the connection: {}", line.trim()).into());
         }
         while line != "\r\n" {
             line.clear();
             if head.read_line(&mut line)? == 0 {
-                return Err("VS Code closed the connection".into());
+                return Err(format!("{app} closed the connection").into());
             }
         }
-        Ok(())
+        Ok(host)
     }
 
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
@@ -236,25 +231,35 @@ impl Host {
         Ok(found)
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Res<Value> {
-        result(method, self.ask(method, params)?)
+    pub fn call(&mut self, method: &str, params: Value) -> Res<Value> {
+        let answer = self.ask(method, params)?;
+        self.result(method, answer)
     }
 
-    /// One JSON-RPC request and its answer. Notifications that arrive in between are left aside.
-    fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
+    /// What a request gave, or why it was refused.
+    fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
+        match answer.get("error") {
+            Some(error) => Err(format!("{} refused {method}: {}", self.app, error["message"].as_str().unwrap_or("no reason given")).into()),
+            None => Ok(answer["result"].take()),
+        }
+    }
+
+    /// One JSON-RPC request and its answer. What else arrives in between is left aside, also a question of the other side,
+    /// which counts its own ids.
+    pub fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
         self.next_id += 1;
         let id = self.next_id;
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string())?;
         loop {
             let message = self.read()?;
-            if message["id"] == id {
+            if message["id"] == id && message["method"].is_null() {
                 return Ok(message);
             }
         }
     }
 
     /// Sends one text frame. A client masks every frame; the mask need not be hard to guess.
-    fn write(&mut self, text: &str) -> std::io::Result<()> {
+    pub fn write(&mut self, text: &str) -> std::io::Result<()> {
         let mask = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ self.next_id as u32).to_le_bytes();
         let mut frame = vec![0x81];
         match text.len() {
@@ -268,7 +273,7 @@ impl Host {
     }
 
     /// Reads the next text message, answering pings and joining a message the host split into pieces.
-    fn read(&mut self) -> Res<Value> {
+    pub fn read(&mut self) -> Res<Value> {
         let mut text = Vec::new();
         loop {
             let mut head = [0; 2];
@@ -288,7 +293,7 @@ impl Host {
                 n => n as usize,
             };
             if length > LARGEST - text.len() {
-                return Err("VS Code sent more than fits in memory".into());
+                return Err(format!("{} sent more than fits in memory", self.app).into());
             }
             let mut mask = [0; 4];
             if masked {
@@ -300,7 +305,7 @@ impl Host {
                 payload.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i % 4]);
             }
             match opcode {
-                0x8 => return Err("VS Code closed the connection".into()),
+                0x8 => return Err(format!("{} closed the connection", self.app).into()),
                 0x9 => {
                     let mut pong = vec![0x8a, 0x80 | payload.len() as u8, 0, 0, 0, 0];
                     pong.extend(&payload);
@@ -580,7 +585,7 @@ mod tests {
     fn a_message_in_pieces_has_a_limit_too() {
         // One byte, and then a piece that is as large as one message can be.
         let frames = [&[0x01, 1, b'x', 0x00, 127][..], &(LARGEST as u64).to_be_bytes()].concat();
-        let mut host = Host { name: String::new(), stream: BufReader::new(Box::new(std::io::Cursor::new(frames))), next_id: 0 };
+        let mut host = Host { app: "VS Code", name: String::new(), stream: BufReader::new(Box::new(std::io::Cursor::new(frames))), next_id: 0 };
         assert!(host.read().unwrap_err().to_string().contains("more than fits"));
     }
 }

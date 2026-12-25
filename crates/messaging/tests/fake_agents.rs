@@ -1,11 +1,13 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, live_sessions, models, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, start};
+use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 use std::time::Duration;
 use std::{env, fs};
@@ -38,6 +40,7 @@ fn agent(name: &str, args: &[String]) {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
         }
+        ("codex", "app-server") if args.get(1).is_some_and(|arg| arg == "proxy") => shared_server(&file),
         ("claude", "--safe-mode") | ("codex", "app-server") if file("no-models").exists() => exit(1),
         ("claude", "--safe-mode") | ("codex", "app-server") => {
             fs::write(file(&format!("{name}-models")), format!("{here}|{got}")).unwrap();
@@ -96,6 +99,60 @@ fn agent(name: &str, args: &[String]) {
             fs::write(file("finished"), "").unwrap();
         }
         other => panic!("{other:?}"),
+    }
+}
+
+/// Codex's shared server behind `codex app-server proxy`. It has the session that the file `shared` names, whose turn runs
+/// while there is a file `turn`.
+fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
+    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut line = String::new();
+    while line != "\r\n" {
+        line.clear();
+        stdin.read_line(&mut line).unwrap();
+    }
+    stdout.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n").unwrap();
+    let mut say = |message: Value| {
+        let text = message.to_string();
+        stdout.write_all(&[&[0x81, 126], &(text.len() as u16).to_be_bytes()[..], text.as_bytes()].concat()).unwrap();
+        stdout.flush().unwrap();
+    };
+    let shared = fs::read_to_string(file("shared")).unwrap();
+    let mut head = [0; 2];
+    while stdin.read_exact(&mut head).is_ok() {
+        let mut more = vec![0; if head[1] & 0x7f == 126 { 2 } else { 0 }];
+        stdin.read_exact(&mut more).unwrap();
+        let length = more.iter().fold(0, |all, byte| all << 8 | *byte as usize).max(if more.is_empty() { (head[1] & 0x7f) as usize } else { 0 });
+        let mut frame = vec![0; 4 + length];
+        stdin.read_exact(&mut frame).unwrap();
+        let text: Vec<u8> = frame[4..].iter().enumerate().map(|(i, byte)| byte ^ frame[i % 4]).collect();
+        let got: Value = serde_json::from_slice(&text).unwrap();
+        let params = &got["params"];
+        let turn = json!({ "id": "turn-1", "status": if file("turn").exists() { "inProgress" } else { "completed" }, "startedAt": 7, "items": [] });
+        let answer = match got["method"].as_str().unwrap() {
+            "initialized" => continue,
+            "initialize" => json!({}),
+            "thread/read" => json!({ "thread": { "status": { "type": if params["threadId"] == shared.as_str() { "idle" } else { "notLoaded" } } } }),
+            "thread/loaded/list" => json!({ "data": [shared] }),
+            "thread/turns/list" => json!({ "data": [turn] }),
+            "thread/resume" => json!({ "initialTurnsPage": { "data": [turn] } }),
+            "turn/steer" => {
+                assert_eq!(params["expectedTurnId"], "turn-1");
+                fs::write(file("steered"), params["input"][0]["text"].as_str().unwrap()).unwrap();
+                json!({ "turnId": "turn-1" })
+            }
+            "thread/unsubscribe" => {
+                fs::write(file("left"), "").unwrap();
+                json!({ "status": "unsubscribed" })
+            }
+            other => panic!("{other}"),
+        };
+        // A question of the server's own can have the same number as the one it answers.
+        say(json!({ "id": got["id"], "method": "item/fileChange/requestApproval", "params": { "threadId": "another" } }));
+        say(json!({ "id": got["id"], "result": answer }));
+        if got["method"] == "thread/resume" {
+            say(json!({ "id": 0, "method": "item/fileChange/requestApproval", "params": { "threadId": shared } }));
+        }
     }
 }
 
@@ -219,6 +276,26 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
+
+    // Codex's shared server tells what a session does, for as long as somebody wants to know. The other sessions are not in it.
+    let socket = codex_home.join("app-server-control/app-server-control.sock");
+    fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    for (file, text) in [(socket.clone(), ""), (root.join("shared"), id), (root.join("turn"), "")] {
+        fs::write(file, text).unwrap();
+    }
+    let listened = |session: &str| {
+        let mut heard = Vec::new();
+        let on = listen(&homes, Agent::Codex, session, &mut |did| {
+            heard.extend(did.map(|(did, _)| did));
+            !matches!(heard.last(), Some(Did::Asks(_)))
+        });
+        (on.unwrap(), heard)
+    };
+    assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Asks("ask/0".into())]));
+    assert!(root.join("left").exists(), "it left, so Codex can close the session");
+    assert_eq!(listened("another"), (false, vec![]));
+    fs::remove_file(&socket).unwrap();
+    assert_eq!(listened(id), (false, vec![]));
 
     // A finished session goes on by itself, also when it was stopped before the follow-up was written.
     let finished = "00000000-0000-7000-8000-000000000002";

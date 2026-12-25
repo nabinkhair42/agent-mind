@@ -428,7 +428,7 @@ fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> 
     Ok(Output { program: program.into(), ok: status.success(), out: collect(out), err: collect(err) })
 }
 
-fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+pub fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let Some(mut pipe) = pipe else { return };
@@ -463,9 +463,9 @@ impl std::fmt::Display for NotFound {
     }
 }
 
-type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
+pub type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
-fn launch(program: &str, setup: Setup) -> Res<Child> {
+pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
         ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),

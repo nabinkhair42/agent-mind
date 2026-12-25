@@ -215,6 +215,7 @@ END;
 pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
     match agent {
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
+        Agent::Codex => codex::listen(&homes.codex, session, tell),
         Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
         _ => Ok(false),
     }
