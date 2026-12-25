@@ -193,6 +193,7 @@ impl App {
 
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
+        let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
@@ -220,6 +221,11 @@ impl App {
                     };
                 }
                 session.computer = Some(name.clone());
+            } else if session.state == State::Finished
+                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
+            {
+                session.state = if last.is_some() { State::Unknown } else { State::Looking };
+                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();

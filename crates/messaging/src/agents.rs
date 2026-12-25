@@ -21,8 +21,9 @@ const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
-    let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
+    let rows = claude_rows(&[]).or_else(|e| if e.is::<NotFound>() { Ok(Vec::new()) } else { Err(e) })?;
+    let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
@@ -30,7 +31,7 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
             false => Some(no_plugin()),
         };
     }
-    found
+    Ok(found)
 }
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
@@ -142,7 +143,7 @@ pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
     let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
-        let rows = claude_rows(&["--all"]);
+        let rows = claude_rows(&["--all"]).unwrap_or_default();
         if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
             return Ok(id.into());
         }
@@ -211,9 +212,8 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Vec<Value> {
-    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK);
-    output.ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default()
+fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    Ok(serde_json::from_str(&run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?.out)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {

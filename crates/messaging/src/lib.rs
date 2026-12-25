@@ -206,23 +206,21 @@ CREATE TRIGGER IF NOT EXISTS follow_up_target_removed AFTER UPDATE OF removed ON
 END;
 ";
 
-/// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
-pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
-    ask(&[
-        &|| agents::claude_sessions(&homes.data),
-        &|| agents::codex_sessions(&homes.codex),
-        &|| opencode::sessions(&homes.opencode),
-        &|| vscode::sessions(&homes.vscode),
-    ])
-}
+/// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
+/// silent holds up no other.
+pub const ASKED: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot];
 
-/// Asks every agent at the same time. One that fails hides no other, and all of them together take as long as the
-/// slowest. That is at most ten seconds, or thirty for Claude Code, which can be asked three things.
-fn ask(agents: &[&(dyn Fn() -> Vec<LiveSession> + Sync)]) -> Vec<LiveSession> {
-    std::thread::scope(|scope| {
-        let asked: Vec<_> = agents.iter().map(|agent| scope.spawn(agent)).collect();
-        asked.into_iter().flat_map(|answer| answer.join().unwrap_or_default()).collect()
-    })
+/// The open sessions of one agent, and none when it is not installed or does not run. An error says that it did not
+/// answer, so nobody knows what its sessions do. Takes about a quarter of a second, and at most ten, or thirty for Claude
+/// Code, which can be asked three things.
+pub fn live_sessions(homes: &Homes, agent: Agent) -> Res<Vec<LiveSession>> {
+    match agent {
+        Agent::Claude => agents::claude_sessions(&homes.data),
+        Agent::Codex => Ok(agents::codex_sessions(&homes.codex)),
+        Agent::OpenCode => opencode::sessions(&homes.opencode),
+        Agent::Copilot => vscode::sessions(&homes.vscode),
+        Agent::Antigravity => Ok(Vec::new()),
+    }
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -527,25 +525,32 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Delivers what can be delivered now and returns how many an agent took. Safe to call from several processes.
-pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
+/// Brings the queue up to date with what is known without asking an agent. Safe to call from several processes.
+pub fn tend(store: &Store) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    // Before the agents are asked: what was read by now is over, or its session says that it works.
     confirm(store)?;
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
-    let waiting: bool =
-        store.conn.query_row("SELECT EXISTS(SELECT 1 FROM follow_up WHERE status = 'waiting' AND computer IS NULL)", [], |r| r.get(0))?;
-    let late = late(store)?;
-    if !waiting && late.is_empty() {
+    Ok(())
+}
+
+/// Delivers what the sessions of one agent can take now, and returns how many it took. Safe to call from several
+/// processes, and at the same time for every agent.
+pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
+    store.conn.execute_batch(SCHEMA)?;
+    // The mod in each Claude Code session asks for its own.
+    if agent == Agent::Claude {
         return Ok(0);
     }
-    let live = ask(&[
-        &|| agents::codex_sessions(&homes.codex),
-        &|| opencode::sessions(&homes.opencode),
-        &|| vscode::sessions(&homes.vscode),
-    ]);
-    give_up(store, &live, &late)?;
+    // Before the agent is asked: what was read by now is over, or its session says that it works.
+    confirm(store)?;
+    let late = late(store)?;
+    if !late.iter().map(|(_, session)| session).chain(&waiting(store)?).any(|session| may_be(store, session, agent)) {
+        return Ok(0);
+    }
+    // Without an answer nothing can be sent, and nothing is late.
+    let Ok(live) = live_sessions(homes, agent) else { return Ok(0) };
+    give_up(store, &live, &late.into_iter().filter(|(_, session)| may_be(store, session, agent)).collect::<Vec<_>>())?;
     deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
@@ -607,6 +612,18 @@ fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
         }
     }
     Err("No agent has worked in that folder yet, so AgentMind will not start one there.".into())
+}
+
+/// The sessions here that have something waiting.
+fn waiting(store: &Store) -> Res<Vec<String>> {
+    let mut stmt = store.conn.prepare_cached("SELECT DISTINCT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL")?;
+    Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+/// Whether a session is one of this agent's. One that was not read yet can be anybody's.
+fn may_be(store: &Store, session: &str, agent: Agent) -> bool {
+    let path: rusqlite::Result<String> = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1").and_then(|mut stmt| stmt.query_row([session], |r| r.get(0)));
+    path.map_or(true, |path| Agent::of_source(&path) == agent)
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
@@ -1160,7 +1177,6 @@ pub(crate) mod tests {
 
     #[test]
     fn one_agent_that_fails_stops_no_other() {
-        assert_eq!(ask(&[&|| panic!("made up"), &|| vec![live("b", None)]]), [live("b", None)]);
         let store = memory();
         enqueue(&store, "a", "one").unwrap();
         enqueue(&store, "b", "two").unwrap();

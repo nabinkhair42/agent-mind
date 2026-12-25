@@ -251,6 +251,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.remove_followup(&asks, queue[0].id).unwrap();
     assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
 
+    // Asked twice without an answer, nobody can say that its session is finished.
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| s.state == State::Open));
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
@@ -473,7 +475,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         std::thread::sleep(Duration::from_millis(500));
         drop(copy);
     });
-    assert!(App::open(folders).is_ok());
+    let app = App::open(folders).unwrap();
     copied.join().unwrap();
+    let sessions = app.overview().unwrap().sessions;
+    assert!(sessions.iter().filter(|s| s.computer.is_none()).all(|s| s.state == State::Looking && !s.was_open), "nobody was asked yet: {sessions:#?}");
+    drop(app);
     fs::remove_dir_all(root).unwrap();
 }
