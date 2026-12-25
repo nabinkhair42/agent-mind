@@ -21,18 +21,14 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [x] A session that the person stopped in Claude Code says that it waits for them
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other
 - [x] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
-- [ ] Words appear as they come, where the agent allows a second program to follow. Elsewhere the page says that the agent is at work
-- [ ] **Sub-agents are as live as the session.** An open sub-agent shows its thinking, its words and what it does at the moment, and its row in the list says the step it is at. The owner asked for this on 25 December 2026
+- [x] Words appear as they come, where the agent allows a second program to follow. Built for OpenCode and for VS Code, and for Codex in `claude-sessions`. Elsewhere the page says that the agent is at work
+- [x] **Sub-agents are as live as the session.** An open sub-agent shows its thinking, its words and what it does at the moment, and its row in the list says the step it is at. The owner asked for this on 25 December 2026
 - [x] The time and duration of a turn are shown
-- [ ] Streamed text passes the secret filter too, also when a secret comes in two pieces
+- [x] Streamed text passes the secret filter too, also when a secret comes in two pieces
 
 ## Facts
 
 - Sending takes about a second. What a person feels is the silence afterwards: the message is nowhere on the screen until the agent has written it to its file.
-- No code reads thinking today, for any agent. It is not to be stored: only its time is kept, and the text is read from the transcript when somebody opens it.
-- The window reads transcripts only. An agent writes a piece there when it is finished, so words cannot appear one by one.
-- AgentMind already connects to VS Code's agent host to send a follow-up, but does not stay to listen.
-- The page of a sub-agent is read again only when its last message or its state changes, compared by the second (`take` in `crates/desktop/src/ui/agents.rs`). Sub-agents mostly run tools and seldom write, and tools are not shown, so the page seems to stand still.
 - The live part is kept in memory for the page on screen only. It never reaches the graph, the search, agents over MCP or other computers' stores.
 - VS Code's agent host lets a second program follow a chat live, with thinking, words, tools and times, also from the middle of a turn. It does so for Copilot, Claude and Codex inside VS Code. No protocol does it for a session in a terminal.
 - Of the products looked at, none writes to a terminal session that is open already without one step before.

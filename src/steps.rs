@@ -226,8 +226,8 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
 }
 
 /// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
-/// that of a sub-agent.
-fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
+/// that of a sub-agent. For OpenCode it is `<its database>#<the session>`.
+pub fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
     // A sub-agent is `<its session>/<its own id>`.
     let (lead, own) = match owner.strip_prefix("subagent:").and_then(|id| id.split_once('/')) {
         Some(ids) => ids,

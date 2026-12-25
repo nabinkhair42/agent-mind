@@ -2,6 +2,7 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 use crate::kiro;
+use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
@@ -253,6 +254,8 @@ pub struct Ingester {
     seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
     tail: Vec<u8>,
+    /// What each sub-agent that works does, by its node. It comes from the rows that are read anyway, and is never stored.
+    pub(crate) turns: HashMap<String, live::Turn>,
     /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
     pub(crate) only_notes: bool,
 }
@@ -260,6 +263,13 @@ pub struct Ingester {
 impl Ingester {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// What each sub-agent does at this moment, by its node. After a start it is known from their next step on.
+    pub fn doing(&mut self) -> HashMap<String, Doing> {
+        let now = live::now();
+        self.turns.retain(|_, turn| turn.runs() && now - turn.last < LONGEST_TOOL);
+        self.turns.iter().filter_map(|(id, turn)| Some((id.clone(), turn.live(now).doing?))).collect()
     }
 
     /// Reads whatever was added to one transcript since last time. Returns false if nothing was.
@@ -380,8 +390,11 @@ impl Ingester {
             let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else { continue };
             pass.key = None;
             if let Some(agent) = &mut pass.agent {
+                let at = row["timestamp"].as_str().unwrap_or_default();
                 agent.running = claude_running(&row, agent.running);
-                agent.seen(row["timestamp"].as_str().unwrap_or_default());
+                agent.seen(at);
+                let turn = self.turns.entry(agent.id.clone()).or_default();
+                live::told(Agent::Claude, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
             }
             last_used(agent, &row, &mut used);
             let events = match agent {
@@ -991,7 +1004,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 /// How many tools a sub-agent waits for after this row, or None once it ended.
-fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
+pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
     let content = &row["message"]["content"];
     let count = |kind: &str| content.as_array().into_iter().flatten().filter(|p| p["type"] == kind).count() as u32;
     match row["type"].as_str() {

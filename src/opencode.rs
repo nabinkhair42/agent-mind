@@ -2,6 +2,7 @@
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::live::{self, uses};
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::steps::{end_turn, put_thought, put_worked, thought};
@@ -157,7 +158,7 @@ impl Database {
         let from = pass.src.offset as i64;
         let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
         let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
-        let (mut last_at, first) = (String::new(), pass.src.modified == 0);
+        let (mut last_at, first, mut turn) = (String::new(), pass.src.modified == 0, live::Turn::default());
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
@@ -201,6 +202,7 @@ impl Database {
                     }
                 }
                 "assistant" => {
+                    turn = live::Turn::default(); // The tools of the answer before this one are over.
                     let parts = all_parts(theirs, tables, &id, &data)?;
                     // Until then what has no end is still running.
                     let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
@@ -212,6 +214,8 @@ impl Database {
                                 let runs = part["state"]["status"] == "running";
                                 if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
                                     *tools += 1;
+                                    let name = part["name"].as_str().or(part["tool"].as_str()).unwrap_or_default();
+                                    turn.take(uses(&format!("{id}.{ix}"), name, &part["state"]["input"]), updated / 1000);
                                 }
                                 if let Some(owner) = pass.owner() {
                                     put_worked(&tx, &owner, &at)?;
@@ -273,6 +277,7 @@ impl Database {
         let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
+            ingester.turns.insert(agent.id.clone(), turn);
         }
         if !pass.subagent {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;

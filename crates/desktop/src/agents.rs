@@ -86,6 +86,7 @@ mod tests {
             parent: (!parent.is_empty()).then(|| parent.into()),
             files: 0,
             commits: 0,
+            doing: None,
         };
         list.iter().map(agent).collect()
     }
