@@ -30,6 +30,8 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
     let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
+        // Written by the first mod that asks for something new while a turn runs.
+        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says == b"joins");
         session.blocked = match session.can_send {
             true => None,
             false => Some(no_plugin()),
@@ -382,6 +384,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
+        joins: false,
     })
 }
 

@@ -39,7 +39,7 @@ pub fn sessions(home: &Path) -> Vec<LiveSession> {
 }
 
 fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
-    LiveSession { agent: Agent::Codex, session: id, cwd, busy, started_at: None, needs_you: None, can_send: true, blocked: None }
+    LiveSession { agent: Agent::Codex, session: id, cwd, busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
 }
 
 fn is_open(home: &Path, session: &str) -> bool {

@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// The largest message that is read. A chat comes in one piece and can be long.
@@ -80,6 +80,7 @@ pub fn sessions(user_data: &Path) -> Res<Vec<LiveSession>> {
             needs_you: (status & INPUT_NEEDED == INPUT_NEEDED).then(|| "It needs you before it can continue.".into()),
             can_send: true,
             blocked: None,
+            joins: true,
         }
     });
     Ok(live.collect())
@@ -113,19 +114,84 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
     listed.take(1).flat_map(|listed| listed["items"].as_array().into_iter().flatten().filter_map(command).collect::<Vec<_>>()).collect()
 }
 
-/// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
-/// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
-pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
-    let (mut host, chat) = find(user_data, session).ok_or("VS Code is not running this session now. Open it there to send a follow-up.")?;
-    // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
-    host.call("subscribe", json!({ "channel": chat }))?;
-    let action = json!({
-        "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{key}"),
-        "message": { "text": text, "origin": { "kind": "user" } }
-    });
-    let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
-    let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
-    result("dispatchAction", answer).map(drop)
+/// The last turn of the chat ended with an error that VS Code can repeat, such as used-up credit. Until somebody does
+/// that, it starts nothing that waits there, so nothing was sent.
+#[derive(Debug)]
+pub struct Failed;
+
+impl std::error::Error for Failed {}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("The last turn ended with an error.")
+    }
+}
+
+/// Queues a follow-up in the session's chat. The editor sends it as a new turn when the current one finishes, and at once
+/// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
+/// `go_on` says that the person wants a failed turn repeated, which then goes first.
+pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool) -> Res<()> {
+    let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
+    let sent = Arc::new(AtomicBool::new(false));
+    let first = sent.clone();
+    // All of it on the thread of the question: on Windows nothing else ends a host that takes a request and stays silent.
+    let hand_over = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        // This also proves that the chat exists: an action to an unknown channel is quietly dropped.
+        let state = match host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })) {
+            Ok(mut answer) => answer["snapshot"]["state"].take(),
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        let last = state["turns"].as_array().and_then(|turns| turns.last()).unwrap_or(&Value::Null);
+        let end = last["responseParts"].as_array().and_then(|parts| parts.last()).unwrap_or(&Value::Null);
+        let failed = state["activeTurn"].is_null() && end["kind"] == "error" && end["resumable"] == true;
+        if failed && !go_on {
+            return Some(Ok(false));
+        }
+        // Two hosts can list the same session.
+        if first.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let mut message = json!({ "text": words, "origin": { "kind": "user" } });
+        // Without its name, the chat would lose the custom agent that the person chose.
+        let agent = if state["activeTurn"].is_null() { &last["message"]["agent"] } else { &state["activeTurn"]["message"]["agent"] };
+        if !agent.is_null() {
+            message["agent"] = agent.clone();
+        }
+        let kind = if now { "steering" } else { "queued" };
+        let action = json!({ "type": "chat/pendingMessageSet", "kind": kind, "id": id, "message": message });
+        let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action })).ok()?;
+        if let Err(e) = host.result("dispatchAction", answer) {
+            return Some(Err(e.to_string()));
+        }
+        if failed {
+            let again = json!({ "type": "chat/turnResume", "turnId": last["id"] });
+            let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": again }));
+        }
+        Some(Ok(true))
+    };
+    match ask(user_data, Instant::now() + LIMIT, hand_over).next() {
+        Some(Ok(true)) => Ok(()),
+        Some(Ok(false)) => Err(Failed.into()),
+        Some(Err(why)) => Err(why.into()),
+        None if !sent.load(Ordering::SeqCst) => Err("VS Code is not running this session now. Open it there to send a follow-up.".into()),
+        None if has(user_data, session, key, text) => Ok(()),
+        None => Err("VS Code did not answer in time, so this may have arrived. Check before you try again.".into()),
+    }
+}
+
+/// Whether a follow-up waits in the session's chat, or is what it works on now.
+fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
+    let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
+    let look = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        let state = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take();
+        let waits = state["queuedMessages"].as_array().is_some_and(|all| all.iter().any(|message| message["id"] == *id));
+        (waits || state["activeTurn"]["message"]["text"] == *words).then_some(())
+    };
+    ask(user_data, Instant::now() + LIMIT, look).next().is_some()
 }
 
 /// The host that has the session, and its chat.
@@ -137,14 +203,6 @@ fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
         Some((host, chat))
     };
     ask(user_data, Instant::now() + LIMIT, find).next()
-}
-
-/// What a request gave, or why it was refused.
-fn result(method: &str, mut answer: Value) -> Res<Value> {
-    match answer.get("error") {
-        Some(error) => Err(format!("VS Code refused {method}: {}", error["message"].as_str().unwrap_or("no reason given")).into()),
-        None => Ok(answer["result"].take()),
-    }
 }
 
 /// The id Copilot files the transcript under. The editor gives a session an id of its own and names Copilot's only
@@ -169,15 +227,17 @@ fn file_path(uri: &str) -> String {
     path.strip_prefix('/').filter(|rest| rest.as_bytes().get(1) == Some(&b':')).map_or(path.clone(), str::to_string)
 }
 
-/// One connection to an agent host, after the handshake.
-struct Host {
+/// One JSON-RPC conversation over a WebSocket, after the handshake. Codex's server speaks the same way.
+pub struct Host {
+    /// For what goes wrong.
+    app: &'static str,
     /// Its address or the path of its socket.
     name: String,
-    stream: BufReader<Box<dyn Stream>>,
+    pub stream: BufReader<Box<dyn Stream>>,
     next_id: u64,
 }
 
-trait Stream: Read + Write + Send + Until {}
+pub trait Stream: Read + Write + Send + Until {}
 impl<T: Read + Write + Send + Until> Stream for T {}
 
 impl Host {
@@ -187,8 +247,8 @@ impl Host {
             (None, Some(path)) => (path, Box::new(Timed::new(socket(path)?, ends)?)),
             (None, None) => return Err("the endpoint names no address".into()),
         };
-        let mut host = Self { name: name.clone(), stream: BufReader::new(stream), next_id: 0 };
-        host.handshake(&endpoint.token)?;
+        // The token goes in the query, as the editor requires.
+        let mut host = Self::open("VS Code", name.clone(), stream, &format!("/?tkn={}", endpoint.token))?;
         // The host takes a second connection with the same id for the first one that comes back.
         static CLIENTS: AtomicU32 = AtomicU32::new(0);
         let client = format!("agentmind-{}-{}", std::process::id(), CLIENTS.fetch_add(1, Ordering::Relaxed));
@@ -200,26 +260,27 @@ impl Host {
         Ok(host)
     }
 
-    /// The WebSocket opening handshake. The token goes in the query, as the editor requires. The key only has to be
-    /// 16 bytes: it guards against caches, which a connection on this computer does not pass.
-    fn handshake(&mut self, token: &str) -> Res<()> {
+    /// The WebSocket opening handshake. The key only has to be 16 bytes: it guards against caches, which a connection on
+    /// this computer does not pass.
+    pub fn open(app: &'static str, name: String, stream: Box<dyn Stream>, path: &str) -> Res<Self> {
+        let mut host = Self { app, name, stream: BufReader::new(stream), next_id: 0 };
         let request = format!(
-            "GET /?tkn={token} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWNsaWVudA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWdlbnRtaW5kLWNsaWVudA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        self.stream.get_mut().write_all(request.as_bytes())?;
+        host.stream.get_mut().write_all(request.as_bytes())?;
         let mut line = String::new();
-        let mut head = self.stream.by_ref().take(1 << 16);
+        let mut head = host.stream.by_ref().take(1 << 16);
         head.read_line(&mut line)?;
         if !line.contains(" 101 ") {
-            return Err(format!("VS Code refused the connection: {}", line.trim()).into());
+            return Err(format!("{app} refused the connection: {}", line.trim()).into());
         }
         while line != "\r\n" {
             line.clear();
             if head.read_line(&mut line)? == 0 {
-                return Err("VS Code closed the connection".into());
+                return Err(format!("{app} closed the connection").into());
             }
         }
-        Ok(())
+        Ok(host)
     }
 
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
@@ -247,25 +308,35 @@ impl Host {
         Ok(found)
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Res<Value> {
-        result(method, self.ask(method, params)?)
+    pub fn call(&mut self, method: &str, params: Value) -> Res<Value> {
+        let answer = self.ask(method, params)?;
+        self.result(method, answer)
     }
 
-    /// One JSON-RPC request and its answer. Notifications that arrive in between are left aside.
-    fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
+    /// What a request gave, or why it was refused.
+    fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
+        match answer.get("error") {
+            Some(error) => Err(format!("{} refused {method}: {}", self.app, error["message"].as_str().unwrap_or("no reason given")).into()),
+            None => Ok(answer["result"].take()),
+        }
+    }
+
+    /// One JSON-RPC request and its answer. What else arrives in between is left aside, also a question of the other side,
+    /// which counts its own ids.
+    pub fn ask(&mut self, method: &str, params: Value) -> Res<Value> {
         self.next_id += 1;
         let id = self.next_id;
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string())?;
         loop {
             let message = self.read()?;
-            if message["id"] == id {
+            if message["id"] == id && message["method"].is_null() {
                 return Ok(message);
             }
         }
     }
 
     /// Sends one text frame. A client masks every frame; the mask need not be hard to guess.
-    fn write(&mut self, text: &str) -> std::io::Result<()> {
+    pub fn write(&mut self, text: &str) -> std::io::Result<()> {
         let mask = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ self.next_id as u32).to_le_bytes();
         let mut frame = vec![0x81];
         match text.len() {
@@ -279,7 +350,7 @@ impl Host {
     }
 
     /// Reads the next text message, answering pings and joining a message the host split into pieces.
-    fn read(&mut self) -> Res<Value> {
+    pub fn read(&mut self) -> Res<Value> {
         let mut text = Vec::new();
         loop {
             let mut head = [0; 2];
@@ -299,7 +370,7 @@ impl Host {
                 n => n as usize,
             };
             if length > LARGEST - text.len() {
-                return Err("VS Code sent more than fits in memory".into());
+                return Err(format!("{} sent more than fits in memory", self.app).into());
             }
             let mut mask = [0; 4];
             if masked {
@@ -311,7 +382,7 @@ impl Host {
                 payload.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i % 4]);
             }
             match opcode {
-                0x8 => return Err("VS Code closed the connection".into()),
+                0x8 => return Err(format!("{} closed the connection", self.app).into()),
                 0x9 => {
                     let mut pong = vec![0x8a, 0x80 | payload.len() as u8, 0, 0, 0, 0];
                     pong.extend(&payload);
@@ -344,7 +415,6 @@ fn socket(path: &str) -> std::io::Result<impl Limited + use<>> {
 mod tests {
     use super::*;
     use std::net::{TcpListener, TcpStream};
-    use std::sync::Arc;
 
     #[test]
     fn folders_come_out_of_file_uris() {
@@ -428,9 +498,19 @@ mod tests {
                             let chat = request["params"]["channel"].as_str().unwrap();
                             // The fifth has no answer yet.
                             let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("{name}-{}", &chat[10..]) } } } }, {}]);
-                            let turns = if chat == "ahp-chat:/5" { json!([]) } else { used };
-                            let active = if request["params"]["view"].is_null() { Value::Null } else { live::tests::turn() };
-                            json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns, "activeTurn": active } } } })
+                            let mut state = json!({ "turns": if chat == "ahp-chat:/5" { json!([]) } else { used } });
+                            if name == "live" {
+                                state["activeTurn"] = live::tests::turn();
+                            } else if request["params"]["view"] == json!({ "turns": 1 }) {
+                                let end = json!([{ "kind": "markdown" }, { "kind": "error", "resumable": name == "broke" }]);
+                                let message = json!({ "text": "before", "agent": { "uri": "made-up:/reviewer" } });
+                                state = json!({ "turns": [{ "id": "t9", "message": message, "responseParts": end }], "queuedMessages": [] });
+                                // What it took although nobody heard so.
+                                let calls = calls.lock().unwrap();
+                                let taken = calls.iter().map(|c| &c["params"]["action"]).find(|a| a["message"]["text"] == "lost there");
+                                state["queuedMessages"].as_array_mut().unwrap().extend(taken.cloned());
+                            }
+                            json!({ "id": id, "result": { "snapshot": { "state": state } } })
                         }
                         "completions" => {
                             assert_eq!(request["params"], json!({ "channel": "ahp-chat:/1", "kind": "userMessage", "text": "/", "offset": 1 }));
@@ -441,11 +521,11 @@ mod tests {
                             ] } })
                         }
                         "unsubscribe" => continue, // It has no answer.
-                        "dispatchAction" if request["params"]["action"]["message"]["text"] == "lost" => break,
+                        "dispatchAction" if request["params"]["action"]["message"]["text"].as_str().is_some_and(|text| text.starts_with("lost")) => break,
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
                     write(&mut stream, &answer.to_string());
-                    if !request["params"]["view"].is_null() {
+                    if name == "live" && !request["params"]["view"].is_null() {
                         for (chat, action) in [("ahp-chat:/9", json!({ "type": "chat/turnComplete" }))].into_iter().chain(live::tests::actions().into_iter().map(|a| ("ahp-chat:/1", a))) {
                             write(&mut stream, &json!({ "method": "action", "params": { "channel": chat, "action": action } }).to_string());
                         }
@@ -480,19 +560,22 @@ mod tests {
 
         let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
         assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
-        send(&dir, "sdk-1", "k1", "hello").unwrap();
-        assert!(send(&dir, "nope", "k2", "hello").unwrap_err().to_string().contains("not running"));
+        send(&dir, "sdk-1", "k1", "hello", false, false).unwrap();
+        assert!(send(&dir, "nope", "k2", "hello", false, false).unwrap_err().to_string().contains("not running"));
+        send(&dir, "sdk-2", "k3", "stop there", true, false).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
         assert!(calls.iter().all(|c| c["jsonrpc"] == "2.0"));
         let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").collect();
-        assert_eq!(actions.len(), 1, "only the known session gets it");
+        assert_eq!(actions.len(), 2, "only the known sessions get it");
+        assert_eq!((&actions[1]["params"]["channel"], &actions[1]["params"]["action"]["kind"]), (&json!("ahp-chat:/2"), &json!("steering")));
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
         let action = &actions[0]["params"]["action"];
         assert_eq!((action["type"].as_str(), action["kind"].as_str()), (Some("chat/pendingMessageSet"), Some("queued")));
         assert_eq!(action["id"], "agentmind-k1");
-        assert_eq!((action["message"]["text"].as_str(), action["message"]["origin"]["kind"].as_str()), (Some("hello"), Some("user")));
+        let message = json!({ "text": "hello", "origin": { "kind": "user" }, "agent": { "uri": "made-up:/reviewer" } });
+        assert_eq!(action["message"], message, "the person's own agent stays");
         let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());
     }
@@ -504,12 +587,12 @@ mod tests {
         let entries = dir.join("agent-host").join("local-endpoint").join("entries");
         std::fs::create_dir_all(&entries).unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("sdk", calls.clone()) });
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("live", calls.clone()) });
         std::fs::write(entries.join("live.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         assert!(!listen(&dir, "nope", &mut |_| true).unwrap(), "it has no such chat");
         let (mut turn, mut first, mut silent) = (Turn::default(), None, 0);
         // The host goes on without a word when everything was told, and the page closes in that silence.
-        let left = listen(&dir, "sdk-1", &mut |did| {
+        let left = listen(&dir, "live-1", &mut |did| {
             silent += did.is_none() as u32;
             if let Some((did, at)) = did {
                 first.get_or_insert(did.clone());
@@ -553,11 +636,37 @@ mod tests {
         let mut found: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| s.session).collect();
         found.sort();
         assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
-        send(&dir, "two-1", "k", "hello").unwrap();
+        send(&dir, "two-1", "k", "hello", false, false).unwrap();
         let got = logs.map(|(_, calls)| calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").count());
         assert_eq!(got, [0, 0, 1]);
-        let error = send(&dir, "two-1", "k", "lost").unwrap_err().to_string();
+        let error = send(&dir, "two-1", "k", "lost", false, false).unwrap_err().to_string();
         assert!(error.contains("may have arrived"), "{error}");
+        send(&dir, "two-1", "k", "lost there", false, false).unwrap(); // The chat shows it.
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_turn_that_failed_holds_up_the_queue_until_the_person_lets_it_go_on() {
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-failed-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("broke", calls.clone()) });
+        std::fs::write(entries.join("a.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.join("no"), vscode: dir.clone() };
+        let actions = || calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").map(|c| c["params"]["action"].clone()).collect::<Vec<_>>();
+        let deliver = || crate::deliver(&store, &homes, Agent::Copilot).unwrap();
+        crate::enqueue(&store, "broke-1", "one").unwrap();
+        assert_eq!([deliver(), deliver()], [0, 0]);
+        assert!(actions().is_empty(), "it would only wait there");
+        let row = crate::queued(&store, "broke-1").unwrap().remove(0);
+        assert_eq!((row.status.as_str(), row.given, row.sending), ("waiting", None, false));
+        assert!(agentmind::turns::paused(&store.conn).unwrap().contains_key("broke-1"));
+        crate::go_on(&store, "broke-1").unwrap();
+        assert_eq!(deliver(), 1);
+        assert_eq!(actions()[0]["message"]["text"], "one");
+        assert_eq!(actions()[1], json!({ "type": "chat/turnResume", "turnId": "t9" }));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -574,7 +683,7 @@ mod tests {
             std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         }
         let began = Instant::now();
-        send(&dir, "sdk-1", "k", "hello").unwrap();
+        send(&dir, "sdk-1", "k", "hello", false, false).unwrap();
         assert!(began.elapsed() < LIMIT, "the host that answers is enough");
         let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
         assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions().ok()).flatten().count(), 2);
@@ -595,7 +704,7 @@ mod tests {
     fn a_message_in_pieces_has_a_limit_too() {
         // One byte, and then a piece that is as large as one message can be.
         let frames = [&[0x01, 1, b'x', 0x00, 127][..], &(LARGEST as u64).to_be_bytes()].concat();
-        let mut host = Host { name: String::new(), stream: BufReader::new(Box::new(std::io::Cursor::new(frames))), next_id: 0 };
+        let mut host = Host { app: "VS Code", name: String::new(), stream: BufReader::new(Box::new(std::io::Cursor::new(frames))), next_id: 0 };
         assert!(host.read().unwrap_err().to_string().contains("more than fits"));
     }
 }

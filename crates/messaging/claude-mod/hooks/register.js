@@ -85,7 +85,7 @@ async function tick($, program) {
 async function beat($, session) {
   // Without it nothing could ever be sent, as in Claude Code before 2.1.333.
   if ((await $.session.info()).state === undefined) return
-  await $.fs.write(await signal($, session, 'alive'), '')
+  await $.fs.write(await signal($, session, 'alive'), 'joins') // It can write into a running turn.
   await tellCommands($, session).catch(() => {}) // Without them only commands cannot be sent.
 }
 

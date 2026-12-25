@@ -1,6 +1,6 @@
 # AgentMind plugin for Claude Code
 
-AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. It never interrupts a turn. One `agentmind` program runs beside each session and says when a follow-up is in the queue. Where that is not possible, before Claude Code 2.1.336, the plugin looks for one small file in `~/.agentmind/claude` every two seconds.
+AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. It never interrupts a turn: a follow-up that you send "now" is read after the present step. While a page of AgentMind shows the session, the plugin also passes on what Claude thinks, writes and does, on this computer only. One `agentmind` program runs beside each session and says when a follow-up is in the queue. Where that is not possible, before Claude Code 2.1.336, the plugin looks for one small file in `~/.agentmind/claude` every two seconds.
 
 A finished session needs no installation: AgentMind gives it a copy of this plugin when a follow-up starts it again.
 

@@ -113,7 +113,7 @@ fn run() -> Res<()> {
         }
         "search" => println!("{}", store.search(&words, "")?),
         // The Claude Code plugin in crates/messaging/claude-mod calls these three, and the one above.
-        "claude-next" => print!("{}", messaging::claude_next(&store, arg(1))?.unwrap_or_default()),
+        "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {
             let id = arg(1).parse().map_err(|_| "the message id must be a number")?;
             print!("{}", if messaging::claude_done(&store, id, arg(2), arg(3))? { "wait" } else { "" })

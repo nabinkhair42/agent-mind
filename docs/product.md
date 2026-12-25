@@ -64,6 +64,8 @@ The session view is for reading. It does not edit, stage or undo changes.
 | A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
+| Put a waiting follow-up into the running turn, for Claude Code, OpenCode and Copilot | Built in the engine; tried with stand-in models on macOS |
+| Follow what a Claude Code session with the mod thinks, writes and does at this moment, piece by piece | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written, by dragging or with the keyboard; not tried yet |

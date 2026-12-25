@@ -28,7 +28,7 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
   on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
-    if (e.path.endsWith('/.agentmind/claude/s1.alive')) world.beats++
+    if (e.path.endsWith('/.agentmind/claude/s1.alive') && e.text === 'joins') world.beats++
     if (e.path.endsWith('.state')) world.signs.push(e.path)
     if (e.path.endsWith('/.agentmind/claude/s1.commands')) world.commands = e.text
     return { value: undefined }
