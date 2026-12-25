@@ -177,7 +177,7 @@ impl Chooser {
             None => None,
         };
         let (backend, to) = (self.shared.backend.clone(), self.session());
-        let away = self.target.as_ref().filter(|_| self.away()).map(|Target::Session { id: at, .. } | Target::Task { computer: at, .. }| at.clone());
+        let away = self.target.as_ref().filter(|_| self.away()).map(|(Target::Session { id: at, .. } | Target::Task { computer: at, .. })| at.clone());
         self.pictures.adding.push(to.clone());
         cx.spawn_in(window, async move |this, cx| {
             let copied = async move {

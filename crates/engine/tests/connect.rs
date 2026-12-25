@@ -219,7 +219,7 @@ fn on_the_same_network(root: &Path) {
     until("the session from meanwhile", 5, || ben.sees(4, 1));
 
     let spare = ana.app.invite().unwrap();
-    assert_eq!(ben.app.join(&spare).unwrap_err(), "Ana's Mac is already in your team. The invite can still be used for another computer.");
+    assert_eq!(ben.app.join(&spare).unwrap_err(), "Ana's Mac is already in your team. The invite can still be used for another device.");
     assert_eq!(ana.app.cancel_invite(&spare).unwrap(), Invited::Member, "nobody new came with it");
     let ben_id = ana.app.computers()[1].id.clone();
     ana.app.remove(&ben_id).unwrap();

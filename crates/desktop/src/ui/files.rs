@@ -515,4 +515,28 @@ mod tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[gpui_kit::test]
+    fn pictures_on_another_computer_are_asked_for_again_later(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+        let files = cx.update(|cx| cx.new(|_| Files::default()));
+        let mut ask = |computer: Option<&str>| {
+            files.update(cx, |files, cx| {
+                files.open(None, computer.map(Into::into), cx);
+                files.prepare_sent(7, &backend, cx);
+                files.prepare_sent(8, &backend, cx);
+                assert_eq!(files.sent.len(), if computer.is_some() { 1 } else { 2 }, "one at a time from there");
+            });
+            cx.run_until_parked();
+            files.update(cx, |files, cx| {
+                files.prepare_sent(7, &backend, cx);
+                (files.sent.contains_key(&7), files.asking)
+            })
+        };
+        // The graph has no such message. Here that is the end, and there it can come later.
+        assert_eq!([ask(None), ask(Some("Ana's Mac"))], [(true, false), (false, false)]);
+        drop(backend);
+        std::fs::remove_dir_all(data).unwrap();
+    }
 }
