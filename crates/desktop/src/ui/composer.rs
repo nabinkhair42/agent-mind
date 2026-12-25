@@ -971,6 +971,7 @@ mod tests {
             cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
         };
         assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Send the follow-up", "Stop the agent", "Send the follow-up"]);
+        assert!(icons::Icons.load("stop.svg").unwrap().is_some());
         std::fs::remove_dir_all(data).unwrap();
     }
 }
