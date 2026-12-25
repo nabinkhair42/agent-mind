@@ -7,7 +7,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
-use agentmind::steps::{Step, stretch};
+use agentmind::steps::{Output, Step, record, stretch};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
 use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, Work, random_id};
@@ -388,6 +388,15 @@ impl Handler for Here {
             stretch(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
         };
         stretch.map_or(Ok(None), |stretch| stretch.steps().map_err(text))
+    }
+
+    fn output(&self, id: &str, step: &str) -> Reply<Option<Output>> {
+        let record = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            record(&store.conn, id).map_err(text)?
+        };
+        record.map_or(Ok(None), |record| record.output(step).map_err(text))
     }
 
     fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {

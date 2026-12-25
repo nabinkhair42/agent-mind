@@ -10,6 +10,7 @@ use crate::team::{Others, last_open_on};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures;
 use agentmind::steps;
+pub use agentmind::steps::Output;
 pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
@@ -456,10 +457,26 @@ impl App {
         Ok(asked.then_some(page))
     }
 
-    fn steps_there(&self, computer: &str, message: &str) -> Reply<Option<Vec<graph::Step>>> {
-        if let Some(why) = self.team.near().iter().find(|near| near.peer.id == computer).and_then(no_steps) {
-            return Err(why);
+    fn tells_steps(&self, computer: &str) -> Reply<()> {
+        self.team.near().iter().find(|near| near.peer.id == computer).and_then(no_steps).map_or(Ok(()), Err)
+    }
+
+    /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,
+    /// on the computer where the agent ran, and nothing keeps it. None when it is no longer there.
+    pub fn output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
+        let (origin, record) = {
+            let store = self.graph()?.store();
+            (store.origin(owner).map_err(text)?, steps::record(&store.conn, owner).map_err(text)?)
+        };
+        if let Some((computer, there)) = origin {
+            self.tells_steps(&computer)?;
+            return self.team.ask(&computer, async |team| team.output(&computer, &there, step).await);
         }
+        record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn steps_there(&self, computer: &str, message: &str) -> Reply<Option<Vec<graph::Step>>> {
+        self.tells_steps(computer)?;
         let steps = self.team.ask(computer, async |team| team.steps(computer, message).await)?;
         Ok(steps.map(|steps| steps.into_iter().take(MOST_STEPS).map(steps::checked).collect()))
     }

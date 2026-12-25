@@ -1670,6 +1670,9 @@ impl Handler for Tells {
     fn steps(&self, message: &str) -> Result<Option<Vec<agentmind::steps::Step>>, String> {
         Ok((message == "message:s/1").then(|| vec![ran("ls password=zebrafish1")]))
     }
+    fn output(&self, id: &str, step: &str) -> Result<Option<agentmind::steps::Output>, String> {
+        Ok(Some(agentmind::steps::Output { asked: format!("{id} {step}"), text: Some("password=zebrafish1".into()), cut: 3 }))
+    }
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
         Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
     }
@@ -1722,6 +1725,8 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     assert_eq!(c.steps(&a.id(), "message:s/1").await.unwrap().unwrap()[0].text, "ls password=[secret removed: password]");
     assert!(c.steps(&a.id(), "message:s/2").await.unwrap().is_none());
     assert_eq!(c.work(&a.id(), "session:s", "message:s/1").await.unwrap()[0].message, "message:s/1");
+    let output = c.output(&a.id(), "session:s", "t1").await.unwrap().unwrap();
+    assert_eq!((output.asked.as_str(), output.text.as_deref(), output.cut), ("session:s t1", Some("password=[secret removed: password]"), 3));
     assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
     assert!(!serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap().tells_steps);
 

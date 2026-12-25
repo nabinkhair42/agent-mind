@@ -585,6 +585,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let (live, took) = sees("make");
     println!("a step reached the other computer after {took:?}");
     assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
+    // What came back is read there when somebody opens the step, and is the same on both computers.
+    let back = r#"{"type":"tool_result","tool_use_id":"r","content":"Built. password=zebrafish1"}"#;
+    let back = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:08Z","message":{{"content":[{back}]}}}}"#);
+    fs::write(&written, fs::read_to_string(&written).unwrap() + &back + "\n").unwrap();
+    let ran = live.steps.iter().find(|now| now.step.text.contains("make")).unwrap();
+    for (app, id) in [(&app, &listed("", SubAgentState::Working)[0].0), (&*other, &received[0].0)] {
+        let output = app.output(id, &ran.step.id).unwrap().unwrap();
+        assert_eq!((output.asked.as_str(), output.text.as_deref()), ("make password=[secret removed: password]", Some("Built. password=[secret removed: password]")));
+        assert!(app.output(id, "e").unwrap().is_none(), "a changed file has its diff");
+    }
     drop(page);
     assert_eq!(agents(&other, &format!("session:{shared}")), received);
     assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);

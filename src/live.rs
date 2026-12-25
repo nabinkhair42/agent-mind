@@ -284,7 +284,7 @@ impl Turn {
         let began = if known { self.steps[ix].began } else { at };
         self.steps.retain(|taken| !known || taken.id != id);
         let texts = about.split(if kind == Kind::Changed { ", " } else { "\0" });
-        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step::new(kind, text), shown: OnceCell::new() });
+        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step { id: id.into(), ..Step::new(kind, text) }, shown: OnceCell::new() });
         self.steps.splice(ix..ix, taken);
     }
 
@@ -304,10 +304,12 @@ impl Turn {
     /// The steps, together with what the agent's record says about the same turn: how a tool ended, and what was done before
     /// the source began to tell.
     pub fn steps(&self, record: Option<&Turn>) -> Vec<Now> {
-        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && a.step.text == b.step.text;
+        // A tool is told when its call begins. What it is about comes later, from the source or from the record.
+        let bare = |taken: &Taken| taken.step.text.is_empty();
+        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && (a.step.text == b.step.text || bare(a) || bare(b));
         let before = record.filter(|record| !record.told || self.told).into_iter().flat_map(|record| &record.steps);
         let before = before.filter(|taken| taken.began < self.heard && !self.steps.iter().any(|own| same(own, taken)));
-        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| !known.runs && same(known, taken))).unwrap_or(taken));
+        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| (!known.runs || bare(taken)) && same(known, taken))).unwrap_or(taken));
         // Codex names the commands that a script ran, so the script itself is no step.
         let shown = before.chain(own).filter(|taken| taken.runs || (taken.step.kind, taken.step.text.as_str()) != (Kind::Used, "exec"));
         shown.map(|taken| Now { step: taken.shown().clone(), runs: taken.runs }).filter(|now| !steps::nothing(&now.step)).collect()
@@ -610,6 +612,12 @@ mod tests {
         record.take(Did::Ends("a".into()), 11);
         record.take(Did::Fails { id: "b".into(), output: "No rule.".into() }, 13);
         assert_eq!(shown(stream.steps(Some(&record))), ["ls false false ", "make false true No rule."]);
+
+        // The stream told only that a command begins, and never what it is.
+        stream.take(uses("c", Kind::Ran, ""), 14);
+        assert_eq!(shown(stream.steps(Some(&record))).last().unwrap(), " true false ");
+        record.take(uses("c", Kind::Ran, "make test"), 14);
+        assert_eq!(shown(stream.steps(Some(&record))).last().unwrap(), "make test true false ");
     }
 
     #[test]

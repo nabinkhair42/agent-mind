@@ -5,7 +5,7 @@ use crate::exchange::last_change;
 use crate::{ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
-use agentmind::steps::Step;
+use agentmind::steps::{Output, Step};
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -157,6 +157,10 @@ pub trait Handler: Send + Sync + 'static {
     fn steps(&self, _message: &str) -> Result<Option<Vec<Step>>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// What came back from one step of a session or a sub-agent, by the agent's own id of it.
+    fn output(&self, _id: &str, _step: &str) -> Result<Option<Output>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// About a page of the messages of a session or a sub-agent, from one on.
     fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
         Err(NOT_ACCEPTED.into())
@@ -220,10 +224,11 @@ pub(crate) enum Ask {
     Files { folder: String },
     /// Both are requests of `FollowUp`.
     Move { request: String, before: Option<String> },
-    /// Only for a computer that `tells_steps`, like the next two. The answers go on until the caller hangs up.
+    /// Only for a computer that `tells_steps`, like the next three. The answers go on until the caller hangs up.
     Follow { id: String },
     Steps { message: String },
     Work { id: String, from: String },
+    Output { id: String, step: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -342,6 +347,12 @@ impl Team {
     /// What the agent did before a message on another computer, whose id there this is.
     pub async fn steps(&self, computer: &str, message: &str) -> Res<Option<Vec<Step>>> {
         self.ask(computer, &Ask::Steps { message: message.into() }).await
+    }
+
+    /// What came back from one step of a session or a sub-agent there.
+    pub async fn output(&self, computer: &str, id: &str, step: &str) -> Res<Option<Output>> {
+        let output: Option<Output> = self.ask(computer, &Ask::Output { id: id.into(), step: step.into() }).await?;
+        Ok(tokio::task::spawn_blocking(|| output.map(Output::checked)).await?)
     }
 
     /// About a page of the messages of a session or a sub-agent there, from one on.
@@ -509,6 +520,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         }
         Ask::Steps { message } => serde_json::to_value(handler.steps(&message)?),
         Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
+        Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };
     let answer = answer.map_err(|e| e.to_string())?;
@@ -566,8 +578,8 @@ fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
-        Ask::Work { id, from } if id.len() + from.len() <= MAX_ID => return Ok(()),
-        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } => return Err("The request is not valid.".into()),
+        Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

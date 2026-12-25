@@ -1,7 +1,7 @@
 //! The end of an open conversation while its agent works: a line with a mark that moves and a word, the steps since its
 //! last message, and the words it is writing. The page of a session and that of a sub-agent have the same.
 
-use super::transcript::{self, NOW, Row, Transcript, What};
+use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
@@ -11,7 +11,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// The least time between two pictures.
@@ -91,6 +91,8 @@ pub struct Following {
     folded: bool,
     /// The rows that are open, by their numbers.
     open: HashSet<usize>,
+    /// What came back from the steps that are open, by the number of their row.
+    printed: HashMap<usize, Vec<Row>>,
     _tasks: [Task<()>; 2],
 }
 
@@ -119,13 +121,13 @@ impl Following {
                 }
             }
         });
-        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), _tasks: [pictures, clock] }
+        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [pictures, clock] }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: NOW, folded: false, open: HashSet::new(), printed: HashMap::new(), _tasks: [Task::ready(()), Task::ready(())] };
         following.show(Picture::of(live));
         following
     }
@@ -149,6 +151,7 @@ impl Following {
             new = Picture { told: was.told || self.last_key > newest, words: new.words, ..was };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
+            self.printed.clear();
         }
         self.picture = new;
     }
@@ -211,7 +214,8 @@ impl Following {
         let Some(done) = &mut row.done else { return };
         let open = done.open.is_some() && self.open.contains(&done.n);
         done.open = done.open.map(|_| open);
-        let inner = std::mem::take(&mut done.inner);
+        let mut inner = std::mem::take(&mut done.inner);
+        inner.extend(self.printed.get(&done.n).into_iter().flatten().cloned());
         out.insert(at, row);
         inner.iter().filter(|_| open).for_each(|row| self.opened(row, out));
     }
@@ -248,9 +252,26 @@ impl Following {
         self.folded = !self.folded;
     }
 
-    pub fn unfold_step(&mut self, n: usize) {
-        if !self.open.remove(&n) {
-            self.open.insert(n);
+    /// Opens or closes a row. For a step whose result must be read now, its id and how far in it stands.
+    pub fn unfold_step(&mut self, n: usize) -> Option<(String, usize)> {
+        self.printed.remove(&n);
+        if self.open.remove(&n) {
+            return None;
+        }
+        self.open.insert(n);
+        fn find(rows: &[Row], n: usize) -> Option<&Done> {
+            rows.iter().filter_map(|row| row.done.as_ref()).find_map(|done| if done.n == n { Some(done) } else { find(&done.inner, n) })
+        }
+        match find(&self.picture.rows, n)? {
+            Done { what: What::Step(Shown { opens: Some(step), .. }), depth, .. } => Some((step.clone(), *depth)),
+            _ => None,
+        }
+    }
+
+    /// What came back from a step, if it is still open.
+    pub fn printed(&mut self, n: usize, rows: Vec<Row>) {
+        if self.open.contains(&n) {
+            self.printed.insert(n, rows);
         }
     }
 }

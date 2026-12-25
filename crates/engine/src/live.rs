@@ -186,6 +186,9 @@ impl Page {
         if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
             live.steps = stream.steps(Some(&self.file));
         }
+        if matches!(self.source, Some(Source { agent: Agent::OpenCode, .. })) {
+            live.steps.iter_mut().for_each(|now| now.step.id.clear()); // `Record::output` does not read its database.
+        }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
             now.step.text = inside(&now.step.text, cwd).into();
