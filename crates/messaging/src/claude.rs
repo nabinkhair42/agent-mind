@@ -1,0 +1,333 @@
+//! Goes on with a finished Claude Code session: starts it again in the background with the follow-up that waits for it.
+//!
+//! Claude Code never writes to a session that is open somewhere else. It starts a copy instead, reports success, and
+//! gives the words to the copy. So its answer is not believed: the id it prints has to be the session's own, and the
+//! follow-up counts as arrived only when the session's transcript shows it.
+
+use crate::agents::{NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
+use crate::{Agent, AgentState, Blocked, FollowUps, Homes, Res, UNSURE, claim, plugin_alive, set_status, signal};
+use agentmind::ingest;
+use agentmind::store::{Store, held};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
+const REST: Duration = Duration::from_secs(15);
+/// Claude Code's name for the mode in which it asks before it changes anything.
+const ASKS: &str = "default";
+
+/// A session that has follow-ups and does not answer through the mod.
+struct Quiet {
+    session: String,
+    transcript: PathBuf,
+    folder: PathBuf,
+    latest: i64,
+}
+
+/// Starts each finished session that a follow-up waits for, and returns how many took one. The mod in the session then
+/// collects the others.
+pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
+    let quiet = due(quiet(store, &homes.data)?);
+    if quiet.is_empty() {
+        return Ok(0);
+    }
+    let rows = match claude_rows(&["--all"]) {
+        Ok(rows) => rows,
+        // It says so each time, so nothing would ever arrive.
+        Err(e) if e.is::<Blocked>() || e.is::<NotFound>() => {
+            for Quiet { session, .. } in &quiet {
+                while let Some(followup) = claim(store, session)? {
+                    set_status(store, session, followup.id, &format!("failed: {e}"))?;
+                }
+            }
+            return Ok(0);
+        }
+        // It may be open, so nothing may be started.
+        Err(_) => return Ok(0),
+    };
+    let mut given = 0;
+    for quiet in quiet {
+        let mut rows = rows.iter().filter(|row| row["sessionId"] == quiet.session.as_str());
+        if rows.clone().any(|row| row["pid"].is_u64()) {
+            continue;
+        }
+        let Some(followup) = claim(store, &quiet.session)? else { continue };
+        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text);
+        // The transcript has the last word, see `confirm`.
+        let status = result.as_ref().map_or_else(|e| format!("failed: {e}"), |()| "given".into());
+        set_status(store, &quiet.session, followup.id, &status)?;
+        given += result.is_ok() as usize;
+    }
+    Ok(given)
+}
+
+fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
+    let mut stmt = store.conn.prepare_cached(
+        "SELECT s.session, s.path, s.cwd, max(f.id) FROM follow_up f JOIN source s ON s.session = f.session
+         WHERE f.status = 'waiting' AND f.computer IS NULL GROUP BY s.path",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let (path, folder): (String, String) = (r.get(1)?, r.get(2)?);
+        Ok(Quiet { session: r.get(0)?, transcript: path.into(), folder: folder.into(), latest: r.get(3)? })
+    })?;
+    let mut found = rows.collect::<Result<Vec<_>, _>>()?;
+    // The transcript of a helper can carry the session's id too.
+    let own = |q: &Quiet| q.transcript.file_stem().is_some_and(|name| name == q.session.as_str());
+    found.retain(|q| Agent::of_source(&q.transcript.to_string_lossy()) == Agent::Claude && own(q) && !plugin_alive(data, &q.session));
+    Ok(found)
+}
+
+/// Leaves out those that were looked at a moment ago for the same follow-ups, because each question starts a program.
+fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
+    static ASKED: Mutex<Option<HashMap<String, (i64, Instant)>>> = Mutex::new(None);
+    let mut asked = held(&ASKED);
+    let asked = asked.get_or_insert_default();
+    asked.retain(|_, (_, at)| at.elapsed() < REST);
+    quiet
+        .into_iter()
+        .filter(|q| {
+            let due = asked.get(&q.session).is_none_or(|(latest, _)| *latest != q.latest);
+            if due {
+                asked.insert(q.session.clone(), (q.latest, Instant::now()));
+            }
+            due
+        })
+        .collect()
+}
+
+/// `row` is what Claude Code keeps of a session that ran in the background before.
+fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str) -> Res<()> {
+    if !quiet.folder.is_dir() {
+        return Err(Blocked::FolderGone.into());
+    }
+    if let AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } = agent(Agent::Claude, false) {
+        return Err(Blocked::UpdateClaude.into()); // It would start a copy.
+    }
+    signed_in()?;
+    let modes = modes(&quiet.transcript)?;
+    let mode = mode(&modes);
+    let (plugin, settings) = (mod_copy(data)?, settings());
+    let mut args = vec!["--resume", &quiet.session, "--bg"];
+    match row {
+        // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
+        // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
+        None => args.extend(["--permission-mode", mode, "--plugin-dir", &plugin, "--settings", &settings]),
+        // With any option it would start a copy, so it has to go on with those it was started with.
+        Some(row) if keeps(&quiet.transcript, row, &modes, mode) => {}
+        Some(_) => return Err(Blocked::OtherRights.into()),
+    }
+    // Everything after `--` is the prompt, even if it looks like an option.
+    args.extend(["--", text]);
+    let done = run("claude", &args, Some(&quiet.folder), SLOW)?;
+    if !done.ok {
+        return Err(refused(&done.err).map_or_else(|| done.checked().map(drop).unwrap_err(), Into::into));
+    }
+    match crate::agents::short(&done.out) {
+        "" => Err(UNSURE.into()),
+        short if quiet.session.starts_with(short) => Ok(()),
+        copy => {
+            let _ = run("claude", &["stop", copy], None, QUICK);
+            Err(Blocked::OpenElsewhere.into())
+        }
+    }
+}
+
+/// What Claude Code says when it cannot go on, as far as somebody can do something about it.
+pub fn refused(err: &str) -> Option<Blocked> {
+    let says = |words: &str| err.contains(words);
+    match () {
+        _ if says("Workspace not trusted") => Some(Blocked::FolderNotTrusted),
+        _ if says("is disabled by") => Some(Blocked::BackgroundOff),
+        _ => None,
+    }
+}
+
+/// The mode of a session at one moment, and whether it ran in the background then.
+struct Mode {
+    name: String,
+    background: bool,
+    /// The row is a prompt, so the mode was used.
+    prompt: bool,
+}
+
+/// Every mode that a transcript names, in order. It also notes one that was chosen and never used.
+fn modes(transcript: &Path) -> Res<Vec<Mode>> {
+    let mut modes = Vec::new();
+    for line in ingest::open(transcript, 0)?.split(b'\n') {
+        let line = line?;
+        if !line.windows(16).any(|part| part == b"\"permissionMode\"") {
+            continue;
+        }
+        let row: Value = serde_json::from_slice(&line).unwrap_or_default();
+        if let Some(name) = row["permissionMode"].as_str() {
+            modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user" });
+        }
+    }
+    Ok(modes)
+}
+
+/// The mode to go on in: the last one. Where that is not known, and instead of the one that allows everything, it asks
+/// before each change. `plan` is stricter, but there nothing could be done.
+fn mode(modes: &[Mode]) -> &str {
+    const KNOWN: [&str; 5] = [ASKS, "acceptEdits", "plan", "auto", "dontAsk"];
+    modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name)).unwrap_or(ASKS)
+}
+
+/// Whether a background session that is started again without any option has no more rights than it had last. That holds
+/// for the mode it was started with, when Claude Code kept one. Without one it gets the mode of new sessions, which it
+/// had from the start if it always ran in the background and never changed.
+// shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
+fn keeps(transcript: &Path, row: &Value, modes: &[Mode], mode: &str) -> bool {
+    let folder = transcript.ancestors().nth(3).unwrap_or(Path::new("")); // `<folder>/projects/<project>/<id>.jsonl`
+    let state = folder.join("jobs").join(row["id"].as_str().unwrap_or_default()).join("state.json");
+    let state: Value = std::fs::read(state).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let kept: Vec<&str> = state["respawnFlags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if kept.iter().any(|flag| flag.contains("skip-permissions")) {
+        return false;
+    }
+    match kept.iter().position(|flag| *flag == "--permission-mode") {
+        Some(at) => kept.get(at + 1).is_some_and(|kept| [mode, ASKS, "manual"].contains(kept)),
+        None => modes.iter().filter(|m| m.prompt).all(|m| m.background && m.name == mode) && modes.iter().any(|m| m.prompt),
+    }
+}
+
+/// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
+/// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
+// shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
+// that felt.
+pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
+    std::thread::spawn(|| {
+        // The mod says nothing here. The end means that Claude Code is gone, also when it was killed.
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        std::process::exit(0);
+    });
+    says(&signal(data, session, "waiting"), out, |pause| {
+        std::thread::sleep(pause);
+        true
+    })
+}
+
+fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> bool) -> Res<()> {
+    let (mut turn, mut last) = (0, None);
+    loop {
+        if turn % 50 == 0 {
+            writeln!(out, "beat")?;
+        }
+        // The file is written anew with each change to the queue.
+        let now = waiting.metadata().and_then(|file| file.modified()).ok();
+        if now.is_some() && now != last {
+            writeln!(out, "look")?;
+        } else if now.is_some() && turn % 10 == 0 {
+            writeln!(out, "again")?;
+        }
+        out.flush()?;
+        (turn, last) = (turn + 1, now);
+        if !rest(Duration::from_millis(200)) {
+            return Ok(());
+        }
+    }
+}
+
+/// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given
+/// this way, so it cannot be the one inside the app.
+fn mod_copy(data: &Path) -> Res<String> {
+    let folder = data.join("claude-mod");
+    for (name, text) in [
+        (".claude-plugin/plugin.json", include_str!("../claude-mod/.claude-plugin/plugin.json")),
+        ("hooks/hooks.json", include_str!("../claude-mod/hooks/hooks.json")),
+        ("hooks/register.js", include_str!("../claude-mod/hooks/register.js")),
+    ] {
+        let file = folder.join(name);
+        if std::fs::read(&file).is_ok_and(|there| there == text.as_bytes()) {
+            continue;
+        }
+        std::fs::create_dir_all(file.with_file_name(""))?;
+        std::fs::write(file, text)?;
+    }
+    Ok(folder.to_str().ok_or("AgentMind's folder has a name that Claude Code cannot read.")?.into())
+}
+
+/// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed.
+fn settings() -> String {
+    let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
+    let program = beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into());
+    json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(rows: &[Value]) -> Vec<Mode> {
+        let file = std::env::temp_dir().join(format!("agentmind-modes-{}-{:?}.jsonl", std::process::id(), std::thread::current().id()));
+        std::fs::write(&file, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        let modes = modes(&file).unwrap();
+        std::fs::remove_file(file).unwrap();
+        modes
+    }
+
+    fn prompt(mode: &str, kind: Option<&str>) -> Value {
+        json!({ "type": "user", "permissionMode": mode, "sessionKind": kind, "message": { "content": "made up" } })
+    }
+
+    #[test]
+    fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
+        assert_eq!(mode(&[]), "default");
+        assert_eq!(mode(&read(&[prompt("auto", None), prompt("acceptEdits", None)])), "acceptEdits");
+        // Chosen after the last prompt. What a person writes about modes is not one.
+        let chosen = json!({ "type": "permission-mode", "permissionMode": "plan" });
+        let said = json!({ "type": "assistant", "message": { "content": r#"{"permissionMode":"auto"}"# } });
+        assert_eq!(mode(&read(&[prompt("auto", None), chosen, said])), "plan");
+        for other in ["bypassPermissions", "somethingNew"] {
+            assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
+        }
+    }
+
+    #[test]
+    fn the_mod_hears_at_once_when_the_queue_changes() {
+        let file = std::env::temp_dir().join(format!("agentmind-says-{}.waiting", std::process::id()));
+        let (mut out, mut turn) = (Vec::new(), 0);
+        let written = |seconds| {
+            let file = std::fs::File::create(&file).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+        };
+        says(&file, &mut out, |_| {
+            turn += 1;
+            match turn {
+                3 => written(1),
+                5 => written(2),
+                12 => std::fs::remove_file(&file).unwrap(),
+                _ => {}
+            }
+            turn < 51
+        })
+        .unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlook\nlook\nagain\nbeat\n");
+    }
+
+    #[test]
+    fn a_background_session_is_not_woken_with_more_rights() {
+        let home = std::env::temp_dir().join(format!("agentmind-jobs-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("jobs/short")).unwrap();
+        let (transcript, row) = (home.join("projects/w/id.jsonl"), json!({ "id": "short" }));
+        let wakes = |flags: Value, rows: &[Value]| {
+            std::fs::write(home.join("jobs/short/state.json"), json!({ "respawnFlags": flags }).to_string()).unwrap();
+            let modes = read(rows);
+            keeps(&transcript, &row, &modes, mode(&modes))
+        };
+        let (bg, saved) = (Some("bg"), |mode: &str| json!(["--permission-mode", mode]));
+        assert!(wakes(saved("acceptEdits"), &[prompt("acceptEdits", bg)]));
+        assert!(wakes(saved("default"), &[prompt("auto", bg)]), "it gets fewer");
+        assert!(!wakes(saved("auto"), &[prompt("default", bg)]) && !wakes(saved("bypassPermissions"), &[prompt("bypassPermissions", bg)]));
+        assert!(!wakes(json!(["--dangerously-skip-permissions"]), &[prompt("default", bg)]));
+        // Without a saved mode it gets that of new sessions, which is what it had only if it began this way.
+        assert!(wakes(json!([]), &[prompt("auto", bg), prompt("auto", bg)]));
+        assert!(!wakes(json!([]), &[prompt("default", None), prompt("default", bg)]));
+        assert!(!wakes(json!([]), &[prompt("auto", bg), prompt("default", bg)]) && !wakes(json!([]), &[]));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

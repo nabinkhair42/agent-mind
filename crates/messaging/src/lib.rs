@@ -1,11 +1,13 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod claude;
 mod local;
 mod opencode;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, agent};
+pub use claude::follow as claude_follow;
 
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -64,6 +66,14 @@ pub enum Blocked {
     InstallPlugin,
     UpdateClaude,
     RestartSession,
+    /// The others are about a finished Claude Code session that cannot go on: its folder does not exist any more.
+    FolderGone,
+    FolderNotTrusted,
+    OpenElsewhere,
+    /// The person or their company switched background sessions off.
+    BackgroundOff,
+    /// It ran in the background before, and would go on with more rights than it had last.
+    OtherRights,
 }
 
 /// What this computer has of an agent.
@@ -89,12 +99,38 @@ pub enum FollowUps {
     UpdateNeeded,
 }
 
+impl std::error::Error for Blocked {}
+
+impl Blocked {
+    const ALL: [Self; 8] = [
+        Self::InstallPlugin,
+        Self::UpdateClaude,
+        Self::RestartSession,
+        Self::FolderGone,
+        Self::FolderNotTrusted,
+        Self::OpenElsewhere,
+        Self::BackgroundOff,
+        Self::OtherRights,
+    ];
+
+    /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
+    /// what helps.
+    pub fn named(sentence: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|why| why.to_string() == sentence)
+    }
+}
+
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
+            Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
+            Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
+            Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
+            Self::BackgroundOff => "Background sessions are switched off in Claude Code, so AgentMind cannot go on with a finished session.",
+            Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
         })
     }
 }
@@ -516,17 +552,23 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     if !waiting {
         return Ok(0);
     }
+    // What goes wrong there must not keep the follow-ups to other agents waiting.
+    let begun = claude::deliver(store, homes).unwrap_or_else(|e| {
+        eprintln!("agentmind: could not go on with a finished Claude Code session: {e}");
+        0
+    });
     let live = ask(&[
         &|| agents::codex_sessions(&homes.codex),
         &|| opencode::sessions(&homes.opencode),
         &|| vscode::sessions(&homes.vscode),
     ]);
-    deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
+    let sent = deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
         Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
-    })
+    })?;
+    Ok(begun + sent)
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already

@@ -725,7 +725,7 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
@@ -815,6 +815,10 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     // Rows from before Claude Code recorded an origin have none.
     let human = |row: &Value| matches!(row["origin"]["kind"].as_str(), None | Some("human"));
+    // Beside each prompt, and in a row of its own when the person chose another one.
+    if let Some(mode) = row["permissionMode"].as_str().filter(|_| !pass.subagent && row["isSidechain"] != true) {
+        pass.last.rights = Some(Rights::of_claude(mode));
+    }
     match row["type"].as_str() {
         Some("custom-title") => {
             pass.src.title = clean(row["customTitle"].as_str().unwrap_or_default());
@@ -1341,6 +1345,21 @@ mod tests {
         ingester.file(&mut store, Agent::Claude, &claude).unwrap();
         assert!(!paused(&store.conn).unwrap().contains_key(A));
         assert_eq!(column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"), ["01:00:09 01:00:17"]);
+
+        // The last permission mode counts, also one that was chosen and not used yet.
+        let mut goes_on_with = |row: Value| {
+            File::options().append(true).open(&claude).unwrap().write_all(format!("{row}\n").as_bytes()).unwrap();
+            ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+            crate::turns::rights(&store.conn).unwrap().get(A).copied()
+        };
+        let mut asked = user("2026-12-24T02:00:01.000Z", "Go on");
+        asked["permissionMode"] = json!("acceptEdits");
+        assert_eq!(goes_on_with(asked), Some(Rights::Write));
+        assert_eq!(goes_on_with(json!({"type":"permission-mode","permissionMode":"plan"})), Some(Rights::Read));
+        assert_eq!(goes_on_with(said("Done")), Some(Rights::Read));
+        for judged in ["auto", "default", "dontAsk", "bypassPermissions"] {
+            assert_eq!(goes_on_with(json!({"type":"permission-mode","permissionMode":judged})), None, "{judged}");
+        }
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

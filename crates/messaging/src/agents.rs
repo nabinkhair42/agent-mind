@@ -15,14 +15,14 @@ use std::time::{Duration, Instant, SystemTime};
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
 pub const RUNNING: &str = "The task is running, so do not start it again.";
 
-const QUICK: Duration = Duration::from_secs(10);
-const SLOW: Duration = Duration::from_secs(30);
+pub(crate) const QUICK: Duration = Duration::from_secs(10);
+pub(crate) const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
 pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
-    let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+    let mut found = claude_rows(&[]).unwrap_or_default().iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
@@ -134,21 +134,28 @@ fn no_plugin() -> Blocked {
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
 pub fn start_claude(folder: &Path, text: &str) -> Res<String> {
-    if !run("claude", &["auth", "status"], None, QUICK)?.ok {
-        return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
-    }
+    signed_in()?;
     // Everything after `--` is the prompt, even if it looks like an option.
     let printed = run("claude", &["--bg", "--", text], Some(folder), SLOW)?.checked()?;
-    let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
+    let short = short(&printed);
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
-        let rows = claude_rows(&["--all"]);
+        let rows = claude_rows(&["--all"]).unwrap_or_default();
         if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
             return Ok(id.into());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
+}
+
+pub(crate) fn signed_in() -> Res<()> {
+    if run("claude", &["auth", "status"], None, QUICK)?.ok { Ok(()) } else { Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into()) }
+}
+
+/// The first part of the id of a session that Claude Code just started in the background. Empty when it did not say it.
+pub(crate) fn short(printed: &str) -> &str {
+    printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default()
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
@@ -211,9 +218,12 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Vec<Value> {
-    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK);
-    output.ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default()
+pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?;
+    if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {
+        return Err(why.into());
+    }
+    Ok(serde_json::from_str(&output.checked()?)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
@@ -294,20 +304,20 @@ fn first_row(path: &Path) -> Option<Value> {
     serde_json::from_str(&line).ok()
 }
 
-struct Output {
+pub(crate) struct Output {
     program: String,
-    ok: bool,
-    out: String,
-    err: String,
+    pub ok: bool,
+    pub out: String,
+    pub err: String,
 }
 
 impl Output {
-    fn checked(self) -> Res<String> {
+    pub fn checked(self) -> Res<String> {
         if self.ok { Ok(self.out) } else { Err(format!("{} refused: {}", self.program, self.err.trim()).into()) }
     }
 }
 
-fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
+pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
     let mut child = launch(program, &|command| {
         command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
@@ -358,7 +368,7 @@ fn collect(pipe: Receiver<Vec<u8>>) -> String {
 }
 
 #[derive(Debug)]
-struct NotFound(String);
+pub(crate) struct NotFound(String);
 
 impl std::error::Error for NotFound {}
 

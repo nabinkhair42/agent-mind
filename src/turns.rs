@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS turn(
   why TEXT, -- stopped, error or credit
   until INTEGER, -- when there is credit again, in seconds since 1970, if the agent said it
   full INTEGER, -- when a used-up limit of Codex ends: it says that before it refuses
-  rights TEXT, -- read, write or full: what Codex may do in the session, empty when it does not say, NULL when nobody looked
+  rights TEXT, -- read, write or full: what the session goes on with, empty when its agent does not say, NULL when nobody looked
   go_on INTEGER) WITHOUT ROWID; -- when the person let them go on, in seconds since 1970
 ";
 
@@ -63,6 +63,16 @@ impl Rights {
 
     fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|(_, known)| *known == name).map(|(rights, _)| *rights)
+    }
+
+    /// From a permission mode of Claude Code, only where it plainly is one of the three: the others ask or judge each
+    /// time. AgentMind never goes on without any check, so `bypassPermissions` is none of them either.
+    pub(crate) fn of_claude(mode: &str) -> Option<Self> {
+        match mode {
+            "plan" => Some(Self::Read),
+            "acceptEdits" => Some(Self::Write),
+            _ => None,
+        }
     }
 
     /// From a `turn_context` row of Codex, which can say it in an older and a newer form. The wider one counts, so that
