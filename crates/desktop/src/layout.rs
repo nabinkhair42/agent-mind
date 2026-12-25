@@ -21,6 +21,26 @@ impl Look {
     pub const ALL: [(&str, Self); 3] = [("System", Self::System), ("Light", Self::Light), ("Dark", Self::Dark)];
 }
 
+/// Where the window was. Its corner counts from the same point as the area of its screen.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Place {
+    /// None where the system does not name its screens.
+    pub screen: Option<[u8; 16]>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+impl Place {
+    /// All of it on its screen, which can have become smaller: `at` and `size` are what the menu bar and the Dock leave of it.
+    pub fn within(self, at: (f32, f32), size: (f32, f32)) -> Self {
+        let (width, height) = (self.width.min(size.0), self.height.min(size.1));
+        Self { x: self.x.min(at.0 + size.0 - width).max(at.0), y: self.y.min(at.1 + size.1 - height).max(at.1), width, height, ..self }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -36,6 +56,8 @@ pub struct Layout {
     pub file_list: bool,
     /// AgentMind looks for new versions by itself.
     pub updates: bool,
+    /// None until the window was moved or got another size.
+    pub window: Option<Place>,
 }
 
 impl Default for Layout {
@@ -49,6 +71,7 @@ impl Default for Layout {
             wrap: false,
             file_list: true,
             updates: true,
+            window: None,
         }
     }
 }
@@ -101,6 +124,17 @@ fn save(file: &str, what: &impl Serialize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_comes_back_where_all_of_it_can_be_seen() {
+        let was = |x, y, width, height| Place { screen: None, x, y, width, height, maximized: false };
+        let on = |place: Place| place.within((0., 25.), (1440., 800.));
+        assert_eq!(on(was(100., 60., 900., 700.)), was(100., 60., 900., 700.));
+        assert_eq!(on(was(2000., -300., 900., 700.)), was(540., 25., 900., 700.), "the screen was larger");
+        assert_eq!(on(was(-50., 60., 3000., 2000.)), was(0., 25., 1440., 800.));
+        let kept: Layout = serde_json::from_slice(&serde_json::to_vec(&Layout { window: Some(was(1., 2., 3., 4.)), ..Layout::default() }).unwrap()).unwrap();
+        assert_eq!(kept.window, Some(was(1., 2., 3., 4.)));
+    }
 
     #[test]
     fn the_look_is_kept_and_anything_else_means_system() {

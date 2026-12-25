@@ -3,7 +3,7 @@
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
-use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, HERE, Link, Way};
+use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, GONE, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::live::Doing;
 use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
@@ -171,6 +171,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     .unwrap();
     // Two agents of that session. The first waits for a tool, and the second, which it started, has ended.
     let agents = project.join(ASKS).join("subagents");
+    let agents_dir = agents.clone();
     fs::create_dir_all(&agents).unwrap();
     let prompt = |text: &str| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{cwd}","message":{{"content":"{text}"}}}}"#);
     let edit = format!(r#"{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}"#);
@@ -321,6 +322,14 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.go_on(&open).unwrap();
     assert_eq!(paused(&app, OPEN), None);
 
+    // The person can start one in any folder, also where no agent has worked.
+    let new = root.join("new");
+    let task = || app.start_task(HERE, Agent::Codex, new.to_str().unwrap(), "Begin a shop", &Default::default());
+    assert!(task().is_err_and(|e| e.contains("no longer there")));
+    fs::create_dir(&new).unwrap();
+    task().unwrap();
+    assert_eq!(fs::canonicalize(fs::read_to_string(root.join("codex-in")).unwrap().trim()).unwrap(), new.canonicalize().unwrap());
+
     // A task in a worktree of its own, which the team never hears of.
     fs::write(shop.join("draft.rs"), "draft\n").unwrap();
     let starts = app.starts(cwd).unwrap();
@@ -359,7 +368,29 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     git("worktree add -q -b own ../own");
     graph.conn.execute("UPDATE source SET cwd = ?1 WHERE session = ?2", [root.join("own").to_str().unwrap(), id]).unwrap();
     assert!(app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap_err().contains("did not make"));
+    // Its commits outlast the worktree. What lies in the project now is not its own.
+    fs::write(root.join("own/page.rs"), "page\n").unwrap();
+    let in_own = |args: &str| String::from_utf8(Command::new("git").args(args.split(' ')).current_dir(root.join("own")).output().unwrap().stdout).unwrap();
+    in_own("add page.rs");
+    in_own("-c user.name=a -c user.email=a -c commit.gpgsign=false commit -q -m page");
+    let hash = in_own("rev-parse --short HEAD").trim().to_string();
     git("worktree remove ../own");
+    let of_worker = |compare: &Compare| app.changed_files(&worker, compare).map(|files| files.into_iter().map(|file| file.path).collect::<Vec<_>>());
+    let commit = Compare::Commit(hash.clone());
+    assert_eq!(of_worker(&commit).unwrap_err(), GONE, "nobody knows where it was");
+    let own = root.join("own").to_string_lossy().replace('\\', "/");
+    graph.conn.execute("INSERT INTO meta VALUES ('worktree:' || ?1, ?2)", [own.as_str(), cwd]).unwrap();
+    assert_eq!((of_worker(&commit).unwrap(), of_worker(&Compare::Session).unwrap_err().as_str()), (vec!["page.rs".to_string()], GONE));
+    let tx = graph.conn.unchecked_transaction().unwrap();
+    for (rel, id, label) in [("committed", "commit:page", format!("{hash} page")), ("edited", "file:page", "page.rs".into())] {
+        put_node(&tx, id, id.split(':').next().unwrap(), &label, "", "2026-01-02T03:08:06Z").unwrap();
+        put_edge(&tx, &worker, rel, id, "2026-01-02T03:08:06Z").unwrap();
+    }
+    tx.commit().unwrap();
+    let files = app.changed_files(&worker, &Compare::Session).unwrap();
+    assert_eq!(files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["page.rs"]);
+    assert!(app.diffs(&worker, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+page"));
+    assert_eq!([Compare::Uncommitted, Compare::Branch].map(|compare| of_worker(&compare).unwrap_err()), [GONE, GONE]);
     fs::remove_file(&written).unwrap();
     fs::remove_file(root.join("codex-task")).unwrap();
 
@@ -482,6 +513,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(app.changed_files(&forged, &Compare::Uncommitted).is_err(), "{id}");
     }
 
+    fs::rename(&blog, root.join("away")).unwrap();
+    assert!(app.changed_files(&there, &Compare::Session).unwrap_err().ends_with(GONE), "a teammate's computer says it too");
+    fs::rename(root.join("away"), &blog).unwrap();
+
     let place = app.folders(&team[1].id).unwrap().remove(0);
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture", &Default::default()).unwrap();
@@ -501,6 +536,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
     assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default()).is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
+    let said_there = app.messages(&there, Place::Latest).unwrap().messages[0].key;
+    assert_eq!(app.steps(said_there).unwrap().note.as_deref(), Some("ben is offline. Try again when AgentMind is open there."));
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
     app.send(&open, "Go on alone").unwrap();
@@ -532,6 +569,17 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none()));
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
     assert!(!got().contains("Too late?"));
+    // What it thought is read there when somebody looks here, and stays out of this graph.
+    let mut page = app.messages(&there, Place::Latest).unwrap();
+    assert!(until_true(20, &|| app.messages(&there, Place::Latest).unwrap().messages.last().unwrap().body == "Three apples."));
+    page = app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().unwrap_or(page);
+    let last = page.messages.last().unwrap();
+    assert_eq!(last.thought.as_ref().map(|thought| (thought.title.as_str(), thought.text)), Some(("Counting apples", true)), "{last:?}");
+    assert!(app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().is_none(), "it is asked once");
+    let steps = app.steps(last.key).unwrap();
+    assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
+    let kept: i64 = graph.conn.query_row("SELECT count(*) FROM node WHERE id || label || body LIKE '%Counting apples%' OR body LIKE '%I look.%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, 0);
     // With full access only ben goes on with it, and ana hears that before she writes.
     let theirs_file = day.join(format!("rollout-2026-01-02T03-04-05-{THEIRS}.jsonl"));
     let note = |rights: &str| fs::write(&theirs_file, fs::read_to_string(&theirs_file).unwrap() + &turn.replace("workspace-write", rights) + "\n").unwrap();
@@ -551,6 +599,37 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.paused == Some(credit.clone())));
     assert!(other.go_on(&format!("session:{mine}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
+    // What that agent did, and what it does next, as on its own computer.
+    let (tell, told_live) = channel();
+    let page = other.follow(&received[0].0, move |live| drop(tell.send(live)));
+    let sees = |what: &str| {
+        let begun = Instant::now();
+        let mut last = None;
+        while !last.as_ref().is_some_and(|live: &agentmind_engine::live::Live| live.steps.iter().any(|now| now.step.text.contains(what))) {
+            assert!(begun.elapsed() < Duration::from_secs(20), "{what}: {last:?}");
+            last = told_live.recv_timeout(Duration::from_secs(1)).ok().or(last);
+        }
+        (last.unwrap(), begun.elapsed())
+    };
+    sees("cart.rs");
+    let run = r#"{"type":"tool_use","id":"r","name":"Bash","input":{"command":"make password=zebrafish1"}}"#;
+    let run = format!(r#"{{"type":"assistant","timestamp":"2026-01-02T03:04:07Z","message":{{"content":[{run}]}}}}"#);
+    let written = agents_dir.join("agent-a1.jsonl");
+    fs::write(&written, fs::read_to_string(&written).unwrap() + &run + "\n").unwrap();
+    let (live, took) = sees("make");
+    println!("a step reached the other computer after {took:?}");
+    assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
+    // What came back is read there when somebody opens the step, and is the same on both computers.
+    let back = r#"{"type":"tool_result","tool_use_id":"r","content":"Built. password=zebrafish1"}"#;
+    let back = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:08Z","message":{{"content":[{back}]}}}}"#);
+    fs::write(&written, fs::read_to_string(&written).unwrap() + &back + "\n").unwrap();
+    let ran = live.steps.iter().find(|now| now.step.text.contains("make")).unwrap();
+    for (app, id) in [(&app, &listed("", SubAgentState::Working)[0].0), (&*other, &received[0].0)] {
+        let output = app.output(id, &ran.step.id).unwrap().unwrap();
+        assert_eq!((output.asked.as_str(), output.text.as_deref()), ("make password=[secret removed: password]", Some("Built. password=[secret removed: password]")));
+        assert!(app.output(id, "e").unwrap().is_none(), "a changed file has its diff");
+    }
+    drop(page);
     assert_eq!(agents(&other, &format!("session:{shared}")), received);
     assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);
     assert_eq!(other.detail(&received[0].0).unwrap().files, ["cart.rs"]);

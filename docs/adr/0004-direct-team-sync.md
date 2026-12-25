@@ -11,6 +11,15 @@ Computers in a team exchange the knowledge graph directly through iroh, encrypte
 
 We considered signing every row, so that teammates could pass on each other's rows. It needs much more code, for the one gain that history also arrives while its owner is away.
 
+## Thoughts and steps are asked for, never synced
+
+At first a teammate saw only the messages, and "Thoughts and steps are only on the computer where the agent ran" in place of the rest. The owner watched from a PC what an agent did on a Mac, saw nothing for minutes, and decided on 25 December 2026 that a teammate sees the steps too.
+
+- **They stay on the computer where the agent ran,** in its transcript. A teammate's window asks for those of the page that a person looks at, and that computer reads, cleans and sends them. Neither side stores them, so they are not in search or in the graph, and a teammate who was offline has nothing to catch up on.
+- **Only a member of the team gets them,** through the same check as every question. A removal ends a page that is open.
+- **Pictures stay out.**
+- The price: without that computer there are only the messages. We did not sync the steps, because they are many times larger than the messages, and what is shared cannot be taken back.
+
 ## Consequences
 
 - Two computers exchange changes only while both are awake.

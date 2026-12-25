@@ -99,8 +99,8 @@ type Reads = Option<Result<usize, SharedString>>;
 pub struct Changes {
     backend: Arc<app::App>,
     source: Option<Source>,
-    /// The session is known to have edited files, and to have committed. Git may still find no changes.
-    edited: bool,
+    /// The files that the session is known to have edited, and whether it committed. Git may still find no changes.
+    edited: Vec<String>,
     committed: bool,
     compare: Compare,
     /// None until the first answer.
@@ -160,14 +160,7 @@ impl Focusable for Changes {
 impl Changes {
     pub fn new(backend: Arc<app::App>, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let [diff, next_diff] = [(); 2].map(|_| cx.new(|cx| DiffState::new([], cx)));
-        let mut watch = vec![
-            // Files can change without the session saying so, for example in the person's editor. A commit cannot.
-            cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && !matches!(this.compare, Compare::Commit(_)) {
-                    this.refresh(window, cx);
-                }
-            }),
-        ];
+        let mut watch = Vec::new();
         for diff in [&diff, &next_diff] {
             // It learns its width and its colors only while it is drawn, and then has to be drawn again.
             watch.push(cx.observe(diff, |_, _, cx| cx.notify()));
@@ -180,7 +173,7 @@ impl Changes {
         Self {
             backend,
             source: None,
-            edited: false,
+            edited: Vec::new(),
             committed: false,
             compare: Compare::Session,
             shown: None,
@@ -215,9 +208,9 @@ impl Changes {
     }
 
     /// What is known of the session, for when git finds nothing. Say it before `show`.
-    pub fn remember(&mut self, edited: bool, committed: bool, cx: &mut Context<Self>) {
-        if (self.edited, self.committed) != (edited, committed) {
-            (self.edited, self.committed) = (edited, committed);
+    pub fn remember(&mut self, edited: &[String], committed: bool, cx: &mut Context<Self>) {
+        if self.edited != edited || self.committed != committed {
+            (self.edited, self.committed) = (edited.to_vec(), committed);
             cx.notify();
         }
     }
@@ -947,17 +940,27 @@ impl Changes {
         match &self.shown {
             _ if self.reading && self.late() => Some(loading(cx).into_any_element()),
             None => Some(div().into_any_element()),
+            Some(Err(why)) if why.ends_with(app::GONE) => Some(self.gone(cx)),
             Some(Err(why)) => {
                 let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.reading).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
                 let buttons = h_flex().mt(theme::CLOSE).gap(theme::NEAR).child(retry).children(self.to_commits(cx));
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
             Some(Ok(shown)) if shown.files.is_empty() => {
-                let (title, words) = words::no_files(&self.compare, self.edited, self.committed);
+                let (title, words) = words::no_files(&self.compare, !self.edited.is_empty(), self.committed);
                 Some(note(Some(title), words, cx).children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE))).into_any_element())
             }
             Some(Ok(_)) => None,
         }
+    }
+
+    /// The folder will not come back, so trying again helps nobody. What the graph knows of the session does.
+    fn gone(&self, cx: &mut Context<Self>) -> AnyElement {
+        let files = if matches!(self.compare, Compare::Commit(_)) { &[][..] } else { &self.edited };
+        let text = if files.is_empty() { "" } else { "It edited these files." };
+        let list = v_flex().id("edited").flex_shrink(1.).min_h_0().max_w_full().overflow_y_scroll().my(theme::CLOSE).gap(theme::TIGHT);
+        let list = list.font_family(cx.theme().mono_font_family.clone()).text_size(theme::SMALL).children(files.iter().map(|path| div().flex_none().child(shown_path(path))));
+        note(Some("This session's folder is gone"), text, cx).child(list).children(self.to_commits(cx)).into_any_element()
     }
 
     /// Connects to the computer that has the changes again. They follow by themselves.

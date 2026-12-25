@@ -2,7 +2,7 @@
 
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
-use super::{Page, card, heading, row};
+use super::{Page, card, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::settings::CLOSING;
@@ -31,9 +31,10 @@ fn window(shared: Shared, cx: &App) -> Div {
         });
     // Its own ground, so that the looks which are not chosen are buttons too.
     let looks = div().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(looks);
-    let look = row("look-note", "Look", Ok("System follows this computer.".into()), looks, cx);
-    let closing = row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx);
-    card("Window", None, [look.into_any_element(), closing.into_any_element()], None, cx)
+    let look = line("Look", div(), looks);
+    // On a Mac it does what every Mac app does.
+    let closing = (!cfg!(target_os = "macos")).then(|| row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx));
+    card("Window", None, std::iter::once(look).chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {

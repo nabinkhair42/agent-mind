@@ -165,6 +165,13 @@ impl Store {
         Ok(owner.map(|(id, name)| (id, name, there.into())))
     }
 
+    /// The same for anything that came from another computer, such as a sub-agent or a message: the id of that computer, and
+    /// the whole id there.
+    pub fn origin(&self, id: &str) -> Result<Option<(String, String)>> {
+        let Some((kind, rest)) = id.split_once(":@") else { return Ok(None) };
+        Ok(self.owner(&format!("session:@{rest}"))?.map(|(computer, _, there)| (computer, format!("{kind}:{there}"))))
+    }
+
     /// Every computer that is or was in the team, by its number: its id and its name. A name that does not tell a
     /// computer from the others gets the start of its id, which nobody can choose.
     pub fn computers(&self) -> Result<HashMap<i64, (String, String)>> {

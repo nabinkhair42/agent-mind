@@ -2,11 +2,12 @@
 
 use super::icons::{self, mark};
 use super::parts::{self, Tone, sign};
+use super::sidebar::Go;
 use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
-use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
+use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
@@ -43,6 +44,7 @@ pub struct Board {
 }
 
 impl EventEmitter<OpenSession> for Board {}
+impl EventEmitter<Go> for Board {}
 impl EventEmitter<Asked> for Board {}
 
 impl Focusable for Board {
@@ -201,7 +203,7 @@ impl Board {
     }
 
     fn column(&self, ix: usize, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (column, count) = (COLUMNS[ix], self.columns[ix].len());
+        let (column, count, older) = (COLUMNS[ix], self.columns[ix].len(), ix == FINISHED && older(&self.sessions, self.project.as_deref(), now()));
         let theme = cx.theme();
         let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
         let scrolled = div().relative().size_full().child(cards).child(Scrollbar::vertical(&self.lists[ix]));
@@ -223,17 +225,16 @@ impl Board {
                     .child(div().font_weight(FontWeight::MEDIUM).child(column.name()))
                     .child(div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(words::number(count))),
             )
-            .child(if count == 0 {
-                let text = match column {
-                    Column::Finished if self.project.is_some() => "No finished sessions in this project.",
-                    _ => column.empty(),
-                };
-                div().px(theme::TIGHT).text_size(theme::BODY).text_color(theme.muted_foreground).child(text).into_any_element()
-            } else if ix == FINISHED {
+            .child(if ix == FINISHED && (count > 0 || older) {
                 // As high as its rows, until the column ends.
-                let rows = theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2.;
-                let surface = panel::surface(cx).flex_1().min_h_0().child(scrolled);
-                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(rows).max_h_full().child(surface)).into_any_element()
+                let rows = if count > 0 { theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. } else { px(0.) };
+                let surface = (count > 0).then(|| panel::surface(cx).flex_1().min_h_0().child(scrolled));
+                let button = older.then(|| {
+                    let button = parts::quiet("older", "Older sessions").w_full().h(theme::NAV_ROW).text_color(theme.muted_foreground);
+                    button.on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Search)))
+                });
+                let high = rows + if older { theme::NAV_ROW } else { px(0.) };
+                div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(high).max_h_full().children(surface).children(button)).into_any_element()
             } else {
                 div().flex_1().min_h_0().child(scrolled).into_any_element()
             })
@@ -246,7 +247,7 @@ impl Board {
         let id = session.id.clone();
         let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.selected = Some(id.clone());
-            cx.emit(OpenSession { id: id.clone(), message: None });
+            cx.emit(OpenSession { id: id.clone(), hit: None });
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
@@ -279,6 +280,7 @@ impl Board {
         let ring = || sign(Tone::Busy, cx);
         let agents = words::agents_working(session);
         let credit = words::out_of_credit(session, &self.today);
+        let broke = words::broke(session).then_some(words::BROKE);
         let line = agents.clone().map(|agents| {
             let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
             let icon = if waits { ring() } else { div().flex_none().child(icon).into_any_element() };
@@ -311,9 +313,10 @@ impl Board {
                 let tone = Tone::of(session);
                 small().child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
             }),
-            _ if let Some(credit) = &credit => {
+            _ if let Some(why) = credit.as_deref().or(broke) => {
                 let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
-                Some(small().child(div().min_w_0().flex_1().truncate().child(credit.clone())).children(count))
+                let words = div().min_w_0().flex_1().truncate().child(why.to_string());
+                Some(small().children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
             }
             _ if !followup.is_empty() => Some(
                 small()
@@ -333,7 +336,7 @@ impl Board {
         // Inside the card, because the column cuts off what is beside it.
         let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
         let asks = words::asks(session).unwrap_or_default();
-        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
+        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().or(broke).unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
             panel::tray(cx)
                 .relative()
                 .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -419,9 +422,8 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
         _ if session.queued > 0 => waiting(session),
-        // Another computer's commits may simply not be known here.
-        0 if session.state == State::Elsewhere => String::new(),
-        0 => "No commits".into(),
+        _ if words::broke(session) => words::BROKE.into(),
+        0 => String::new(),
         n => words::count(n, "commit"),
     };
     let follow_ups = if session.queued > 0 { "Follow-ups" } else { "" };
@@ -460,7 +462,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
                         .text_color(theme.muted_foreground)
                         // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
                         .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(icons::worktree(session, cx)).children(computer(session, cx)))
-                        .child(quiet(commits, cx)),
+                        .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
                 ),
         )
 }
@@ -491,7 +493,7 @@ impl Render for Board {
             .on_action(cx.listener(|this, _: &Right, _, cx| this.across(1, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| {
                 if let Some(id) = this.selected.clone() {
-                    cx.emit(OpenSession { id, message: None });
+                    cx.emit(OpenSession { id, hit: None });
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))

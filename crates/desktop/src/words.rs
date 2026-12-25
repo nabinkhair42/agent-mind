@@ -3,7 +3,7 @@
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, shown_path, unsure};
 use crate::board::Column;
 use crate::worktrees::Left;
-use crate::graph::{Agent, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
+use crate::graph::{Agent, Commit, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -108,6 +108,11 @@ fn program(session: &Session) -> &'static str {
     agent(session.agent).unwrap_or("its agent")
 }
 
+/// " on Ben's Mac". Empty for this computer.
+fn there(session: &Session) -> String {
+    computer(session).map_or(String::new(), |name| format!(" on {name}"))
+}
+
 /// The agent in a sentence. Nobody knows it for some sessions of a teammate.
 fn who(session: &Session) -> &'static str {
     session.agent.map_or("the agent", |agent| speaker(Some(agent)))
@@ -123,7 +128,7 @@ pub const KIRO_ONLY_READ: &str = "Kiro takes no follow-ups yet. It lets only one
 
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
-    let (who, there) = (program(session), computer(session).map_or(String::new(), |name| format!(" on {name}")));
+    let (who, there) = (program(session), there(session));
     match session.agent {
         _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
         Some(Agent::Antigravity) => "Antigravity takes no messages from here. Type it there.".into(),
@@ -195,7 +200,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("The add-on is missing on {}. It can be added to Claude Code there.", computer(session).unwrap_or("that computer"))),
         (_, Some(why)) => return Err(why.clone()),
         (State::Elsewhere, _) => format!("{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.", computer(session).unwrap_or("Its computer")),
-        _ if session.needs_you.is_some() => format!("{}. Answer it in the session.", asks(session).unwrap_or_default()),
+        _ if session.needs_you.is_some() => format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), program(session), there(session)),
         (State::Working, _) => format!("{who} works. Your follow-up waits until it is done."),
         _ if session.agents_working > 0 => format!("{who} waits for its agents. Your follow-up waits too."),
         (State::Ready | State::Open, _) => return Ok(None),
@@ -248,6 +253,8 @@ pub fn notice(session: &Session) -> Option<Notice> {
         }
         // Its name stands right before.
         State::Elsewhere => ("Waits until it is online".into(), None),
+        // What it asks stands beside the title.
+        _ if session.needs_you.is_some() => (format!("Answer it in {}{}", program(session), there(session)), None),
         _ => return None,
     };
     Some(Notice { short, whole, step })
@@ -424,6 +431,13 @@ pub fn asks(session: &Session) -> Option<&str> {
     })
 }
 
+pub const BROKE: &str = "Stopped with an error";
+
+/// Its last turn ended with an error, and nothing goes on by itself.
+pub fn broke(session: &Session) -> bool {
+    session.paused == Some(Paused::Error) && matches!(session.state, State::Ready | State::Open | State::Finished) && matches!(Column::of(session), Column::Ready | Column::Finished)
+}
+
 /// That the account of a session has no credit left, and until when if its agent said it.
 pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
     match session.paused.as_ref()? {
@@ -483,9 +497,17 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
     if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
+/// The commit that a search calls "1a2b3c4 Add the coupon".
+pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
+    let id = name.split(' ').next().filter(|id| !id.is_empty())?;
+    commits.iter().position(|commit| commit.hash.starts_with(id))
+}
+
 /// What a person sees of it at once, beside its title.
-pub fn state(session: &Session) -> &'static str {
+pub fn state(session: &Session) -> &str {
     match Column::of(session) {
+        Column::NeedsYou => asks(session).unwrap_or(Column::NeedsYou.name()),
+        _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
         Column::Finished if session.state == State::Looking => "Looking for it",
@@ -571,6 +593,7 @@ pub fn doing(doing: &Doing) -> String {
         Doing::Thinks(title) => title.clone(),
         Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
         Doing::Asks => "Needs you".into(),
+        Doing::Uses(kind, about) if let Some(words) = bare(*kind, about, true) => words.into(),
         Doing::Uses(kind, about) => {
             let between = if *kind == Kind::Asked && !about.is_empty() { ": " } else { " " };
             [step(*kind, true), about].join(between).trim().into()
@@ -600,6 +623,31 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
         (Kind::Committed, true) => "Committing",
         (Kind::Committed, false) => "Committed",
     }
+}
+
+/// A step whose words say it all: its command or file is not known yet, or it used one of the agent's own tools, whose name
+/// says nothing to a person.
+pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
+    let (now, done) = match (kind, text) {
+        (Kind::Ran, "") => ("Running a command", "Ran a command"),
+        (Kind::Read, "") => ("Reading a file", "Read a file"),
+        (Kind::Searched, "") => ("Searching", "Searched"),
+        (Kind::Changed, "") => ("Changing a file", "Changed a file"),
+        (Kind::Used, name) => match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+            "taskstop" | "killshell" | "killbash" => ("Stopping a background task", "Stopped a background task"),
+            "taskoutput" | "bashoutput" => ("Reading the output of a background task", "Read the output of a background task"),
+            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" => ("Updating the plan", "Updated the plan"),
+            "taskget" | "tasklist" | "todoread" => ("Reading the plan", "Read the plan"),
+            "toolsearch" => ("Looking for a tool", "Looked for a tool"),
+            "skill" => ("Using a skill", "Used a skill"),
+            "webfetch" => ("Reading a web page", "Read a web page"),
+            "askuserquestion" => ("Asking you a question", "Asked you a question"),
+            "exitplanmode" => ("Showing you a plan", "Showed you a plan"),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(if running { now } else { done })
 }
 
 /// What stands beside the mark of an agent that works when nobody knows more. It is no step, and changes now and then.
@@ -750,6 +798,14 @@ mod tests {
         assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
         assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
 
+        let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit { hash: hash.into(), message: "Add the coupon".into(), at: String::new() });
+        assert_eq!(["9f8e7d6 Add the coupon", "0000000 Gone", ""].map(|name| commit_of(&commits, name)), [Some(1), None, None]);
+
+        let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
+        assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
+        let away = Session { computer: Some("Ben".into()), ..asked };
+        assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
+
         let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
         let says = |session: &Session, waiting: &[Followup]| held(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
         let (claude, codex) = (paused(Agent::Claude, Paused::Stopped), Session { goes_on: true, state: State::Finished, ..paused(Agent::Codex, Paused::Stopped) });
@@ -759,6 +815,9 @@ mod tests {
         assert_eq!(held(&claude, one, "").unwrap().whole, "You stopped Claude Code. Write in the session once, then this is sent.");
         assert_eq!(says(&codex, one), Some(("You stopped Codex".into(), Some(Step::Continue))));
         assert_eq!((says(&codex, &[]), short(&codex)), (None, Some("Goes on in shop".into())), "nothing waits");
+        let error = paused(Agent::Claude, Paused::Error);
+        assert_eq!([state(&error), state(&Session { state: State::Working, ..error.clone() }), state(&Session { agents_working: 1, ..error.clone() })], [BROKE, "Working", "Working"]);
+        assert_eq!([&Session { state: State::Finished, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
         let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
         assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), None)));
         assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");

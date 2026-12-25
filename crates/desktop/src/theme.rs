@@ -28,6 +28,8 @@ pub const WIDE: Pixels = px(24.);
 
 /// One line of code in a message.
 pub const CODE_LINE: Pixels = px(20.);
+/// The most height of what a step printed, which scrolls in itself.
+pub const PRINTED: Pixels = px(300.);
 /// The bar drawn in place of a secret. Lower than every line of text, so it never moves one.
 pub const SECRET_WIDTH: Pixels = px(56.);
 pub const SECRET_HEIGHT: Pixels = px(9.);

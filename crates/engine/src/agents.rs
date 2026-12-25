@@ -361,14 +361,7 @@ impl Agents {
         Ok(())
     }
 
-    /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, folders: &Folders, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
-        let id = messaging::start(store, &folders.data, agent, folder, task, choice)?;
-        self.wake();
-        Ok(format!("session:{id}"))
-    }
-
-    /// The same in a folder that the person at this computer chose, or that was made for the task.
+    /// Starts a task in a folder that the person at this computer chose, or that was made for it, and returns its session's id.
     pub fn start_in(&self, folders: &Folders, agent: Agent, folder: &Path, task: &str, choice: &Choice) -> Res<String> {
         let id = messaging::start_in(&folders.data, agent, folder, task, choice)?;
         self.wake();
