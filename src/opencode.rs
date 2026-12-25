@@ -10,6 +10,7 @@ use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::turns::{Turn, Why};
+use crate::usage::Meter;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -132,10 +133,10 @@ impl Database {
         let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
         let top = above.last();
         let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
-        // A session without `used` is from a graph that knew no models.
+        // A session without `used` is from a graph that knew no models, and one that is not counted from before tokens.
         let known: Option<i64> = store
             .conn
-            .prepare_cached("SELECT iif(used IS NULL AND ?2, -1, modified) FROM source WHERE path = ?1")?
+            .prepare_cached("SELECT iif(used IS NULL AND ?2 OR counted = 0, -1, modified) FROM source WHERE path = ?1")?
             .query_row((key(&session.id), top.is_none()), |r| r.get(0))
             .optional()?;
         // A graph from before sub-agents reads them again.
@@ -160,7 +161,8 @@ impl Database {
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
         let from = pass.src.offset as i64;
-        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
+        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), (pass.src.used.is_none() && !pass.subagent) || !pass.src.counted);
+        let mut meter = Meter::new(&tx, Agent::OpenCode, Path::new(&self.path), pass.session.trim_start_matches("session:"), pass.subagent)?;
         let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
         let (mut last_at, first, mut turn) = (String::new(), pass.src.modified == 0, live::Turn::default());
         while let Some(row) = rows.next()? {
@@ -173,8 +175,9 @@ impl Database {
                 let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
                 used = if now.model.is_some() { now } else { used };
             }
+            meter.opencode(&kind, &data, created);
             if updated <= from {
-                continue; // Read before, and only looked at for its model.
+                continue; // Read before, and only looked at for its model and its tokens.
             }
             let at = iso(&tx, &Value::from(created))?;
             // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
@@ -294,9 +297,11 @@ impl Database {
         if !pass.subagent && pass.last != before {
             pass.last.save(&tx, &session.id)?;
         }
+        meter.save(&tx)?;
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         pass.src.noted |= first;
+        pass.src.counted = true;
         save_source(&tx, &key(&session.id), &pass.src)?;
         index_now(&tx)?;
         tx.commit()?;
@@ -507,6 +512,32 @@ mod tests {
         assert!(old.read().unwrap().unwrap().save(&mut store).unwrap());
         assert_eq!(column(&store, "SELECT title || ms || text FROM thought UNION ALL SELECT owner FROM worked"), ["Counting20001", "session:ses_1"]);
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Count in cents", "One test fails."]);
+        drop((store, theirs));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tokens_are_counted_once_also_in_a_graph_from_before() {
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        let start = 1_798_091_000_000i64;
+        let tokens = json!({"input":5,"output":2,"reasoning":3,"cache":{"read":7,"write":1}});
+        for (session, parent) in [("ses_1", None), ("ses_2", Some("ses_1"))] {
+            theirs.execute("INSERT INTO session_v2 VALUES (?1, 'p', ?2, '/none/shop', 'Cents', ?3, ?3)", (session, parent, start)).unwrap();
+            let ended = start + session.ends_with('2') as i64;
+            let data = json!({"content":[{"type":"text","text":"Done"}],"tokens":tokens,"time":{"created":start,"completed":ended}});
+            theirs.execute("INSERT INTO session_message VALUES (?1, ?1, 'assistant', 1, ?2, ?2, ?3)", (session, start, data.to_string())).unwrap();
+        }
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        for old in ["", "DELETE FROM usage; UPDATE source SET counted = 0"] {
+            store.conn.execute_batch(old).unwrap();
+            assert!(read(&mut Ingester::new(), &mut store, &db).unwrap());
+            assert_eq!(column(&store, "SELECT session || ' ' || sum(fresh) || ' ' || sum(output) FROM usage GROUP BY session"), ["session:ses_1 10 10"]);
+            assert!(!read(&mut Ingester::new(), &mut store, &db).unwrap());
+        }
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
     }

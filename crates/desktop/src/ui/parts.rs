@@ -3,6 +3,7 @@
 
 use super::secret;
 use crate::theme;
+use agentmind_desktop::app::Tokens;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
@@ -110,6 +111,18 @@ pub fn sign(tone: Tone, cx: &App) -> AnyElement {
         Tone::Busy => div().flex_none().child(spinner(theme::MARK, color)).into_any_element(),
         _ => div().flex_none().size(theme::DOT).rounded_full().bg(color).into_any_element(),
     }
+}
+
+/// All tokens under one name, and then every kind of them, in whole numbers. For a card beside the pointer.
+pub fn tokens(name: &'static str, tokens: &Tokens, cx: &App) -> Div {
+    let kinds = words::token_kinds(tokens).into_iter().map(|(kind, n)| amount(kind, words::number(n as usize), cx));
+    let all = amount(name, words::number(tokens.total() as usize), cx).font_weight(FontWeight::MEDIUM);
+    v_flex().w(theme::TOKENS_CARD).gap(theme::TIGHT).child(all).children(kinds)
+}
+
+fn amount(name: impl Into<SharedString>, number: String, cx: &App) -> Div {
+    let name = div().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(name.into());
+    h_flex().justify_between().gap(theme::APART).child(name).child(div().flex_none().font_features(theme::numbers()).child(number))
 }
 
 /// The sign and its word on a soft tint, as wide as they are.

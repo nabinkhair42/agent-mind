@@ -215,6 +215,13 @@ pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
 /// From this width up a session's state stands in words beside its title.
 pub const WITH_STATE: Pixels = px(400.);
+/// The ring in the prompt box that shows how full the context window is.
+pub const RING: Pixels = px(18.);
+/// From this percentage on, a context window that is almost full stands out.
+pub const ALMOST_FULL: i64 = 90;
+/// The room for a short number of tokens, and the card with the whole ones.
+pub const TOKENS: Pixels = px(48.);
+pub const TOKENS_CARD: Pixels = px(260.);
 /// Where the content of the side panel starts, and the menus that open in it.
 pub const PANEL_SIDE: Pixels = px(10.);
 pub const MENU_WIDTH: Pixels = px(320.);

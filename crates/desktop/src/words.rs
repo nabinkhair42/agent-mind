@@ -1,6 +1,6 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
-use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, shown_path, unsure};
+use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Tokens, Way, Window, shown_path, unsure};
 use crate::board::Column;
 use crate::worktrees::Left;
 use crate::graph::{Agent, Commit, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
@@ -466,6 +466,45 @@ pub fn number(n: usize) -> String {
     digits.char_indices().flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)]).flatten().collect()
 }
 
+/// A number of tokens in at most four characters: "950", "1.2k", "84k", "1.2M". The whole one stands in a tooltip.
+pub fn tokens(n: i64) -> String {
+    let n = n.max(0);
+    let (part, unit) = match n as f64 {
+        n if n < 999.5 => return n.to_string(),
+        n if n < 999.5e3 => (n / 1e3, "k"),
+        n if n < 999.5e6 => (n / 1e6, "M"),
+        n => (n / 1e9, "B"),
+    };
+    let text = if part < 9.95 { format!("{part:.1}") } else { format!("{part:.0}") };
+    format!("{}{unit}", text.trim_end_matches(".0"))
+}
+
+/// The kinds of tokens and how many of each, for a list. Those that did not occur are left out.
+pub fn token_kinds(tokens: &Tokens) -> Vec<(&'static str, i64)> {
+    let kinds = [
+        ("New input", tokens.fresh),
+        ("Input read from the cache", tokens.cached),
+        ("Input written to the cache", tokens.written),
+        ("Output", tokens.output),
+        ("Thinking, part of the output", tokens.reasoning),
+    ];
+    kinds.into_iter().filter(|(_, n)| *n > 0).collect()
+}
+
+/// How full a context window is, in percent. None when its size is not known.
+pub fn full(window: &Window) -> Option<i64> {
+    window.size.filter(|size| *size > 0).map(|size| (window.used * 100 / size).min(100))
+}
+
+/// "Context window: 42% · 84k of 200k".
+pub fn window(window: &Window) -> String {
+    let used = tokens(window.used);
+    match (full(window), window.size) {
+        (Some(full), Some(size)) => format!("Context window: {full}% · {used} of {}", tokens(size)),
+        _ => format!("Context window: {used} tokens"),
+    }
+}
+
 /// "1 file", "1,204 files".
 pub fn count(n: usize, thing: &str) -> String {
     format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
@@ -685,6 +724,15 @@ pub fn clock(at: &str, today: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
+        let short = [0, 950, 999, 1000, 1234, 9949, 9950, 84_210, 999_499, 999_500, 1_234_567, 12_000_000, 999_600_000, 3_000_000_000].map(tokens);
+        assert_eq!(short, ["0", "950", "999", "1k", "1.2k", "9.9k", "10k", "84k", "999k", "1M", "1.2M", "12M", "1B", "3B"]);
+        assert_eq!(full(&Window { used: 84_210, size: Some(200_000) }), Some(42));
+        assert_eq!(window(&Window { used: 84_210, size: Some(200_000) }), "Context window: 42% · 84k of 200k");
+        assert_eq!([full(&Window { used: 5, size: None }), full(&Window { used: 9, size: Some(3) })], [None, Some(100)]);
+    }
 
     #[test]
     fn nobody_loses_work_with_a_worktree_unasked() {
