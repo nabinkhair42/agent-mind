@@ -56,6 +56,10 @@ _Avoid_: Reasoning
 One thing an agent does in a turn, such as a command, a file it reads or changes, or a search.
 _Avoid_: Tool call, action
 
+**Paused**:
+Said of a queue whose follow-ups wait although the session is free: the person stopped it, its turn ended with an error, or its credit is used up. It goes on when the person says so, or by itself at the time the agent named for new credit.
+_Avoid_: Blocked, stuck
+
 **Changes**:
 The difference between a project's files now and at an earlier point, such as the last commit.
 _Avoid_: Patch, edits

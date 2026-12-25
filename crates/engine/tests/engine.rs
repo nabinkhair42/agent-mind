@@ -209,7 +209,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(10, &|find| {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question.") && s.agents_working == 1)
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
-            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
+            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.goes_on && s.latest.line == "Add expiry dates")
     });
     let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
     assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");

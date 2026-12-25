@@ -102,6 +102,8 @@ pub struct Agents {
     said: Mutex<HashMap<&'static str, Said>>,
     /// By the agent's name, what `messaging::goes_on` said last.
     goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
+    /// VS Code ran when its sessions were last asked for.
+    vscode: AtomicBool,
     /// Every transcript was read once since the start.
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
@@ -223,6 +225,10 @@ impl Agents {
                 None => !pause.over,
             })
             .collect())
+    }
+
+    pub fn vscode_runs(&self) -> bool {
+        self.vscode.load(Ordering::Relaxed)
     }
 
     /// The agents of which nobody knows what their sessions do, by name: none when it was not asked yet, or else what was
@@ -532,6 +538,12 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
     loop {
         let asked = Instant::now();
         let answer = safely(|| messaging::live_sessions(&store, &folders.homes(), agent));
+        if agent == Agent::Copilot {
+            let runs = answer.as_ref().map_or(true, |open| !open.is_empty()) || messaging::vscode_runs(&folders.homes());
+            if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
+                changed();
+            }
+        }
         let rest = asked.elapsed() * if answer.is_ok() { 100 } else { 1 };
         let answer = answer.map(|sessions| sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect());
         if agents.hear(agent, answer.ok()) {

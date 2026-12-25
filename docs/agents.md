@@ -87,7 +87,9 @@ The Codex lock folder is not documented. A lock file without a lock means nothin
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
 
-OpenCode and VS Code never close a session: they can continue any of them. VS Code only does so while it runs; for OpenCode, `opencode service start` starts its server without a window. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule.
+OpenCode and VS Code never close a session: they can continue any of them. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule, and only for what is shown: [an older one takes follow-ups too](#a-finished-session).
+
+An agent that is asked and does not answer says nothing about its sessions. After the second time in a row they count as unknown, not as finished. One that has quit refuses the connection, and that is an answer. Every agent is asked by a thread of its own, because one that hangs takes ten seconds, and Claude Code up to thirty.
 
 **OpenCode's server:** `~/.local/state/opencode/service.json` holds its address and a password, which `XDG_STATE_HOME` moves. It speaks HTTP with basic login, user `opencode`. The password must not reach a log, the graph or an error.
 
@@ -114,7 +116,6 @@ OpenCode and VS Code never close a session: they can continue any of them. VS Co
   - A question to the person comes to every program that follows the session, as a request with an id of the server's own, which can be the same as one of ours. AgentMind leaves it to the terminal. `serverRequest/resolved` says that it was answered.
   - What is cut off by a message that joins the turn gets no `item/completed`.
   - Until `thread/unsubscribe`, the session stays open there, and no other program can write in it.
-- **"Send now"** ([decision 0007](adr/0007-send-now.md)) is `turn/steer` in that server, without resuming the session first: the model reads the words after its present step. A command runs to its end first, but a thought or an answer that the model is writing is cut off and begun again (both tried with 0.178.0). Codex refuses when another turn runs than `expectedTurnId`, or none; the follow-up then goes into the queue as usual. The same `clientUserMessageId` sent twice arrives twice, so when the answer is lost the follow-up says that it may have arrived. `thread/loaded/list` tells which sessions are in the server; a working one that is not there is looked for again every 30 seconds.
 - The transcript keeps thinking as summaries, the time of each thought, and `duration_ms` for a turn.
 
 **Claude Code:** a mod in `crates/messaging/claude-mod/` runs inside each session. It is JavaScript because Claude Code requires that, and it only passes messages along; the Rust code decides everything.
@@ -135,9 +136,51 @@ OpenCode and VS Code never close a session: they can continue any of them. VS Co
 
 **OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Changed words get a new id, because OpenCode would answer them with the old message. Ids are shared by all sessions, and one that another session used is refused with status 409, so they must not be numbered. After that refusal the next try gets a new id. After any other failure it keeps its id, because an earlier try may have arrived. Their order does not matter: tried with the lowest and the highest.
 
-**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The same message `id` only replaces a message that still waits. The same id sent again after its turn began runs a second turn. A message without `agent` takes away the custom agent that the person chose. After an error with `resumable: true`, such as used-up credit, waiting messages stay until `chat/turnResume` or a new turn (tried). When the answer is lost, the follow-up says that it may have arrived.
+**Copilot in VS Code:** the action `chat/pendingMessageSet` with `kind: "queued"`, sent to the session's chat. VS Code starts it as a turn of its own when the current one ends, or at once when the session is idle. An action to a chat that does not exist gets no error, so AgentMind subscribes to the chat first. The rest was tried with VS Code's own host and a stand-in model:
+
+- The same message `id` replaces a message that still waits. Sent again after it started, it runs a second time. So when the answer is lost, AgentMind looks for the id in the chat's `queuedMessages` and for the words in its running turn, and else says that the message may have arrived.
+- A message without an `agent` takes the person's custom agent away. AgentMind copies it from the latest turn.
+- After a turn that ended with a `resumable` error, such as used-up credit, the host takes messages and starts none, and says nothing about it. AgentMind sends nothing then, and the queue pauses. When the person lets it go on, `chat/turnResume` repeats the failed turn, and the message comes after it.
 
 An exchange with OpenCode ends after ten seconds, however little or much the other side sends. All VS Code hosts are asked at once and share the same ten seconds. Nothing is sent to a session that waits for its user.
+
+### What shows that a follow-up arrived
+
+That an agent took a message does not say that it will read it. A follow-up is "given" until the agent's own transcript shows its words in a row of the person that is later than the sending, and only then "sent". A command is "sent" when it was accepted, because no transcript has to show it.
+
+- A free session that has not started on it after two minutes counts as silent: the follow-up fails with the words that it can still arrive, and turns to "sent" if it is found within 7 days.
+- Agents change line ends and trim the text, so blanks are not compared.
+- The reader leaves out words that begin with `<`, because tools write such rows. A follow-up that begins so is never found, and ends as one that can still arrive.
+
+### Into the running turn
+
+"Send now" ([decision 0007](adr/0007-send-now.md)) lets the agent read a follow-up after its present step. No command is cut off, and without a running turn the message starts one.
+
+| Agent | How |
+|---|---|
+| Codex, for a session that a terminal runs in its shared server | `turn/steer` in that server, without resuming the session first: the model reads the words after its present step. A command runs to its end first, but a thought or an answer that the model is writing is cut off and begun again (both tried with 0.178.0). Codex refuses when another turn runs than `expectedTurnId`, or none; the follow-up then goes into the queue as usual. The same `clientUserMessageId` sent twice arrives twice, so when the answer is lost the follow-up says that it may have arrived. `thread/loaded/list` tells which sessions are in the server; a working one that is not there is looked for again every 30 seconds. |
+| OpenCode | `delivery: "steer"` |
+| Copilot in VS Code | `kind: "steering"`. When the person stops the turn, VS Code throws such a message away, and it ends as one that can still arrive |
+
+### A finished session
+
+| Agent | What starts it again |
+|---|---|
+| Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
+| OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
+| Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
+| Copilot in the terminal | Nothing. `workspace.yaml` beside the transcript tells it from one of VS Code, whose `client_name` is `vscode-agent-host` |
+
+### After a stop, an error or used-up credit
+
+The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or by writing something new. In VS Code both also repeat a failed turn, because nothing else moves its queue.
+
+| Agent | Out of credit | Time of new credit | Stopped by the person |
+|---|---|---|---|
+| Claude Code | a row with `isApiErrorMessage` and the error `billing_error`, or `rate_limit` with `quotaLimits.status` `rejected`. `rate_limit` alone is a server that is busy for a moment | `quotaLimits.resetsAt` | a row that begins with `[Request interrupted`. The mod knows it earlier: `agentmind claude-ended` |
+| Codex | the turn's error is `usage_limit_exceeded` or ends with `_spend_limit_exceeded` | `resets_at` of the full limit in the last `token_count` | `turn_aborted` with the reason `interrupted` |
+| OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
+| Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort` |
 
 **Copilot in the terminal:** read only for now. Both routes were tried in a real terminal session with a stand-in model:
 
