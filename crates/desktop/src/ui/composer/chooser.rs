@@ -1,6 +1,10 @@
 //! The list that floats above the box: the files of the project after `@`, the sessions after `#`, the agent's commands after
 //! `/`, and what `+` offers. The cursor stays in the text all the time, so one can go on typing.
 
+mod pictures;
+
+pub use pictures::{boxed, page, pasted, row as pictures_row};
+
 use super::{Field, outside, tipped};
 use crate::theme;
 use crate::ui::{Shared, command, icons};
@@ -17,6 +21,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, I
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -104,6 +109,7 @@ enum Line {
 /// The rows of `+`.
 #[derive(Clone, Copy, PartialEq)]
 enum Add {
+    Picture,
     File,
     Session,
     Command,
@@ -112,7 +118,8 @@ enum Add {
 impl Add {
     fn name(self) -> &'static str {
         match self {
-            Self::File => "File or folder",
+            Self::Picture => "Picture or file",
+            Self::File => "File or folder in the project",
             Self::Session => "Session",
             Self::Command => "Command",
         }
@@ -166,6 +173,7 @@ pub struct Chooser {
     from: Option<(String, String)>,
     /// The box and its buttons, where a click does not close the list.
     around: Bounds<Pixels>,
+    pictures: pictures::Pictures,
     _watch: [Subscription; 2],
 }
 
@@ -201,6 +209,7 @@ impl Chooser {
             typed: None,
             from: None,
             around: Bounds::default(),
+            pictures: Default::default(),
             _watch: watch,
         }
     }
@@ -214,21 +223,23 @@ impl Chooser {
         let Some(Target::Task { computer, folder, .. }) = &self.target else { return };
         let from = Some((computer.clone(), folder.clone()));
         if self.from.is_some() && self.from != from {
+            let moved = self.from.as_ref().map(|(computer, _)| computer) != from.as_ref().map(|(computer, _)| computer);
             // Later, because this is called while the page is drawn.
-            cx.defer_in(window, |this, window, cx| this.forget_files(window, cx));
+            cx.defer_in(window, move |this, window, cx| this.forget_files(moved, window, cx));
         }
         self.from = from;
     }
 
-    /// Another project does not have the files that were chosen, so they are only words again.
-    fn forget_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Another project does not have the files that were chosen, so they are only words again. Those from elsewhere on this
+    /// computer stay until it is `moved` to another one.
+    fn forget_files(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
         let names: Vec<String> = text.tokens().iter().map(|token| token.token().id().to_string()).collect();
         let before = names.len();
         let files = {
             let mut drafts = self.shared.drafts();
-            names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(_))) && drafts.named.remove(name).is_some()).count()
+            names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(path)) if moved || !Path::new(path).is_absolute()) && drafts.named.remove(name).is_some()).count()
         };
         if before == 0 || files == 0 {
             return;
@@ -241,7 +252,7 @@ impl Chooser {
     }
 
     /// A text with its files and sessions as they were chosen.
-    pub fn content(&self, text: String) -> InputContent {
+    fn content(&self, text: String) -> InputContent {
         let plain = InputContent::new(text.clone());
         let drafts = self.shared.drafts();
         let named = mention::mentions(&text, &drafts.named).into_iter();
@@ -410,7 +421,8 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                vec![Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
+                let picture = Row::Add(Add::Picture, self.away().then(|| pictures::ONLY_HERE.into()));
+                vec![picture, Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
                 let files = self.files.iter().flatten().next();
@@ -424,7 +436,7 @@ impl Chooser {
                 begin.into_iter().chain(hold).map(Row::Command).collect()
             }
         };
-        self.selected = lit.and_then(|lit| self.rows.iter().position(|row| row.same(&lit))).unwrap_or(0);
+        self.selected = lit.and_then(|lit| self.rows.iter().position(|row| row.same(&lit))).or_else(|| self.rows.iter().position(|row| !row.off())).unwrap_or(0);
         self.arrange();
         self.show_lit();
         cx.notify();
@@ -561,6 +573,10 @@ impl Chooser {
             return true;
         }
         self.close(cx);
+        if matches!(row, Row::Add(Add::Picture, _)) {
+            self.browse(window, cx);
+            return true;
+        }
         let token = match &row {
             Row::File(file) => {
                 let (name, what) = (mention::mention(&file.path), Named::File(file.path.clone()));
@@ -665,12 +681,13 @@ impl Chooser {
         let (icon, name, beside, label) = match row {
             Row::Add(what, why) => {
                 let (icon, key) = match what {
+                    Add::Picture => (Lucide::Paperclip, ""),
                     Add::File => (Lucide::File, "@"),
                     Add::Session => (Lucide::MessageSquare, "#"),
                     Add::Command => (Lucide::SquareSlash, "/"),
                 };
                 let beside = why.clone().unwrap_or(key.into());
-                (Icon::new(icon), command::name(what.name(), Vec::new(), cx), Some((beside.clone().into_any_element(), String::new())), format!("{}, {beside}", what.name()))
+                (Icon::new(icon), command::name(what.name(), Vec::new(), cx), Some((beside.clone().into_any_element(), String::new())), [what.name(), &beside].join(", ").trim_end_matches(", ").to_string())
             }
             Row::Session(session, _) => {
                 let (place, ago) = command::about(session, &self.shared.kept());
@@ -788,6 +805,8 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     })).child(chooser.clone())
 }
 
+const ADDS: &str = "Add a picture, a file, a session or a command";
+
 /// The button at the start of the line below the text.
 pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElement {
     let (open, chooser) = (chooser.read(cx).open == Some(Open::Menu), chooser.clone());
@@ -799,7 +818,7 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElem
         .rounded(theme::SEND / 2.)
         .icon(Icon::new(IconName::Plus).with_size(theme::ICON).text_color(if enabled { quiet } else { quiet.opacity(0.4) }))
         .when(open, |b| b.bg(theme::idle(cx.theme())))
-        .accessibility_label("Add a file, a session or a command")
+        .accessibility_label(ADDS)
         .disabled(!enabled)
         .on_click(move |_, window, cx| {
             chooser.update(cx, |chooser, cx| {
@@ -813,7 +832,7 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElem
                 chooser.text.clone().update(cx, |text, cx| text.focus(window, cx));
             });
         });
-    if open { button.into_any_element() } else { tipped("Add a file, a session or a command", button).into_any_element() }
+    if open { button.into_any_element() } else { tipped(ADDS, button).into_any_element() }
 }
 
 /// Shows the chosen files and sessions as chips in the sentence. For the field they are one letter each, with the words that

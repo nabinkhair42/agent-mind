@@ -11,7 +11,7 @@ use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Step};
 use agentmind_desktop::live::Now;
 use agentmind_desktop::marks::Seen;
-use agentmind_desktop::pictures::split;
+use agentmind_desktop::pictures::{noted, split};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -290,8 +290,16 @@ impl Transcript {
         if self.pending == pending && self.tail.working == working {
             return;
         }
-        let row = |p: &Pending| Row { key: p.key, you: true, time: "Now".into(), body: shown(&p.text), ..Row::default() };
-        self.tail = Rc::new(Tail { sent: pending.iter().map(|p| (row(p), p.says.clone())).collect(), working });
+        let row = |p: &Pending| {
+            let text = noted(&p.text);
+            let (pictures, words) = split(&text);
+            if pictures > 0 {
+                self.rich.files.update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
+            }
+            Row { key: p.key, you: true, time: "Now".into(), body: shown(words), pictures, ..Row::default() }
+        };
+        let sent = pending.iter().map(row).zip(pending.iter().map(|p| p.says.clone())).collect();
+        self.tail = Rc::new(Tail { sent, working });
         self.pending = pending;
         let last = self.rows.len();
         self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(last..last + 1, cx));

@@ -5,7 +5,7 @@ use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::words::Notice;
-use agentmind_desktop::{queue, words};
+use agentmind_desktop::{pictures, queue, words};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::live_region::LiveRegion;
@@ -86,7 +86,10 @@ impl Composer {
         let about = if can_move { format!("{says}. Drag it to another place, or press Alt and an arrow key.") } else { says.clone() };
         let icon = div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(hint(about.into()));
         let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
-        let text = if open { secret::whole("followup", &followup.text, cx) } else { secret::line("followup", &followup.text.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
+        let said = pictures::noted(&followup.text);
+        let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
+        let text = if open { secret::whole("followup", said, cx) } else { secret::line("followup", &said.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
+        let picture = picture.then(|| h_flex().flex_none().h(theme::CODE_LINE).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet)));
         let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
         let fixed = words::fixed(followup);
         let refusal = followup.failed.as_deref().map(words::refusal);
@@ -99,14 +102,14 @@ impl Composer {
             .py_0()
             .px(theme::TIGHT)
             .aria_expanded(open)
-            .accessibility_label(format!("{says}{from}, {place}: {} {}", followup.text, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
+            .accessibility_label(format!("{says}{from}, {place}: {}{said} {}", if picture.is_some() && said != "Picture" { "Picture, " } else { "" }, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
             .child(
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .text_size(theme::BODY)
                     .line_height(theme::CODE_LINE)
-                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
+                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).children(picture).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
                     // A long reason would push the other rows out of the tray, so all of it comes with the text.
                     .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
                     // The mark says it too.

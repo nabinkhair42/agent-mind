@@ -1,6 +1,6 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
-use super::composer::chooser::{Chooser, Target, add_button, with_list};
+use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
 use super::composer::{field, known, problem, send_button, shelf, tipped, writing};
 use super::agent_menu::AgentMenu;
 use super::parts;
@@ -8,7 +8,7 @@ use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
 use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, ONLY_HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
@@ -93,17 +93,20 @@ impl NewTask {
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         // With the chips that it had.
-        let draft = chooser.read(cx).content(draft);
+        let (draft, _) = chooser.update(cx, |chooser, cx| chooser.show(&draft, cx));
         text.update(cx, |text, cx| text.set_value(draft, window, cx));
         let watch = vec![
-            cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
+            cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let text = text.read(cx).value().to_string();
+                    let text = this.chooser.read(cx).whole(cx);
                     if !text.is_empty() {
                         this.told = None;
                     }
-                    this.shared.drafts().write(DRAFT, text);
-                    this.shared.save_drafts(cx);
+                    // A task that starts is no draft, also when a picture was read only now.
+                    if this.stage == Stage::Writing {
+                        this.shared.drafts().write(DRAFT, text);
+                        this.shared.save_drafts(cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.start(window, cx),
@@ -281,14 +284,17 @@ impl NewTask {
     }
 
     fn obstacle(&self, cx: &App) -> Option<String> {
+        let text = self.chooser.read(cx).whole(cx);
         if self.forks() {
-            return task::too_long(&self.text.read(cx).value());
+            return task::too_long(&text);
         }
-        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &self.text.read(cx).value())
+        let away = self.at(cx)?.id != HERE && self.chooser.read(cx).has_pictures();
+        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text).or(away.then(|| ONLY_HERE.into()))
     }
 
     fn ready(&self, cx: &App) -> bool {
-        let written = !self.text.read(cx).value().trim().is_empty();
+        let chooser = self.chooser.read(cx);
+        let written = !chooser.whole(cx).trim().is_empty() && !chooser.adding();
         self.stage == Stage::Writing && written && (self.forks() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
     }
 
@@ -297,7 +303,7 @@ impl NewTask {
             return;
         }
         let Some(agent) = self.with(cx) else { return };
-        let text = self.text.read(cx).value().to_string();
+        let text = self.chooser.read(cx).whole(cx);
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
         let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
             (Some(session), ..) => {
@@ -373,6 +379,7 @@ impl NewTask {
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
         (self.stage, self.told) = (Stage::Writing, told);
         self.from.ended(true);
+        self.chooser.update(cx, |chooser, cx| chooser.show("", cx));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         cx.notify();
     }
@@ -382,7 +389,7 @@ impl NewTask {
         let agent = words::agent(self.with(cx)).unwrap_or_default();
         let next = if self.from.next.is_some() { " Your fork comes next." } else { "" };
         match &self.stage {
-            Stage::Writing => self.obstacle(cx),
+            Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
             Stage::Starting => {
                 let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
                 Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
@@ -483,14 +490,15 @@ impl Render for NewTask {
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))),
             );
         let focused = self.text.focus_handle(cx).is_focused(window);
-        let field = field(focused && self.ringed, cx)
-            .child(writing(&self.text, &self.chooser).aria_label(label).disabled(busy))
+        let field = boxed(&self.chooser, !busy, field(focused && self.ringed, cx), cx)
+            .children(pictures_row(&self.chooser, !busy, window, cx))
+            .child(writing(&self.text, &self.chooser, !busy).aria_label(label).disabled(busy))
             .child(line);
 
         let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
         let mark = icons::agentmind().with_size(theme::LOGO).text_color(theme.foreground);
         let above = v_flex().flex_none().h(window.viewport_size().height * 0.365).pb(theme::APART).justify_end().items_center().child(mark);
-        v_flex()
+        page(&self.chooser, !busy, v_flex())
             .id("new-task")
             .size_full()
             .child(header(div(), &self.shared, window, cx))
