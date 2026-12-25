@@ -233,6 +233,13 @@ fn a_line_is_plain_text() {
 }
 
 #[test]
+fn the_list_and_an_opened_session_do_not_wait_for_each_other() {
+    let graph = graph("connections");
+    let _opened = graph.store();
+    assert_eq!(graph.sessions(&LiveMap::new()).unwrap().len(), 3);
+}
+
+#[test]
 fn folders_that_are_gone_are_not_offered() {
     let graph = graph("folders");
     let found = folders(&graph.store().conn).unwrap();
@@ -263,9 +270,9 @@ fn a_worktree_does_not_take_the_place_of_its_project() {
     let mark = || Some((Some(main.clone()), Some("me/cart".to_string())));
     assert_eq!(marks(), [("session:b".to_string(), mark()), ("session:a".to_string(), None)]);
     place("a", &main, &text(&side));
-    assert_eq!((marks()[1].1.clone(), folder(&graph.store().conn, "session:a").unwrap()), (mark(), Some(side.clone())), "it moved there");
+    assert_eq!((marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()), (mark(), Some(side.clone())), "it moved there");
     std::fs::remove_dir_all(&side).unwrap();
-    assert_eq!((marks()[1].1.clone(), folder(&graph.store().conn, "session:a").unwrap()), (None, Some(main.clone())), "and that is gone");
+    assert_eq!((marks()[1].1.clone(), folder(&graph.main, "session:a").unwrap()), (None, Some(main.clone())), "and that is gone");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

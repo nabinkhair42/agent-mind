@@ -25,10 +25,12 @@ pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub(crate) use sub_agents::{SILENT, agent_state};
 pub use work::{Commit, changed, commits, files};
 
-/// Two connections, so a slow search never holds up opening a session.
+/// Three connections, so that neither a slow search nor a list that looks at the folders of all sessions holds up opening
+/// a session.
 pub struct Graph {
     pub main: Mutex<Store>,
     finder: Mutex<Store>,
+    list: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
     /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
@@ -37,11 +39,12 @@ pub struct Graph {
 
 impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
-        let (main, finder) = (Store::open(path)?, Store::open(path)?);
+        let (main, finder, list) = (Store::open(path)?, Store::open(path)?, Store::open(path)?);
         Ok(Self {
             main: Mutex::new(main),
             stop_search: finder.conn.get_interrupt_handle(),
             finder: Mutex::new(finder),
+            list: Mutex::new(list),
             latest_search: AtomicU64::new(0),
             latest: Mutex::default(),
         })
@@ -49,6 +52,11 @@ impl Graph {
 
     pub fn store(&self) -> MutexGuard<'_, Store> {
         held(&self.main)
+    }
+
+    /// For what looks at the disk while it reads the graph.
+    pub(crate) fn list(&self) -> MutexGuard<'_, Store> {
+        held(&self.list)
     }
 }
 

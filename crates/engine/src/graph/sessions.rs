@@ -4,7 +4,7 @@ use super::{Agent, Graph, Rights, Worktree};
 use agentmind::models::{self, Choice};
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{clip, held};
+use agentmind::store::{Store, clip, held};
 use agentmind::team::told_agent;
 use agentmind::turns::Why;
 use agentmind::worktree;
@@ -12,6 +12,7 @@ use agentmind_sync::LiveSession;
 use rusqlite::{Connection, OptionalExtension, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
@@ -121,7 +122,7 @@ pub struct Folder {
 impl Graph {
     /// Every session, latest activity first. Follow-ups are left for the caller to count.
     pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
-        let store = self.store();
+        let store = self.list();
         let sources = sources(&store.conn)?;
         let mut known = held(&self.latest);
         // The projects of every session first, from the few project nodes: a join from each session would look up
@@ -307,8 +308,11 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
 }
 
 /// Where a session on this computer runs. None when its transcript is not here.
-pub fn folder(conn: &Connection, session: &str) -> Result<Option<PathBuf>> {
-    conn.prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
-        .query_row([session], |r| Ok(place(r.get(0)?, r.get(1)?)))
-        .optional()
+pub fn folder(store: &Mutex<Store>, session: &str) -> Result<Option<PathBuf>> {
+    let found = held(store)
+        .conn
+        .prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
+        .query_row([session], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    Ok(found.map(|(cwd, worktree)| place(cwd, worktree)))
 }
