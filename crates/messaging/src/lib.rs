@@ -4,6 +4,7 @@ mod agents;
 mod ask;
 mod claude;
 mod codex;
+mod cut;
 pub mod github;
 mod local;
 mod opencode;
@@ -13,6 +14,7 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 pub use claude::{follow as claude_follow, in_shell};
+pub use cut::{edit, fork_at};
 pub use tell::{UNKNOWN, tell};
 
 use agentmind::ingest::Ingester;
@@ -933,7 +935,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
         Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
         Agent::OpenCode => {
-            let copy = opencode::fork(&homes.opencode, session)?;
+            let copy = opencode::fork(&homes.opencode, session, None)?;
             // Through the queue, so an answer that gets lost makes no second copy.
             enqueue(store, &copy, text)?;
             Ok(copy)

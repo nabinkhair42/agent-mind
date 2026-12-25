@@ -125,7 +125,15 @@ _Avoid_: New, unseen, notification
 
 **Fork**:
 A new session that goes on from another one with all it knows. The other one stays as it is.
-_Avoid_: Branch, duplicate
+_Avoid_: Duplicate
+
+**Branch**:
+A fork that knows the other session only up to one answer.
+_Avoid_: Rewind, checkpoint
+
+**Edit**:
+Sends other words in place of something the person wrote in a session. The work goes on in a new session, without that message and all that came after it. The old session stays as it is, and so do the files.
+_Avoid_: Rewrite, revert
 
 **Ask**:
 What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.

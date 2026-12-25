@@ -335,6 +335,16 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     Ok(None)
 }
 
+/// The message that comes after another one. None after the last one, and an error when that one is gone.
+pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
+    let Database { theirs, tables, .. } = Database::open(db)?.ok_or("OpenCode's database is gone.")?;
+    let mut rows = theirs.prepare(tables.messages)?;
+    let rows = rows.query_map((session, 0), |r| Ok((r.get(0).unwrap_or_default(), r.get(1).unwrap_or_default())))?.collect::<Result<Vec<_>, _>>()?;
+    let mut rows = rows.into_iter().skip_while(|(id, _): &(String, String)| id != message);
+    rows.next().ok_or("OpenCode does not know this message any more.")?;
+    Ok(rows.find(|(_, kind)| kind == "user" || kind == "assistant").map(|(id, _)| id))
+}
+
 /// The files that a person sent with one message, and the message as its rows have it.
 pub(crate) fn files(db: &Path, message: &str) -> Res<(Value, String)> {
     let Some((theirs, tables)) = connect(db)? else { return Ok(Default::default()) };

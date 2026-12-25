@@ -8,7 +8,7 @@ AgentMind depends on how other companies' programs behave, and those can change 
 |---|---|---|
 | Claude Code | `~/.claude/projects/<project>/<id>.jsonl` | the file name |
 | Claude Code subagents | deeper folders, below the parent session's folder | the parent folder's name |
-| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` | the last 36 characters of the name |
+| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` | the last 36 characters of the name, or those before the `_` in `rollout-<time>-<id>_<segment>.jsonl` |
 | OpenCode | `~/.local/share/opencode/opencode.db`, a SQLite database | the session's row |
 | GitHub Copilot, in the terminal and in VS Code | `~/.copilot/session-state/<id>/events.jsonl` | the folder's name |
 | Antigravity | `~/.gemini/<app>/brain/<id>/.system_generated/logs/`, where the app is `antigravity`, `antigravity-cli` or `antigravity-ide` | the folder below `brain` |
@@ -23,6 +23,7 @@ AgentMind depends on how other companies' programs behave, and those can change 
 Things that surprised us in real history:
 
 - Codex compresses a transcript to `rollout-….jsonl.zst` once it has not changed for seven days, and removes the plain file. When the session goes on, Codex unpacks the whole file again and appends to it. For a moment both files exist, and Codex reads the plain one. The text is the same in both, so the graph knows a transcript by its plain name. Open transcripts with `ingest::open`, which reads either.
+- A fork of Codex can hold only its new rows. The first row then has `history_base`: the id at the end of another file's name, and how many bytes of that file come before (`end_byte_offset`, which counts that file alone, also when it goes on from a third one). After an edit in Codex itself the same thread goes on in a new file, `…-<thread>_<segment>.jsonl`, that points back in the same way, or nowhere when the first message was edited. Older threads are copied whole. `src/rollout.rs` joins them, so `ingest::open` gives the whole conversation, and a file that was replaced is not read any more. Tried with 0.178.0.
 - Codex can import Claude Code history. Those copies carry the import date and made up about 80% of all messages. `~/.codex/external_agent_session_imports.json` lists many of them.
 - Not every "user" row was typed by a person: summaries, interruptions and tool output use the same row type.
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).
@@ -471,6 +472,25 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 - Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
+
+### At one message
+
+A branch and an edit begin with a copy that ends at one message (`crates/messaging/src/cut.rs`, [ADR 0015](adr/0015-a-copy-goes-on.md)). Everything here was tried with invented sessions, a made-up home folder and a stand-in for the model, on macOS with Claude Code 2.1.352, Codex 0.178.0 and OpenCode 2.6.4.
+
+| Agent | The copy | Documented in |
+|---|---|---|
+| Claude Code | `claude --safe-mode -p --resume <id> --resume-session-at=<uuid> --fork-session --session-id <new id> --permission-mode <the last one> --input-format stream-json --output-format stream-json --verbose`, with one row on stdin. `uuid` is the last row that stays: that of the answer, or the `parentUuid` of the message that is edited | the types of the Agent SDK 0.3.358, `resumeSessionAt` and `shouldQuery` |
+| Codex | `thread/fork` of `codex app-server`, with `lastTurnId` (stays) or `beforeTurnId` (goes) | what `codex app-server generate-ts --experimental` writes |
+| OpenCode | `POST /api/session/<id>/fork` with `{"before": <message>}`, which leaves that message out too | the server's own description of its interface |
+| Copilot, Antigravity, Kiro, Cursor | no documented way | |
+
+- **`claude --bg` ignores `--resume-session-at`** without a word and copies everything. Only `-p` knows it.
+- Claude Code saves a copy only when something is written into it. A user row with `"shouldQuery": false` and `"isSynthetic": true` does that and asks no model. It is stored with `isMeta`, so the reader leaves it out.
+- When a copy goes on whose last row is not an answer, Claude Code writes an answer of its own first: `No response requested.`, with the model `<synthetic>`. The reader leaves that out too.
+- The copy takes its mode from the row above, so without `--permission-mode` it would go on in `default`.
+- `beforeTurnId` of Codex is experimental: the client has to say `experimentalApi` when it begins. A turn can also be one that the thread itself was forked with. The copy keeps the folder, the model and the rights.
+- While the app server that made the copy ends, the copy counts as open. A message would go into a queue that nobody reads, so AgentMind waits for the end.
+- **OpenCode puts a note into each copy** (`<fork-notice>`). A first message with `"delivery": "queue"` waits until the model has answered that note alone. With `"steer"` both go into one turn, so AgentMind sends the first message to a copy that way.
 
 ## On Windows
 

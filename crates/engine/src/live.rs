@@ -498,6 +498,7 @@ mod tests {
 
         let app = Arc::new(App::open(folders.clone()).unwrap());
         app.agents.set_open(&format!("session:{lead}"), LiveSession { agent: "claude".into(), session: lead.into(), busy: Some(true), started_at: Some(1), needs_you: None, can_send: true, blocked: None, joins: false, paused: None });
+        assert_eq!(app.keeps_messages(&format!("session:{lead}")), Some("While it works"));
         let sub_agent = format!("subagent:{lead}/agent-abc123");
         let follow = |id: &str| {
             let (tell, told) = channel();

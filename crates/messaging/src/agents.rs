@@ -220,7 +220,7 @@ pub fn models(agent: Agent) -> Res<Vec<Model>> {
 fn claude_models() -> Res<Vec<Model>> {
     let args = ["--safe-mode", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
     let question = json!({"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}});
-    let answer = ask("claude", &args, &[question], |row| row["type"] == "control_response")?;
+    let answer = ask("claude", &args, &[question], QUICK, |row| row["type"] == "control_response")?;
     let listed = answer["response"]["response"]["models"].as_array().ok_or("Claude Code did not list its models in a form AgentMind can read.")?;
     let mut found: Vec<Model> = Vec::new();
     // `default` is what it does without a choice.
@@ -237,12 +237,9 @@ fn claude_models() -> Res<Vec<Model>> {
 
 /// `model/list` of the app server: the models of Codex's own picker.
 fn codex_models() -> Res<Vec<Model>> {
-    let questions = [
-        json!({"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "agentmind", "version": env!("CARGO_PKG_VERSION")}}}),
-        json!({"method": "initialized"}),
-        json!({"id": 1, "method": "model/list", "params": {}}),
-    ];
-    let answer = ask("codex", &["app-server"], &questions, |row| row["id"] == 1 && row["method"].is_null())?;
+    let [begin, begun] = client();
+    let questions = [begin, begun, json!({"id": 1, "method": "model/list", "params": {}})];
+    let answer = ask("codex", &["app-server"], &questions, QUICK, |row| row["id"] == 1 && row["method"].is_null())?;
     if let Some(why) = answer["error"]["message"].as_str() {
         return Err(format!("Codex did not list its models: {why}").into());
     }
@@ -261,14 +258,20 @@ fn ids(list: &Value, id: fn(&Value) -> &Value) -> Vec<String> {
     list.as_array().into_iter().flatten().filter_map(|item| id(item).as_str()).filter(|id| is_id(id)).map(String::from).collect()
 }
 
+/// What Codex's app server hears first. Only so does it take the turn before which a copy ends.
+pub(crate) fn client() -> [Value; 2] {
+    let client = json!({"name": "agentmind", "version": env!("CARGO_PKG_VERSION")});
+    [json!({"id": 0, "method": "initialize", "params": {"clientInfo": client, "capabilities": {"experimentalApi": true}}}), json!({"method": "initialized"})]
+}
+
 /// Writes one row of JSON for each question to a program, and returns the first row it prints that is the answer.
-fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value) -> bool) -> Res<Value> {
+pub(crate) fn ask(program: &str, args: &[&str], questions: &[Value], limit: Duration, answer: impl Fn(&Value) -> bool) -> Res<Value> {
     let mut child = launch(program, &|command| {
         // Not in a project, whose settings the program could read.
         command.args(args).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         Ok(())
     })?;
-    let deadline = Instant::now() + QUICK;
+    let deadline = Instant::now() + limit;
     let mut stdin = child.stdin.take();
     let rows: String = questions.iter().map(|question| format!("{question}\n")).collect();
     // It can have ended already. Then it prints nothing either.
@@ -277,8 +280,8 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
     let found = loop {
         match printed.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(chunk) if Instant::now() < deadline => bytes.extend(chunk),
-            Ok(_) | Err(RecvTimeoutError::Timeout) => break Err(format!("{program} did not list its models in time. Try again in a moment.")),
-            Err(RecvTimeoutError::Disconnected) => break Err(format!("{program} did not list its models. Update it, then try again.")),
+            Ok(_) | Err(RecvTimeoutError::Timeout) => break Err(format!("{program} did not answer in time. Try again in a moment.")),
+            Err(RecvTimeoutError::Disconnected) => break Err(format!("{program} did not answer. Update it, then try again.")),
         }
         let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
         let rows: Vec<u8> = bytes.drain(..whole).collect();

@@ -47,7 +47,7 @@ fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
     LiveSession { agent: Agent::Codex, session: id, cwd, busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
 }
 
-fn is_open(home: &Path, session: &str) -> bool {
+pub(crate) fn is_open(home: &Path, session: &str) -> bool {
     is_locked(&home.join("thread-writer-locks").join(format!("{session}.lock")))
 }
 

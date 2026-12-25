@@ -252,6 +252,10 @@ fn mode(modes: &[Mode]) -> &str {
     modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name)).unwrap_or(ASKS)
 }
 
+pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
+    Ok(mode(&modes(transcript)?).into())
+}
+
 /// The options that a background session was started with. Empty when there were none (tried with 2.1.352).
 // shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
 fn kept(transcript: &Path, row: &Value) -> Option<Vec<String>> {

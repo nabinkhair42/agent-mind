@@ -164,7 +164,7 @@ fn said(printed: &str) -> Option<Result<String, String>> {
 }
 
 /// What a program prints until it ends, to both of its outputs.
-fn run(program: &str, args: &[&str], folder: &Path, input: &str, limit: Duration) -> Res<(String, String)> {
+pub(crate) fn run(program: &str, args: &[&str], folder: &Path, input: &str, limit: Duration) -> Res<(String, String)> {
     let mut child = launch(program, &|command| {
         command.args(args).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         Ok(())

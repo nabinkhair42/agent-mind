@@ -297,10 +297,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 
     fs::write(root.join("silent"), "").unwrap();
-    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not list its models in time"));
+    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
     fs::remove_file(root.join("silent")).unwrap();
     fs::write(root.join("no-models"), "").unwrap();
-    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not list its models. Update it"));
+    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
     fs::remove_file(root.join("no-models")).unwrap();
     let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
         id: id.into(),
