@@ -300,7 +300,7 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             let found = app.computers().into_iter().find(|c| c.name == *name).ok_or("no such computer")?;
             app.remove(&found.id).map(|()| "removed".into())?
         }
-        // As two people do it: this one looks until it sees a computer of this name, then calls it or waits for its call.
+        // As two people do it: this one looks until it sees a computer of this name, then calls it and types its code, or shows one.
         ["find", name, part @ ("call" | "wait"), limit] => find(app, name, *part == "call", Duration::from_secs(number(limit)))?,
         ["stop"] => {
             app.stop();
@@ -340,18 +340,27 @@ fn find(app: &App, name: &str, calls: bool, limit: Duration) -> Res<String> {
             sleep(BLINK);
         }
     };
-    let row = |now: &Nearby| now.found.iter().find(|row| row.name == name).cloned();
-    let id = row(&wait("found", &|now| row(now).is_some())?).ok_or("it left")?.id;
-    if calls {
+    // Whoever types it reads it from the other one's screen.
+    let screen = |name: &str| Path::new(ROOT).join(name).join("code");
+    let code = if calls {
+        let row = |now: &Nearby| now.found.iter().find(|row| row.name == name).cloned();
+        let id = row(&wait("found", &|now| row(now).is_some())?).ok_or("it left")?.id;
         looking.connect(&id);
+        wait("asked for a code", &|now| matches!(now.step, Step::Typing { .. }))?;
+        let mut code = String::new();
+        while code.is_empty() && begun.elapsed() < limit {
+            sleep(BLINK);
+            code = fs::read_to_string(screen(name)).unwrap_or_default();
+        }
+        looking.code(&code);
+        code
     } else {
-        wait("called", &|now| row(now).is_some_and(|row| row.calls))?;
-        looking.compare(&id);
-    }
-    let Step::Comparing { digits, .. } = wait("compared", &|now| matches!(now.step, Step::Comparing { .. }))?.step else { return Err("no digits".into()) };
-    looking.answer(true);
+        let Step::Showing { code, .. } = wait("called", &|now| matches!(now.step, Step::Showing { .. }))?.step else { return Err("no code".into()) };
+        fs::write(screen(&app.nearby_name()?), &code)?;
+        code
+    };
     wait("connected", &|now| matches!(now.step, Step::Connected { .. }))?;
-    Ok(format!("{digits} {}", steps.join(", ")))
+    Ok(format!("{code} {}", steps.join(", ")))
 }
 
 fn graph_id(app: &App, session: &str) -> Res<String> {

@@ -1,6 +1,6 @@
 # 30: Connect computers nearby
 
-**What to build:** Two people on the same network connect their computers without copying text. Both open "Connect a computer" in Settings, see each other's computer by name, press Connect, compare six digits, and press "They match" on both. The invite stays for computers far apart.
+**What to build:** Two people on the same network connect their computers without copying text. Both open "Connect a computer" in Settings, see each other's computer by name, press Connect, and type the code that the other one shows (until 25 December 2026: compared six digits on both). The invite stays for computers far apart.
 
 **Blocked by:** A real Windows PC for the last check
 
@@ -88,9 +88,9 @@ The first try on 25 December 2026 found nothing on either side. [Issue 39](39-fi
 | 2 | PC | AgentMind > Settings > Computers > **Look for computers** | perhaps a question of Windows Firewall. Write down whether it came, and choose **Allow** |
 | 3 | Mac | the same button | perhaps the question about the local network. Choose **Allow** |
 | 4 | both | wait 15 seconds | each one shows the name of the other. Write down which side sees nothing |
-| 5 | Mac | **Connect** beside the PC | the PC says "Wants to connect". If the Mac says that the computer does not answer, write that down: the firewall let nothing in |
-| 6 | both | **Compare** on the PC, look at the digits on both, then **They match** on both | "Connected" on both within a minute |
-| 7 | Mac, then PC | remove the PC in the list on the Mac, and nothing on the PC. Then rows 2 to 6 again, but press **Connect on the PC** and Compare on the Mac | the same |
+| 5 | Mac | **Connect** beside the PC | the PC shows a code of six digits. If the Mac says that the computer does not answer, write that down: the firewall let nothing in |
+| 6 | Mac | type the code that the PC shows | "Connected" on both within a minute |
+| 7 | Mac, then PC | remove the PC in the list on the Mac, and nothing on the PC. Then rows 2 to 6 again, but press **Connect on the PC** and type the code of the Mac | the same |
 | 8 | PC | Windows Security > Firewall & network protection > Allow an app through firewall: take away both ticks of AgentMind. Rows 2 to 5 again, once with Connect on the Mac and once on the PC | write down what the page says after 15 seconds, and which direction works |
 | 9 | PC | give the ticks back and set the network to **Public**. Rows 2 to 5 again | as in row 8 |
 | 10 | PC | on a PC where AgentMind never ran, as a user who is not an administrator: rows 1 to 6 | write down whether the firewall question comes, and whether it connects |

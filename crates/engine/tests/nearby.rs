@@ -42,9 +42,9 @@ fn until(what: &str, right: impl Fn() -> bool) {
     println!("{:>8.2} s  {what}", begun.elapsed().as_secs_f32());
 }
 
-/// The id of the row with this name that calls, or that does not.
-fn row(look: &Looking, name: &str, calls: bool) -> Option<String> {
-    look.now().found.into_iter().find(|row| row.name == name && row.calls == calls).map(|row| row.id)
+/// The id of the row with this name.
+fn row(look: &Looking, name: &str) -> Option<String> {
+    look.now().found.into_iter().find(|row| row.name == name).map(|row| row.id)
 }
 
 #[test]
@@ -65,13 +65,11 @@ fn two_engines_find_and_join_each_other() {
     let (ana, ben) = (open(&root, "Test ana 2026"), open(&root, "Test ben"));
     assert_eq!(ana.nearby_name().unwrap(), "Test ana ####");
     let (at_ana, at_ben) = (ana.look_nearby().unwrap(), ben.look_nearby().unwrap());
-    until("both see each other", || row(&at_ana, "Test ben", false).is_some() && row(&at_ben, "Test ana ####", false).is_some());
-    at_ana.connect(&row(&at_ana, "Test ben", false).unwrap());
-    until("the call is there", || row(&at_ben, "Test ana ####", true).is_some());
-    at_ben.compare(&row(&at_ben, "Test ana ####", true).unwrap());
-    until("both show digits", || matches!((at_ana.now().step, at_ben.now().step), (Step::Comparing { digits: a, .. }, Step::Comparing { digits: b, .. }) if a == b));
-    at_ana.answer(true);
-    at_ben.answer(true);
+    until("both see each other", || row(&at_ana, "Test ben").is_some() && row(&at_ben, "Test ana ####").is_some());
+    at_ana.connect(&row(&at_ana, "Test ben").unwrap());
+    until("one asks for a code", || matches!(at_ana.now().step, Step::Typing { .. }));
+    let Step::Showing { code, .. } = at_ben.now().step else { panic!("the other one shows none") };
+    at_ana.code(&code);
     until("both are connected", || matches!((at_ana.now().step, at_ben.now().step), (Step::Connected { .. }, Step::Connected { .. })));
     let other = |app: &App| app.computers().into_iter().find(|c| c.id != HERE).map(|c| c.name);
     until("both list each other", || other(&ana).as_deref() == Some("Test ben") && other(&ben).as_deref() == Some("Test ana 2026"));

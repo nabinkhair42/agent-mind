@@ -1,4 +1,4 @@
-//! Finds computers on the same network, and lets two people connect theirs by comparing six digits.
+//! Finds computers on the same network, and connects two of them: one shows a code, and a person types it on the other.
 
 use crate::contact::{address, closed_with, other_version, possible, receive, send};
 use crate::hello::{self, Greeter, Log};
@@ -9,23 +9,24 @@ use agentmind::team::MAX_COMPUTERS;
 use data_encoding::BASE32_NOPAD;
 use iroh::endpoint::{Builder, Connection, ConnectionError, Incoming, PortmapperConfig, RecvStream, SendStream, VarInt, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use swarm_discovery::{Discoverer, Peer};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::task::JoinSet;
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
-pub(crate) const NEARBY: &[u8] = b"agentmind/nearby/1";
+pub(crate) const NEARBY: &[u8] = b"agentmind/nearby/2";
 /// What this computer is found under. Every program that uses iroh would find the usual name.
 const SERVICE: &str = "agentmind";
 /// The key of the text in an announcement that holds the name for people.
@@ -35,11 +36,11 @@ pub(crate) const MAX_ROWS: usize = 20;
 /// 40 KB of addresses once it is read, and up to 256 can be on their way, so the names take about
 /// 50 MB at the very most.
 pub(crate) const MAX_SEEN: usize = 500;
-/// Calls that wait for a person, and connections that have not said their name yet.
+/// Connections that have not said their name yet.
 pub(crate) const MAX_CALLS: usize = 8;
-/// Each comparison without a match can be a guess of somebody in the middle, with a chance of one in a million.
-const MAX_TRIES: usize = 3;
-pub(crate) const DIFFERS: VarInt = VarInt::from_u32(1);
+/// Each wrong code can be a guess of a stranger, with a chance of one in a million.
+pub(crate) const MAX_TRIES: usize = 3;
+pub(crate) const WRONG: VarInt = VarInt::from_u32(1);
 pub(crate) const BUSY: VarInt = VarInt::from_u32(2);
 pub(crate) const TOO_LONG: VarInt = VarInt::from_u32(3);
 pub(crate) const NOT_JOINED: VarInt = VarInt::from_u32(4);
@@ -48,7 +49,7 @@ pub(crate) const NOT_JOINED: VarInt = VarInt::from_u32(4);
 #[derive(Clone, Copy)]
 pub(crate) struct Times {
     pub(crate) visible: Duration,
-    /// For a person who has to press something.
+    /// For a person who has to type the code, each time.
     pub(crate) person: Duration,
     /// For the other computer to join. It tries three times, with 20 seconds each.
     pub(crate) join: Duration,
@@ -73,12 +74,10 @@ pub struct Nearby {
 /// A computer that looks too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
-    /// Names it for `connect` and `compare`. It changes each time that computer looks.
+    /// Names it for `connect`. It changes each time that computer looks.
     pub id: String,
     /// What it calls itself, with its digits hidden. Nothing has proved that the name is true.
     pub name: String,
-    /// It pressed Connect, and waits for Compare here.
-    pub calls: bool,
     /// The team already has a computer with this name.
     pub same_name: bool,
 }
@@ -89,42 +88,47 @@ pub enum Step {
     /// Nobody is being connected.
     #[default]
     Looking,
-    /// Waits until Compare is pressed on the computer with this id.
+    /// Waits for the computer with this id to show a code.
     Calling(String),
-    /// Both people compare the digits. Nothing in here is a text from the other side.
-    Comparing {
-        digits: String,
+    /// That computer shows a code, and `code` takes it here.
+    Typing {
         /// How many computers the team of this one has, with this one. 1 is no team.
         here: usize,
         there: usize,
         /// How many computers this one ever removed. They will be out of the other team too.
         removed: usize,
+        /// How many wrong codes were typed in this attempt.
+        wrong: usize,
     },
-    /// "They match" was pressed here, and not yet there.
-    Confirmed,
-    /// Both confirmed. From here on it finishes by itself, also when the page is closed.
+    /// Another computer called, and the person there types the code that this one shows. The name of that computer is not
+    /// told: it could hold another code, written in words.
+    Showing {
+        code: String,
+        here: usize,
+        there: usize,
+        removed: usize,
+    },
+    /// The code was right. From here on it finishes by itself, also when the page is closed.
     Connecting,
     /// Both are in one team now.
     Connected {
         /// The names of computers that dropped out of the team, because the other side had removed them.
         dropped: Vec<String>,
     },
-    /// Stays until the next `connect`, `compare` or `cancel`, as `Connected` does.
+    /// Stays until the next attempt or `cancel`, as `Connected` does.
     Failed(Why),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Why {
-    /// "They don't match" was pressed here.
-    Differs,
-    /// It was pressed on the other computer.
-    DiffersThere,
+    /// The code was wrong too often.
+    WrongCode,
     NoAnswer,
-    /// Too many wait there already.
+    /// It is connecting with somebody already.
     Busy,
-    /// The other computer cancelled or left before both had confirmed.
+    /// The other computer cancelled or left before the code was right.
     Stopped,
-    /// Nobody pressed a button for two minutes.
+    /// Nobody typed the code for two minutes.
     TooLong,
     OtherVersion,
     /// The other computer was to join this team and did not. Its screen says why.
@@ -137,14 +141,14 @@ pub enum Why {
 pub enum Over {
     /// Ten minutes have passed.
     Time,
-    /// Three comparisons ended without a match.
+    /// Three codes were wrong.
     Attempts,
     /// This computer cannot look for others. The reason, as a sentence.
     Broken(String),
 }
 
-/// Looks for computers, and is seen by them, for ten minutes or until this is dropped. An attempt that both people
-/// confirmed goes on after that. Nothing here waits, so the window can call all of it.
+/// Looks for computers, and is seen by them, for ten minutes or until this is dropped. An attempt with the right code
+/// goes on after that. Nothing here waits, so the window can call all of it.
 pub struct Looking {
     team: Arc<Team>,
     shown: Arc<Shown>,
@@ -153,8 +157,7 @@ pub struct Looking {
 
 enum Press {
     Connect(String),
-    Compare(String),
-    Answer(bool),
+    Code(String),
     Cancel,
 }
 
@@ -180,17 +183,12 @@ impl Looking {
         self.press(Press::Connect(id.into()));
     }
 
-    /// Starts to compare with a computer that calls.
-    pub fn compare(&self, id: &str) {
-        self.press(Press::Compare(id.into()));
+    /// The digits that the other computer shows. A space between them does not matter.
+    pub fn code(&self, code: &str) {
+        self.press(Press::Code(code.chars().filter(char::is_ascii_digit).collect()));
     }
 
-    /// Whether the digits are the same on both computers.
-    pub fn answer(&self, same: bool) {
-        self.press(Press::Answer(same));
-    }
-
-    /// Ends an attempt that not both have confirmed, or puts away how the last one ended.
+    /// Ends an attempt before the code was right, or puts away how the last one ended.
     pub fn cancel(&self) {
         self.press(Press::Cancel);
     }
@@ -208,14 +206,14 @@ impl Team {
         let name = shown_name(&self.name().await?);
         let path = self.data.join("finding.log");
         let log = tokio::task::spawn_blocking(move || Log::new(&path)).await?;
-        let finder = find(endpoint.clone(), name.clone(), log);
-        Ok(self.look(endpoint, name, finder, TIMES))
+        let finder = find(endpoint.clone(), name, log);
+        Ok(self.look(endpoint, finder, TIMES))
     }
 
-    pub(crate) fn look(self: &Arc<Self>, endpoint: Endpoint, name: String, finder: Finder, times: Times) -> Looking {
+    pub(crate) fn look(self: &Arc<Self>, endpoint: Endpoint, finder: Finder, times: Times) -> Looking {
         let (presses, pressed) = mpsc::unbounded_channel();
         let shown = Arc::new(Shown::default());
-        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), name, times, rows: Vec::new(), joined: Vec::new(), crowded: false, blocked: false, log: finder.log.clone(), tries: 0, team_names: Vec::new() };
+        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), times, rows: Vec::new(), joined: Vec::new(), crossed: None, declined: false, crowded: false, blocked: false, log: finder.log.clone(), team_names: Vec::new() };
         tokio::spawn(look.run(finder, pressed));
         Looking { team: self.clone(), shown, presses }
     }
@@ -372,12 +370,12 @@ impl Names {
     }
 }
 
-/// What the person sees, and what an attempt has already given away.
+/// What the person sees, and what the attempts have already given away.
 #[derive(Default)]
 struct Shown {
     now: Mutex<Nearby>,
-    /// This computer sent its random number, so the other side had its one guess.
-    spent: AtomicBool,
+    /// How often another computer could check a guess of the code. One that was right does not count.
+    guesses: AtomicUsize,
 }
 
 impl Shown {
@@ -387,6 +385,11 @@ impl Shown {
 
     fn connecting(&self) -> bool {
         held(&self.now).step == Step::Connecting
+    }
+
+    /// No further guess is allowed.
+    fn used_up(&self) -> bool {
+        self.guesses.load(Ordering::SeqCst) >= MAX_TRIES
     }
 }
 
@@ -420,7 +423,7 @@ fn why(conn: &Connection, e: Error) -> Why {
         return Why::TooLong;
     }
     match () {
-        _ if closed_with(conn, DIFFERS) => Why::DiffersThere,
+        _ if closed_with(conn, WRONG) => Why::WrongCode,
         _ if closed_with(conn, BUSY) => Why::Busy,
         _ if closed_with(conn, TOO_LONG) => Why::TooLong,
         _ if closed_with(conn, NOT_JOINED) => Why::NotJoinedThere,
@@ -428,13 +431,22 @@ fn why(conn: &Connection, e: Error) -> Why {
     }
 }
 
-/// Waits for the name of a computer that calls.
-async fn greet(incoming: Incoming) -> Option<(Line, String)> {
+/// What the computer that shows the code says, until the code was right.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Turn {
+    /// Its half of the key exchange. A second one means that the code was wrong.
+    Type(Vec<u8>),
+    /// With its own proof that it knows the code.
+    Right([u8; 32]),
+}
+
+/// Waits for a computer that calls to say how many its team has.
+async fn greet(incoming: Incoming) -> Option<(Line, usize)> {
     let greeting = async {
         let conn = incoming.await?;
         let (tx, mut rx) = conn.accept_bi().await?;
-        let name = receive(&mut rx, MAX_SHORT, HELLO_WAIT).await?;
-        Ok::<_, Error>((Line { conn, tx, rx }, name))
+        let size = receive(&mut rx, MAX_SHORT, HELLO_WAIT).await?;
+        Ok::<_, Error>((Line { conn, tx, rx }, size))
     };
     timeout(HELLO_WAIT, greeting).await.ok()?.ok()
 }
@@ -442,16 +454,14 @@ async fn greet(incoming: Incoming) -> Option<(Line, String)> {
 struct Row {
     id: EndpointId,
     name: String,
-    /// None when it was not found, but called.
     addr: Option<EndpointAddr>,
     /// Where the other way to find computers saw it.
     heard: Option<EndpointAddr>,
-    call: Option<(Line, AbortHandle)>,
 }
 
 struct Attempt {
     with: EndpointId,
-    answers: mpsc::UnboundedSender<bool>,
+    codes: mpsc::UnboundedSender<String>,
     work: Pin<Box<dyn Future<Output = Step> + Send>>,
 }
 
@@ -459,35 +469,36 @@ struct Look {
     team: Arc<Team>,
     endpoint: Endpoint,
     shown: Arc<Shown>,
-    name: String,
     times: Times,
     rows: Vec<Row>,
     /// Those that this looking already connected. They are not offered again.
     joined: Vec<EndpointId>,
+    /// The computer that this one calls, which called at the same moment.
+    crossed: Option<(Line, usize)>,
+    /// The person cancelled a call. A stranger could go on calling, so nobody else can call until the next looking.
+    declined: bool,
     crowded: bool,
     blocked: bool,
     log: Log,
-    /// Comparisons that did not end in a match.
-    tries: usize,
     team_names: Vec<String>,
 }
 
 impl Look {
     async fn run(mut self, finder: Finder, mut pressed: mpsc::UnboundedReceiver<Press>) {
         let (mut finder, mut attempt, mut over) = (Some(finder), None::<Attempt>, None);
-        let (mut greeting, mut waiting) = (JoinSet::new(), JoinSet::new());
+        let mut greeting = JoinSet::new();
         let (mut left, mut closed, end) = (false, false, Instant::now() + self.times.visible);
         let mut changes = self.team.changes();
         self.read_names().await;
         while !left || attempt.is_some() {
             tokio::select! {
                 press = pressed.recv(), if !left => match press {
-                    Some(Press::Connect(id)) if attempt.is_none() => attempt = self.start(&id, true),
-                    Some(Press::Compare(id)) if attempt.is_none() => attempt = self.start(&id, false),
-                    Some(Press::Connect(_) | Press::Compare(_)) => {}
-                    Some(Press::Answer(same)) => drop(attempt.as_ref().map(|attempt| attempt.answers.send(same))),
+                    Some(Press::Connect(id)) if attempt.is_none() => attempt = self.start(&id),
+                    Some(Press::Connect(_)) => {}
+                    Some(Press::Code(code)) => drop(attempt.as_ref().map(|attempt| attempt.codes.send(code))),
                     _ if self.shown.connecting() => {}
                     Some(Press::Cancel) => {
+                        self.declined |= matches!(held(&self.shown.now).step, Step::Showing { .. });
                         attempt = None;
                         self.ended(Step::Looking);
                     }
@@ -514,23 +525,21 @@ impl Look {
                     if greeting.len() < MAX_CALLS { drop(greeting.spawn(greet(incoming))) } else { incoming.refuse() }
                 }
                 Some(called) = greeting.join_next(), if !greeting.is_empty() => {
-                    if let Ok(Some((line, name))) = called && let Some(line) = self.called(line, name, &attempt, &mut waiting) {
-                        // Both pressed Connect. This one's own call ends.
-                        attempt = Some(self.answer(line));
+                    if let Ok(Some((line, size))) = called && let Some((line, size)) = self.called(line, size, &attempt) {
+                        // If both pressed Connect, this one's own call ends.
+                        attempt = Some(self.answer(line, size));
                     }
                 }
-                // One that called gave up, or waited too long.
-                Some(_) = waiting.join_next(), if !waiting.is_empty() => {}
                 step = async { attempt.as_mut().expect("asked only with one").work.as_mut().await }, if attempt.is_some() => {
                     let with = attempt.take().map(|attempt| attempt.with);
                     // When both pressed Connect, perhaps only the call of the other one gets through.
-                    let called = if step == Step::Failed(Why::NoAnswer) { self.take_call(with) } else { None };
+                    let called = self.crossed.take().filter(|(line, _)| step == Step::Failed(Why::NoAnswer) && line.conn.close_reason().is_none());
                     if let Some(id) = with.filter(|_| matches!(step, Step::Connected { .. })) {
                         self.joined.push(id);
                         self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| (row.addr, row.heard) = (None, None));
                     }
                     match called {
-                        Some(line) => attempt = Some(self.answer(line)),
+                        Some((line, size)) => attempt = Some(self.answer(line, size)),
                         None => self.ended(step),
                     }
                 }
@@ -541,7 +550,7 @@ impl Look {
             if left && !self.shown.connecting() {
                 attempt = None;
             }
-            if self.tries >= MAX_TRIES {
+            if attempt.is_none() && self.shown.used_up() {
                 over = over.or(Some(Over::Attempts));
             }
             if over.is_some() || left {
@@ -555,25 +564,20 @@ impl Look {
                 }
             }
             let with = attempt.as_ref().map(|attempt| attempt.with);
-            for row in &mut self.rows {
-                row.call.take_if(|(line, _)| line.conn.close_reason().is_some());
-            }
             if let Some(finder) = &finder {
                 let calling = with.filter(|_| matches!(held(&self.shown.now).step, Step::Calling(_)));
                 finder.calling.send_if_modified(|now| std::mem::replace(now, calling) != calling);
             }
-            self.rows.retain(|row| row.addr.is_some() || row.heard.is_some() || row.call.is_some() || with == Some(row.id));
-            self.show(with, &over);
+            self.rows.retain(|row| row.addr.is_some() || row.heard.is_some() || with == Some(row.id));
+            self.show(&over);
         }
     }
 
-    fn show(&self, with: Option<EndpointId>, over: &Option<Over>) {
+    fn show(&self, over: &Option<Over>) {
         let mut now = held(&self.shown.now);
-        let compares = with.filter(|_| now.step == Step::Looking);
         let found = |row: &Row| Found {
             id: row.id.to_string(),
             name: row.name.clone(),
-            calls: row.call.is_some() || compares == Some(row.id),
             same_name: self.team_names.contains(&row.name),
         };
         now.found = self.rows.iter().take(MAX_ROWS).map(found).collect();
@@ -595,79 +599,58 @@ impl Look {
         let addr = possible(addr, &HashSet::new(), MAX_ADDRESSES);
         // The name stays, or a row could turn into somebody else.
         let ix = self.rows.iter().position(|row| row.id == addr.id).unwrap_or_else(|| {
-            self.rows.push(Row { id: addr.id, name: shown_name(name), addr: None, heard: None, call: None });
+            self.rows.push(Row { id: addr.id, name: shown_name(name), addr: None, heard: None });
             self.rows.len() - 1
         });
         let row = &mut self.rows[ix];
         *if heard { &mut row.heard } else { &mut row.addr } = Some(addr);
     }
 
-    /// A computer calls, which only marks its row. Returns the line when this computer calls that one too and its own call
-    /// gives way: the smaller key wins, so that both choose the same.
-    fn called(&mut self, line: Line, name: String, attempt: &Option<Attempt>, waiting: &mut JoinSet<()>) -> Option<Line> {
+    /// A computer calls. Returns it if it gets a code now. When this one calls that one too, the call of the smaller key
+    /// counts, so that both choose the same.
+    fn called(&mut self, line: Line, size: usize, attempt: &Option<Attempt>) -> Option<(Line, usize)> {
+        if attempt.is_none() && !self.declined {
+            return Some((line, size));
+        }
         let id = line.conn.remote_id();
-        let crossing = attempt.as_ref().is_some_and(|attempt| attempt.with == id);
-        let calling = matches!(held(&self.shown.now).step, Step::Calling(_)) && !self.shown.spent.load(Ordering::SeqCst);
-        let at = self.rows.iter().position(|row| row.id == id);
-        let calls = self.rows.iter().filter(|row| row.call.is_some()).count();
-        let hidden = at.unwrap_or(self.rows.len()) >= MAX_ROWS;
-        self.crowded |= hidden;
-        if hidden || calls >= MAX_CALLS || crossing && !calling || at.is_some_and(|at| self.rows[at].call.is_some()) {
-            line.conn.close(BUSY, b"");
-            return None;
-        }
+        let crossing = attempt.as_ref().is_some_and(|attempt| attempt.with == id) && matches!(held(&self.shown.now).step, Step::Calling(_));
         if crossing && id < self.endpoint.id() {
-            return Some(line);
+            return Some((line, size));
         }
-        let (conn, person) = (line.conn.clone(), self.times.person);
-        let watch = waiting.spawn(async move {
-            if timeout(person, conn.closed()).await.is_err() {
-                conn.close(TOO_LONG, b"");
-            }
-        });
-        let call = Some((line, watch));
-        match at {
-            Some(at) => self.rows[at].call = call,
-            None => self.rows.push(Row { id, name: shown_name(&name), addr: None, heard: None, call }),
+        if crossing && self.crossed.is_none() {
+            self.crossed = Some((line, size));
+        } else {
+            line.conn.close(BUSY, b"");
         }
         None
     }
 
-    fn take_call(&mut self, id: Option<EndpointId>) -> Option<Line> {
-        let (line, watch) = self.rows.iter_mut().find(|row| Some(row.id) == id)?.call.take()?;
-        watch.abort();
-        Some(line)
-    }
-
-    /// Compares with a computer that calls. Calls it otherwise, if the person pressed Connect.
-    fn start(&mut self, id: &str, connect: bool) -> Option<Attempt> {
+    fn start(&self, id: &str) -> Option<Attempt> {
         let id = id.parse().ok()?;
-        if let Some(line) = self.take_call(Some(id)) {
-            return Some(self.answer(line));
-        }
-        let row = self.rows.iter().find(|row| row.id == id).filter(|row| connect && (row.addr.is_some() || row.heard.is_some()))?;
+        let row = self.rows.iter().find(|row| row.id == id).filter(|row| row.addr.is_some() || row.heard.is_some())?;
         let addr = EndpointAddr::from_parts(id, [&row.heard, &row.addr].into_iter().flatten().flat_map(|addr| addr.addrs.clone()));
         self.shown.step(Step::Calling(id.to_string()));
         Some(self.attempt(id, |talk| Box::pin(talk.call(addr))))
     }
 
-    fn answer(&self, line: Line) -> Attempt {
+    fn answer(&mut self, line: Line, there: usize) -> Attempt {
+        self.crossed = None;
         self.shown.step(Step::Looking);
-        self.attempt(line.conn.remote_id(), |talk| Box::pin(talk.answer(line)))
+        self.attempt(line.conn.remote_id(), |talk| Box::pin(talk.answer(line, there)))
     }
 
     fn attempt(&self, with: EndpointId, work: impl FnOnce(Talk) -> Pin<Box<dyn Future<Output = Step> + Send>>) -> Attempt {
-        let (answers, answered) = mpsc::unbounded_channel();
-        let talk = Talk { team: self.team.clone(), endpoint: self.endpoint.clone(), shown: self.shown.clone(), name: self.name.clone(), times: self.times, answered };
-        Attempt { with, answers, work: work(talk) }
+        let (codes, typed) = mpsc::unbounded_channel();
+        let talk = Talk { team: self.team.clone(), endpoint: self.endpoint.clone(), shown: self.shown.clone(), times: self.times, typed };
+        Attempt { with, codes, work: work(talk) }
     }
 
     fn ended(&mut self, step: Step) {
-        self.tries += usize::from(self.shown.spent.swap(false, Ordering::SeqCst));
+        self.crossed = None;
         match &step {
             Step::Connected { .. } => self.log.say("Connecting: done".into()),
             // Its text can have names.
-            Step::Failed(Why::NotJoined(_)) => self.log.say("Connecting: the digits were the same, but it did not join".into()),
+            Step::Failed(Why::NotJoined(_)) => self.log.say("Connecting: the code was right, but it did not join".into()),
             Step::Failed(why) => self.log.say(format!("Connecting: {why:?}")),
             _ => {}
         }
@@ -680,10 +663,9 @@ struct Talk {
     team: Arc<Team>,
     endpoint: Endpoint,
     shown: Arc<Shown>,
-    name: String,
     times: Times,
-    /// What the person said about the digits.
-    answered: mpsc::UnboundedReceiver<bool>,
+    /// The codes that the person typed.
+    typed: mpsc::UnboundedReceiver<String>,
 }
 
 impl Talk {
@@ -696,18 +678,11 @@ impl Talk {
             };
             let (tx, rx) = conn.open_bi().await.map_err(|e| why(&conn, e.into()))?;
             let mut line = Line { conn, tx, rx };
-            line.say(&self.name).await?;
-            let promise: [u8; 32] = line.hear(self.times.person).await?;
-            let (mine, (here, removed)) = (number(), self.sizes().await?);
-            self.shown.spent.store(true, Ordering::SeqCst);
-            line.say(&(mine, here)).await?;
-            let (theirs, there) = line.hear(HELLO_WAIT).await?;
-            let (caller, called) = (self.endpoint.id(), line.conn.remote_id());
-            if commitment(&called, &caller, &theirs) != promise {
-                return Err(Why::Stopped);
-            }
-            let digits = digits(&caller, &called, &mine, &theirs);
-            self.agree(&mut line, Step::Comparing { digits, here, there: real(there)?, removed }).await?;
+            let (here, removed) = self.sizes().await?;
+            line.say(&here).await?;
+            // It may be calling this one too, and answers only once its own call failed.
+            let there = real(line.hear(CONNECT_WAIT + HELLO_WAIT).await?)?;
+            self.type_code(&mut line, here, there, removed).await?;
             let invite: String = line.hear(MESSAGE_WAIT).await?;
             // It opens its firewall for these. An older one does not listen.
             if let Ok(endpoint) = self.team.endpoint().await {
@@ -722,17 +697,13 @@ impl Talk {
         done.await.map_or_else(Step::Failed, |()| Step::Connected { dropped: Vec::new() })
     }
 
-    async fn answer(mut self, mut line: Line) -> Step {
+    async fn answer(self, mut line: Line, there: usize) -> Step {
         let done = async {
-            let (caller, called, mine) = (line.conn.remote_id(), self.endpoint.id(), number());
-            // Fixed before this computer sees the other number, or either side could try numbers until the digits fit.
-            line.say(&commitment(&called, &caller, &mine)).await?;
-            let (theirs, there) = line.hear(HELLO_WAIT).await?;
             let (there, (here, removed)) = (real(there)?, self.sizes().await?);
-            self.shown.spent.store(true, Ordering::SeqCst);
-            line.say(&(mine, here)).await?;
-            let digits = digits(&caller, &called, &theirs, &mine);
-            self.agree(&mut line, Step::Comparing { digits, here, there, removed }).await?;
+            line.say(&here).await?;
+            let code = new_code();
+            self.shown.step(Step::Showing { code: code.clone(), here, there, removed });
+            self.show_code(&mut line, &code).await?;
             let invite = self.team.invite().await.map_err(|e| {
                 line.conn.close(NOT_JOINED, b"");
                 not_joined(e)
@@ -752,7 +723,7 @@ impl Talk {
         done.await.map_or_else(Step::Failed, |()| Step::Connected { dropped: Vec::new() })
     }
 
-    /// Lets the other computer through the firewall of this one while it joins. Both people confirmed it before.
+    /// Lets the other computer through the firewall of this one while it joins. It knew the code.
     async fn let_in(&self, rx: &mut RecvStream) {
         if let (Ok(addr), Ok(endpoint)) = (receive(rx, MAX_SHORT, MESSAGE_WAIT).await, self.team.endpoint().await) {
             let addr = possible(addr, &HashSet::new(), MAX_ADDRESSES);
@@ -784,46 +755,95 @@ impl Talk {
         sizes.await.map_err(not_joined)
     }
 
-    /// Shows the digits, and waits until both people confirmed them.
-    async fn agree(&mut self, line: &mut Line, comparing: Step) -> Result<(), Why> {
-        // Pressed before there was anything to compare.
-        while self.answered.try_recv().is_ok() {}
-        self.shown.step(comparing);
-        let Line { conn, tx, rx } = line;
-        let hears = receive::<bool>(rx, MAX_SHORT, self.times.person);
-        let late = sleep(self.times.person);
-        tokio::pin!(hears, late);
-        let (mut here, mut there) = (false, false);
-        while !(here && there) {
-            tokio::select! {
-                same = self.answered.recv() => match same {
-                    Some(true) if here => {}
-                    Some(true) => {
-                        here = true;
-                        self.shown.step(Step::Confirmed);
-                        send(tx, &true).await.map_err(|e| why(conn, e))?;
-                    }
-                    _ => {
-                        conn.close(DIFFERS, b"");
-                        return Err(Why::Differs);
-                    }
-                },
-                heard = &mut hears, if !there => match heard {
-                    Ok(true) => there = true,
-                    Ok(false) => return Err(Why::Stopped),
-                    Err(e) => return Err(why(conn, e)),
-                },
-                e = conn.closed(), if there => return Err(why(conn, e.into())),
-                _ = &mut late => {
-                    conn.close(TOO_LONG, b"");
+    /// Lets the person type the code that the other computer shows, until it is right.
+    async fn type_code(&mut self, line: &mut Line, here: usize, there: usize, removed: usize) -> Result<(), Why> {
+        let (shows, types) = (line.conn.remote_id(), self.endpoint.id());
+        // The other computer makes the code by itself, and checks one at once.
+        let (mut turn, mut wrong) = (line.hear(HELLO_WAIT).await?, 0);
+        loop {
+            let Turn::Type(theirs) = turn else { return Err(Why::Stopped) };
+            // Typed before there was a field for it.
+            while self.typed.try_recv().is_ok() {}
+            self.shown.step(Step::Typing { here, there, removed, wrong });
+            let code = tokio::select! {
+                code = self.typed.recv() => code.ok_or(Why::Stopped)?,
+                e = line.conn.closed() => return Err(why(&line.conn, e.into())),
+                () = sleep(self.times.person) => {
+                    line.conn.close(TOO_LONG, b"");
                     return Err(Why::TooLong);
                 }
+            };
+            let (half, mine) = Half::typed(&code, &shows, &types);
+            let (proof, expected) = half.proofs(&theirs).ok_or(Why::Stopped)?;
+            // With the proof, whoever is there can check one guess.
+            self.shown.guesses.fetch_add(1, Ordering::SeqCst);
+            line.say(&(mine, proof)).await?;
+            turn = match line.hear(HELLO_WAIT).await? {
+                Turn::Right(proof) if proof == expected => break,
+                // It only says that the code was right.
+                Turn::Right(_) => return Err(Why::Stopped),
+                Turn::Type(_) if self.shown.used_up() => {
+                    line.conn.close(WRONG, b"");
+                    return Err(Why::WrongCode);
+                }
+                again => again,
+            };
+            wrong += 1;
+        }
+        self.agreed();
+        Ok(())
+    }
+
+    /// Waits until the code was typed on the other computer.
+    async fn show_code(&self, line: &mut Line, code: &str) -> Result<(), Why> {
+        let (shows, types) = (self.endpoint.id(), line.conn.remote_id());
+        loop {
+            let (half, mine) = Half::shown(code, &shows, &types);
+            line.say(&Turn::Type(mine)).await?;
+            let (theirs, proof): (Vec<u8>, [u8; 32]) = line.hear(self.times.person).await?;
+            self.shown.guesses.fetch_add(1, Ordering::SeqCst);
+            match half.proofs(&theirs) {
+                Some((expected, mine)) if proof == expected => {
+                    line.say(&Turn::Right(mine)).await?;
+                    self.agreed();
+                    return Ok(());
+                }
+                _ if self.shown.used_up() => {
+                    line.conn.close(WRONG, b"");
+                    return Err(Why::WrongCode);
+                }
+                _ => {}
             }
         }
-        self.shown.spent.store(false, Ordering::SeqCst);
+    }
+
+    fn agreed(&self) {
+        self.shown.guesses.fetch_sub(1, Ordering::SeqCst);
         held(&self.team.dropped).clear();
         self.shown.step(Step::Connecting);
-        Ok(())
+    }
+}
+
+/// One side of a key exchange that works only if both sides have the same code (SPAKE2). Somebody who listens learns nothing
+/// about the code, and somebody in the middle can try one code each time. It holds for the keys of these two computers only.
+pub(crate) struct Half(Spake2<Ed25519Group>);
+
+impl Half {
+    pub(crate) fn shown(code: &str, shows: &EndpointId, types: &EndpointId) -> (Self, Vec<u8>) {
+        let (half, message) = Spake2::start_a(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
+        (Self(half), message)
+    }
+
+    pub(crate) fn typed(code: &str, shows: &EndpointId, types: &EndpointId) -> (Self, Vec<u8>) {
+        let (half, message) = Spake2::start_b(&Password::new(code), &Identity::new(shows.as_bytes()), &Identity::new(types.as_bytes()));
+        (Self(half), message)
+    }
+
+    /// How the computer where the code was typed proves that it has the same key, and how the one that shows it does.
+    pub(crate) fn proofs(self, theirs: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+        let key = self.0.finish(theirs).ok()?;
+        let proof = |who: &[u8]| Sha256::new().chain_update(b"agentmind/nearby/2 ").chain_update(who).chain_update(&key).finalize().into();
+        Some((proof(b"typed"), proof(b"shown")))
     }
 }
 
@@ -836,20 +856,9 @@ fn real(size: usize) -> Result<usize, Why> {
     if (1..=MAX_COMPUTERS as usize).contains(&size) { Ok(size) } else { Err(Why::Stopped) }
 }
 
-/// 256 random bits.
-fn number() -> [u8; 32] {
-    SecretKey::generate().to_bytes()
-}
-
-pub(crate) fn commitment(called: &EndpointId, caller: &EndpointId, number: &[u8; 32]) -> [u8; 32] {
-    let hash = Sha256::new().chain_update(b"agentmind/nearby/1 commitment");
-    hash.chain_update(called).chain_update(caller).chain_update(number).finalize().into()
-}
-
-/// The digits that both people compare. Somebody in the middle has other keys, so theirs differ.
-pub(crate) fn digits(caller: &EndpointId, called: &EndpointId, first: &[u8; 32], second: &[u8; 32]) -> String {
-    let hash = Sha256::new().chain_update(b"agentmind/nearby/1 digits");
-    let hash: [u8; 32] = hash.chain_update(caller).chain_update(called).chain_update(first).chain_update(second).finalize().into();
-    let start = hash.first_chunk().map_or(0, |start| u64::from_be_bytes(*start));
+/// Six random digits.
+fn new_code() -> String {
+    let random = SecretKey::generate().to_bytes();
+    let start = random.first_chunk().map_or(0, |start| u64::from_be_bytes(*start));
     format!("{:06}", start % 1_000_000)
 }

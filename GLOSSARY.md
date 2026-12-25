@@ -179,9 +179,9 @@ _Avoid_: Delete, disconnect, forget
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.
 _Avoid_: Scan, discover, pair
 
-**Compare**:
-To check that two computers show the same six digits, before they connect.
-_Avoid_: Verify, pair
+**Code**:
+The six digits that one computer shows and a person types on the other one, to connect the two.
+_Avoid_: PIN, password, passkey
 
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.
