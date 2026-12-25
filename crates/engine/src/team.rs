@@ -167,7 +167,7 @@ impl Others {
     /// Takes over how the team is now, and notes whether the board has to show something else.
     async fn look(&self, team: &Team) -> sync::Res<()> {
         let now = (team.computers().await?, team.reach().await);
-        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.live.clone())).collect::<Vec<_>>();
+        let shown = |all: &[Near]| all.iter().map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.mine, n.live.clone())).collect::<Vec<_>>();
         let new = shown(&now.0);
         let old = std::mem::replace(&mut *held(&self.near), now);
         if shown(&old.0) != new {
@@ -361,6 +361,10 @@ struct Offer {
 const OFFER: Duration = Duration::from_secs(10 * 60);
 
 impl Handler for Here {
+    fn trusts(&self, peer: &Peer) -> bool {
+        held(&self.store).is_mine(&peer.id).unwrap_or(false)
+    }
+
     fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
         let store = held(&self.store);
         let sources = graph::sources(&store.conn).map_err(app::text)?;
@@ -535,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_computer_that_forgot_this_one_is_new_only_once() {
-        let near = |link| [Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, link, live: Live::default() }];
+        let near = |link| [Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, mine: false, link, live: Live::default() }];
         let mut gone = HashSet::new();
         let new = [Link::Online, Link::Removed, Link::Removed, Link::Online, Link::Removed].map(|link| newly_gone(&near(link), &mut gone).len());
         assert_eq!(new, [0, 1, 0, 0, 1]);

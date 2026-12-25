@@ -397,14 +397,18 @@ fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
+/// Who sent something, for a person to read. The id of an agent session tells them nothing, and there is little room.
+pub fn sender(name: &str) -> String {
+    let name = secrets::clean(name).to_string();
+    name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40)))
+}
+
 fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Option<Followup> {
     if q.status == "sent" {
         return None;
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
-    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
-    // The id of an agent session tells a person nothing, and there is little room.
-    let from = from.map(|name| name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40))));
+    let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(sender(name)), words));
     // The lines of its pictures stay for the person who edits it, and the window shows none of them.
     let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
@@ -460,7 +464,8 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
         ingester = folders.reader();
     }
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
-    let mut uncounted = true;
+    // When to count more tokens of old sessions. None when all are counted.
+    let (mut count_at, mut unread) = (Some(Instant::now()), HashSet::new());
     loop {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&agents.reading).asked {
@@ -589,13 +594,22 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
             worked(if first { &messaging::ASKED } else { &updated });
         }
         // After all else, and a little each time, so that what happens now is still read at once.
-        if !more && uncounted {
-            uncounted = safely(|| usage::fill(&mut store, Duration::from_secs(1))).unwrap_or_else(|e| {
-                eprintln!("agentmind: could not count the tokens of old sessions: {e}");
-                false
-            });
+        let due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+        if !more && due(count_at) {
+            count_at = match safely(|| usage::fill(&mut store, Duration::from_secs(1), &mut unread)) {
+                Ok(true) => count_at,
+                Ok(false) if unread.is_empty() => None,
+                Ok(false) => {
+                    unread.clear();
+                    Some(Instant::now() + RETRY)
+                }
+                Err(e) => {
+                    eprintln!("agentmind: could not count the tokens of old sessions: {e}");
+                    None
+                }
+            };
         }
-        if !more && !wait(woken, if uncounted { Duration::from_millis(110) } else { LOOK }) {
+        if !more && !wait(woken, if due(count_at) { Duration::from_millis(110) } else { LOOK }) {
             return Ok(());
         }
     }

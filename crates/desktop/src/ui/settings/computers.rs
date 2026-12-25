@@ -3,7 +3,7 @@
 mod nearby;
 
 use super::super::parts::{self, Tone};
-use super::super::{Back, Shared, now, session_menu::{loses, roomy}};
+use super::super::{Back, Shared, now, session_menu::{loses, roomy, row as menu_row}};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
@@ -24,6 +24,8 @@ const CONNECTED: Duration = Duration::from_secs(20);
 enum Act {
     Disconnect,
     Reconnect,
+    /// Whether it is the person's own.
+    Mine(bool),
     Remove,
 }
 
@@ -324,6 +326,19 @@ impl Computers {
         });
     }
 
+    /// Agents then do what comes from there without a second thought, so the person says so on purpose.
+    fn ask_if_mine(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (this, id) = (this.clone(), id.clone());
+            let about = "Agents here then take its prompts as if you typed them on this device. Do the same on the other device, so that it works both ways.";
+            parts::asking(alert, format!("Is {name} your own device?"), about, "It is mine", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Mine(true), window, cx));
+                true
+            })
+        });
+    }
+
     fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
         self.doing = Some((id.clone(), act, None));
@@ -334,12 +349,14 @@ impl Computers {
                 match act {
                     Act::Disconnect => backend.disconnect(&asked),
                     Act::Reconnect => backend.reconnect(&asked),
+                    Act::Mine(mine) => backend.set_mine(&asked, mine),
                     Act::Remove => backend.remove(&asked),
                 }
             });
             let not = match act {
                 Act::Disconnect => "It was not disconnected.",
                 Act::Reconnect => "It was not connected.",
+                Act::Mine(_) => "Nothing was changed.",
                 Act::Remove => "It was not removed.",
             };
             let failed = done.await.err().map(|e| format!("{not} {e}"));
@@ -400,7 +417,7 @@ impl Computers {
                 Some(Act::Disconnect) => "Disconnecting",
                 Some(Act::Reconnect) => "Connecting",
                 Some(Act::Remove) => "Removing",
-                None => word,
+                Some(Act::Mine(_)) | None => word,
             };
             let reconnect = (link == Link::Disconnected).then(|| {
                 let (id, name) = (other.id.clone(), format!("Reconnect {}", other.name));
@@ -412,9 +429,19 @@ impl Computers {
             let working = matches!(busy, Some(Act::Disconnect | Act::Remove));
             let more = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some()).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let (this, asked) = (this.clone(), asked.clone());
+                let mine = {
+                    let (this, asked) = (this.clone(), asked.clone());
+                    menu_row((if asked.mine { "Not my device" } else { "My device" }, assets::IconName::Laptop.into()), "", None, None).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| match asked.mine {
+                            true => this.act(asked.id.clone(), Act::Mine(false), window, cx),
+                            false => this.ask_if_mine(&asked, window, cx),
+                        });
+                    })
+                };
+                let menu = menu.item(mine);
                 let menu = if apart { menu } else {
                     let (this, id) = (this.clone(), asked.id.clone());
-                    menu.item(PopupMenuItem::new("Disconnect").icon(roomy(Icon::new(assets::IconName::Unplug))).on_click(move |_, window, cx| {
+                    menu.item(menu_row(("Disconnect", assets::IconName::Unplug.into()), "", None, None).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Disconnect, window, cx));
                     }))
                 };
@@ -423,6 +450,7 @@ impl Computers {
                 }))
             });
             let state = h_flex().gap(theme::NEAR).children(reconnect).child(state(word, &link, cx)).child(more);
+            let note = if other.mine { format!("Your device · {note}") } else { note };
             let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
@@ -433,7 +461,7 @@ impl Computers {
         }
         let button = match self.connecting {
             true => quiet_button("connect", "Done", cx),
-            false => parts::main("connect", "Connect a device"),
+            false => parts::main("connect", "Connect a device").icon(assets::IconName::Plug),
         };
         let button = parts::small(button).on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;

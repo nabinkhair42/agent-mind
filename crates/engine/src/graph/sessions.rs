@@ -1,0 +1,318 @@
+//! The list of sessions, with the state and the latest line of each, and the projects and folders they work in.
+
+use super::{Agent, Graph, Rights, Worktree};
+use agentmind::models::{self, Choice};
+use agentmind::pictures;
+use agentmind::secrets::clean;
+use agentmind::store::{Store, clip, held};
+use agentmind::team::told_agent;
+use agentmind::turns::Why;
+use agentmind::worktree;
+use agentmind_sync::LiveSession;
+use rusqlite::{Connection, OptionalExtension, Result};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum State {
+    Working,
+    Ready,
+    /// Open, but the agent does not say whether it is busy.
+    Open,
+    Finished,
+    /// The computer it is on cannot be reached, so this one cannot tell.
+    Elsewhere,
+    /// AgentMind has just started, and its agent was not asked yet.
+    Looking,
+    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    Unknown,
+}
+
+/// Why the queue of a session waits although the session is free. `App::go_on` ends it, and so does an answer of the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paused {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
+    Credit { until: Option<String> },
+}
+
+impl Paused {
+    pub fn new(conn: &Connection, why: Why, until: Option<i64>) -> Result<Self> {
+        Ok(match why {
+            Why::Stopped => Self::Stopped,
+            Why::Error => Self::Error,
+            Why::Credit => {
+                let sql = "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+                Self::Credit { until: conn.prepare_cached(sql)?.query_row([until], |r| r.get(0))? }
+            }
+        })
+    }
+}
+
+/// Open sessions by node id.
+pub type LiveMap = HashMap<String, LiveSession>;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    /// Last activity, in seconds since 1970.
+    pub at: i64,
+    /// Not known for a teammate's session that is not open, when an older AgentMind sent it.
+    pub agent: Option<Agent>,
+    /// The name of the teammate's computer it is on. None for this one.
+    pub computer: Option<String>,
+    pub state: State,
+    pub needs_you: Option<String>,
+    pub blocked: Option<String>,
+    pub folder: Option<PathBuf>,
+    /// The linked worktree that `folder` is in. Never known for a teammate's session.
+    pub worktree: Option<Worktree>,
+    pub latest: Latest,
+    /// How many of its sub-agents work now.
+    pub agents_working: usize,
+    /// Follow-ups that wait for delivery.
+    pub queued: usize,
+    /// Why its latest follow-up was not delivered, when it was not.
+    pub failed: Option<String>,
+    /// The follow-up that failed, or else the next one to be delivered.
+    pub followup: Option<String>,
+    /// The model it last used, as a person reads it. None when that is not known.
+    pub model: Option<String>,
+    /// How hard that model thinks, as its agent calls it, such as `high`.
+    pub effort: Option<String>,
+    /// With `State::Unknown`: it was open when its agent last answered.
+    pub was_open: bool,
+    /// It is finished, and a follow-up starts it again.
+    pub goes_on: bool,
+    /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
+    pub needs_app: bool,
+    /// `App::send_now` is possible at this moment. Never for a teammate's session.
+    pub joinable: bool,
+    pub paused: Option<Paused>,
+    /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
+    pub rights: Option<Rights>,
+}
+
+/// What a session did last, as far as the graph knows.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Latest {
+    /// The first line of its latest message.
+    pub line: String,
+    /// The last line of its latest message when that came from the agent, because questions come at the end.
+    pub ask: Option<String>,
+    /// The file it edited, when that came after its latest message.
+    pub file: Option<String>,
+    pub files: usize,
+    pub commits: usize,
+}
+
+/// A project's folder, where a new task can run.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Folder {
+    pub project: String,
+    pub path: String,
+}
+
+impl Graph {
+    /// Every session, latest activity first. Follow-ups are left for the caller to count.
+    pub fn sessions(&self, live: &LiveMap) -> Result<Vec<Session>> {
+        let store = self.list();
+        let sources = sources(&store.conn)?;
+        let mut known = held(&self.latest);
+        // The projects of every session first, from the few project nodes: a join from each session would look up
+        // two rows at random for each of them. The plus keeps SQLite from walking every node in the order of ids.
+        let mut projects: HashMap<String, Vec<String>> = HashMap::new();
+        let mut stmt = store
+            .conn
+            .prepare_cached("SELECT e.src, p.label FROM node p JOIN edge e ON e.dst = p.id AND e.rel = 'in' WHERE p.kind = 'project' ORDER BY +p.id")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (session, project) = row?;
+            projects.entry(session).or_default().push(project);
+        }
+        let mut stmt = store.conn.prepare_cached(
+            "SELECT id, label, coalesce(unixepoch(at), 0), body, at FROM node INDEXED BY node_session_list
+             WHERE kind = 'session' ORDER BY at DESC, id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut sessions = Vec::new();
+        // Many sessions share a few folders.
+        let mut worktrees: HashMap<&Path, Option<Worktree>> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let (open, source) = (live.get(&id), sources.get(&id));
+            let (body, exact): (String, String) = (row.get(3)?, row.get(4)?);
+            let used = Choice::from_body(&body);
+            let Some(in_projects) = projects.get(&id) else { continue };
+            let latest = match known.get(&id) {
+                Some((read, latest)) if *read == exact => latest.clone(),
+                _ => {
+                    let latest = latest(&store.conn, &id)?;
+                    known.insert(id.clone(), (exact, latest.clone()));
+                    latest
+                }
+            };
+            let folder = source.map(|s| &s.1).filter(|f| !f.as_os_str().is_empty());
+            let worktree = folder.and_then(|folder| worktrees.entry(folder).or_insert_with(|| in_worktree(folder)).clone());
+            for project in in_projects {
+                sessions.push(Session {
+                    id: id.clone(),
+                    title: title.clone(),
+                    project: project.clone(),
+                    at,
+                    computer: None,
+                    agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)).or_else(|| told_agent(&body)),
+                    state: match open.map(|o| o.busy) {
+                        Some(Some(true)) => State::Working,
+                        Some(Some(false)) => State::Ready,
+                        Some(None) => State::Open,
+                        None if source.is_some() => State::Finished,
+                        None => State::Elsewhere,
+                    },
+                    needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
+                    blocked: open.and_then(refusal),
+                    folder: folder.cloned(),
+                    worktree: worktree.clone(),
+                    latest: latest.clone(),
+                    agents_working: 0,
+                    queued: 0,
+                    failed: None,
+                    followup: None,
+                    model: used.model.as_deref().map(models::name),
+                    effort: used.effort.clone(),
+                    was_open: false,
+                    goes_on: false,
+                    needs_app: false,
+                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
+                    paused: None,
+                    rights: None,
+                });
+            }
+        }
+        Ok(sessions)
+    }
+}
+
+/// Why an open session takes no follow-ups. None when it does.
+pub fn refusal(open: &LiveSession) -> Option<String> {
+    let why = || "This session cannot take follow-ups. Type your message in the session itself.".into();
+    (!open.can_send).then(|| open.blocked.clone().unwrap_or_else(why))
+}
+
+/// Every project, latest activity first.
+pub fn projects(conn: &Connection) -> Result<Vec<String>> {
+    conn.prepare_cached("SELECT label FROM node WHERE kind = 'project' ORDER BY at DESC, label")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// The worktree of a folder, with its branch as it may be shown.
+fn in_worktree(folder: &Path) -> Option<Worktree> {
+    let found = worktree::of(folder)?;
+    Some(Worktree { branch: found.branch.as_deref().map(crate::app::shown_path), ..found })
+}
+
+/// Where a session works: in the worktree it moved into, as long as that is there.
+fn place(cwd: String, worktree: String) -> PathBuf {
+    if !worktree.is_empty() && Path::new(&worktree).is_dir() { worktree.into() } else { cwd.into() }
+}
+
+/// The agent and folder of every session whose transcript is on this computer.
+/// The graph does not name the agent, but each agent's transcripts are named its own way.
+pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
+    conn.prepare_cached("SELECT session, path, cwd, worktree FROM source")?
+        .query_map([], |r| {
+            let (session, path): (String, String) = (r.get(0)?, r.get(1)?);
+            Ok((format!("session:{session}"), (Agent::of_source(&path), place(r.get(2)?, r.get(3)?))))
+        })?
+        .collect()
+}
+
+fn latest(conn: &Connection, session: &str) -> Result<Latest> {
+    // A message and its edge carry the same time, and the edge index finds the latest time without reading every message.
+    let message = conn
+        .prepare_cached(
+            "SELECT label, substr(body, 1, 600), substr(body, -600), at FROM node WHERE rowid = (
+               SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src
+               WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at = (SELECT max(at) FROM edge WHERE dst = ?1 AND rel = 'said_in')
+               ORDER BY n.rowid DESC LIMIT 1)",
+        )?
+        .query_row([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
+    let (who, start, end, said): (String, String, String, String) = message.unwrap_or_default();
+    // With `max`, SQLite takes the label from the same row.
+    let mut newest = conn.prepare_cached(
+        "SELECT count(*), coalesce(n.label, ''), coalesce(max(n.at), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel = ?2",
+    )?;
+    let mut newest = |rel| newest.query_row([session, rel], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?)));
+    let (files, file, edited): (usize, String, String) = newest("edited")?;
+    let (commits, _, _): (usize, String, String) = newest("committed")?;
+    Ok(Latest {
+        line: clip(&lines(if who == "user" { pictures::words(&start) } else { &start }).next().unwrap_or_default(), 200),
+        ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
+        file: (files > 0 && edited >= said).then_some(file),
+        files,
+        commits,
+    })
+}
+
+/// The last sentence of a line too long for a card, so that a question is not cut off.
+pub(super) fn ending(line: String) -> String {
+    match line.rsplit_once(". ") {
+        Some((_, last)) if line.chars().count() > 100 && !last.is_empty() => last.into(),
+        _ => line,
+    }
+}
+
+/// The lines with words in them, without their Markdown marks.
+pub(super) fn lines(body: &str) -> impl Iterator<Item = String> {
+    let marks = |c: char| c.is_whitespace() || "#>*-`_".contains(c);
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with("```"))
+        .map(move |l| l.trim_matches(marks))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.replace("**", "").replace('`', ""))
+}
+
+/// Where each project was last worked on here, latest first. Folders that are gone are left out. A worktree is there for one
+/// piece of work, so it stands for its project only when no agent worked anywhere else in it.
+pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
+    let mut found: Vec<(Folder, bool)> = Vec::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.label, src.cwd FROM source src
+         JOIN node s ON s.id = 'session:' || src.session
+         JOIN edge e ON e.src = s.id AND e.rel = 'in' JOIN node p ON p.id = e.dst
+         WHERE src.cwd <> '' ORDER BY s.at DESC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok(Folder { project: r.get(0)?, path: r.get(1)? }))?;
+    let mut looked = HashSet::new();
+    for folder in rows {
+        let folder = folder?;
+        if !looked.insert((folder.project.clone(), folder.path.clone())) || !Path::new(&folder.path).is_dir() {
+            continue;
+        }
+        let passing = worktree::of(Path::new(&folder.path)).is_some();
+        match found.iter_mut().find(|(known, _)| known.project == folder.project) {
+            None => found.push((folder, passing)),
+            Some(known) if known.1 && !passing => *known = (folder, false),
+            Some(_) => {}
+        }
+    }
+    Ok(found.into_iter().map(|(folder, _)| folder).collect())
+}
+
+/// Where a session on this computer runs. None when its transcript is not here.
+pub fn folder(store: &Mutex<Store>, session: &str) -> Result<Option<PathBuf>> {
+    let found = held(store)
+        .conn
+        .prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
+        .query_row([session], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    Ok(found.map(|(cwd, worktree)| place(cwd, worktree)))
+}

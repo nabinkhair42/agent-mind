@@ -17,6 +17,7 @@ pub use agentmind::store::{QUOTED, clip};
 use agentmind::store::{Store, held};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
+pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
 pub use agentmind::usage::{Tokens, Totals, Usage, Window};
@@ -149,6 +150,8 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
+    /// This one, or one that the person said is theirs too.
+    pub mine: bool,
 }
 
 fn lock_file(folders: &Folders) -> Reply<File> {
@@ -249,7 +252,7 @@ impl App {
         let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
-        let store = graph.store();
+        let store = graph.list();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
@@ -554,7 +557,7 @@ impl App {
     /// Where a new task can run on a computer.
     pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
         if computer == HERE {
-            let mut folders = graph::folders(&self.graph()?.store().conn).map_err(text)?;
+            let mut folders = graph::folders(&self.graph()?.list().conn).map_err(text)?;
             for folder in &mut folders {
                 // Agents worked only in worktrees of it, which are there for one piece of work.
                 if let Some(main) = worktree::of(Path::new(&folder.path)).and_then(|tree| tree.main) {
@@ -709,13 +712,14 @@ impl App {
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true, mine: true };
         let team = self.team.near().into_iter();
-        let team = team.map(|Near { peer, link, .. }| Computer {
+        let team = team.map(|Near { peer, link, mine, .. }| Computer {
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
             online: link.online(),
+            mine,
         });
         std::iter::once(here).chain(team).collect()
     }
@@ -777,6 +781,11 @@ impl App {
 
     pub fn reconnect(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.reconnect(computer).await)
+    }
+
+    /// Says that another computer belongs to the person here, or not any more. What it sends then counts as typed here.
+    pub fn set_mine(&self, computer: &str, mine: bool) -> Reply<()> {
+        self.team.change(async |team| team.set_mine(computer, mine).await)
     }
 
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
@@ -1003,7 +1012,7 @@ fn their_models(models: Vec<Model>) -> Vec<Model> {
 
 /// The folder of a session on this computer.
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
-    let folder = graph::folder(&held(store).conn, session).map_err(text)?;
+    let folder = graph::folder(store, session).map_err(text)?;
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
@@ -1034,8 +1043,9 @@ fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, f
     let (main, commits) = {
         let store = held(store);
         let main = main_of_removed(&store.conn, &folder.to_string_lossy()).map_err(text)?;
-        (main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?, graph::commits(&store.conn, session).map_err(text)?)
+        (main, graph::commits(&store.conn, session).map_err(text)?)
     };
+    let main = main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?;
     let scope = match compare {
         Compare::Commit(_) => Some(compare.clone()),
         Compare::Session => changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>()).map_err(text)?,
@@ -1139,7 +1149,7 @@ mod tests {
     fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
         let near = |link, lists_and_moves| {
             let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-            too_old(&Near { peer, link, live: sync::Live { lists_and_moves, ..Default::default() } })
+            too_old(&Near { peer, mine: false, link, live: sync::Live { lists_and_moves, ..Default::default() } })
         };
         assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
         assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
@@ -1149,7 +1159,7 @@ mod tests {
     fn a_computer_with_an_older_version_says_so() {
         let near = |version: &str, lists_and_moves| {
             let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-            older(&Near { peer, link: Link::Online, live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() } })
+            older(&Near { peer, mine: false, link: Link::Online, live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() } })
         };
         assert_eq!(near("0.0.9", true).unwrap(), "It has the older AgentMind 0.0.9");
         assert_eq!([near(VERSION, true), near("99.0.0", true), near("", false)], [None, None, None], "the last one has not answered yet");

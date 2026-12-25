@@ -234,7 +234,7 @@ impl Transcript {
 /// The pencil below a message of the person, dimmed with the reason when it cannot be changed.
 pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
-    row.at.as_ref().filter(|_| row.you && this.now.is_some())?;
+    row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some())?;
     let why = this.fixed.or(row.asked.is_none().then_some("Too long to edit here"));
     let (key, view) = (row.key, view.clone());
     let button = Button::new(("edit", key as u64)).ghost().xsmall().icon(Lucide::Pencil).disabled(why.is_some()).tooltip(why.unwrap_or("Edit"));

@@ -124,8 +124,8 @@ Finished its work while it was not on screen or another app was in front, or mar
 _Avoid_: New, unseen, notification
 
 **Fork**:
-A new session that goes on from another one with all it knows. The other one stays as it is.
-_Avoid_: Branch, duplicate
+A new session that goes on from another one with all it knows. The other one stays as it is. Made with "Branch in new chat" below an answer, it knows the other one only up to that answer.
+_Avoid_: Branch (only on that button and on its New task page), duplicate
 
 **Ask**:
 What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.
@@ -166,6 +166,10 @@ _Avoid_: Input, prompt box
 **Computer**:
 A machine that runs agents and AgentMind. Every session belongs to exactly one computer. The window calls it a device.
 _Avoid_: Node, host
+
+**My device**:
+Another computer that the person here called their own. What it sends counts as typed here.
+_Avoid_: Trusted computer, paired
 
 **Team**:
 The computers that share one knowledge graph. Everyone in a team sees all of it.

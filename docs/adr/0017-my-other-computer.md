@@ -1,0 +1,18 @@
+# A person says which other computers are theirs
+
+Until now everything from another computer counted as a teammate's words. The agent read "Sent through AgentMind, not typed by this computer's user" above them, some finished sessions refused them, and a person with two computers of their own got the same treatment. So "My device" in the menu of a computer, on the page Devices, says that it belongs to the person here. After that, what comes from there goes to the agent as if it had been typed here: without the note, with the rights of the session, and also into a finished session.
+
+Only the computer that receives the words can say so, after a question, and it keeps the answer to itself. Nothing that arrives over the connection can set it, and the other computer cannot ask for it. For both directions the person says it on both.
+
+## Considered options
+
+- **Every computer that joins counts as the person's own:** rejected. A team is made for several people. Whoever is in it could then have a stranger's agent do anything the stranger may do, with nobody told whose words they are.
+- **Asking during the pairing:** not now. It would be one more question for everybody, also for teams, and an invite is often opened where the other person cannot see the first screen.
+- **A shorter note for all:** rejected as the only change. The agent would still take the words for somebody else's.
+
+## Consequences
+
+- Whoever controls the other computer has the same power over the agents here as the person has. The question says that in plain words.
+- The rights are those of the moment in which the follow-up goes. When the person takes "My device" back, one that still waits goes by the rules for teammates.
+- What an agent there writes with `agentmind tell` keeps its note, because no person typed it. Commands with `/` still go only to a session on the same computer.
+- For teammates nothing changed for the agent. In the conversation a person sees only the words and "From" with the name, below the message.

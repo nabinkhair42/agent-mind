@@ -1,0 +1,163 @@
+//! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
+
+use super::{Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
+use crate::ingest::{Agent, open};
+use crate::secrets::clean;
+use crate::store::{clean_body, clip};
+use regex::Regex;
+use rusqlite::{Connection, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::BufRead;
+use std::sync::LazyLock;
+
+/// The whole of one step, read when somebody opens it. It went through the secret filter.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Output {
+    /// The whole command, what it looked for, or the task of an agent. Empty for any other tool.
+    pub asked: String,
+    /// The last lines of what came back. None when the record does not have it.
+    pub text: Option<String>,
+    /// How many lines stood before those.
+    pub cut: usize,
+}
+
+impl Output {
+    /// What another computer sent, as far as it is believed here.
+    pub fn checked(self) -> Self {
+        let (text, cut) = self.text.filter(|text| text.len() <= LONGEST_OUTPUT).map(|text| end_of(&text)).unzip();
+        Self { asked: clean_body(&self.asked), text, cut: self.cut.saturating_add(cut.unwrap_or_default()) }
+    }
+}
+
+/// The transcript of a session or a sub-agent, to look up one step in it.
+pub struct Record {
+    agent: Agent,
+    path: String,
+}
+
+/// None when it was not read on this computer.
+pub fn record(conn: &Connection, owner: &str) -> Result<Option<Record>> {
+    Ok(transcript(conn, owner)?.0.map(|path| Record { agent: Agent::of_source(&path), path }))
+}
+
+impl Record {
+    /// What came back from the step with this id. None when the transcript or the step is gone, or when it is not a step
+    /// that opens: a file that the agent read is never given out this way.
+    // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
+    pub fn output(&self, id: &str) -> Res<Option<Output>> {
+        let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(None) };
+        let (mut reader, mut line) = (open(&path, 0)?, Vec::new());
+        let (mut asked, mut back): (Option<(Kind, String)>, Option<String>) = (None, None);
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            let text = String::from_utf8_lossy(&line);
+            if !text.contains(id) {
+                continue;
+            }
+            let row: Value = serde_json::from_str(&text).unwrap_or_default();
+            let mut over = false;
+            match self.agent {
+                Agent::Claude => {
+                    for part in row["message"]["content"].as_array().into_iter().flatten() {
+                        if part["type"] == "tool_use" && part["id"] == id {
+                            asked = Some(tool(part["name"].as_str().unwrap_or_default(), &part["input"]));
+                        } else if part["type"] == "tool_result" && part["tool_use_id"] == id {
+                            (back, over) = (Some(texts(&part["content"])), true);
+                        }
+                    }
+                }
+                Agent::Codex => {
+                    let (p, item) = (&row["payload"], &row["payload"]["item"]);
+                    match p["type"].as_str() {
+                        Some("function_call" | "custom_tool_call") if p["call_id"] == id => {
+                            asked = Some(tool(p["name"].as_str().unwrap_or_default(), if p["input"].is_null() { &p["arguments"] } else { &p["input"] }));
+                        }
+                        Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => back = Some(without_head(&texts(&p["output"])).into()),
+                        // It says better what the step was.
+                        Some("item_completed") if item["id"] == id => {
+                            let Some((kind, text, printed)) = codex_item(item) else { continue };
+                            let command = item["type"] == "CommandExecution";
+                            asked = Some((kind, if command { tool("shell", item).1 } else { text }));
+                            let answer = texts(&item["result"]["content"]);
+                            let printed = if printed.is_empty() { answer } else { printed.into() };
+                            back = Some(printed).filter(|printed| command || !printed.is_empty()).or(back);
+                            over = true;
+                        }
+                        _ => {}
+                    }
+                }
+                Agent::Copilot => {
+                    let d = &row["data"];
+                    match row["type"].as_str() {
+                        Some("tool.execution_start") if d["toolCallId"] == id => asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"])),
+                        Some("tool.execution_complete") if d["toolCallId"] == id => (back, over) = (Some(copilot_end(d).1.into()), true),
+                        _ => {}
+                    }
+                }
+                _ => return Ok(None),
+            }
+            if over {
+                break;
+            }
+        }
+        let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
+        let asked = if kind == Kind::Used { String::new() } else { clean_body(&asked) };
+        let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
+        if back.len() > LONGEST_OUTPUT {
+            return Err("It is too long to show here.".into());
+        }
+        let (text, cut) = end_of(&back);
+        Ok(Some(Output { asked, text: Some(text), cut }))
+    }
+}
+
+/// Codex puts a few lines about a command before what it printed.
+fn without_head(output: &str) -> &str {
+    output.split_once("Output:\n").filter(|(head, _)| head.contains("Wall time") && head.len() < 300).map_or(output, |(_, printed)| printed)
+}
+
+/// The longest text that a step printed and that is cleaned, in bytes. It is all or nothing: cleaning only the end could
+/// miss a secret that begins before it.
+const LONGEST_OUTPUT: usize = 1 << 20;
+
+/// What a step printed, cleaned, without the codes that color it in a terminal.
+fn printed(output: &str) -> String {
+    static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").unwrap());
+    clean(&CODES.replace_all(output, ""))
+}
+
+/// At most 200 lines and 20,000 characters from its end, and how many lines stood before those.
+fn end_of(output: &str) -> (String, usize) {
+    let output = printed(output);
+    // A line that shows progress writes over itself.
+    let lines: Vec<&str> = output.trim_end().lines().map(|line| line.trim_end().rsplit('\r').next().unwrap_or_default()).collect();
+    let mut left = 20_000;
+    let mut kept: Vec<String> = Vec::new();
+    for line in lines.iter().rev().take(200) {
+        let line = clip(line, 1000);
+        let length = line.chars().count() + 1;
+        if length > left {
+            break;
+        }
+        left -= length;
+        kept.push(line);
+    }
+    kept.reverse();
+    (kept.join("\n"), lines.len() - kept.len())
+}
+
+/// The end of what a failed step printed.
+pub(super) fn last_lines(output: &str) -> String {
+    if output.is_empty() || output.len() > LONGEST_OUTPUT {
+        return String::new();
+    }
+    let output = printed(output);
+    let mut lines: Vec<String> = output.lines().rev().map(str::trim_end).filter(|line| !line.is_empty()).take(8).map(|line| clip(line, 300)).collect();
+    lines.reverse();
+    lines.join("\n")
+}

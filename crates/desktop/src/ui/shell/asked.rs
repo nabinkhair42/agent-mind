@@ -1,0 +1,163 @@
+//! What a person asks for in the menu of a session: another name, the archive, a fork, or something about its worktree.
+
+use super::Shell;
+use crate::ui::now;
+use crate::ui::parts::{self, Toast, Tone};
+use crate::ui::session_menu::{Asked, What};
+use agentmind_desktop::app::{Reply, shown_path};
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::kept::project_pin;
+use agentmind_desktop::task::Source;
+use agentmind_desktop::words;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::*;
+use std::cell::Cell;
+use std::sync::Arc;
+
+/// The toast about a worktree.
+const WORKTREE: &str = "worktree";
+
+impl Shell {
+    pub(super) fn asked(&mut self, Asked { id, what, at }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
+        if id.starts_with(&project_pin("")) {
+            self.shared.kept().pin(id);
+            return self.sort(true, window, cx);
+        }
+        let Some(Ok(overview)) = &self.overview else { return };
+        let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.id == *id).cloned() else { return };
+        match what {
+            What::Rename => return self.rename(session, window, cx),
+            What::BringBack => return self.bring_back(session, window, cx),
+            What::Remove => return self.remove_worktree(session, window, cx),
+            What::Fork => {
+                let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
+                self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));
+                return self.new_task(window, cx);
+            }
+            What::HandOver => {
+                let named = self.sessions.iter().find(|s| s.id == *id).cloned();
+                let Some((named, agent)) = named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?))) else { return };
+                self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
+                return self.new_task(window, cx);
+            }
+            What::Mark => self.shared.kept().mark(&session),
+            What::Pin => self.shared.kept().pin(id),
+            What::Archive => self.shared.kept().archive(&session, now()),
+        }
+        self.sort(true, window, cx);
+        let gone = self.shared.kept().archived.contains_key(id);
+        if *what == What::Archive {
+            self.archived(id, gone, window, cx);
+        }
+        if gone && self.session.as_ref().is_some_and(|open| open.read(cx).session().id == *id) {
+            if self.writing {
+                self.session = None;
+            } else {
+                self.show_board(self.project.clone(), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// It is out of sight at once, so a toast says where it went and brings it back.
+    fn archived(&self, id: &str, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let key = SharedString::from(format!("archived {id}"));
+        if !gone {
+            return Toast::close(&key, window, cx);
+        }
+        let title = self.sessions.iter().find(|s| s.id == id).map_or(String::new(), |s| s.title.clone());
+        let (this, asked) = (cx.weak_entity(), Asked { id: id.into(), what: What::Archive, at: None });
+        let undo = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                // It comes back by itself when its agent works again.
+                let still = this.shared.kept().archived.contains_key(&asked.id);
+                if still {
+                    this.asked(&asked, window, cx);
+                }
+            });
+        };
+        Toast::new(key, Tone::Good, "Archived").about(title).act("Undo", undo).show(window, cx);
+    }
+
+    /// `session` has the title that its agent gave it.
+    fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(session.title.clone()).default_value(now));
+        let (this, first) = (cx.weak_entity(), Cell::new(true));
+        window.open_alert_dialog(cx, move |alert, window, cx| {
+            if first.replace(false) {
+                name.update(cx, |name, cx| {
+                    name.focus(window, cx);
+                    name.select_all(window, cx);
+                });
+            }
+            let (this, session, written) = (this.clone(), session.clone(), name.clone());
+            let alert = parts::asking(alert, "Rename session", "Only on this device. Without a name, it has the title from its agent.", "Rename", cx);
+            alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
+                let name = written.read(cx).value();
+                let _ = this.update(cx, |this, cx| {
+                    this.shared.kept().rename(&session, &name);
+                    this.sort(true, window, cx);
+                    cx.notify();
+                });
+                true
+            })
+        });
+    }
+
+    fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
+        let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (backend, session, name) = (backend.clone(), session.clone(), name.clone());
+            let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
+            parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
+                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
+                let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
+                report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], window, cx);
+                true
+            })
+        });
+    }
+
+    /// First looks at what would be lost, and removes only that.
+    fn remove_worktree(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, id) = (self.shared.backend.clone(), session.id.clone());
+        let looking = cx.background_spawn(async move { backend.left(&id) });
+        cx.spawn_in(window, async move |this, cx| {
+            let left = looking.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let left = match left {
+                    Ok(left) => left,
+                    Err(why) => return Toast::new(WORKTREE, Tone::Bad, "The worktree was not removed").about(why).show(window, cx),
+                };
+                let backend = this.shared.backend.clone();
+                window.open_alert_dialog(cx, move |alert, _, cx| {
+                    let (backend, id, left) = (backend.clone(), session.id.clone(), left.clone());
+                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(move |_, window, cx| {
+                        let (backend, id, left) = (backend.clone(), id.clone(), left.clone());
+                        let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
+                        report(work, ["Removing the worktree", "Worktree removed", "The worktree was not removed"], window, cx);
+                        true
+                    })
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+/// Works away from the window's thread. One toast says that it runs, and then that it worked or failed.
+fn report(work: impl FnOnce() -> Reply<String> + Send + 'static, [runs, good, bad]: [&'static str; 3], window: &mut Window, cx: &mut App) {
+    Toast::new(WORKTREE, Tone::Busy, runs).show(window, cx);
+    let working = cx.background_spawn(async move { work() });
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let toast = match working.await {
+            Ok(words) => Toast::new(WORKTREE, Tone::Good, good).about(words),
+            Err(why) => Toast::new(WORKTREE, Tone::Bad, bad).about(why),
+        };
+        let _ = cx.update(|window, cx| toast.show(window, cx));
+    };
+    window.spawn(cx, told).detach();
+}
