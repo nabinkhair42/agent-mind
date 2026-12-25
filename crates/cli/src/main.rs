@@ -121,7 +121,7 @@ fn run() -> Res<()> {
             let id = format!("session:{}", arg(1).trim_start_matches("session:"));
             let (node, ..) = store.about(&id)?.ok_or("AgentMind does not know this session. Name it by its id, such as session:1b2c…")?;
             let answer = match store.owner(&node)? {
-                Some(_) => Err("It is on another computer of the team.".into()),
+                Some((computer, _, there)) => messaging::answer_there(&store, &computer, &there, &question),
                 None => messaging::answer(&store, node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),
             };
             print!("{}", messaging::answered(&store, &node, answer)?)

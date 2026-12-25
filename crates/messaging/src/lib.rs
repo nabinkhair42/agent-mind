@@ -10,7 +10,7 @@ mod opencode;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
-pub use ask::{ANSWER_TIME, answer, answered};
+pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 pub use claude::{follow as claude_follow, in_shell};
 
 use agentmind::ingest::Ingester;

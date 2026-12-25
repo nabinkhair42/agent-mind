@@ -1,12 +1,12 @@
-//! Asks a session of this computer. A copy of it answers: it can use no tool, nothing of it is saved, and the session
-//! itself is neither interrupted nor changed. When no copy can answer, the knowledge graph does.
+//! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself is neither
+//! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
 
 use crate::agents::{collect, launch, read};
 use crate::{Agent, Blocked, MAX_BYTES, Res, has_transcript, is_id, known_project};
 use agentmind::store::{Store, clip, quote};
 use agentmind::turns::{self, Why};
 use agentmind::{mcp, secrets};
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
@@ -19,19 +19,95 @@ pub const ANSWER_TIME: Duration = Duration::from_secs(100);
 const ANSWER: usize = 8000;
 /// How many messages the graph answers with, as `read_session` does.
 const MESSAGES: u32 = 30;
+/// How long a question for another computer waits for the engine, which looks every second, and then for the answer. The
+/// two together stay below the two minutes as well.
+const ENGINE: Duration = Duration::from_secs(5);
+const THERE: Duration = Duration::from_secs(105);
+/// Only the engine has the connection to the team, and a command is a program of its own. A row is gone once the command
+/// has its answer.
+const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, computer TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL,
+  at INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0, answer TEXT, why TEXT)";
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
 
 /// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
 /// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
 pub fn answer(store: &Store, session: &str, question: &str, limit: Duration) -> Result<String, String> {
-    ask(store, session, question, limit).map_err(|e| clip(&secrets::clean(&e.to_string()).split_whitespace().collect::<Vec<_>>().join(" "), 300))
+    ask(store, session, question, limit).map_err(|e| one_line(&e.to_string()))
+}
+
+fn one_line(why: &str) -> String {
+    clip(&secrets::clean(why).split_whitespace().collect::<Vec<_>>().join(" "), 300)
+}
+
+/// A question for a session on another computer.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub id: i64,
+    pub computer: String,
+    /// As that computer knows the session.
+    pub session: String,
+    pub text: String,
+}
+
+/// The same as `answer` for a session on another computer of the team, whose engine gives it to the one here.
+pub fn answer_there(store: &Store, computer: &str, session: &str, question: &str) -> Result<String, String> {
+    ask_there(store, computer, session, question, ENGINE, THERE).unwrap_or_else(|e| Err(e.to_string())).map_err(|why| one_line(&why))
+}
+
+fn ask_there(store: &Store, computer: &str, session: &str, question: &str, engine: Duration, limit: Duration) -> Res<Result<String, String>> {
+    check(question)?;
+    store.conn.execute_batch(QUESTIONS)?;
+    let sql = "INSERT INTO question(computer, session, text, at) VALUES (?1, ?2, ?3, unixepoch()) RETURNING id";
+    let id: i64 = store.conn.query_row(sql, params![computer, session, secrets::clean(question)], |r| r.get(0))?;
+    let begun = Instant::now();
+    let answer = loop {
+        let row = store.conn.query_row("SELECT taken, answer, why FROM question WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        break match row? {
+            (_, Some(answer), _) => Ok(answer),
+            (_, _, Some(why)) => Err(why),
+            (false, ..) if begun.elapsed() > engine => Err("It is on another computer, and AgentMind does not run here to ask that one.".into()),
+            _ if begun.elapsed() > engine + limit => Err("Its computer did not answer in time.".into()),
+            _ => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+    };
+    store.conn.execute("DELETE FROM question WHERE id = ?1", [id])?;
+    Ok(answer)
+}
+
+/// Takes the questions for other computers. Those of a command that was ended go away here.
+pub fn questions(store: &Store) -> Res<Vec<Asked>> {
+    store.conn.execute_batch(QUESTIONS)?;
+    // Most of the time there is none, and only a look locks nobody out.
+    if !store.conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM question)")?.query_row([], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    store.conn.execute("DELETE FROM question WHERE at < unixepoch() - 600", [])?;
+    let mut stmt = store.conn.prepare_cached("UPDATE question SET taken = 1 WHERE NOT taken RETURNING id, computer, session, text")?;
+    let asked = stmt.query_map([], |r| Ok(Asked { id: r.get(0)?, computer: r.get(1)?, session: r.get(2)?, text: r.get(3)? }))?;
+    Ok(asked.collect::<Result<_, _>>()?)
+}
+
+/// Gives the command that waits the answer of the other computer, or why there is none.
+pub fn told(store: &Store, id: i64, answer: Result<String, String>) -> Res<()> {
+    let (answer, why) = match answer {
+        Ok(answer) => (Some(clip(&secrets::clean(&answer), ANSWER)), None),
+        Err(why) => (None, Some(why)),
+    };
+    store.conn.execute("UPDATE question SET answer = ?2, why = ?3 WHERE id = ?1", params![id, answer, why])?;
+    Ok(())
+}
+
+fn check(question: &str) -> Res<()> {
+    if question.trim().is_empty() || question.len() > MAX_BYTES { Err("The question is empty or too long.".into()) } else { Ok(()) }
 }
 
 fn ask(store: &Store, session: &str, question: &str, limit: Duration) -> Res<String> {
-    if question.trim().is_empty() || question.len() > MAX_BYTES {
-        return Err("The question is empty or too long.".into());
-    }
+    check(question)?;
     // The transcripts of helpers can carry the session's id too, and lie deeper.
     let source = store.conn.query_row("SELECT path, cwd FROM source WHERE session = ?1 AND cwd <> '' ORDER BY length(path) LIMIT 1", [session], |r| Ok((r.get(0)?, r.get(1)?)));
     let (path, cwd): (String, String) = source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
@@ -132,4 +208,41 @@ pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Re
         Ok(answer) => format!("{}\n\nA copy of the session answers:\n{}", mcp::QUOTES, quote(&answer)),
         Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what the knowledge graph has:\n\n{}", mcp::QUOTES, store.session(node, MESSAGES)?),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_for_another_computer_goes_through_the_engine() {
+        let folder = std::env::temp_dir().join(format!("agentmind-question-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("graph.db");
+        let store = Store::open(&path).unwrap();
+        let ask = |engine| ask_there(&store, "ben", "s1", "password=zebrafish1 Why?", Duration::from_millis(engine), Duration::from_secs(20)).unwrap();
+        assert!(ask(0).unwrap_err().contains("does not run here"));
+        assert_eq!(questions(&store).unwrap(), [], "nobody waits for it any more");
+
+        for answer in [Ok("Because of password=zebrafish1".to_string()), Err("ben: It is out of credit.".into())] {
+            let (path, given) = (path.clone(), answer.clone());
+            let engine = std::thread::spawn(move || {
+                let store = Store::open(&path).unwrap();
+                let asked = loop {
+                    if let Some(asked) = questions(&store).unwrap().pop() {
+                        break asked;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                assert_eq!((asked.computer.as_str(), asked.session.as_str(), asked.text.as_str()), ("ben", "s1", "password=[secret removed: password] Why?"));
+                assert_eq!(questions(&store).unwrap(), [], "it is taken once");
+                told(&store, asked.id, given).unwrap();
+            });
+            assert_eq!(ask(20_000), answer.map(|_| "Because of password=[secret removed: password]".into()));
+            engine.join().unwrap();
+        }
+        assert!(!store.conn.query_row("SELECT EXISTS (SELECT 1 FROM question)", [], |r| r.get::<_, bool>(0)).unwrap(), "nothing stays");
+        drop(store);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

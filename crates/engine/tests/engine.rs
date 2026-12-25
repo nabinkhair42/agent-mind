@@ -44,6 +44,11 @@ write_down() {
     } >> "$file"
   done
 }
+case " $* " in *" fork "*)
+  cat > "$FAKE/codex-asked"
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"It is about password=zebrafish1"}}'
+  exit ;;
+esac
 [ "$1" != --version ] || { echo 'codex-cli 0.178.0'; exit; }
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
@@ -466,6 +471,15 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let told = |what: &str| format!("Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n");
     assert!(got().ends_with(&format!("queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|", told("Follow-up"))), "{}", got());
     until(10, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
+
+    // A command here asks that session. A copy of it answers there, and the session gets nothing.
+    let asks_there = Store::open(&folders.graph()).unwrap();
+    let ask = |session: &str| agentmind_messaging::answer_there(&asks_there, &team[1].id, session, "What is it about?");
+    let before = got();
+    assert_eq!(ask(THEIRS).unwrap(), "It is about password=[secret removed: password]");
+    assert!(fs::read_to_string(root.join("codex-asked")).unwrap().ends_with("What is it about?"));
+    assert_eq!((ask("--help").unwrap_err().as_str(), got()), ("ben: It is not on this computer.", before));
+    drop(asks_there);
 
     // The agent there refuses one, long after that computer took it.
     fs::write(root.join("refuse"), "").unwrap();
