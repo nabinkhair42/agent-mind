@@ -1,0 +1,219 @@
+//! When the last turn of a session on this computer began and ended, and why the follow-ups behind it wait although the
+//! session is free. The reader writes this from the transcripts. It is private to this computer, like `source`.
+
+use rusqlite::{Connection, OptionalExtension, Result, Row, params};
+use std::collections::HashMap;
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS turn(
+  session TEXT PRIMARY KEY, -- the agent's own id, without `session:`
+  started TEXT NOT NULL DEFAULT '', -- as the agent wrote it; only Codex has these two
+  ended TEXT NOT NULL DEFAULT '',
+  paused TEXT, -- since when its follow-ups wait, NULL when they do not
+  why TEXT, -- stopped, error or credit
+  until INTEGER, -- when there is credit again, in seconds since 1970, if the agent said it
+  full INTEGER, -- when a used-up limit of Codex ends: it says that before it refuses
+  go_on INTEGER) WITHOUT ROWID; -- when the person let them go on, in seconds since 1970
+";
+
+/// Why the follow-ups of a session wait.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Why {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left.
+    Credit,
+}
+
+impl Why {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Error => "error",
+            Self::Credit => "credit",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        [Self::Stopped, Self::Error, Self::Credit].into_iter().find(|why| why.name() == name)
+    }
+}
+
+/// The record of one session while its transcript is read. Times are as the agent wrote them, in UTC.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) struct Turn {
+    pub started: String,
+    pub ended: String,
+    paused: Option<String>,
+    why: Option<Why>,
+    until: Option<i64>,
+    pub full: Option<i64>,
+}
+
+impl Turn {
+    pub fn load(conn: &Connection, session: &str) -> Result<Self> {
+        let row = |r: &Row| {
+            let why: Option<String> = r.get(3)?;
+            Ok(Self { started: r.get(0)?, ended: r.get(1)?, paused: r.get(2)?, why: why.as_deref().and_then(Why::named), until: r.get(4)?, full: r.get(5)? })
+        };
+        let known = conn.prepare_cached("SELECT started, ended, paused, why, until, full FROM turn WHERE session = ?1")?.query_row([session], row).optional()?;
+        Ok(known.unwrap_or_default())
+    }
+
+    pub fn save(&self, conn: &Connection, session: &str) -> Result<()> {
+        conn.prepare_cached(
+            "INSERT INTO turn(session, started, ended, paused, why, until, full) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(session) DO UPDATE SET started = excluded.started, ended = excluded.ended, paused = excluded.paused,
+               why = excluded.why, until = excluded.until, full = excluded.full",
+        )?
+        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full])?;
+        Ok(())
+    }
+
+    /// The turn stopped at `at`, before it was done.
+    pub fn stops(&mut self, at: &str, why: Why, until: Option<i64>) {
+        // The mod of Claude Code can have said it before the transcript was read, and then the reason here is the better one.
+        let since = self.paused.take().filter(|since| since.as_str() > at);
+        (self.paused, self.why, self.until) = (Some(since.unwrap_or_else(|| at.into())), Some(why), until);
+    }
+
+    /// The agent answered at `at`, so nothing holds it back any more.
+    pub fn answers(&mut self, at: &str) {
+        if self.paused.as_deref().is_some_and(|since| since < at) {
+            (self.paused, self.why, self.until) = (None, None, None);
+        }
+    }
+}
+
+/// Whether the follow-ups of a session wait, for its row `t`. After used-up credit they go on by themselves a minute after
+/// the time that the agent named. Without a named time they wait for the person. To let them always wait for the person,
+/// take out the last line.
+pub const PAUSED: &str = "t.paused IS NOT NULL AND coalesce(t.go_on, 0) <= unixepoch(t.paused)
+  AND NOT (t.why = 'credit' AND coalesce(t.until + 60 < unixepoch(), 0))";
+
+/// Whether a turn runs, for a row `t`. A turn that a crash cut off has no end, so an hour of silence counts as one.
+const RUNS: &str = "t.started > t.ended AND unixepoch() - 3600 < max(unixepoch(t.started),
+  coalesce((SELECT unixepoch(at) FROM node WHERE id = 'session:' || t.session), 0))";
+
+/// Whether the transcript of a session shows a turn that has not ended. False for an agent whose rows do not say it: only
+/// Codex's do.
+pub fn runs(conn: &Connection, session: &str) -> Result<bool> {
+    conn.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {RUNS})"))?.query_row([session], |r| r.get(0))
+}
+
+/// Why the follow-ups of a session wait.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pause {
+    pub why: Why,
+    /// When it goes on by itself, in seconds since 1970. Only for `Why::Credit`, and only if the agent said it.
+    pub until: Option<i64>,
+}
+
+/// Every session here whose follow-ups wait, by the agent's own id.
+pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT session, why, until FROM turn t WHERE {PAUSED}"))?;
+    let rows = stmt.query_map([], |r| {
+        let why: Option<String> = r.get(1)?;
+        Ok((r.get(0)?, Pause { why: why.as_deref().and_then(Why::named).unwrap_or(Why::Error), until: r.get(2)? }))
+    })?;
+    rows.collect()
+}
+
+/// Notes that a session stopped just now, when somebody else knows it before its transcript does. Used-up credit stays the
+/// reason when all that is known now is an error.
+pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
+         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL
+         WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND unixepoch(paused) > unixepoch() - 300)",
+    )?
+    .execute(params![session, why.name()])?;
+    Ok(())
+}
+
+/// The person lets the follow-ups of a session go on.
+pub fn go_on(conn: &Connection, session: &str) -> Result<()> {
+    // Later than the pause also when both happen in the same second.
+    conn.prepare_cached("UPDATE turn SET go_on = max(unixepoch(), unixepoch(paused) + 1) WHERE session = ?1 AND paused IS NOT NULL")?.execute([session])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use std::path::Path;
+
+    fn why(store: &Store) -> Option<Pause> {
+        paused(&store.conn).unwrap().remove("s")
+    }
+
+    #[test]
+    fn follow_ups_wait_until_the_person_or_the_named_time_lets_them_go_on() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let at = |ago: &str| -> String { store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [ago], |r| r.get(0)).unwrap() };
+        let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
+        let mut turn = Turn::load(&store.conn, "s").unwrap();
+        assert_eq!((turn.clone(), why(&store)), (Turn::default(), None));
+        let pause = |why, until| Some(Pause { why, until });
+
+        turn.stops(&at("-60 seconds"), Why::Stopped, None);
+        turn.save(&store.conn, "s").unwrap();
+        assert_eq!((Turn::load(&store.conn, "s").unwrap(), why(&store)), (turn.clone(), pause(Why::Stopped, None)));
+        go_on(&store.conn, "s").unwrap();
+        turn.save(&store.conn, "s").unwrap();
+        assert_eq!(why(&store), None, "the reader does not take back what the person said");
+
+        // It stops again in this very second, and the person goes on in the same one.
+        stops(&store.conn, "s", Why::Stopped).unwrap();
+        store.conn.execute("UPDATE turn SET go_on = unixepoch(paused)", []).unwrap();
+        assert_eq!(why(&store), pause(Why::Stopped, None));
+        go_on(&store.conn, "s").unwrap();
+        assert_eq!(why(&store), None);
+
+        for (until, waits) in [(Some(now + 90), true), (Some(now - 30), true), (Some(now - 90), false), (None, true)] {
+            turn = Turn::default();
+            turn.stops(&at("+2 seconds"), Why::Credit, until);
+            turn.save(&store.conn, "s").unwrap();
+            assert_eq!(why(&store).is_some(), waits, "{until:?}");
+        }
+        turn.answers(&at("-1 seconds"));
+        assert_ne!(turn, Turn::default(), "that was said before");
+        turn.answers(&at("+3 seconds"));
+        assert_eq!(turn, Turn::default());
+    }
+
+    #[test]
+    fn used_up_credit_stays_the_reason_whoever_says_first_that_it_stopped() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let before: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 seconds')", [], |r| r.get(0)).unwrap();
+        stops(&store.conn, "s", Why::Error).unwrap();
+        let mut turn = Turn::load(&store.conn, "s").unwrap();
+        let since = turn.paused.clone();
+        turn.stops(&before, Why::Credit, Some(i64::from(i32::MAX)));
+        assert_eq!(turn.paused, since, "the later time counts");
+        turn.save(&store.conn, "s").unwrap();
+        let credit = Some(Pause { why: Why::Credit, until: Some(i64::from(i32::MAX)) });
+        assert_eq!(why(&store), credit);
+        stops(&store.conn, "s", Why::Error).unwrap();
+        assert_eq!(why(&store), credit);
+        stops(&store.conn, "s", Why::Stopped).unwrap();
+        assert_eq!(why(&store), Some(Pause { why: Why::Stopped, until: None }));
+    }
+
+    #[test]
+    fn a_turn_without_an_end_runs_until_an_hour_of_silence() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let set = |started: &str, ended: &str| {
+            let sql = "INSERT OR REPLACE INTO turn(session, started, ended) VALUES ('s', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?2))";
+            store.conn.execute(sql, [started, ended]).unwrap();
+            runs(&store.conn, "s").unwrap()
+        };
+        assert!(!runs(&store.conn, "s").unwrap());
+        assert_eq!([set("-1 minutes", "-2 minutes"), set("-2 minutes", "-1 minutes"), set("-2 hours", "-3 hours")], [true, false, false]);
+        store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', '', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", []).unwrap();
+        assert!(set("-2 hours", "-3 hours"), "it did something a moment ago");
+    }
+}
