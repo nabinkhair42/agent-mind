@@ -95,8 +95,7 @@ impl Imports {
         };
         let state = div().id("import-state").role(Role::Status).font_features(theme::numbers()).children(look(import, self.asked));
         let again = quiet_button("import-again", "Import again", cx)
-            .xsmall()
-            .px(theme::CLOSE)
+            .small()
             .disabled(self.import.is_none() || import.reading)
             .on_click(cx.listener(|this, _, _, cx| this.import_again(cx)));
         let state = h_flex().flex_none().gap(theme::NEAR).child(state).child(again).into_any_element();

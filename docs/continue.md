@@ -30,7 +30,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Ask the owner before
 
-- installing the Claude Code mod, because it changes their Claude Code settings
+- clicking "Add it" for the add-on of Claude Code, because it changes their Claude Code settings
 - sending anything to a real agent session
 - creating a GitHub repository, pushing, or making anything public
 - accepting a license, such as the one for Microsoft's Windows build files

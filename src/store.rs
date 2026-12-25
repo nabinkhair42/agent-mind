@@ -1,7 +1,7 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
 use crate::models::Choice;
-use crate::{secrets, team};
+use crate::{secrets, team, turns};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
@@ -119,6 +119,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(turns::SCHEMA)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
         clean_again(&mut conn)?;
@@ -397,8 +398,8 @@ pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str,
     Ok(())
 }
 
-/// Cleans before cutting, because half a secret is no longer recognizable.
-pub(crate) fn clean_body(body: &str) -> String {
+/// A text as a node keeps it. Cleans before cutting, because half a secret is no longer recognizable.
+pub fn clean_body(body: &str) -> String {
     let mut start = body;
     if let Some((cut, _)) = body.char_indices().nth(8 * BODY) {
         start = &body[..cut];
@@ -469,6 +470,16 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if !lacks("follow_up", "id")? && lacks("follow_up", "place")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN place INTEGER")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "arrived")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "again")? {
+        // Which one was sent again was known by its words.
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN held INTEGER; ALTER TABLE follow_up ADD COLUMN now INTEGER; ALTER TABLE follow_up ADD COLUMN again INTEGER;
+             UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
+        )?;
     }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {

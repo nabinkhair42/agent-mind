@@ -539,7 +539,7 @@ impl Shell {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
                 .description(EmptyDescription::new().child(text));
-            Empty::new().header(header)
+            Empty::new().h_full().header(header)
         };
         match &self.overview {
             None => super::board::loading(&self.shared, window, cx).into_any_element(),

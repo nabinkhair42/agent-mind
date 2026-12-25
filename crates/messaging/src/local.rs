@@ -157,6 +157,11 @@ pub fn connect(address: &str, ends: Instant) -> Res<Timed<TcpStream>> {
     Err(failed)
 }
 
+/// Whether nobody listens there any more: an agent that has quit can leave its address behind.
+pub fn gone(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.downcast_ref::<Error>().is_some_and(|e| matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

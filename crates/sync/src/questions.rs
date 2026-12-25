@@ -62,6 +62,20 @@ pub struct LiveSession {
     pub can_send: bool,
     /// Why `can_send` is false, as a sentence for the user.
     pub blocked: Option<String>,
+    /// Why its follow-ups wait although it is free. An older AgentMind does not say.
+    #[serde(default)]
+    pub paused: Option<Paused>,
+    /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
+    #[serde(skip)]
+    pub joins: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Paused {
+    /// `stopped`, `error` or `credit`.
+    pub why: String,
+    /// When there is credit again, in seconds since 1970, if the agent said it.
+    pub until: Option<i64>,
 }
 
 /// The files that a session changed, and what was compared to find them.

@@ -2,7 +2,7 @@
 
 mod nearby;
 
-use super::super::{Back, Shared, icons, now, session_menu::roomy};
+use super::super::{Back, Shared, now, session_menu::roomy};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
@@ -346,7 +346,7 @@ impl Computers {
                 .child(quiet_button("cancel", "Cancel", cx).small().on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
                 .child(Button::new("save").primary().small().label("Save").on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
             // Escape gives up the new name first, and leaves Settings the next time.
-            return computer(true, row("here", field, note, done, cx), true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
+            return computer(row("here", field, note, done, cx), assets::IconName::Laptop, true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
         }
         let (name, note, control) = match &self.name {
             None => (THIS_COMPUTER, Ok("Reading its name.".into()), None),
@@ -366,7 +366,7 @@ impl Computers {
                 (THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again.into_any_element()))
             }
         };
-        computer(true, row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx), true, cx)
+        computer(row("here", div().truncate().child(name.to_string()), note, h_flex().children(control), cx), assets::IconName::Laptop, true, cx)
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Div {
@@ -390,7 +390,7 @@ impl Computers {
             let state = h_flex().gap(theme::NEAR).child(state(word, &link, cx)).child(remove);
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
-            rows.push(computer(false, row(id, div().truncate().child(other.name.clone()), note, state, cx), link.online(), cx).into_any_element());
+            rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, state, cx), assets::IconName::Monitor, link.online(), cx).into_any_element());
         }
         if self.team.is_empty() {
             return card("This computer", None, rows, None, cx);
@@ -470,10 +470,10 @@ impl Computers {
     }
 }
 
-/// A row with the icon of this or another computer before it, clearer while it is online.
-fn computer(here: bool, row: Div, online: bool, cx: &App) -> Div {
+/// A row with a computer's icon before it, clearer while it is online: a laptop for this one, a monitor for another.
+fn computer(row: Div, icon: assets::IconName, online: bool, cx: &App) -> Div {
     let theme = cx.theme();
-    let icon = icons::computer(here).with_size(theme::ICON).flex_none();
+    let icon = Icon::new(icon).with_size(theme::ICON).flex_none();
     let icon = icon.text_color(if online { theme.foreground } else { theme.muted_foreground });
     h_flex().gap(theme::NEAR).child(icon).child(row.flex_1().min_w_0())
 }

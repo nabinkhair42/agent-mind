@@ -2,12 +2,13 @@
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
-use crate::live::{Turn, uses};
+use crate::live::{self, uses};
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
+use crate::turns::{Turn, Why};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -48,6 +49,12 @@ const V1: Tables = Tables {
                WHERE changed > ?2 AND max(time_created, changed) < 253402300800000 ORDER BY seq, id",
     parts: "SELECT iif(json_valid(data), json_extract(data, '$.type'), ''), data FROM part WHERE message_id = ?1 ORDER BY id",
 };
+
+/// OpenCode's names for the errors that say that no credit is left.
+const NO_CREDIT: [&str; 7] = [
+    "provider.quota", "provider.go-limit", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.chatgpt-limit",
+    "provider.chatgpt-workspace-limit",
+];
 
 /// One row of the session table.
 pub struct Session {
@@ -144,12 +151,14 @@ impl Database {
         }
         let mut pass = Pass::new(src, top.map(String::as_str));
         pass.agent = agent;
+        let before = if pass.subagent { Turn::default() } else { Turn::load(&tx, &session.id)? };
+        pass.last = before.clone();
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
         let from = pass.src.offset as i64;
         let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
         let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
-        let (mut last_at, first, mut turn) = (String::new(), pass.src.modified == 0, Turn::default());
+        let (mut last_at, first, mut turn) = (String::new(), pass.src.modified == 0, live::Turn::default());
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
@@ -193,7 +202,7 @@ impl Database {
                     }
                 }
                 "assistant" => {
-                    turn = Turn::default(); // The tools of the answer before this one are over.
+                    turn = live::Turn::default(); // The tools of the answer before this one are over.
                     let parts = all_parts(theirs, tables, &id, &data)?;
                     // Until then what has no end is still running.
                     let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
@@ -233,9 +242,20 @@ impl Database {
                         end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
                     }
                 }
+                // Version 2 writes one when a turn ends, but not when OpenCode itself is closed.
                 "idle" => {
                     if let Some(owner) = pass.owner() {
                         end_turn(&tx, &owner, &at, None)?;
+                    }
+                    match data["outcome"].as_str() {
+                        Some("succeeded") => pass.last.answers(&at),
+                        Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
+                        _ => {
+                            let error = &data["error"];
+                            let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
+                            let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
+                            pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                        }
                     }
                 }
                 _ => {}
@@ -263,6 +283,9 @@ impl Database {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
         }
         pass.src.used = Some(used);
+        if !pass.subagent && pass.last != before {
+            pass.last.save(&tx, &session.id)?;
+        }
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
         pass.src.noted |= first;
@@ -649,6 +672,23 @@ mod tests {
         store.conn.execute_batch("DELETE FROM edge WHERE src = 'subagent:ses_one/ses_four'; DELETE FROM node WHERE id = 'subagent:ses_one/ses_four'").unwrap();
         assert!(read(&mut ingester, &mut store, &db).unwrap() && !read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, agents), [&format!("{lead}ended|explore|part_of session:ses_one"), below]);
+
+        let ends = |seq: i64, at: i64, data: Value| {
+            message(&format!("msg_i{seq}"), "ses_three", "idle", seq, at, data);
+            session("ses_three", None, "Hello", at);
+        };
+        let mut waits = || {
+            read(&mut ingester, &mut store, &db).unwrap();
+            column(&store, "SELECT session || ' ' || why || ' ' || coalesce(until, '') FROM turn WHERE paused IS NOT NULL")
+        };
+        ends(2, 1798091500000, json!({"outcome":"interrupted"}));
+        assert_eq!(waits(), ["ses_three stopped "]);
+        ends(3, 1798091510000, json!({"outcome":"succeeded"}));
+        assert!(waits().is_empty());
+        ends(4, 1798091520000, json!({"outcome":"failed","error":{"type":"provider.go-limit","message":"made up","retryAfterMs":60000}}));
+        assert_eq!(waits(), ["ses_three credit 1798091580"]);
+        ends(5, 1798091530000, json!({"outcome":"failed","error":{"type":"provider.transport","message":"made up","retryAfterMs":60000}}));
+        assert_eq!(waits(), ["ses_three error "]);
 
         message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
         session("ses_one", None, "Add coupons", 1798091500000);
