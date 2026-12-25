@@ -48,7 +48,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()] }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])

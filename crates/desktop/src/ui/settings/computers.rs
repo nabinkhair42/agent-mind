@@ -389,6 +389,7 @@ impl Computers {
                 }))
             });
             let state = h_flex().gap(theme::NEAR).child(state(word, &link, cx)).child(remove);
+            let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
             rows.push(computer(row(id, div().truncate().child(other.name.clone()), note, state, cx), assets::IconName::Monitor, link.online(), cx).into_any_element());

@@ -10,64 +10,188 @@ use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout};
 use agentmind_engine::Folders;
+use agentmind_engine::start::{Start, VERSION, start};
 use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use ui::menu::Ask;
+use ui::updates::Updates;
+
+/// How long a start waits for the AgentMind that runs before it says so.
+const SOON: Duration = Duration::from_secs(1);
+
+type Changes = (async_channel::Sender<()>, async_channel::Receiver<()>);
 
 fn main() {
-    let engine = Folders::find().map_err(|e| e.to_string()).and_then(Backend::open).map(Arc::new);
-    let changes = async_channel::bounded(1);
-    if let Ok(engine) = &engine {
-        let changed = changes.0.clone();
-        engine.start(move || {
-            // A full channel means the window already knows it is out of date.
-            let _ = changed.try_send(());
-        });
+    // Asked by an AgentMind that is about to put this one in its place.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        return println!("{VERSION}");
     }
-    let layout = Layout::load();
-    // Outside the window, so what was typed is still there when it opens again.
-    let last = Rc::new(RefCell::new(LastTask::load()));
-    let kept = Arc::new(Mutex::new(Kept::load()));
-    let drafts = Arc::new(Mutex::new(Drafts::load()));
+    let folders = Folders::find().map_err(|e| e.to_string());
+    let started = folders.as_ref().map_err(String::clone).and_then(|folders| start(folders, SOON));
+    if matches!(started, Ok(Start::Theirs)) {
+        return;
+    }
     std::thread::spawn(ui::folder::find_code);
-    let shared = engine.map(|backend| ui::Shared { backend, drafts: drafts.clone(), saving: Rc::default(), busy: Rc::default(), layout: Rc::new(Cell::new(layout)), last, name: Rc::default(), sessions: Rc::default(), kept });
-    let running = shared.as_ref().ok().map(|shared| shared.backend.clone());
-    let show = Rc::new(move |cx: &mut App| match shared.clone() {
-        Ok(shared) => {
-            let changes = changes.clone();
-            open(cx, move |window, cx| cx.new(|cx| ui::Shell::new(shared, changes, window, cx)))
-        }
-        Err(why) => open(cx, |_, cx| cx.new(|_| Refused(why))),
-    });
     // Before the first letter is drawn, because it is read only once.
     #[cfg(target_os = "macos")]
     theme::thin_letters();
     let app = gpui_kit::application().with_assets(ui::Icons);
-    let again = show.clone();
-    app.on_reopen(move |cx| again(cx));
+    let main = Rc::new(Main { shared: RefCell::new(Err(WAITING.into())), changes: async_channel::bounded(1), front: RefCell::default() });
+    let again = main.clone();
+    app.on_reopen(move |cx| again.show(None, cx));
     app.run(move |cx| {
         gpui_kit::init(cx);
         // Before the window opens, so it never shows the wrong look first.
         theme::apply(cx);
-        theme::show(layout.look, None, cx);
+        theme::show(Layout::load().look, None, cx);
         changes_view::bind_keys(cx);
         ui::bind_keys(cx);
-        cx.on_action(|_: &ui::Quit, cx| cx.quit());
-        // Closing the window quits everywhere but on a Mac. There the Dock opens it again and this menu quits.
-        cx.set_menus([Menu::new("AgentMind").items([MenuItem::action("Settings…", ui::OpenSettings), MenuItem::separator(), MenuItem::action("Quit AgentMind", ui::Quit)])]);
-        match running {
-            Some(engine) => cx.on_app_quit(move |_| {
-                Drafts::save(&drafts);
-                engine.stop();
-                async {}
-            })
-            .detach(),
-            None => cx.set_quit_mode(QuitMode::LastWindowClosed),
+        ui::menu::handle(cx);
+        ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                ui::menu::without_window(cx);
+            }
+        })
+        .detach();
+        match started {
+            Ok(Start::Mine(engine)) => main.begin(*engine, cx),
+            Ok(_) => main.wait(folders.expect("there was something to wait for"), cx),
+            Err(why) => {
+                *main.shared.borrow_mut() = Err(why);
+                cx.set_quit_mode(QuitMode::LastWindowClosed);
+            }
         }
-        show(cx);
+        main.open(None, cx);
     });
+}
+
+const WAITING: &str = "Another AgentMind is still running on this computer. This one opens as soon as that has closed.";
+
+struct Main {
+    /// Or why there is nothing to show.
+    shared: RefCell<Result<ui::Shared, String>>,
+    changes: Changes,
+    /// The window, also while it is closed.
+    front: RefCell<Option<(AnyWindowHandle, WeakEntity<ui::Shell>)>>,
+}
+
+impl Main {
+    /// Starts the work. Reads what the person left only now, because the AgentMind before this one may just have saved it.
+    fn begin(self: &Rc<Self>, engine: Backend, cx: &mut App) {
+        let changed = self.changes.0.clone();
+        engine.start(move || {
+            // A full channel means the window already knows it is out of date.
+            let _ = changed.try_send(());
+        });
+        let (tell, told) = async_channel::unbounded();
+        engine.on_start(move |newer| tell.try_send(newer).is_ok());
+        agentmind_desktop::update::clean();
+
+        let layout = Rc::new(Cell::new(Layout::load()));
+        let updates = cx.new(|cx| Updates::new(layout.clone(), cx));
+        let shared = ui::Shared {
+            backend: Arc::new(engine),
+            drafts: Arc::new(Mutex::new(Drafts::load())),
+            saving: Rc::default(),
+            busy: Rc::default(),
+            layout,
+            // Outside the window, so what was typed is still there when it opens again.
+            last: Rc::new(RefCell::new(LastTask::load())),
+            name: Rc::default(),
+            sessions: Rc::default(),
+            kept: Arc::new(Mutex::new(Kept::load())),
+            updates: updates.clone(),
+        };
+        let main = self.clone();
+        ui::menu::handle_asks(updates.clone(), move |ask, cx| main.show(Some(ask), cx), cx);
+        // Another start: a newer AgentMind gets the place, and for any other one this window comes to the front.
+        let main = self.clone();
+        cx.spawn(async move |cx| {
+            while let Ok(newer) = told.recv().await {
+                cx.update(|cx| if newer { cx.quit() } else { main.show(None, cx) });
+            }
+        })
+        .detach();
+        let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
+        cx.on_app_quit(move |cx| {
+            Drafts::save(&drafts);
+            // Never while a follow-up is being sent.
+            if backend.stop() {
+                updates.read(cx).install();
+            }
+            async {}
+        })
+        .detach();
+        // Closing the window quits everywhere but on a Mac. There the Dock opens it again and the menu quits.
+        cx.set_quit_mode(QuitMode::Default);
+        *self.shared.borrow_mut() = Ok(shared);
+    }
+
+    /// Until the AgentMind that runs has closed.
+    fn wait(self: &Rc<Self>, folders: Folders, cx: &mut App) {
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        let main = self.clone();
+        cx.spawn(async move |cx| {
+            let started = cx.background_spawn(async move { start(&folders, Duration::MAX) }).await;
+            let waiting = cx.update(|cx| {
+                match started {
+                    Ok(Start::Mine(engine)) => main.begin(*engine, cx),
+                    Ok(_) => cx.quit(),
+                    Err(why) => *main.shared.borrow_mut() = Err(why),
+                }
+                cx.refresh_windows();
+                cx.windows()
+            });
+            if main.shared.borrow().is_err() {
+                return;
+            }
+            cx.update(|cx| main.show(None, cx));
+            // Without any window the program would quit where closing the last one does that.
+            while main.front.borrow().is_none() {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
+            for window in waiting {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
+    }
+
+    /// Brings the window to the front, or opens it, and then does what was asked. Later, because the window is taken while
+    /// an action from it runs.
+    fn show(self: &Rc<Self>, ask: Option<Ask>, cx: &mut App) {
+        let main = self.clone();
+        cx.defer(move |cx| {
+            let front = main.front.borrow().clone().filter(|(window, _)| cx.windows().contains(window));
+            let Some((window, shell)) = front else { return main.open(ask, cx) };
+            cx.activate(true);
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                if let Some(ask) = ask {
+                    let _ = shell.update(cx, |shell, cx| ask(shell, window, cx));
+                }
+            });
+        });
+    }
+
+    fn open(self: &Rc<Self>, ask: Option<Ask>, cx: &mut App) {
+        let main = self.clone();
+        let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return open(cx, |_, cx| cx.new(|_| Refused(main))) };
+        open(cx, move |window, cx| {
+            let shell = cx.new(|cx| ui::Shell::new(shared, main.changes.clone(), window, cx));
+            main.front.replace(Some((window.window_handle(), shell.downgrade())));
+            if let Some(ask) = ask {
+                let shell = shell.clone();
+                window.defer(cx, move |window, cx| shell.update(cx, |shell, cx| ask(shell, window, cx)));
+            }
+            shell
+        })
+    }
 }
 
 fn open<V: Render>(cx: &mut App, build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static) {
@@ -92,12 +216,12 @@ fn open<V: Render>(cx: &mut App, build: impl FnOnce(&mut Window, &mut App) -> En
     cx.activate(true);
 }
 
-/// Why there is nothing to show, such as another AgentMind that is already running.
-struct Refused(String);
+/// Why there is nothing to show, such as another AgentMind that is still running.
+struct Refused(Rc<Main>);
 
 impl Render for Refused {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = div().id("refused").role(Role::Status).text_size(theme::BODY).text_color(cx.theme().foreground);
-        div().size_full().flex().items_center().justify_center().child(text.child(self.0.clone()))
+        div().size_full().flex().items_center().justify_center().child(text.children(self.0.shared.borrow().as_ref().err().cloned()))
     }
 }

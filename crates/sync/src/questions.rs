@@ -53,6 +53,9 @@ pub struct Live {
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,
+    /// The version of its AgentMind. One from before 0.2 says none.
+    #[serde(default)]
+    pub version: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]

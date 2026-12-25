@@ -87,7 +87,7 @@ enum View {
 pub struct Settings {
     shared: Shared,
     sessions: Vec<Arc<Session>>,
-    page: Page,
+    pub page: Page,
     view: View,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -107,6 +107,7 @@ impl Settings {
         let view = View::General;
         let mut this = Self { shared, sessions, page, view, scroll: ScrollHandle::new(), focus: cx.focus_handle() };
         this.open(page, window, cx);
+        cx.observe(&this.shared.updates, |_, _, cx| cx.notify()).detach();
         this
     }
 

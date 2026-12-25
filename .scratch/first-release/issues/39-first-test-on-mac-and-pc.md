@@ -37,8 +37,23 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## The app itself (`app-menu`)
 
-- [ ] The menu bar on a Mac has what a Mac app has: File, Edit, View, Window, as Codex does. It had only Settings and Quit
-- [ ] The version can be seen, "Check for updates" exists, and installing a newer version replaces the old one on both systems. Where updates come from waits for the owner (issue 08)
+- [x] The menu bar on a Mac has what a Mac app has: File, Edit, View, Window, as Codex does. It had only Settings and Quit
+- [x] The version can be seen, "Check for updates" exists, and installing a newer version replaces the old one. Tried on a Mac; not on a real PC. Where updates come from waits for the owner (issue 08)
+
+**The owner decides:**
+
+- **The public address** of the list and the packages, for example the releases of a public repository. It is one constant, `LIST` in `crates/desktop/src/update.rs`.
+- **Who makes and keeps the private key**, and where its copy lies. Whoever has it can put a program on every computer, and without it no update can be sent. `packaging/README.md` has the steps. No real key was made.
+- **Certificates.** Updates work without them, but the first install then shows a warning, and a Mac may ask for its permissions again after each update. `packaging/README.md` has the prices.
+- **An icon beside the clock.** Issue 18 proposes it, and it was not decided. It needs the crate `tray-icon` with "Open AgentMind" and "Quit AgentMind", and the rule that the app goes on without a window only while the icon shows.
+
+## Installing on a Mac (`next`)
+
+- [x] The opened disk image shows how to install: the app, an arrow and the Applications folder
+
+## Pictures in a person's message (`message-pictures`)
+
+- [ ] A picture that a person attached to a message is shown with it. Only the text was shown, and a message with only a picture was missing
 
 ## Prompt box and worktrees (`worktrees`)
 

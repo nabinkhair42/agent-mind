@@ -15,7 +15,9 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | A running session as it happens, thinking and steps (issue 39) | `live-session` | Being built |
 | Link cards, files, tables and pictures in a session (issue 39) | none, merged | Finished. Tried with a stand-in for `gh` only. Left: one real pull request, and opening a file in VS Code |
 | Buttons, badges, toasts and skeletons (issue 39) | none, merged | Finished. Left, by hand: a toast that closes by itself, less motion, a screen reader, Windows |
-| Menu bar, version and updates (issue 39) | `app-menu` | Being built |
+| Menu bar, version and updates (issue 39) | none, merged | Finished. Left: every menu by hand, also with the window closed; a new version over a running one; Windows. The owner decides where new versions come from and who keeps the key; until then nothing is looked for |
+| Pictures that a person attached to a message (issue 39) | `message-pictures` | Being built |
+| The window that installs the Mac app (issue 39) | none, merged | Finished: app at the left, an arrow, Applications at the right. Looked at in Finder in dark; the picture is light in both looks, because Finder writes the names in black |
 | Notices out of the prompt box, and worktrees (issue 39) | none, merged | Finished. Left: a real agent in a new worktree, above all whether Codex may write there, and both dialogs by hand. The owner decides whether "Bring work back" stays as uncommitted changes |
 | `#` names a session, with a search, and a better list (issue 39) | `tagging` | Being built |
 | Connecting computers nearby (issue 30) | none, merged | Built: "Look for computers" on Settings > Computers, tried between windows on one Mac. A security review found five points, and all are fixed. Next: the test on the real PC with its firewall, and the cases with many computers once more |

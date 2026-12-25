@@ -4,16 +4,47 @@ These scripts turn the finished programs into something a person can install and
 
 | System | Make it | Result |
 |---|---|---|
-| macOS | `packaging/macos/build.sh` | disk image with `AgentMind.app` |
+| macOS | `packaging/macos/build.sh` | disk image with `AgentMind.app`, and the package for updates |
 | Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu |
 | Windows | `packaging/windows/build.ps1` | installer |
-| Windows, for a test, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | zip |
+| Windows, for a test, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | zip, and the package for updates |
 
 Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4 and Inno Setup.
 
 Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`. It needs one tool: `cargo install cargo-about --locked --features cli`. It stops when a dependency brings a license that is not in `about.toml`.
 
 `on-mac.sh` needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) and none of Microsoft's build tools, so nobody has to accept their license. The window library compiles its shaders with one of those tools. `windows/shaders-at-start.patch` changes a copy of that library, so that Windows compiles them when the app starts. When `Cargo.lock` brings another version of `gpui_renderer_d3d11`, the script stops, and the patch needs a look.
+
+## Releasing a new version
+
+The version stands in one place: `version` below `[workspace.package]` in `Cargo.toml`. The programs, `Info.plist`, the details of the Windows program and the names of all packages take it from there.
+
+1. Change it, and run `cargo update --workspace`, because the scripts want a `Cargo.lock` that fits.
+2. Build the packages with the scripts above, on their systems. Besides what a person installs, `build.sh` and `on-mac.sh` make `AgentMind-<version>-<system>-<processor>.tar.gz`. That is what a running AgentMind downloads. `build.ps1` does not make one yet.
+3. Make the signed list. The address is the folder on the server where the packages will lie:
+   `cargo run --release -p agentmind-desktop --example release -- <key file> <version> <address> <packages for updates> > versions`
+4. Put the packages on the server first, and `versions` last. A running AgentMind looks 20 seconds after it starts and then every 6 hours.
+
+A computer takes a version only when it is newer. So a bad release is repaired with a higher number, never by going back.
+
+### Before the first release with updates
+
+`LIST` and `KEY` in `crates/desktop/src/update.rs` are empty, so AgentMind asks nobody. Two steps switch it on:
+
+1. Make the key on a computer that is safe: `head -c 32 /dev/urandom > agentmind.key`. Never put it into the repository or on the server. Keep a second copy elsewhere: without it, no update can be sent any more. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half. Put that into `KEY`.
+2. Put the https address of `versions` into `LIST`.
+
+People who have an AgentMind from before that install one more package by hand.
+
+### Installing over an old one
+
+Drag the app to Applications, or run the installer. A newer AgentMind that starts asks the running one to end, and takes its place. An older one never does that. Finder does not replace an app that runs; quit it first. If it was replaced in another way, the running one notices that when it comes to the front, and offers a restart. The 0.1.0 packages from before 25 December 2026 know nothing of this: quit them by hand, and the new one, which waits, goes on by itself.
+
+An installer that a person starts can put an older version in place of a newer one. That works, because both can read the same data.
+
+### What "signed ad hoc" means for updates
+
+An update is checked with our own key, so it works without a certificate from Apple or Microsoft. But a Mac knows an app that is signed ad hoc only by its exact contents. After each update it can treat it as another app, and ask again for permissions that a person gave, such as for the local network or a folder. An app named by a Developer ID keeps them. A file that AgentMind downloads itself does not get the mark of a download, so the warning of the first install does not come again.
 
 ## Where the command is
 
@@ -32,6 +63,13 @@ On macOS the path is right only after the app is moved to Applications. Do not s
 - **Linux: `.deb`.** An [AppImage](https://docs.appimage.org/reference/architecture.html) runs from a temporary folder, so the path of `agentmind` would not last. The `.deb` needs only tools that Debian already has, and it names the system libraries it needs. Other systems, such as Fedora, are not covered yet.
 - **Windows: [Inno Setup](https://jrsoftware.org/isinfo.php).** It is one short file, installs without an administrator, and may be used free of charge. [MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes) installs into a folder named after the full package name, which includes the version, and must be signed. [WiX 7](https://docs.firegiant.com/wix/osmf/) asks for a fee from projects that earn money.
 
+## The window of the Mac disk image
+
+`packaging/macos/image/` holds what Finder shows when the image is opened: `background.tiff`, drawn in `background.svg`, and `DS_Store`, which has the size of the window, the places of the two icons and the name of the picture. Both are stored finished, as Firefox and Chromium do it, so a build needs no more tools. They fit only a volume named `AgentMind`.
+
+- **Another picture:** turn the SVG into a PNG of 600 x 400 and one of 1200 x 800 at 144 dpi with `sips`, and join them with `tiffutil -cathidpicheck`.
+- **Other places:** make an image with [dmgbuild](https://github.com/dmgbuild/dmgbuild) (window 600 x 400, icons of 96, centres at 160,156 and 440,156, all bars off) and take its `.DS_Store`.
+
 ## Check
 
 `packaging/macos/check.sh <disk image>` installs the app in a temporary folder, opens it like Finder does, waits for the window, waits until the app has asked a stand-in agent, quits it the way the Dock does, and checks that a graph was written. It uses empty data folders and stand-in agents, and fails if a real `claude` or `codex` is on Finder's short `PATH`.
@@ -43,6 +81,8 @@ Two things only a person can check, because they need the window's close button 
 ## Status
 
 On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. `on-mac.sh` made the zip for Windows. In Wine, that app starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `packaging/linux/build.sh` and `build.ps1` were read, but have not run on their systems. There is no real signature.
+
+Since then the Windows program also carries its name and version, which `crates/desktop/build.rs` writes. That and the packages for updates were not built for Windows yet.
 
 ## Icon
 

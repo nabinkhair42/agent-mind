@@ -38,10 +38,13 @@ fn run() -> Res<()> {
     // An invite only works while its computer runs, and a new member has everything only after a while.
     if ["run", "invite", "join"].contains(&command) {
         let (stop, stopped) = std::sync::mpsc::channel();
+        let give_way = stop.clone();
         ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
         let team = store::Store::open(&folders.graph())?.peers()?;
         let engine = App::open(folders)?;
         engine.start(|| {});
+        // It has no window to show, so an AgentMind that is not newer waits.
+        engine.on_start(move |newer| newer && give_way.send(()).is_ok());
         match command {
             "invite" => {
                 let invite = engine.invite()?;

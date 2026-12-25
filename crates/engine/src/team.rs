@@ -341,7 +341,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {

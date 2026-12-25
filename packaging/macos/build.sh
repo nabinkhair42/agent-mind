@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes AgentMind.app and a disk image in <target folder>/macos. Signs ad hoc, for this computer only.
+# Makes AgentMind.app, a disk image and the package for updates in <target folder>/macos. Signs ad hoc, for this computer only.
 set -eu
 cd "$(dirname "$0")/../.."
 target=${CARGO_TARGET_DIR:-target}
@@ -30,6 +30,9 @@ codesign --force --sign - --options runtime --identifier local.agentmind.command
 codesign --force --sign - --options runtime "$app"
 codesign --verify --strict --deep "$app"
 
+# What a running AgentMind downloads. Without COPYFILE_DISABLE, a Mac adds files of its own beside each one.
+COPYFILE_DISABLE=1 tar -czf "$out/AgentMind-$version-macos-$(uname -m | sed s/arm64/aarch64/).tar.gz" -C "$out/dmg" AgentMind.app
+
 ln -s /Applications "$out/dmg/Applications"
 dmg=$out/AgentMind-$version-$(uname -m).dmg
 # The icon of the opened image: a file with this name, and the mark "has its own icon" on the volume, which only a
@@ -38,6 +41,9 @@ hdiutil create -quiet -volname AgentMind -srcfolder "$out/dmg" -format UDRW "$ou
 mkdir "$out/volume"
 hdiutil attach -quiet -nobrowse -mountpoint "$out/volume" "$out/writable.dmg"
 cp packaging/icon/agentmind.icns "$out/volume/.VolumeIcon.icns"
+# The opened image: the places of the two icons, and the picture behind them. packaging/README.md says how they are made.
+cp packaging/macos/image/DS_Store "$out/volume/.DS_Store"
+cp packaging/macos/image/background.tiff "$out/volume/.background.tiff"
 xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$out/volume"
 hdiutil detach -quiet "$out/volume"
 hdiutil convert -quiet "$out/writable.dmg" -format UDZO -o "$dmg"

@@ -173,7 +173,8 @@ impl Agents {
         add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
     }
 
-    pub fn stop(&self) {
+    /// False when something still goes on after `LONGEST_STOP`.
+    pub fn stop(&self) -> bool {
         let parts = std::mem::take(&mut *held(&self.parts));
         // Asking agents what they do can be left halfway, and one may not answer.
         let threads: Vec<_> = parts.into_iter().filter(|(part, ..)| !matches!(part, Part::Watch(_))).map(|(.., thread)| thread).collect();
@@ -181,6 +182,7 @@ impl Agents {
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
         }
+        threads.iter().all(JoinHandle::is_finished)
     }
 
     /// Reads what is new in the transcripts at once.

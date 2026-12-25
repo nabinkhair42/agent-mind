@@ -34,6 +34,8 @@ pub struct Layout {
     pub wrap: bool,
     /// The list of changed files beside their lines, where there is room for it.
     pub file_list: bool,
+    /// AgentMind looks for new versions by itself.
+    pub updates: bool,
 }
 
 impl Default for Layout {
@@ -46,6 +48,7 @@ impl Default for Layout {
             side_by_side: false,
             wrap: false,
             file_list: true,
+            updates: true,
         }
     }
 }

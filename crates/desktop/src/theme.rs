@@ -87,6 +87,8 @@ pub const BRANCH: Pixels = px(180.);
 pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
+/// The list of keyboard shortcuts.
+pub const SHORTCUTS: Pixels = px(380.);
 /// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
 pub const PALETTE: Pixels = px(576.);
 pub const PALETTE_TOP: Pixels = px(80.);

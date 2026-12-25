@@ -1,6 +1,6 @@
 [package]
 name = "agentmind-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 description = "Every coding agent session on one screen"
@@ -14,12 +14,19 @@ frame-times = ["gpui-kit/profiler"]
 [dependencies]
 agentmind-engine = { path = "../engine" }
 async-channel = "2.3.1"
+# Checks who signed a new version. Team sync brings it anyway.
+ed25519-dalek = "3"
 gpui-kit = { version = "1.1.0", features = ["tree-sitter-languages"] }
 # Already here through gpui-kit. Read directly, because the kit has no limit on what a small file unpacks to.
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+
+# Both come with the window library anyway: they show the message about the app.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSPanel", "NSResponder"] }
 
 [build-dependencies]
 embed-resource = "3.0"

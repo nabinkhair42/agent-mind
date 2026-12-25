@@ -5,6 +5,7 @@ pub mod app;
 pub mod graph;
 pub mod import;
 pub mod live;
+pub mod start;
 mod team;
 pub mod worktrees;
 

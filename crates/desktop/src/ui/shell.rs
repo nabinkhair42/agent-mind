@@ -8,6 +8,7 @@ use super::session_menu::{Asked, What};
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
+use super::menu::{self, ShowBoard};
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, now, still, toggle_at};
 use crate::theme;
 use agentmind_desktop::app::{Overview, Reply, shown_path};
@@ -59,6 +60,8 @@ pub struct Shell {
     /// The New task page is shown, over the board or the session it was opened from.
     writing: bool,
     changed: async_channel::Sender<()>,
+    /// The version of a waiting update that the person was told about.
+    told: Option<String>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
     /// The person asked to read it again.
@@ -126,6 +129,9 @@ impl Shell {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let page = this.on_screen(cx);
+                if window.is_window_active() {
+                    this.shared.updates.update(cx, |updates, cx| updates.notice(cx));
+                }
                 if window.is_window_active() && this.shared.kept().back(page.as_deref()) {
                     this.shared.save_kept(cx);
                     this.sidebar.update(cx, |_, cx| cx.notify());
@@ -140,6 +146,20 @@ impl Shell {
                 window.refresh();
             }),
             cx.observe_button_layout_changed(window, |_, window, _| window.refresh()),
+            cx.observe_in(&shared.updates, window, |this, updates, window, cx| {
+                let waiting = updates.read(cx).waiting().map(str::to_string);
+                let told = std::mem::replace(&mut this.told, waiting.clone());
+                // General says it already.
+                let there = this.settings.as_ref().is_some_and(|settings| settings.read(cx).page == Page::General);
+                if let Some(version) = waiting.filter(|version| !there && told.as_ref() != Some(version)) {
+                    let shell = cx.weak_entity();
+                    let show = move |window: &mut Window, cx: &mut App| {
+                        let _ = shell.update(cx, |this, cx| this.go(Go::Settings(Page::General), window, cx));
+                    };
+                    Toast::new("update", Tone::You, format!("AgentMind {version} is ready")).about("It starts when AgentMind starts again.").act("Show", show).show(window, cx);
+                }
+                cx.notify();
+            }),
         ];
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
@@ -153,7 +173,7 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, _reading: reading, trying: false, _watch: watch }
+        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, trying: false, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -183,8 +203,13 @@ impl Shell {
         {
             self.shared.save_kept(cx);
         }
+        let first = self.overview.is_none();
         self.overview = Some(overview);
         self.sort(false, window, cx);
+        if first {
+            // The menu can open the window with the search in it, before there is anything to find.
+            self.find(cx);
+        }
         if self.writing {
             self.task.update(cx, |task, cx| task.refresh(window, cx));
         }
@@ -381,7 +406,7 @@ impl Shell {
         });
     }
 
-    fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
         self.over = false;
         self.leave_sidebar(window, cx);
         match go {
@@ -571,6 +596,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// What the menu says and offers now.
+    fn menu(&self, window: &Window, cx: &App) -> menu::Now {
+        let session = self.session.as_ref().filter(|_| !self.writing && self.settings.is_none());
+        let sidebar = self.sidebar.read(cx);
+        menu::Now {
+            window: true,
+            full: window.is_fullscreen(),
+            sidebar: self.over || !folded(&self.shared, window),
+            changes: session.map(|session| session.read(cx).changes_seen(window)),
+            back: self.over || self.settings.is_some() || self.writing || self.session.is_some() || self.project.is_some(),
+            previous: sidebar.beside(-1).is_some(),
+            next: sidebar.beside(1).is_some(),
+            update: self.shared.updates.read(cx).waiting().is_some(),
+        }
+    }
+
     /// How many sessions need the person that the page on screen does not show.
     fn waiting_elsewhere(&self, cx: &App) -> usize {
         let here = |s: &Session| match (&self.session, &self.project) {
@@ -713,6 +754,15 @@ impl Render for Shell {
         if self.settings.is_some() || !self.writing && self.session.is_none() {
             parts::keep_clear(None, window, cx);
         }
+        let now = self.menu(window, cx);
+        let bar = self.sidebar.read(cx).menu.clone();
+        cx.defer(move |cx| {
+            if menu::show(now, cx)
+                && let Some(bar) = bar
+            {
+                bar.update(cx, |bar, cx| bar.reload(cx));
+            }
+        });
         let page = match (&self.settings, &self.session) {
             (Some(settings), _) => settings.clone().into_any_element(),
             _ if self.writing => self.task.clone().into_any_element(),
@@ -765,20 +815,24 @@ impl Render for Shell {
         div()
             .id("shell")
             .key_context("Shell")
-            .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
+            // An item of the menu is dimmed when nothing takes its action.
+            .when(now.back, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx))))
+            .on_action(cx.listener(|this, _: &ShowBoard, window, cx| this.go(Go::Board, window, cx)))
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.go(Go::NewTask, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(Page::Computers, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx)))
+            .when(now.previous, |d| d.on_action(cx.listener(|this, _: &PreviousSession, window, cx| this.step(-1, window, cx))))
+            .when(now.next, |d| d.on_action(cx.listener(|this, _: &NextSession, window, cx| this.step(1, window, cx))))
             .on_action(cx.listener(|this, _: &PreviousQuestion, window, cx| this.step_question(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextQuestion, window, cx| this.step_question(1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
-                if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
-                    session.update(cx, |session, cx| session.toggle_changes(window, cx));
-                }
-            }))
+            .when(now.changes.is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
+                    if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
+                        session.update(cx, |session, cx| session.toggle_changes(window, cx));
+                    }
+                }))
+            })
             .relative()
             .flex()
             .size_full()

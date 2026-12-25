@@ -317,7 +317,7 @@ impl SessionView {
         Some(h_flex().min_w_0().flex_shrink(8.).gap(px(6.)).children(icons::worktree(&self.session, cx)).children(branch.map(|branch| name.child(branch))))
     }
 
-    fn changes_seen(&self, window: &Window) -> bool {
+    pub fn changes_seen(&self, window: &Window) -> bool {
         if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
     }
 

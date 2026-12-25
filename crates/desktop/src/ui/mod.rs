@@ -11,6 +11,7 @@ mod icons;
 mod links;
 mod live;
 mod marks;
+pub mod menu;
 mod new_task;
 pub mod panel;
 pub mod parts;
@@ -23,6 +24,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod transcript;
+pub mod updates;
 
 pub use icons::Icons;
 pub use shell::Shell;
@@ -37,6 +39,7 @@ use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
+use menu::RestartToUpdate;
 use shell::window_buttons;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -46,19 +49,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Pin, Rename, Mark, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 27] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 28] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
         ("right", Box::new(Right), Some("Cards")),
         ("enter", Box::new(Open), Some("Cards")),
-        ("escape", Box::new(Back), Some("Shell")),
         ("escape", Box::new(StopEditing), Some("Editing")),
         ("alt-up", Box::new(MoveEarlier), Some("Followup")),
         ("alt-down", Box::new(MoveLater), Some("Followup")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
         ("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
+        // Before Escape, because the menu shows the first one.
         ("secondary-[", Box::new(Back), Some("Shell")),
+        ("escape", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
         ("secondary-n", Box::new(NewTask), Some("Shell")),
         ("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
@@ -76,6 +80,7 @@ pub fn bind_keys(cx: &mut App) {
         ("r", Box::new(Rename), Some("PopupMenu")),
         ("u", Box::new(Mark), Some("PopupMenu")),
         ("a", Box::new(Archive), Some("PopupMenu")),
+        ("secondary-/", Box::new(menu::Shortcuts), None),
         ("secondary-q", Box::new(Quit), None),
     ];
     let keys = keys.map(|(key, action, context)| {
@@ -83,6 +88,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::load(key, action, context, true, None, cx).expect("a valid shortcut")
     });
     cx.bind_keys(keys);
+    menu::bind_keys(cx);
 }
 
 /// What every view needs.
@@ -104,6 +110,7 @@ pub struct Shared {
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
+    pub updates: Entity<updates::Updates>,
 }
 
 impl Shared {

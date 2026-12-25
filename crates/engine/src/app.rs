@@ -5,6 +5,7 @@ use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
+use crate::start::{VERSION, newer};
 use crate::team::{Others, last_open_on};
 use agentmind::steps;
 pub use agentmind::store::QUOTED;
@@ -134,6 +135,11 @@ pub struct Computer {
     pub online: bool,
 }
 
+fn lock_file(folders: &Folders) -> Reply<File> {
+    // Not emptied, in case Windows refuses that while another process holds the lock.
+    File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)
+}
+
 /// The id of this computer among `computers`.
 pub const HERE: &str = "here";
 
@@ -161,14 +167,26 @@ impl App {
 
     /// `network` is how to reach the team. Nothing is connected without one.
     pub fn open_on(folders: Folders, network: Network) -> Reply<Self> {
-        // Not emptied, in case Windows refuses that while another process holds the lock.
-        let lock = File::options().write(true).create(true).truncate(false).open(folders.data.join("engine.lock")).map_err(text)?;
+        let lock = lock_file(&folders)?;
         sync::lock(&lock).map_err(|e| match e {
             TryLockError::WouldBlock => "AgentMind is already running on this computer. Close it first, then try again.".into(),
             TryLockError::Error(e) => text(e),
         })?;
-        let team = Arc::new(Others::new(network));
-        Ok(Self { folders, graph: OnceLock::new(), agents: Arc::default(), team, _lock: lock })
+        Ok(Self::with(folders, network, lock))
+    }
+
+    /// None while another engine has the data folder.
+    pub(crate) fn try_open_on(folders: Folders, network: Network) -> Reply<Option<Self>> {
+        let lock = lock_file(&folders)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(Self::with(folders, network, lock))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(text(e)),
+        }
+    }
+
+    fn with(folders: Folders, network: Network, lock: File) -> Self {
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -176,9 +194,9 @@ impl App {
         self.agents.start(&self.folders, &self.team, changed);
     }
 
-    /// Finishes what is being read or sent, and starts nothing new.
-    pub fn stop(&self) {
-        self.agents.stop();
+    /// Finishes what is being read or sent, and starts nothing new. False when something still goes on after a while.
+    pub fn stop(&self) -> bool {
+        self.agents.stop()
     }
 
     /// Opened by the first call that works rather than at launch, so a locked file cannot freeze the window.
@@ -578,6 +596,11 @@ impl App {
         self.team.near().into_iter().find(|near| near.peer.id == computer).map_or(Link::Connecting, |near| near.link)
     }
 
+    /// What is older on another computer than here, as a sentence. Only looks at what is in memory, like `computers`.
+    pub fn older(&self, computer: &str) -> Option<String> {
+        self.team.near().iter().find(|near| near.peer.id == computer).and_then(older)
+    }
+
     /// Whether other computers can find this one. Only looks at what is in memory, like `computers`.
     pub fn reach(&self) -> Reach {
         self.team.reach()
@@ -722,6 +745,15 @@ fn their_folders(live: sync::Live) -> Vec<Folder> {
 fn too_old(near: &Near) -> Option<String> {
     let old = near.link.online() && !near.live.lists_and_moves;
     old.then(|| format!("{} has an older AgentMind that cannot do this yet. Update it there first.", near.peer.name))
+}
+
+/// A computer that has said what it does, but not its version, has one from before versions were told.
+fn older(near: &Near) -> Option<String> {
+    let version = &near.live.version;
+    match version.is_empty() {
+        true => (near.link.online() && near.live.lists_and_moves).then(|| "It has an older AgentMind".into()),
+        false => newer(VERSION, version).then(|| format!("It has the older AgentMind {version}")),
+    }
 }
 
 /// The longest description of a command that is shown.
@@ -875,6 +907,17 @@ mod tests {
         };
         assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
         assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
+    }
+
+    #[test]
+    fn a_computer_with_an_older_version_says_so() {
+        let near = |version: &str, lists_and_moves| {
+            let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+            older(&Near { peer, link: Link::Online, live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() } })
+        };
+        assert_eq!(near("0.0.9", true).unwrap(), "It has the older AgentMind 0.0.9");
+        assert_eq!([near(VERSION, true), near("99.0.0", true), near("", false)], [None, None, None], "the last one has not answered yet");
+        assert!(near("", true).is_some());
     }
 
     #[test]

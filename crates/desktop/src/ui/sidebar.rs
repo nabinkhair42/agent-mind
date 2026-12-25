@@ -12,7 +12,7 @@ use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
+use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -73,6 +73,8 @@ pub struct Sidebar {
     pointed: bool,
     /// The projects without an open session are shown. Not at a start, and nothing remembers it.
     more: bool,
+    /// The menu of the app, on Windows.
+    pub menu: Option<Entity<AppMenuBar>>,
 }
 
 impl EventEmitter<Go> for Sidebar {}
@@ -101,6 +103,7 @@ impl Sidebar {
             resting: Task::ready(()),
             pointed: false,
             more: false,
+            menu: super::menu::IN_WINDOW.then(|| AppMenuBar::new(cx)),
         }
     }
 
@@ -589,7 +592,10 @@ impl Render for Sidebar {
             .text_color(cx.theme().sidebar_foreground);
 
         let top = TitleBar::new().window_controls(false).h(theme::HEADER).pl(toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE).bg(side).border_b_0();
-        let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON)).child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind"));
+        let name = h_flex().gap(theme::CLOSE).child(icons::agentmind().with_size(theme::ICON).flex_none()).map(|d| match &self.menu {
+            Some(menu) => d.child(menu.clone()),
+            None => d.child(div().font_weight(FontWeight::SEMIBOLD).child("AgentMind")),
+        });
         let view = view
             .bg(side)
             .border_r_1()
