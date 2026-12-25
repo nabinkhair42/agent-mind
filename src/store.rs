@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS source(
   hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT);
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Private too, see `steps`: that a session or a sub-agent thought, and when its turns ended. `text` says whether there is
+-- more to read in the transcript than the title, and `exact` whether the agent itself said when the turn ended.
+CREATE TABLE IF NOT EXISTS thought(
+  rowid INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL,
+  title TEXT NOT NULL, ms INTEGER, text INTEGER NOT NULL, UNIQUE(owner, key));
+CREATE TABLE IF NOT EXISTS turn(
+  owner TEXT NOT NULL, ended TEXT NOT NULL, ms INTEGER, exact INTEGER NOT NULL, PRIMARY KEY(owner, ended)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
@@ -346,7 +353,7 @@ pub fn put_node(tx: &Transaction, id: &str, kind: &str, label: &str, body: &str,
 }
 
 /// Cleans before cutting, because half a secret is no longer recognizable.
-fn clean_body(body: &str) -> String {
+pub(crate) fn clean_body(body: &str) -> String {
     let mut start = body;
     if let Some((cut, _)) = body.char_indices().nth(8 * BODY) {
         start = &body[..cut];
@@ -450,6 +457,11 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
         let titles = titles.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
+        }
+        let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
+        let thoughts = thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
+        for (id, title) in thoughts {
+            tx.execute("UPDATE thought SET title = ?2 WHERE rowid = ?1", params![id, secrets::clean(&title)])?;
         }
     }
     // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.

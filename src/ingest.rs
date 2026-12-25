@@ -3,6 +3,7 @@
 
 use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{self, end_turn, put_thought, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
@@ -188,6 +189,11 @@ pub(crate) struct Pass {
 }
 
 impl Pass {
+    /// The node of whoever this transcript is about. None for a helper that nobody started.
+    pub(crate) fn owner(&self) -> Option<String> {
+        if self.subagent { self.agent.as_ref().map(|agent| agent.id.clone()) } else { Some(self.session.clone()) }
+    }
+
     pub(crate) fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
         if !self.stale.is_empty() {
             self.stale.remove(&[src, rel, dst].map(String::from));
@@ -298,8 +304,8 @@ impl Ingester {
         let imported = if agent == Agent::Codex { imported(path, &src.session) } else { None };
         let mut pass = Pass { imported, agent: subagent, ..Pass::new(src, parent.as_deref()) };
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
-        let owner = if pass.subagent { pass.agent.as_ref().map(|agent| &agent.id) } else { Some(&pass.session) };
-        if let Some(owner) = owner.filter(|_| rewritten) {
+        if let Some(owner) = pass.owner().filter(|_| rewritten) {
+            steps::forget(&tx, &owner)?;
             pass.stale = tx
                 .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                 .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
@@ -355,7 +361,8 @@ impl Ingester {
                 continue;
             }
             let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
-            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, row["payload"]["id"].is_null()) {
+            let copied = row["type"] == "response_item" && row["payload"]["id"].is_null();
+            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, copied) {
                 at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
             }
             if agent == Agent::Antigravity {
@@ -393,6 +400,19 @@ impl Ingester {
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
                         said_in(&tx, &mut pass, who, &text, &at, &key)?
+                    }
+                    Event::Thought(text, ms) => {
+                        let key = pass.key.clone().unwrap_or_else(|| row_start.to_string());
+                        if let Some(owner) = pass.owner() {
+                            put_thought(&tx, &owner, &key, &at, (text.as_str(), ms))?;
+                        }
+                        continue; // It says nothing about the session itself.
+                    }
+                    Event::Ended(ms) => {
+                        if let Some(owner) = pass.owner() {
+                            end_turn(&tx, &owner, &at, ms)?;
+                        }
+                        continue;
                     }
                 }
                 last_at = last_at.max(at.clone());
@@ -704,6 +724,10 @@ enum Event {
     Returned(String, String),
     /// A command, the folder it ran in, and its output, all in one row.
     Ran(String, String, String),
+    /// What the agent thought, and for how many milliseconds, see `steps::thought`.
+    Thought(String, Option<i64>),
+    /// A turn ended, after so many milliseconds when the agent says it.
+    Ended(Option<i64>),
 }
 
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
@@ -723,11 +747,11 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)"|"subtype":"turn_duration""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started|task_complete|turn_aborted)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:abort|session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -861,6 +885,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
                 out.extend(texts(content).filter_map(|text| said(who, text, typed)));
             }
+            out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
                 match part["type"].as_str() {
                     Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
@@ -873,6 +898,13 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            // Sub-agents and sessions in an editor have no row for the end of a turn.
+            if claude_running(row, None).is_none() {
+                out.push(Event::Ended(None));
+            }
+        }
+        Some("system") if row["subtype"] == "turn_duration" && row["isSidechain"] != true && !pass.subagent => {
+            out.push(Event::Ended(row["durationMs"].as_i64()));
         }
         _ => {}
     }
@@ -905,6 +937,14 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
         }
         Some("event_msg") if p["type"] == "task_started" => pass.turn = p["started_at"].as_i64(),
+        // shortcut: a thread imported from Claude Code shows no turns, because the copied ones carry the time of the import.
+        Some("event_msg") if matches!(p["type"].as_str(), Some("task_complete" | "turn_aborted")) && pass.imported.is_none() => {
+            out.push(Event::Ended(p["duration_ms"].as_i64()));
+        }
+        Some("event_msg" | "response_item") if thought(Agent::Codex, row).is_some() => {
+            pass.key = thought_id(row).map(String::from);
+            out.extend(thought(Agent::Codex, row).map(|(text, ms)| Event::Thought(text, ms)));
+        }
         Some("response_item") => match p["type"].as_str() {
             Some("message") => {
                 let who = match p["role"].as_str() {
@@ -947,7 +987,13 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         }
         Some("assistant.message") if !helper => {
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
+            out.extend(thought(Agent::Copilot, row).map(|(text, ms)| Event::Thought(text, ms)));
+            // An answer that asks for no tool is the last one of its turn.
+            if d["toolRequests"].as_array().is_none_or(Vec::is_empty) {
+                out.push(Event::Ended(None));
+            }
         }
+        Some("abort") if !helper => out.push(Event::Ended(None)),
         Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
@@ -971,6 +1017,7 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         out.extend(said("user", text, true));
     } else if row["type"] == "PLANNER_RESPONSE" {
         out.extend(said("assistant", text, false)); // Other rows hold what a tool printed.
+        out.extend(thought(Agent::Antigravity, row).map(|(text, ms)| Event::Thought(text, ms)));
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
         let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);

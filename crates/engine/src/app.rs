@@ -6,6 +6,7 @@ use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
+use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_changes as changes;
@@ -80,6 +81,14 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+}
+
+/// What an agent did between a message and the one before it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Steps {
+    pub steps: Vec<graph::Step>,
+    /// Why there may be more than that, as a sentence.
+    pub note: Option<String>,
 }
 
 /// A command that an agent runs when a follow-up begins with it.
@@ -312,6 +321,24 @@ impl App {
 
     pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
+    }
+
+    /// What the agent did before a message, in its order. Its thoughts are read from its transcript now, because the graph
+    /// does not keep them, so this belongs in the background.
+    pub fn steps(&self, message: i64) -> Reply<Steps> {
+        let (stretch, changed) = {
+            let store = self.graph()?.store();
+            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?)
+        };
+        let read = stretch.as_ref().map(|stretch| stretch.steps().map_err(text)).transpose();
+        let (mut steps, note) = match read {
+            Ok(Some(Some(steps))) => (steps, None),
+            Ok(Some(None)) => (Vec::new(), Some("What the agent thought can no longer be read, because its transcript is gone or was rewritten.".into())),
+            Ok(None) => (Vec::new(), Some("What the agent thought is only on the computer where it ran.".into())),
+            Err(e) => (Vec::new(), Some(format!("What the agent thought could not be read: {e}"))),
+        };
+        steps.extend(changed.into_iter().map(|(_, step)| step));
+        Ok(Steps { steps, note })
     }
 
     /// What the person asked in a session, or only from one question on.

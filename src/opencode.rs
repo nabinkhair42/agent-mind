@@ -1,9 +1,10 @@
 //! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
-use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{end_turn, put_thought, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -162,12 +163,13 @@ impl Database {
                 continue; // Read before, and only looked at for its model.
             }
             let at = iso(&tx, &Value::from(created))?;
+            // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
+            let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown") || data["error"].is_object();
+            let last = kind == "assistant" && data["role"] == "assistant" && finish;
             if let Some(agent) = &mut pass.agent {
                 agent.seen(&at);
-                // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
-                let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown");
                 match kind.as_str() {
-                    "assistant" if data["role"] == "assistant" && (finish || data["error"].is_object()) => agent.running = None,
+                    "assistant" if last => agent.running = None,
                     "user" | "assistant" => agent.running = Some(0),
                     "idle" => agent.running = None, // Written when a turn ends, however it ends.
                     _ => {}
@@ -190,11 +192,11 @@ impl Database {
                     }
                 }
                 "assistant" => {
-                    // Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
-                    let mut parts = parts(theirs, tables, &id)?;
-                    parts.extend(data["content"].as_array().cloned().unwrap_or_default());
+                    let parts = all_parts(theirs, tables, &id, &data)?;
+                    // Until then what has no end is still running.
+                    let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
                     let mut text = Vec::new();
-                    for part in &parts {
+                    for (ix, part) in parts.iter().enumerate() {
                         match part["type"].as_str() {
                             Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
                             Some("tool") => {
@@ -204,11 +206,27 @@ impl Database {
                                 }
                                 tool(ingester, &tx, &mut pass, part, &at)?
                             }
+                            Some("reasoning") => {
+                                if let (Some((text, ms)), Some(owner)) = (thought(Agent::OpenCode, part), pass.owner())
+                                    && (ms.is_some() || over)
+                                {
+                                    // With the time of its message, or it would count for the next one.
+                                    put_thought(&tx, &owner, &format!("{id}.{ix}"), &at, (text.as_str(), ms))?;
+                                }
+                            }
                             _ => {}
                         }
                     }
                     if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
+                    }
+                    if let Some(owner) = pass.owner().filter(|_| last && completed.is_number()) {
+                        end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
+                    }
+                }
+                "idle" => {
+                    if let Some(owner) = pass.owner() {
+                        end_turn(&tx, &owner, &at, None)?;
                     }
                 }
                 _ => {}
@@ -242,6 +260,49 @@ impl Database {
         tx.commit()?;
         Ok(changed)
     }
+}
+
+/// The parts of the assistant's messages after `from`, up to and with `to`, in order. None when `to` is gone.
+pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Option<Vec<Value>>> {
+    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(None) };
+    let mut rows = theirs.prepare(tables.messages)?;
+    let mut rows = rows.query((session, 0))?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        if id == from {
+            found.clear();
+        } else if kind == "assistant" {
+            found.extend(all_parts(&theirs, &tables, &id, &serde_json::from_str(&data).unwrap_or_default())?);
+        }
+        if id == to {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
+fn all_parts(theirs: &Connection, tables: &Tables, message: &str, data: &Value) -> rusqlite::Result<Vec<Value>> {
+    let mut all = parts(theirs, tables, message)?;
+    all.extend(data["content"].as_array().into_iter().flatten().filter(|part| part.is_object()).cloned());
+    // The end of a thought can be written too late. What the agent said or did next shows when it was over.
+    let mut next = None;
+    for part in all.iter_mut().rev() {
+        let start = [&part["time"]["created"], &part["time"]["start"], &part["state"]["time"]["start"]].into_iter().find_map(Value::as_f64);
+        if part["type"] == "reasoning" {
+            for end in ["completed", "end"] {
+                if let (Some(late), Some(next), Some(start)) = (part["time"][end].as_f64(), next, start)
+                    && (start..late).contains(&next)
+                {
+                    part["time"][end] = Value::from(next);
+                }
+            }
+        } else {
+            next = start.or(next);
+        }
+    }
+    Ok(all)
 }
 
 /// The parts of one message, in order. In version 2 their `type` is a column, not part of the data. What is no
