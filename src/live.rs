@@ -64,7 +64,7 @@ pub struct Live {
 pub const LONGEST_TOOL: i64 = 60 * 60;
 
 /// How long whole words are kept for the conversation to get them from the transcript, in seconds.
-const KEPT: i64 = 5;
+const KEPT: i64 = 30;
 
 #[derive(PartialEq)]
 enum What {
@@ -154,6 +154,11 @@ impl Turn {
 
     fn write(&mut self, id: String, what: What, text: String, more: bool, at: i64) {
         if !self.runs {
+            // The end of a turn can come before the end of its last words.
+            if let Some(part) = self.parts.iter_mut().find(|part| part.id == id && part.what == What::Words && what == What::Words) {
+                part.text = text;
+                return;
+            }
             // It goes on by itself, or its beginning was missed.
             (self.runs, self.since) = (true, self.since.or(Some(at)));
         }
@@ -406,7 +411,7 @@ mod tests {
         turn.take(says("w", " three.", true), 14);
         turn.take(Did::Ends("w".into()), 14);
         assert_eq!((turn.said, turn.live(18).words), (1, vec!["There are three.".to_string()]));
-        assert!(turn.live(19).words.is_empty(), "by then the conversation has it, or never gets it");
+        assert!(turn.live(14 + KEPT).words.is_empty(), "by then the conversation has it, or never gets it");
         // The time in which it waits for the person is not its own.
         turn.take(uses("q", "AskUserQuestion", json!({})), 20);
         assert_eq!(turn.live(25).doing, Some(Doing::Asks));
@@ -416,7 +421,11 @@ mod tests {
         turn.take(says("x", "Done.", false), 28);
         turn.take(Did::Over, 28);
         let live = turn.live(29);
-        assert_eq!((live.doing, live.words, live.since, turn.said), (None, vec!["Done.".to_string()], None, 2));
+        assert_eq!((live.doing, live.words.last().cloned(), live.since, turn.said), (None, Some("Done.".to_string()), None, 2));
+        turn.take(says("x", "Done. Bye.", false), 29);
+        turn.take(Did::Ends("x".into()), 29);
+        let live = turn.live(29);
+        assert_eq!((live.doing, &live.words[..], turn.said), (None, &["There are three.".to_string(), "Done. Bye.".into()][..], 2));
         turn.take(uses("r", "Read", json!({ "file_path": "C:\\shop\\cart.rs" })), 30);
         assert_eq!((turn.live(30).doing, turn.live(30).since), (Some(Doing::Uses(Kind::Read, "cart.rs".into())), Some(30)));
         turn.take(Did::Rested, 31);

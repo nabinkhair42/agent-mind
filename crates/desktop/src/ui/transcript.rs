@@ -16,7 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -89,9 +89,9 @@ struct Shown {
 #[derive(Default)]
 struct Drawn {
     start: Pixels,
-    end: Pixels,
     rows: Vec<(usize, Pixels)>,
-    /// The words in the live row.
+    /// The live row, and the words in it.
+    live: Option<Pixels>,
     words: Option<Pixels>,
     /// The question someone jumped to, and where it came to stand. It counts as the one in view until it moves,
     /// because the last ones cannot be scrolled to the top.
@@ -139,6 +139,8 @@ pub struct Transcript {
     live: Option<Following>,
     /// The list has one more row than `rows`, for `live`.
     lives: bool,
+    /// The keys that messages had as live words. Their text is laid out under that one, and needs no time for it again.
+    were: HashMap<i64, i64>,
     /// New messages were announced while a page was being read.
     again: bool,
     _watch: Subscription,
@@ -169,6 +171,7 @@ impl Transcript {
             task: None,
             live: None,
             lives: false,
+            were: HashMap::new(),
             again: false,
             _watch: watch,
         }
@@ -179,6 +182,7 @@ impl Transcript {
         (self.session, self.agent, self.lives) = (Some(session), agent, false);
         (self.rows, self.answer, self.again) = (Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
+        self.were.clear();
         *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.read(message.map_or(Place::Latest, Place::Around), cx);
@@ -194,7 +198,10 @@ impl Transcript {
     /// Follows what the agent does only while somebody sees this conversation.
     pub fn follow(&mut self, seen: bool, cx: &mut Context<Self>) {
         match &self.session {
-            Some(session) if seen && self.live.is_none() => self.live = Some(Following::new(&self.shared, session.clone(), cx)),
+            Some(session) if seen && self.live.is_none() => {
+                self.live = Some(Following::new(&self.shared, session.clone(), cx));
+                self.were.clear(); // Its keys begin anew.
+            }
             _ if !seen && self.live.take().is_some() => {
                 self.settle(cx);
                 cx.notify();
@@ -264,6 +271,7 @@ impl Transcript {
 
     fn add(&mut self, place: Place, mut new: Vec<Row>, older: bool, newer: bool, cx: &mut Context<Self>) {
         self.answer = Some(Ok(()));
+        let words: Vec<(i64, SharedString)> = self.live.iter().flat_map(|live| live.new_words(&said(&self.rows)).map(|(key, words)| (key, words.clone())).collect::<Vec<_>>()).collect();
         let held = self.held(cx);
         // The list may still be drawing with the old rows, so they are copied when they are shared.
         let mut kept = Rc::unwrap_or_clone(std::mem::take(&mut self.rows));
@@ -317,29 +325,27 @@ impl Transcript {
         });
         self.rows = Rc::new(new);
         self.settle(cx);
-        if let Some(held) = held {
-            self.hold(held, cx);
+        for (n, (key, words)) in words.iter().enumerate() {
+            let waits = self.live.as_ref().is_some_and(|live| live.new_words(&said(&self.rows)).any(|(still, _)| still == *key));
+            // shortcut: words that became the end of a longer message move up by the height of the line above them, hold
+            // them by their end when the list can do that.
+            let Some(ix) = self.rows.iter().rposition(|row| row.done.is_none() && !row.you && row.body.starts_with(&**words)).filter(|_| !waits) else { continue };
+            self.were.insert(self.rows[ix].key, *key);
+            // The message goes where its words were: the line and the thought above them are gone.
+            if let Some(y) = held.filter(|_| n == 0) {
+                let place = self.drawn.borrow().at(ix, y);
+                self.scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(place, cx));
+            }
         }
     }
 
-    /// The live words that somebody further up reads, and where they stand. At its end the list keeps them there itself.
-    fn held(&self, cx: &App) -> Option<(SharedString, Pixels)> {
-        let (live, drawn) = (self.live.as_ref()?, self.drawn.borrow());
-        let y = drawn.words.filter(|y| self.lives && *y < drawn.end && self.scroller.read(cx).is_scrolled_up())?;
-        Some((live.new_words(&said(&self.rows)).next()?.clone(), y))
-    }
-
-    /// Puts the message that took the place of these words where they stood: the line and the thought above them are gone.
-    // shortcut: words that became the end of a longer message move up by the height of that line, hold them by their end
-    // when the list can do that.
-    fn hold(&mut self, (words, y): (SharedString, Pixels), cx: &mut Context<Self>) {
-        let said = said(&self.rows);
-        if self.live.as_ref().is_some_and(|live| live.new_words(&said).any(|new| *new == words)) {
-            return;
-        }
-        let Some(item_ix) = self.rows.iter().rposition(|row| row.done.is_none() && !row.you && row.body.starts_with(&*words)) else { return };
-        let place = self.drawn.borrow().at(item_ix, y);
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(place, cx));
+    /// Where the live words stand, when they are what somebody further up reads. The list itself holds what stands at the
+    /// top, or its end, but not a row that goes.
+    fn held(&self, cx: &App) -> Option<Pixels> {
+        let drawn = self.drawn.borrow();
+        // Above it there is nothing, or only the space below the last message.
+        let first = drawn.live.is_some_and(|y| y <= drawn.start + theme::WIDE);
+        drawn.words.filter(|_| self.lives && first && self.scroller.read(cx).is_scrolled_up())
     }
 
     /// Another picture of what the agent does.
@@ -446,17 +452,17 @@ impl Transcript {
 
 /// What the agent said last, since the person did.
 fn said(rows: &[Row]) -> Vec<&str> {
-    rows.iter().rev().filter(|row| row.done.is_none()).take_while(|row| !row.you).take(3).map(|row| row.body.as_str()).collect()
+    rows.iter().rev().filter(|row| row.done.is_none()).take_while(|row| !row.you).map(|row| row.body.as_str()).collect()
 }
 
 /// What the agent does and says now, as the messages before it look.
 fn live(rows: &[Row], live: &Following, agent: &'static str, lead: Option<&'static str>, view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
-    let drawn = view.read(cx).drawn.clone();
-    let words: Vec<Row> = live.new_words(&said(rows)).enumerate().map(|(ix, body)| Row { key: -1 - ix as i64, body: body.clone(), ..Row::default() }).collect();
+    let (drawn, place) = (view.read(cx).drawn.clone(), view.read(cx).drawn.clone());
+    let words: Vec<Row> = live.new_words(&said(rows)).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
     let words = (0..words.len()).map(|ix| message(&words, ix, agent, lead, view, window, cx)).collect::<Vec<_>>();
     let words = (!words.is_empty()).then(|| v_flex().w_full().children(words).on_prepaint(move |bounds, _, _| drawn.borrow_mut().words = Some(bounds.top())));
     let line = live.line(view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
-    v_flex().w_full().children(line).children(words).into_any_element()
+    v_flex().w_full().children(line).children(words).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element()
 }
 
 /// Puts a message at the top of the view, with the space above it that the first one has.
@@ -607,7 +613,8 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
     let place = match &done.what {
         What::Line { label, .. } => {
             let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
-            if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words) }
+            // As high as the button, because the one can become the other.
+            if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words.h_6()) }
         }
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {
@@ -739,7 +746,8 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
     };
     let below = if row.ended.is_some() { below.max(theme::UNDER) } else { below };
     let name = if row.you { lead.unwrap_or("You") } else { agent };
-    let text = prose(("message", row.key as u64).into(), row.body.clone(), cx);
+    let key = view.read(cx).were.get(&row.key).copied().unwrap_or(row.key);
+    let text = prose(("message", key as u64).into(), row.body.clone(), cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
         // No person wrote this, so it is no blue bubble.
@@ -809,14 +817,14 @@ impl Render for Transcript {
         let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
         let mut now = self.drawn.borrow_mut();
         now.rows.clear();
-        now.words = None;
+        (now.live, now.words) = (None, None);
         drop(now);
         let (drawn, place, all) = (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
         let (seen_rows, scroller, this) = (self.rows.clone(), self.scroller.clone(), cx.entity());
         div()
             .relative()
             .size_full()
-            .on_prepaint(move |bounds, _, _| (place.borrow_mut().start, place.borrow_mut().end) = (bounds.top(), bounds.bottom()))
+            .on_prepaint(move |bounds, _, _| place.borrow_mut().start = bounds.top())
             .child(
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, window, cx| match rows.get(ix) {
                     Some(_) => {
@@ -1021,59 +1029,79 @@ mod tests {
         let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &format!("Message {key} about the cart."));
         view.update(cx, |view, cx| {
             view.session = Some("session:a".into());
-            view.live = Some(Following::fixed(live));
             view.add(Place::Latest, page((1..=9).map(said).collect()), false, false, cx);
+            view.live = Some(Following::fixed(live));
+            view.settle(cx);
         });
         (view, cx)
     }
 
-    /// Where the agent's words stand: those in the live row, which have no time, and those of messages.
+    /// Where texts stand in the next frame: the words in the live row, which have no time, and the messages.
     fn words_at(cx: &mut VisualTestContext) -> (Vec<Pixels>, Vec<Pixels>) {
-        cx.run_until_parked();
         cx.update(|window, cx| {
             window.render_frame(cx);
-            let of = |time: &str| window.find_all("said").iter().filter(|said| said.label() == Some(&format!("Agent, {time}"))).map(|said| said.bounds().top()).collect();
-            (of(""), of("14:05"))
+            let of = |time: &str| window.find_all("said").iter().filter(|said| said.label().is_some_and(|label| label.ends_with(time))).map(|said| said.bounds().top()).collect();
+            (of("Agent, "), of(", 14:05"))
         })
     }
 
     #[gpui_kit::test]
     fn the_message_takes_the_place_of_the_live_words(cx: &mut TestAppContext) {
-        let words = vec!["The cart counts in cents now.\n\n".repeat(8).trim().to_string()];
-        let works = Live { doing: Some(Doing::Thinks("Counting".into())), thought: "In cents.\n\n".repeat(30), words: words.clone(), ..Live::default() };
-        for (open, up, over) in [(false, false, true), (true, false, true), (false, true, true), (true, true, true), (false, true, false), (true, true, false)] {
-            let case = format!("thinking open: {open}, scrolled up: {up}, at the end of the turn: {over}");
-            let (view, cx) = window(&format!("{open}-{up}-{over}"), works.clone(), cx);
+        let near = |y: Pixels, all: &[Pixels]| all.iter().any(|at| (*at - y).abs() < px(1.));
+        // The kit lays out a text of more than 4 KB in the background, where it has no height at first.
+        for (n, (lines, open, up, over)) in [8, 200].into_iter().flat_map(|lines| {
+            let ways = [(false, 0.), (true, 0.), (false, 30.), (true, 30.), (false, 90.), (true, 90.)];
+            ways.into_iter().flat_map(move |(open, up)| [true, false].map(|over| (lines, open, up, over)))
+        }).enumerate() {
+            let case = format!("{lines} lines, thinking open: {open}, scrolled up: {up}, at the end of the turn: {over}");
+            let words = vec!["The cart counts in cents now.\n\n".repeat(lines).trim().to_string()];
+            let works = Live { doing: Some(Doing::Thinks("Counting".into())), thought: "In cents.\n\n".repeat(30), words: words.clone(), ..Live::default() };
+            let (view, cx) = window(&n.to_string(), works, cx);
             if open {
                 view.update(cx, |view, cx| view.unfold_live(cx));
             }
+            cx.run_until_parked();
             words_at(cx);
-            if up {
-                let delta = ScrollDelta::Pixels(point(px(0.), px(90.)));
+            if up > 0. {
+                let delta = ScrollDelta::Pixels(point(px(0.), px(up)));
                 cx.simulate_event(ScrollEvent { position: point(px(700.), px(100.)), delta, ..Default::default() });
+                cx.run_until_parked();
             }
-            let before = words_at(cx).0;
-            assert_eq!(before.len(), 1, "{case}");
-            assert_eq!(view.update(cx, |view, cx| view.scroller.read(cx).is_scrolled_up()), up, "{case}");
+            let (live, before) = words_at(cx);
+            assert_eq!(live.len(), 1, "{case}");
+            // The words stay where they are, unless somebody reads an earlier message at the top. Then that one does.
+            view.update(cx, |view, cx| assert_eq!(view.scroller.read(cx).is_scrolled_up(), up > 0., "{case}"));
+            // Without the open thought the page is too short for that one here, and goes to its end.
+            let short = lines == 8 && open && up == 90.;
+            let stays = *before.iter().rfind(|y| up > 0. && **y > px(0.)).unwrap_or(&live[0]);
 
             if over {
                 view.update(cx, |view, cx| view.live(Picture::of(Live { words: words.clone(), ..Live::default() }), cx));
-                assert_eq!(words_at(cx).0, before, "nothing moves while the message is awaited, {case}");
+                assert_eq!(words_at(cx).0, live, "nothing moves while the message is awaited, {case}");
             }
             let mut answer = message(10, "agent", &words[0]);
             answer.worked = true;
             answer.ended = over.then(|| agentmind_desktop::graph::Ended { at: "2026-01-31 14:05".into(), seconds: Some(250) });
             view.update(cx, |view, cx| view.add(Place::From(9), page(vec![message(9, "user", "Message 9 about the cart."), answer]), false, false, cx));
-            let (live, said) = words_at(cx);
-            assert!(live.is_empty(), "the words stand there once, {case}");
-            assert!(said.iter().any(|y| (*y - before[0]).abs() < px(1.)), "from {before:?} to {said:?}, {case}");
+            for frame in ["first", "last"] {
+                let (live, said) = words_at(cx);
+                // At the end of the list the next line of the agent, which goes on, stands below the words.
+                assert!(live.is_empty(), "the words stand there once, {case}");
+                assert!((up == 0. && !over) || short || near(stays, &said), "from {stays:?} to {said:?} in the {frame} frame, {case}");
+                cx.run_until_parked();
+            }
             view.update(cx, |view, cx| {
                 assert_eq!((view.lives, view.scroller.read(cx).item_count()), (!over, view.rows.len() + !over as usize), "{case}");
                 // The same message again, with more in it.
-                view.add(Place::From(10), page(vec![message(10, "agent", &format!("{}\n\nAnd in one more place.", words[0]))]), false, false, cx);
+                let mut answer = message(10, "agent", &format!("{}\n\nAnd in one more place.", words[0]));
+                answer.worked = !open; // The line of work can lose what it opens to, and is as high as before.
+                view.add(Place::From(10), page(vec![answer]), false, false, cx);
             });
-            let more = words_at(cx).1;
-            assert!(!up || more.iter().any(|y| (*y - before[0]).abs() < px(1.)), "from {before:?} to {more:?} when it grows, {case}");
+            for frame in ["first", "last"] {
+                let said = words_at(cx).1;
+                assert!(up == 0. || short || near(stays, &said), "from {stays:?} to {said:?} in the {frame} frame when it grows, {case}");
+                cx.run_until_parked();
+            }
         }
     }
 

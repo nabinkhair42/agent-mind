@@ -134,6 +134,9 @@ impl Page {
         if self.streamed.is_some() || works(&self.file, self.helper(), listed, open.as_ref(), now) {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && self.streamed.is_none();
+            if unseen {
+                self.ask(&app);
+            }
             let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
             return Some((live, pause));
         }
@@ -145,10 +148,15 @@ impl Page {
         if !busy {
             return Live::default();
         }
+        self.ask(app);
+        Live { doing: Some(Doing::Works), since: self.began, ..Live::default() }
+    }
+
+    /// Asks from time to time when the turn began, for a turn that nothing else says it of.
+    fn ask(&mut self, app: &App) {
         if self.look_again <= Instant::now() {
             (self.began, self.look_again) = (asked(app, &self.id), Instant::now() + LOST);
         }
-        Live { doing: Some(Doing::Works), since: self.began, ..Live::default() }
     }
 
     /// What is new in the transcript. A new session has none until its agent writes and the reader found it.
@@ -161,12 +169,15 @@ impl Page {
             self.source = found.map(|(agent, path, helper)| (agent, (agent != Agent::OpenCode).then(|| Tail::new(path.into(), helper))));
         }
         let Some((agent, Some(tail))) = &mut self.source else { return };
-        let first = tail.at.is_none();
-        for row in tail.rows() {
+        let (anew, rows) = tail.rows();
+        if anew {
+            self.file = Turn::since(self.began);
+        }
+        for row in rows {
             let at = time(&row).unwrap_or_else(now);
             told(*agent, &row, tail.helper).into_iter().for_each(|did| self.file.take(did, at));
         }
-        if first && self.streamed.is_none() {
+        if anew && self.streamed.is_none() {
             self.said = self.file.said; // The conversation has this already.
         }
     }
@@ -260,14 +271,16 @@ impl Tail {
         Self { path, helper, at: None, rest: Vec::new(), cut: false }
     }
 
-    fn rows(&mut self) -> Vec<Value> {
+    /// The new rows, and whether they are the first ones of what stands there now.
+    fn rows(&mut self) -> (bool, Vec<Value>) {
         self.read().unwrap_or_default() // It may be gone, or compressed because it is old.
     }
 
-    fn read(&mut self) -> std::io::Result<Vec<Value>> {
+    fn read(&mut self) -> std::io::Result<(bool, Vec<Value>)> {
         let length = self.path.metadata()?.len();
+        let anew = self.at.is_none_or(|at| at > length);
         let at = match self.at {
-            Some(at) if at <= length => at,
+            Some(at) if !anew => at,
             // The first look, or it was written anew.
             _ => {
                 let at = length.saturating_sub(BACK);
@@ -277,16 +290,16 @@ impl Tail {
             }
         };
         if at == length {
-            return Ok(Vec::new());
+            return Ok((anew, Vec::new()));
         }
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(at))?;
         let read = file.take(MOST).read_to_end(&mut self.rest)?;
         self.at = Some(at + read as u64);
-        let Some(end) = self.rest.iter().rposition(|byte| *byte == b'\n') else { return Ok(Vec::new()) };
+        let Some(end) = self.rest.iter().rposition(|byte| *byte == b'\n') else { return Ok((anew, Vec::new())) };
         let whole: Vec<u8> = self.rest.drain(..=end).collect();
         let rows = whole.split(|byte| *byte == b'\n').skip(std::mem::take(&mut self.cut) as usize);
-        Ok(rows.filter_map(|row| serde_json::from_slice(row).ok()).collect())
+        Ok((anew, rows.filter_map(|row| serde_json::from_slice(row).ok()).collect()))
     }
 }
 
@@ -314,16 +327,16 @@ mod tests {
         let path = dir.join("a.jsonl");
         let add = |text: &str| fs::OpenOptions::new().append(true).create(true).open(&path).unwrap().write_all(text.as_bytes()).unwrap();
         let mut tail = Tail::new(path.clone(), false);
-        assert!(tail.rows().is_empty(), "there is no file yet");
+        assert_eq!(tail.rows(), (false, vec![]), "there is no file yet");
         // More than is read back, so the first look begins in the middle of a row.
         add(&format!("{}\n", json!({ "long": "x".repeat(BACK as usize) })));
         add("{\"n\":1}\n{\"n\":");
-        assert_eq!(tail.rows(), [json!({ "n": 1 })]);
-        assert!(tail.rows().is_empty());
+        assert_eq!(tail.rows(), (true, vec![json!({ "n": 1 })]));
+        assert_eq!(tail.rows(), (false, vec![]));
         add("2}\nno row\n{\"n\":3}\n");
-        assert_eq!(tail.rows(), [json!({ "n": 2 }), json!({ "n": 3 })]);
+        assert_eq!(tail.rows(), (false, vec![json!({ "n": 2 }), json!({ "n": 3 })]));
         fs::write(&path, "{\"n\":4}\n").unwrap();
-        assert_eq!(tail.rows(), [json!({ "n": 4 })], "it was written anew");
+        assert_eq!(tail.rows(), (true, vec![json!({ "n": 4 })]), "it was written anew");
         fs::remove_dir_all(dir).unwrap();
     }
 

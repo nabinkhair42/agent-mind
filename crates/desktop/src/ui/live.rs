@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 const PACE: Duration = Duration::from_millis(100);
 /// How long the line stays after the turn, for the finished message to take its place.
 const STAY: Duration = Duration::from_secs(3);
+/// A message that came less than this before the end of the turn is the one the line would wait for.
+const JUST: Duration = Duration::from_secs(2);
 
 /// What is drawn, prepared in the background.
 #[derive(Clone, Default, PartialEq)]
@@ -49,6 +51,11 @@ pub struct Following {
     pub picture: Picture,
     /// The turn is over, and the line waits for its message since then.
     over: Option<(Instant, i64)>,
+    /// When the conversation got its last message.
+    came: Option<Instant>,
+    /// Tells the words of the picture apart, also when some before them are gone. No message has such a key.
+    keys: Vec<i64>,
+    last_key: i64,
     open: bool,
     scroll: ScrollHandle,
     _tasks: [Task<()>; 2],
@@ -79,20 +86,30 @@ impl Following {
                 }
             }
         });
-        Self { picture: Picture::default(), over: None, open: false, scroll: ScrollHandle::new(), _tasks: [pictures, clock] }
+        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: 0, open: false, scroll: ScrollHandle::new(), _tasks: [pictures, clock] }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self { picture: Picture::default(), over: None, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: 0, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
         following.show(Picture::of(live));
         following
     }
 
     pub fn show(&mut self, mut new: Picture) {
         let (was, at_end) = (std::mem::take(&mut self.picture), (self.scroll.max_offset().y + self.scroll.offset().y).abs() < px(2.));
-        self.over = if new.line.is_some() { None } else { self.over.or_else(|| was.line.is_some().then(|| (Instant::now(), now()))) };
+        let mut old: Vec<_> = was.words.iter().zip(std::mem::take(&mut self.keys)).collect();
+        for words in &new.words {
+            let key = old.iter().position(|(old, _)| has(words, old)).map(|ix| old.remove(ix).1);
+            self.keys.push(key.unwrap_or_else(|| {
+                self.last_key -= 1;
+                self.last_key
+            }));
+        }
+        // Some agents write the last message a moment before their turn ends.
+        let waits = was.line.is_some() && self.came.is_none_or(|came| came.elapsed() >= JUST);
+        self.over = if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
         if self.over.is_some() {
             // The words may still change, and the line only waits.
             new = Picture { words: new.words, ..was };
@@ -106,6 +123,11 @@ impl Following {
 
     /// The message is here, so the line has nothing left to wait for.
     pub fn arrived(&mut self) {
+        self.came = Some(Instant::now());
+        self.settled();
+    }
+
+    fn settled(&mut self) {
         if self.over.take().is_some() {
             self.picture = Picture { words: std::mem::take(&mut self.picture.words), ..Picture::default() };
         }
@@ -114,7 +136,7 @@ impl Following {
     /// Whether something is new after another second.
     pub fn second(&mut self) -> bool {
         if self.over.is_some_and(|(since, _)| since.elapsed() >= STAY) {
-            self.arrived();
+            self.settled();
             return true;
         }
         self.picture.line.is_some() && self.over.is_none() && !self.picture.asks
@@ -125,9 +147,9 @@ impl Following {
         self.picture.line.is_some() || self.new_words(said).next().is_some()
     }
 
-    /// The words that the conversation does not have yet.
-    pub fn new_words(&self, said: &[&str]) -> impl Iterator<Item = &SharedString> {
-        self.picture.words.iter().filter(|words| !said.iter().any(|body| has(body, words)))
+    /// The words that the conversation does not have yet, each with its key.
+    pub fn new_words(&self, said: &[&str]) -> impl Iterator<Item = (i64, &SharedString)> {
+        self.keys.iter().copied().zip(&self.picture.words).filter(|(_, words)| !said.iter().any(|body| has(body, words)))
     }
 
     /// The time it worked, without waiting for the person.
@@ -150,7 +172,7 @@ impl Following {
             let button = Button::new("doing").ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE).accessibility_label(line).aria_expanded(self.open);
             row.child(button.child(words).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold_live(cx))))
         } else {
-            row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words))
+            row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words.h_6()))
         };
         let thought = (opens && self.open).then(|| {
             div().relative().w_full().h(theme::THOUGHT).mb(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted).child(
@@ -214,5 +236,26 @@ mod tests {
         assert!(!live.there(&["Done."]) && live.there(&[]));
         live.show(Picture::default());
         assert!(!live.there(&[]));
+
+        // Here the message comes first, and then the end of the turn.
+        let mut live = Following::fixed(Live { doing: Some(Doing::Works), ..Live::default() });
+        live.arrived();
+        assert!(live.there(&[]));
+        live.show(Picture::default());
+        assert!(!live.there(&[]));
+    }
+
+    #[test]
+    fn words_keep_their_key_while_they_grow_and_others_go() {
+        let live = |words: &[&str]| Picture::of(Live { words: words.iter().map(|text| text.to_string()).collect(), ..Live::default() });
+        let mut following = Following::fixed(Live { words: vec!["One.".into(), "Two".into()], ..Live::default() });
+        assert_eq!(following.keys, [-1, -2]);
+        following.show(live(&["Two and more"]));
+        assert_eq!(following.keys, [-2]);
+        following.show(live(&["Two and more", "Three"]));
+        assert_eq!(following.keys, [-2, -3]);
+        following.show(live(&[]));
+        following.show(live(&["Two", "Two"]));
+        assert_eq!(following.keys, [-4, -5], "a message may still have the ones before");
     }
 }

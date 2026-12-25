@@ -15,7 +15,7 @@ pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
     let Some((mut host, chat)) = find(user_data, session) else { return Ok(false) };
     let mut told = Chat::default();
     let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
-    let mut new = told.joined(&got["snapshot"]["state"]["activeTurn"]);
+    let (mut new, mut text) = (told.joined(&got["snapshot"]["state"]["activeTurn"]), Vec::new());
     loop {
         let on = if new.is_empty() { tell(None) } else { new.drain(..).all(|did| tell(Some(did))) };
         // The host has nothing to say while the chat rests, so silence is no fault.
@@ -23,7 +23,8 @@ pub fn listen(user_data: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
             let _ = host.write(&json!({ "jsonrpc": "2.0", "method": "unsubscribe", "params": { "channel": chat } }).to_string());
             return Ok(true);
         }
-        let message = host.read()?;
+        // A ping wakes it too, and after that there can be silence again.
+        let Some(message) = host.next(&mut text)? else { continue };
         if message["method"] == "action" && message["params"]["channel"] == chat.as_str() {
             new = told.action(&message["params"]["action"]);
         }
@@ -39,13 +40,15 @@ struct Chat {
 }
 
 impl Chat {
-    /// The running turn so far, with everything it thought and said.
+    /// The running turn so far. What it said to its end is in its transcript.
     fn joined(&mut self, turn: &Value) -> Vec<(Did, i64)> {
         let mut out = at(vec![Did::Rested], None);
         if !turn.is_null() {
             out.extend(at(vec![Did::Began], turn["startedAt"].as_str()));
             let mut parts = Vec::new();
             turn["responseParts"].as_array().into_iter().flatten().for_each(|part| self.part(part, &mut parts));
+            let over: Vec<String> = parts.iter().filter_map(|did| if let Did::Ends(id) = did { Some(id.clone()) } else { None }).collect();
+            parts.retain(|did| !matches!(did, Did::Says { id, .. } if over.contains(id)));
             out.extend(at(parts, None));
         }
         out
@@ -110,7 +113,9 @@ impl Chat {
                 let id = call["toolCallId"].as_str().unwrap_or_default();
                 if matches!(status, "streaming" | "running" | "pending-confirmation" | "auth-required") {
                     self.tools.insert(id.into(), call["toolName"].as_str().unwrap_or_default().into());
-                    self.tool(id, &call["toolInput"], matches!(status, "pending-confirmation" | "auth-required"), out);
+                    // Half of an input could show the beginning of a secret.
+                    let input = if status == "streaming" { &Value::Null } else { &call["toolInput"] };
+                    self.tool(id, input, matches!(status, "pending-confirmation" | "auth-required"), out);
                 } else if status == "pending-result-confirmation" {
                     out.push(Did::Asks(format!("ask/{id}")));
                 }
@@ -187,5 +192,11 @@ pub(super) mod tests {
             assert_eq!((live.doing, live.words.concat().as_str()), (doing, words), "{action}");
         }
         assert_eq!(seconds("2026-01-02T03:04:05.000Z"), Some(1767323045));
+
+        // A page that opens while the input of a tool is still being written.
+        let half = json!({ "toolCallId": "k", "toolName": "bash", "status": "streaming", "toolInput": "export GITHUB_TOKEN=ghp_a1B2a1" });
+        let mut turn = Turn::default();
+        told.joined(&json!({ "responseParts": [{ "kind": "toolCall", "toolCall": half }] })).into_iter().for_each(|(did, at)| turn.take(did, at));
+        assert_eq!(turn.live(now()).doing, Some(Doing::Uses(Kind::Used, "bash".into())));
     }
 }

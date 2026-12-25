@@ -17,6 +17,11 @@ pub struct Timed<S> {
 /// Limits how long the next read or write can take.
 pub trait Limited: Read + Write + Send {
     fn limit(&self, left: Duration) -> Result<()>;
+
+    /// Waits until something can be read, where a read has no limit of its own.
+    fn ready(&self, _: Duration) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl Limited for TcpStream {
@@ -34,12 +39,32 @@ impl Limited for std::os::unix::net::UnixStream {
     }
 }
 
-// shortcut: a Windows pipe opened as a file has no limit for one read, so a program that accepts and then stays silent
-// keeps the thread that asked it. Open the pipe for overlapped reads if that happens on a Windows PC.
+/// A Windows pipe opened as a file has no limit for a read, so it is asked until something is there.
+// shortcut: a write has none either. The questions are small and fit into the pipe, open it for overlapped writes if not.
 #[cfg(windows)]
 impl Limited for std::fs::File {
     fn limit(&self, _: Duration) -> Result<()> {
         Ok(())
+    }
+
+    fn ready(&self, left: Duration) -> Result<()> {
+        use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn PeekNamedPipe(pipe: *mut std::ffi::c_void, buffer: *mut u8, size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+        }
+        let (began, mut available) = (Instant::now(), 0);
+        loop {
+            // SAFETY: the handle is open for as long as `self`, and the only place written to is `available`.
+            let there = unsafe { PeekNamedPipe(self.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) };
+            if there == 0 || available > 0 {
+                return Ok(()); // After an error the read says what is wrong.
+            }
+            if began.elapsed() >= left {
+                return Err(Error::new(ErrorKind::TimedOut, "no answer in time"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -58,7 +83,10 @@ impl<S: Limited> Timed<S> {
 
 impl<S: Limited> Read for Timed<S> {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
-        self.next()?.read(buffer)
+        let left = left(self.ends)?;
+        let stream = self.next()?;
+        stream.ready(left)?;
+        stream.read(buffer)
     }
 }
 
@@ -91,7 +119,6 @@ impl<S: Until + ?Sized> Until for Box<S> {
 
 /// Waits until the other side says something, and then gives it `LIMIT` for all of it. Once a second it asks whether to go
 /// on, and gives false when not.
-// shortcut: on Windows a pipe cannot stop waiting, see `Limited`, so there it asks only when something came.
 pub fn wait<S: Read + Until>(stream: &mut BufReader<S>, silence: Duration, mut go_on: impl FnMut() -> bool) -> Res<bool> {
     let began = Instant::now();
     loop {
