@@ -544,7 +544,7 @@ impl SessionView {
     }
 
     fn conversation(&self, window: &Window, cx: &App) -> Div {
-        v_flex()
+        self.composer.read(cx).takes_files(v_flex())
             .relative()
             .size_full()
             // Text scrolls away below the header, so a line shows where.

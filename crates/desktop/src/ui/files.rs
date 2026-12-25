@@ -163,13 +163,23 @@ impl Files {
 
     /// Reads the pictures of a person's message that will soon be on the screen.
     pub fn prepare_sent(&mut self, message: i64, backend: &Arc<Backend>, cx: &mut Context<Self>) {
+        let backend = backend.clone();
+        self.prepare_these(message, move || backend.pictures(message).ok().flatten().unwrap_or_default(), cx);
+    }
+
+    /// The same for one that no agent has written down yet, by the copies that its text names.
+    pub fn prepare_pending(&mut self, key: i64, text: String, backend: &Arc<Backend>, cx: &mut Context<Self>) {
+        let backend = backend.clone();
+        self.prepare_these(key, move || backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect(), cx);
+    }
+
+    fn prepare_these(&mut self, message: i64, find: impl FnOnce() -> Vec<Sent> + Send + 'static, cx: &mut Context<Self>) {
         if self.computer.is_some() || self.sent.contains_key(&message) {
             return;
         }
-        let backend = backend.clone();
         self.sent.insert(message, None);
         cx.spawn(async move |this, cx| {
-            let read = async move { backend.pictures(message).ok().flatten().unwrap_or_default().iter().map(|picture| load(picture, SMALL)).collect::<Vec<_>>() };
+            let read = async move { find().iter().map(|picture| load(picture, SMALL)).collect::<Vec<_>>() };
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // Another session may be here.
@@ -224,7 +234,8 @@ pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64
             Some(Some(image)) => {
                 let (files, backend) = (files.clone(), backend.clone());
                 let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| enlarge_sent(&files, &backend, (message, ix), label.clone().into(), window, cx);
-                tile.cursor_pointer().on_click(open).child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
+                // It can be read again once the agent has written it down.
+                tile.when(message >= 0, |d| d.cursor_pointer().on_click(open)).child(img(image).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS))
             }
             Some(None) => {
                 let quiet = cx.theme().muted_foreground;

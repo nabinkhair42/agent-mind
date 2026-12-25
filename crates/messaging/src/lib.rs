@@ -15,6 +15,7 @@ use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
+use agentmind::pictures;
 use agentmind::steps;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -795,13 +796,25 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
+            let (text, pictures) = if followup.sender.is_none() { with_pictures(&homes.data, text)? } else { (text.clone(), Vec::new()) };
             match session.agent {
-                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text, *now),
-                _ => vscode::send(&homes.vscode, &session.session, key, text, *now, turns::went_on(&store.conn, &session.session)?),
+                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, &text, *now, &pictures),
+                _ => vscode::send(&homes.vscode, &session.session, key, &text, *now, turns::went_on(&store.conn, &session.session)?, &pictures),
             }
         }
         Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
+}
+
+/// A picture for an agent that takes it itself: its kind and its bytes in base64.
+type Sent = (&'static str, String);
+
+/// The words of a follow-up and its pictures. A command has no place for them, so there their paths stay in the text.
+fn with_pictures(data: &Path, text: &str) -> Res<(String, Vec<Sent>)> {
+    let (words, copies) = if command(text).is_some() { (text.into(), Vec::new()) } else { pictures::taken(text) };
+    let sent = copies.iter().map(|path| pictures::encoded(data, path)).collect::<Res<Vec<_>>>()?;
+    // An agent takes no empty text. The graph leaves this out again.
+    Ok((if words.trim().is_empty() && !sent.is_empty() { "[Image #1]".into() } else { words }, sent))
 }
 
 /// What a teammate gets for a finished session that only its person may start again.
@@ -1072,7 +1085,7 @@ fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<S
         return Ok(None);
     }
     // An agent can change the ends of lines and trim the text.
-    let words = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let words = |text: &str| pictures::split(text).1.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let wanted = words(&clean_body(text.trim()));
     Ok(said.into_iter().find(|(body, _)| words(body) == wanted).map(|(_, at)| at))
 }
@@ -1555,6 +1568,26 @@ pub(crate) mod tests {
         arrive(&store, "a", "go on");
         assert_eq!([round(), round()], [1, 0]);
         assert_eq!(given(), [false, false, true]);
+    }
+
+    #[test]
+    fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
+        let dir = std::env::temp_dir().join(format!("agentmind-beside-{}", std::process::id()));
+        let png = &b"\x89PNG\r\n\x1a\n"[..];
+        let copy = [pictures::keep(&dir, png).unwrap().unwrap()];
+        let sent = || vec![("image/png", data_encoding::BASE64.encode(png))];
+        let given = |words: &str| with_pictures(&dir, &pictures::with(words, &copy)).unwrap();
+        assert_eq!([given("Why?"), given("")], [("Why?".into(), sent()), ("[Image #1]".into(), sent())]);
+        assert_eq!(given("/review it"), (pictures::with("/review it", &copy), vec![]));
+        // It is found again by the words, whatever the agent wrote down of the picture.
+        let store = memory();
+        let id = enqueue(&store, "a", &pictures::with("Why?", &copy)).unwrap();
+        assert_eq!(deliver_to(&store, &[live("a", None)], |_, _| Ok(())).unwrap(), 1);
+        arrive(&store, "a", "[Picture]\nWhy?");
+        confirm(&store).unwrap();
+        assert_eq!((statuses(&store, "a"), id), (vec!["sent".into()], 1));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(with_pictures(&dir, &pictures::with("Why?", &copy)).unwrap_err().to_string().contains("is gone"));
     }
 
     #[test]

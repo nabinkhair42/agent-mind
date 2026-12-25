@@ -37,7 +37,7 @@ const MARKER: &str = "[secret removed: ";
 
 /// Replaces each secret with a marker that names its kind. Cleaning clean text changes nothing.
 pub fn clean(text: &str) -> String {
-    let mut text = text.to_string();
+    let mut text = crate::pictures::unnamed(text).into_owned();
     // A marker can bring a second secret into view, so go on until nothing changes.
     loop {
         let next = named(&urls(&key_lines(&shapes(&text))));

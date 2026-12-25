@@ -207,6 +207,8 @@ impl App {
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
     pub fn start(&self, changed: impl Fn() + Clone + Send + 'static) {
         self.agents.start(&self.folders, &self.team, changed);
+        let data = self.folders.data.clone();
+        std::thread::spawn(move || pictures::clean_up(&data));
     }
 
     /// Finishes what is being read or sent, and starts nothing new. False when something still goes on after a while.
@@ -314,7 +316,7 @@ impl App {
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
             session.failed = queue.last().and_then(|q| q.failed.clone());
             let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
-            session.followup = shown.map(|q| q.text.clone());
+            session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
@@ -523,6 +525,17 @@ impl App {
         place.map(|place| place.read()).transpose().map_err(text)
     }
 
+    /// Copies a picture for the agents of this computer and gives the path of the copy, see `pictures::keep`.
+    pub fn keep_picture(&self, from: impl std::io::Read) -> Reply<Option<String>> {
+        pictures::keep(&self.folders.data, from).map_err(text)
+    }
+
+    /// The copies that a text names. None for one that is gone.
+    pub fn copies(&self, text: &str) -> Vec<(String, Option<PathBuf>)> {
+        let found = |path: String| (pictures::copy(&self.folders.data, &path), path);
+        pictures::taken(text).1.into_iter().map(found).map(|(copy, path)| (path, copy)).collect()
+    }
+
     /// What the person asked in a session, or only from one question on.
     pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
         graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
@@ -557,6 +570,7 @@ impl App {
     /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
     pub fn send(&self, session: &str, message: &str) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
+            only_here(message)?;
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
@@ -811,6 +825,7 @@ impl App {
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {
+            only_here(task)?;
             let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
@@ -833,6 +848,15 @@ impl Drop for App {
         self.stop();
     }
 }
+
+/// Our copies of pictures are files of this computer, so an agent on another one cannot open them.
+// shortcut: they are not sent along, copy the files over the team's connection when teammates want that.
+fn only_here(message: &str) -> Reply<()> {
+    if pictures::taken(message).1.is_empty() { Ok(()) } else { Err(ONLY_HERE.into()) }
+}
+
+/// Why no picture can go with a message to another computer.
+pub const ONLY_HERE: &str = "Pictures only work on this computer";
 
 pub(crate) fn there(folder: &str) -> Reply<&Path> {
     Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())

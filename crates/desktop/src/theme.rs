@@ -172,6 +172,9 @@ const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 pub const PICTURE: Pixels = px(360.);
 /// Each side of a picture that a person sent with a message.
 pub const SENT: Pixels = px(96.);
+/// The same in the box where a person writes, and the button there that takes it out.
+pub const HELD: Pixels = px(56.);
+pub const CROSS: Pixels = px(18.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
