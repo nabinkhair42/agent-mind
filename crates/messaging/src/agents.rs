@@ -482,8 +482,12 @@ impl Output {
 }
 
 pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
+    run_with(program, args, folder, &[], limit)
+}
+
+pub(crate) fn run_with(program: &str, args: &[&str], folder: Option<&Path>, env: &[(&str, &str)], limit: Duration) -> Res<Output> {
     let mut child = launch(program, &|command| {
-        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(args).envs(env.iter().copied()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
             command.current_dir(folder);
         }
