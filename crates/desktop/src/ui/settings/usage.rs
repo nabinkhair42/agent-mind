@@ -1,133 +1,303 @@
-//! How many tokens the agents used, by time, agent and model. No prices: they differ by plan, and nobody writes them down.
+//! How many tokens the agents used, over time, by type, agent and model, as on the page of T3 Code. No prices: they differ
+//! by plan, and nobody writes them down.
 
-use super::super::{Shared, icons::mark, parts};
-use super::{Page, card, heading, say, still_loading};
+mod chart;
+
+use super::super::picker::{Chosen, Picker};
+use super::super::{Shared, icons, parts};
+use super::archived::offer;
+use super::{Page, choice, heading, say, still_loading};
 use crate::theme;
-use agentmind_desktop::app::{Tokens, Totals};
+use agentmind_desktop::app::{HERE, Past, Reply, Sums, Used};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::words;
 use agentmind_engine::models;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
+use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Between two looks at the numbers, while old sessions are still counted and otherwise.
 const FAST: Duration = Duration::from_secs(2);
 const SLOW: Duration = Duration::from_secs(10);
+/// A long time in a large history takes a moment to add up, and most of the time nobody is doing that.
+const REST: u32 = 20;
+/// The least that the sign of a refresh turns, so that a click can be seen to have done something.
+const TURN: Duration = Duration::from_millis(400);
 
-const TIMES: [(&str, u32); 3] = [("Today", 1), ("7 days", 7), ("30 days", 30)];
+const TIMES: [(&str, Past); 4] = [("Past 24h", Past::Hours(24)), ("7 days", Past::Days(7)), ("30 days", Past::Days(30)), ("90 days", Past::Days(90))];
+
+/// The tokens, and the names of the computers by number, this one first.
+type Read = (Used, Vec<(i64, String)>);
 
 pub struct Usage {
-    /// One for each of `TIMES`. None until they were read.
-    totals: Option<Result<[Totals; 3], String>>,
-    /// Which of them the lists of agents and models show.
+    shared: Shared,
+    /// One for each of `TIMES` that was read.
+    read: [Option<Read>; 4],
+    /// Which of them the person chose, and which one the page shows until that is read.
     chosen: usize,
-    _reading: Task<()>,
+    shown: usize,
+    agent: Entity<Picker>,
+    computer: Entity<Picker>,
+    /// What `shown`, `agent` and `computer` leave.
+    sums: Sums,
+    /// The table has the hours or days, not the models.
+    by_time: bool,
+    failed: Option<String>,
+    turning: bool,
+    reading: Task<()>,
+    _watch: [Subscription; 2],
 }
 
 impl Usage {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let reading = cx.spawn(async move |this, cx| {
-            loop {
-                let backend = shared.backend.clone();
-                let read = move || {
-                    let [a, b, c] = TIMES.map(|(_, days)| backend.usage(days));
-                    Ok([a?, b?, c?])
-                };
-                let totals = cx.background_spawn(async move { read() }).await;
-                let complete = totals.as_ref().is_ok_and(|[all, ..]: &[Totals; 3]| all.complete);
-                let shown = this.update(cx, |this, cx| {
-                    if this.totals.as_ref() != Some(&totals) {
-                        this.totals = Some(totals);
-                        cx.notify();
-                    }
-                });
-                if shown.is_err() {
-                    return;
-                }
-                cx.background_executor().timer(if complete { SLOW } else { FAST }).await;
-            }
-        });
-        Self { totals: None, chosen: 2, _reading: reading }
+    pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let [agent, computer] = ["Agent", "Device"].map(|name| cx.new(|cx| Picker::new(name, None, Vec::new(), None, window, cx).at_top()));
+        let watch = [&agent, &computer].map(|picker| cx.subscribe(picker, |this, _, _: &Chosen, cx| this.add_up(cx)));
+        let mut this = Self {
+            shared,
+            read: Default::default(),
+            chosen: 0,
+            shown: 0,
+            agent,
+            computer,
+            sums: Sums::default(),
+            by_time: false,
+            failed: None,
+            turning: false,
+            reading: Task::ready(()),
+            _watch: watch,
+        };
+        this.look(cx);
+        this
     }
 
-    fn cards(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let all = match &self.totals {
-            Some(Ok(all)) => all,
-            Some(Err(why)) => {
-                let why = say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx).py(theme::NEAR);
-                return card("Tokens", None, [why.into_any_element()], None, cx);
+    /// Reads the chosen time now, and then again and again.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let (backend, ix) = (self.shared.backend.clone(), self.chosen);
+        self.turning = true;
+        self.reading = cx.spawn(async move |this, cx| {
+            let mut turn = Some(cx.background_executor().timer(TURN));
+            loop {
+                let (backend, begun) = (backend.clone(), Instant::now());
+                let read = cx.background_spawn(async move { backend.usage(TIMES[ix].1) }).await;
+                let took = begun.elapsed();
+                let wait = if read.as_ref().is_ok_and(|(used, _)| used.complete) { SLOW } else { FAST };
+                if this.update(cx, |this, cx| this.show(ix, read, cx)).is_err() {
+                    return;
+                }
+                if let Some(turn) = turn.take() {
+                    turn.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.turning = false;
+                        cx.notify();
+                    });
+                }
+                cx.background_executor().timer(wait.max(took * REST)).await;
             }
-            None => return card("Tokens", None, [still_loading("usage", "Adding up the tokens", window, cx)], None, cx),
-        };
-        let state = (!all[0].complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions").into_any_element());
-        let times = TIMES.iter().zip(all).enumerate().map(|(ix, ((name, _), sum))| {
-            // Most of a sum is read again and again from there, so a sum alone looks like more than it is.
-            let cached = (sum.total.cached > 0).then(|| format!("{} from the cache", words::tokens(sum.total.cached)));
-            row(("time", ix), div().child(*name), cached.unwrap_or_default(), &sum.total, cx)
         });
-        let foot = "Counted from what the agents write down. AgentMind cannot read it for Antigravity, Kiro and Cursor.";
-        let tokens = card("Tokens", state, times, Some(foot), cx);
+        cx.notify();
+    }
 
-        let (sum, chosen) = (&all[self.chosen], self.chosen);
-        let picks = ToggleGroup::new("time")
-            .single()
+    fn show(&mut self, ix: usize, read: Reply<Read>, cx: &mut Context<Self>) {
+        match read {
+            Ok(read) => {
+                if self.shown == ix && self.failed.is_none() && self.read[ix].as_ref() == Some(&read) {
+                    return;
+                }
+                (self.read[ix], self.shown, self.failed) = (Some(read), ix, None);
+            }
+            // What is there already stays.
+            Err(why) => self.failed = Some(why),
+        }
+        self.add_up(cx);
+    }
+
+    fn add_up(&mut self, cx: &mut Context<Self>) {
+        if let Some((used, computers)) = &self.read[self.shown] {
+            // The chosen agent stays when it did nothing in this time.
+            let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
+            let all = used.sums(None, None).agents;
+            let agent = offer(&self.agent, "All agents", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
+            let ids: Vec<_> = computers.iter().enumerate().map(|(ix, (n, name))| (if ix == 0 { HERE.into() } else { n.to_string() }, *n, name)).collect();
+            let find = |id: &str| ids.iter().find(|(one, ..)| one == id);
+            let row = |id: &str| (find(id).map(|(.., name)| (*name).clone()).unwrap_or_default().into(), icons::computer(id == HERE));
+            let computer = offer(&self.computer, "All devices", ids.iter().map(|(id, ..)| id.as_str()), row, cx);
+            self.sums = used.sums(agent.as_deref(), computer.and_then(|id| find(&id).map(|(_, n, _)| *n)));
+        }
+        cx.notify();
+    }
+
+    /// The name of the page, whose tokens it shows, of which time, and the button that reads them again.
+    fn top(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let chosen = self.chosen;
+        let times = ToggleGroup::new("time")
             .accessibility_label("Time")
-            .gap(px(2.))
             .children(TIMES.iter().enumerate().map(|(ix, (name, _))| Toggle::new(*name).label(*name).checked(ix == chosen)))
             // A click on the present time would leave none chosen.
             .on_click(cx.listener(|this, picked: &Vec<bool>, _, cx| {
-                this.chosen = picked.iter().position(|picked| *picked).unwrap_or(this.chosen);
+                if let Some(ix) = picked.iter().position(|picked| *picked) {
+                    this.chosen = ix;
+                    if this.read[ix].is_some() {
+                        this.shown = ix;
+                        this.add_up(cx);
+                    }
+                    this.look(cx);
+                }
+            }));
+        let again = parts::icon("refresh", assets::IconName::RefreshCw, "Refresh").loading(self.turning).mr(-theme::CLOSE);
+        let again = again.when(self.turning, |b| b.icon(parts::spinner(theme::ICON, cx.theme().muted_foreground))).on_click(cx.listener(|this, _, _, cx| this.look(cx)));
+        let menus = self.read[self.shown].as_ref().map(|(_, computers)| {
+            let agent = self.agent.read(cx).chosen(cx).map_or("", String::as_str);
+            let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
+            // Without a team there is nothing to choose.
+            let from = (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
+            h_flex().min_w_0().gap(theme::TIGHT).child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx)).children(from)
+        });
+        let (name, times) = (heading(Page::Usage, cx).p_0(), choice(times, cx));
+        let top = h_flex().flex_wrap().justify_between().gap_x(theme::NEAR).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE);
+        if window.viewport_size().width < theme::NARROW {
+            // Each on a line of its own, and none for the button alone.
+            return top.child(h_flex().w_full().justify_between().child(name).child(again)).children(menus).child(times);
+        }
+        top.child(h_flex().min_w_0().gap(theme::APART).child(name).children(menus)).child(h_flex().gap(theme::CLOSE).child(times).child(again))
+    }
+
+    /// The total with the part of each agent, and beside it the chart.
+    fn total(&self, used: &Used, cx: &App) -> Div {
+        let (sums, quiet) = (&self.sums, cx.theme().muted_foreground);
+        let counting = (!used.complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions"));
+        let below = v_flex().text_color(quiet).child(format!("tokens in {}", words::count(sums.sessions, "session"))).children(counting);
+        let total = number("total", sums.total.total()).text_size(theme::TOTAL).line_height(theme::TOTAL_LINE).font_weight(FontWeight::MEDIUM);
+        let agents = sums.agents.iter().enumerate().map(|(ix, (name, tokens, sessions))| {
+            let agent = Agent::named(name);
+            let name = h_flex().min_w_0().gap(theme::CLOSE).child(sign(agent, cx)).child(div().truncate().child(words::agent(agent).unwrap_or("Unknown agent")));
+            let share = format!("{} · {}", words::share(tokens.total(), sums.total.total()), words::count(*sessions, "session"));
+            v_flex()
+                .gap(px(2.))
+                .child(h_flex().justify_between().gap(theme::NEAR).child(name).child(number(("agent", ix), tokens.total())))
+                .child(div().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(share))
+        });
+        let left = v_flex().flex_basis(theme::USAGE_TOTAL).min_w_0().child(h_flex().child(total)).child(below).child(v_flex().pt(theme::WIDE).gap(theme::APART).children(agents));
+        let values: Vec<i64> = sums.times.iter().map(|tokens| tokens.total()).collect();
+        let name = title("chart-title", format!("Tokens by {}", self.each()));
+        let right = v_flex().flex_grow(1.).flex_basis(theme::LEAST_CHART).min_w_0().gap(theme::APART).child(name).child(chart::draw(&used.times, &values, cx));
+        h_flex().flex_wrap().items_start().gap_x(theme::WIDE * 2.).gap_y(theme::WIDE).child(left).child(right)
+    }
+
+    /// What the chart and the table have one of.
+    fn each(&self) -> &'static str {
+        if matches!(TIMES[self.shown].1, Past::Hours(_)) { "hour" } else { "day" }
+    }
+
+    fn sums(&self, cx: &App) -> Div {
+        let all = &self.sums.total;
+        let columns = [("Processed", all.total()), ("Cached input", all.cached), ("Uncached input", all.fresh), ("Output", all.output)].map(|(name, n)| {
+            let n = number(name, n).text_size(theme::SUM).font_weight(FontWeight::MEDIUM);
+            v_flex().flex_1().min_w(theme::KIND).gap(px(2.)).child(div().text_color(cx.theme().muted_foreground).child(name)).child(h_flex().child(n))
+        });
+        // Two pairs, so that a narrow window has two and two.
+        let [one, two, three, four] = columns;
+        let pairs = [[one, two], [three, four]].map(|pair| h_flex().flex_1().min_w(theme::KIND * 2. + theme::APART).gap(theme::APART).children(pair));
+        section(title("totals-title", "Totals"), h_flex().flex_wrap().gap(theme::APART).children(pairs))
+    }
+
+    /// One bar of four greys. The words below it say the same, in the same order.
+    fn kinds(&self, cx: &App) -> Div {
+        let (all, greys) = (&self.sums.total, theme::kinds(cx.theme()));
+        let kinds = [("Input", all.fresh), ("Cache read", all.cached), ("Cache write", all.written), ("Output", all.output)];
+        let parts = kinds.iter().zip(greys).filter(|((_, n), _)| *n > 0).map(|((_, n), grey)| {
+            // A small part can still be seen, and the others give the room for it.
+            div().h_full().flex_basis(relative(*n as f32 / all.total() as f32)).flex_shrink_1().min_w(theme::LEAST_KIND).rounded(px(2.)).bg(grey)
+        });
+        let bar = div().flex().w_full().h(theme::KINDS).gap(px(2.)).rounded(theme::SMALL_RADIUS).overflow_hidden().children(parts);
+        let legend = kinds.iter().zip(greys).map(|((name, n), grey)| {
+            let mark = div().flex_none().size(theme::CLOSE).rounded(px(2.)).bg(grey);
+            h_flex().gap(theme::CLOSE).child(mark).child(div().text_color(cx.theme().muted_foreground).child(*name)).child(number(*name, *n))
+        });
+        section(title("kinds-title", "By type"), v_flex().gap(theme::NEAR).child(bar).child(h_flex().flex_wrap().gap_x(theme::WIDE).gap_y(theme::TIGHT).children(legend)))
+    }
+
+    fn table(&self, used: &Used, cx: &Context<Self>) -> Div {
+        let (hours, by_time) = (self.each() == "hour", self.by_time);
+        let second = if hours { "Hour" } else { "Day" };
+        let by = ToggleGroup::new("breakdown")
+            .accessibility_label("Breakdown by")
+            .children([("Model", false), (second, true)].map(|(name, time)| Toggle::new(name).label(name).checked(time == by_time)))
+            .on_click(cx.listener(|this, picked: &Vec<bool>, _, cx| {
+                this.by_time = picked.get(1).copied().filter(|_| picked.contains(&true)).unwrap_or(this.by_time);
                 cx.notify();
             }));
-        let agents = sum.agents.iter().map(|(name, tokens)| {
-            let agent = Agent::named(name);
-            let label = words::agent(agent).unwrap_or("Unknown agent");
-            (h_flex().gap(theme::CLOSE).child(mark(agent, cx)).child(label), *tokens)
+        let all = self.sums.total.total();
+        let rows: Vec<(Option<Option<Agent>>, String, i64)> = if by_time {
+            let today = used.times.last().and_then(|last| last.split(' ').next()).unwrap_or_default();
+            let times = used.times.iter().zip(&self.sums.times).rev().filter(|(_, tokens)| tokens.total() > 0);
+            times.map(|(time, tokens)| (None, words::time(time, today), tokens.total())).collect()
+        } else {
+            let name = |id: &str| if id.is_empty() { "Unknown model".into() } else { models::name(id) };
+            self.sums.models.iter().map(|((agent, model), tokens)| (Some(Agent::named(agent)), name(model), tokens.total())).collect()
+        };
+        let quiet = cx.theme().muted_foreground;
+        let head = TableRow::new()
+            .child(TableHead::new().w(theme::PLACE).min_w(theme::PLACE).px_0().child("#"))
+            .child(TableHead::new().px_0().child(if by_time { second } else { "Model" }))
+            .children(["Share", "Tokens"].map(|name| TableHead::new().w(theme::NUMBER).min_w(theme::NUMBER).px_0().text_right().child(name)));
+        let rows = rows.into_iter().enumerate().map(|(ix, (agent, name, n))| {
+            let words = h_flex().min_w_0().gap(theme::CLOSE).children(agent.map(|agent| sign(agent, cx))).child(div().min_w_0().truncate().child(name));
+            let bar = div().h(px(2.)).min_w(theme::LEAST_KIND).w(relative(n as f32 / all.max(1) as f32)).rounded_full().bg(cx.theme().link);
+            let cell = || TableCell::new().px_0().py(theme::NEAR);
+            TableRow::new()
+                .child(cell().w(theme::PLACE).min_w(theme::PLACE).text_color(quiet).child((ix + 1).to_string()))
+                .child(cell().child(v_flex().w_full().min_w_0().gap(theme::ROW_SIDE).child(words).child(bar)))
+                .child(cell().w(theme::NUMBER).min_w(theme::NUMBER).text_right().text_color(quiet).child(words::share(n, all)))
+                .child(cell().w(theme::NUMBER).min_w(theme::NUMBER).text_right().child(number(("row", ix), n)))
         });
-        let models = sum.models.iter().map(|(id, tokens)| {
-            let name = if id.is_empty() { "Unknown model".into() } else { models::name(id) };
-            (h_flex().min_w_0().child(div().truncate().child(name)), *tokens)
-        });
-        let agents = rows("agent", agents, sum.total.total(), cx);
-        let models = rows("model", models, sum.total.total(), cx);
-        let agents = card("Agents", Some(picks.into_any_element()), agents, None, cx);
-        v_flex().gap(theme::NEAR).child(tokens).child(agents).child(card("Models", Some(div().child(TIMES[chosen].0).into_any_element()), models, None, cx))
+        let table = Table::new().accessibility_label(format!("Tokens by {}", second.to_lowercase())).font_features(theme::numbers());
+        let table = table.child(TableHeader::new().text_color(quiet).child(head)).child(TableBody::new().children(rows));
+        section(h_flex().justify_between().child(title("breakdown-title", "Breakdown")).child(choice(by, cx)), table)
     }
 }
 
-/// One row for each, with its share of all.
-fn rows(id: &'static str, all: impl Iterator<Item = (Div, Tokens)>, sum: i64, cx: &App) -> Vec<AnyElement> {
-    let share = |tokens: &Tokens| match (tokens.total() * 100 + sum / 2) / sum.max(1) {
-        0 => "under 1%".into(),
-        share => format!("{share}%"),
-    };
-    let mut rows: Vec<AnyElement> = all.enumerate().map(|(ix, (name, tokens))| row((id, ix), name, share(&tokens), &tokens, cx)).collect();
-    if rows.is_empty() {
-        rows.push(div().py(theme::NEAR).text_color(cx.theme().muted_foreground).child("Nothing in this time.").into_any_element());
-    }
-    rows
+/// The name and the icon of an agent in the menu, and the icon for all of them.
+fn agent_row(name: &str) -> (SharedString, Icon) {
+    let agent = Agent::named(name);
+    (words::agent(agent).unwrap_or("Unknown agent").into(), if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) })
 }
 
-/// A name, a quiet word about it, and its number.
-fn row(id: (&'static str, usize), name: Div, about: String, tokens: &Tokens, cx: &App) -> AnyElement {
-    let about = div().flex_none().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(about);
-    let row = h_flex().min_h(theme::NAV_ROW).py(theme::CLOSE).gap(theme::WIDE).child(name.flex_1());
-    row.child(about).child(number(id, tokens)).into_any_element()
+fn sign(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
+    icons::named(agent, icons::agent(agent).with_size(theme::SMALL_ICON).text_color(cx.theme().muted_foreground))
 }
 
-/// A short number, with all of it in a card beside the pointer.
-fn number(id: (&'static str, usize), tokens: &Tokens) -> impl IntoElement + use<> {
-    let (all, tokens) = (tokens.total(), *tokens);
-    let whole = format!("{} tokens", words::number(all as usize));
-    let shown = div().id(id).role(Role::Image).aria_label(whole).test_support().flex_none().min_w(theme::TOKENS).text_right().font_features(theme::numbers());
-    shown.child(words::tokens(all)).tooltip(move |window, cx| Tooltip::element(move |_, cx| parts::tokens("All tokens", &tokens, cx)).build(window, cx))
+fn title(id: &'static str, words: impl Into<SharedString>) -> Stateful<Div> {
+    div().id(id).role(Role::Heading).font_weight(FontWeight::MEDIUM).child(words.into())
+}
+
+fn section(title: impl IntoElement, content: impl IntoElement) -> Div {
+    v_flex().gap(theme::NEAR).child(title).child(content)
+}
+
+/// A short number, with the whole one beside the pointer.
+fn number(id: impl Into<ElementId>, n: i64) -> impl Styled + IntoElement {
+    parts::short(id, n).test_support().tooltip(move |window, cx| Tooltip::new(words::all_tokens(n)).build(window, cx))
 }
 
 impl Render for Usage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().w_full().child(heading(Page::Usage, cx)).child(self.cards(window, cx))
+        let quiet = cx.theme().muted_foreground;
+        let failed = self.failed.as_ref().map(|why| say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx));
+        let top = self.top(window, cx);
+        let page = v_flex().w_full().child(top).children(failed);
+        let Some((used, _)) = &self.read[self.shown] else {
+            return page.children(self.failed.is_none().then(|| still_loading("usage", "Adding up the tokens", window, cx)));
+        };
+        let missing = div().text_color(quiet).child("Antigravity, Kiro and Cursor write down no tokens, so they are missing here.");
+        let content = v_flex().gap(theme::WIDE * 1.5);
+        if self.sums.total.total() == 0 {
+            let counting = if used.complete { "No tokens in this time." } else { "Still counting older sessions" };
+            return page.child(content.child(div().id("usage-state").role(Role::Status).child(counting)).child(missing));
+        }
+        page.child(content.child(self.total(used, cx)).child(self.sums(cx)).child(self.kinds(cx)).child(self.table(used, cx)).child(missing))
     }
 }

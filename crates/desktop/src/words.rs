@@ -479,17 +479,32 @@ pub fn number(n: usize) -> String {
     digits.char_indices().flat_map(|(ix, c)| [(ix > 0 && (digits.len() - ix).is_multiple_of(3)).then_some(','), Some(c)]).flatten().collect()
 }
 
-/// A number of tokens in at most four characters: "950", "1.2k", "84k", "1.2M". The whole one stands in a tooltip.
+/// A number of tokens in at most five characters: "950", "1.23k", "84.2k", "1.64B". The whole one stands in a tooltip.
 pub fn tokens(n: i64) -> String {
-    let n = n.max(0);
-    let (part, unit) = match n as f64 {
-        n if n < 999.5 => return n.to_string(),
-        n if n < 999.5e3 => (n / 1e3, "k"),
-        n if n < 999.5e6 => (n / 1e6, "M"),
-        n => (n / 1e9, "B"),
-    };
-    let text = if part < 9.95 { format!("{part:.1}") } else { format!("{part:.0}") };
-    format!("{}{unit}", text.trim_end_matches(".0"))
+    let (n, mut unit) = (n.max(0) as f64, 0);
+    if n < 1000. {
+        return n.to_string();
+    }
+    // Three digits, so 999,999 is one million and not 1000k.
+    let mut part = n;
+    while part >= 999.5 && unit < 3 {
+        (part, unit) = (part / 1e3, unit + 1);
+    }
+    let places = if part < 9.995 { 2 } else if part < 99.95 { 1 } else { 0 };
+    let text = format!("{part:.places$}");
+    let text = if places > 0 { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
+    format!("{text}{}", ["", "k", "M", "B"][unit])
+}
+
+/// "1,864,947,947 tokens", for the pointer and for a screen reader.
+pub fn all_tokens(n: i64) -> String {
+    count(n.max(0) as usize, "token")
+}
+
+/// "55.6%", and "<0.1%" for what would round to nothing.
+pub fn share(part: i64, all: i64) -> String {
+    let share = part as f64 * 100. / all.max(1) as f64;
+    if part > 0 && share < 0.05 { "<0.1%".into() } else { format!("{share:.1}%") }
 }
 
 /// The kinds of tokens and how many of each, for a list. Those that did not occur are left out.
@@ -509,7 +524,7 @@ pub fn full(window: &Window) -> Option<i64> {
     window.size.filter(|size| *size > 0).map(|size| (window.used * 100 / size).min(100))
 }
 
-/// "Context window: 42% · 84k of 200k".
+/// "Context window: 42% · 84.2k of 200k".
 pub fn window(window: &Window) -> String {
     let used = tokens(window.used);
     match (full(window), window.size) {
@@ -703,12 +718,6 @@ pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
     Some(if running { now } else { done })
 }
 
-/// What stands beside the mark of an agent that works when nobody knows more. It is no step, and changes now and then.
-pub fn calm(seconds: i64) -> &'static str {
-    const WORDS: [&str; 10] = ["Pondering…", "Mulling it over…", "Turning it over…", "Weighing it up…", "Piecing it together…", "Thinking it through…", "Taking a closer look…", "Untangling it…", "Working it out…", "Taking its time…"];
-    WORDS[(seconds.max(0) / 8) as usize % WORDS.len()]
-}
-
 /// Many files read and searches in one line, in three parts: "Read", "6 files", "and searched twice".
 pub fn looked(files: usize, searches: usize, running: bool) -> (&'static str, String, String) {
     let times = match searches {
@@ -736,16 +745,33 @@ pub fn moment(at: &str) -> String {
     format!("{}, {date} {} {year} at {time}", DAYS[weekday], MONTHS[month - 1])
 }
 
-/// `2026-01-31 14:05` as `14:05` today and `31 Jan, 14:05` on other days.
-pub fn clock(at: &str, today: &str) -> String {
+/// `2026-01-31` as `31 Jan`.
+fn date(day: &str) -> Option<String> {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let Some((day, time)) = at.split_once(' ') else { return String::new() };
     let mut parts = day.split('-').filter_map(|p| p.parse::<usize>().ok());
     match (parts.next(), parts.next(), parts.next()) {
-        _ if day == today => time.into(),
-        (Some(_), Some(month @ 1..=12), Some(date)) => format!("{date} {}, {time}", MONTHS[month - 1]),
-        _ => at.into(),
+        (Some(_), Some(month @ 1..=12), Some(date)) => Some(format!("{date} {}", MONTHS[month - 1])),
+        _ => None,
     }
+}
+
+/// `2026-01-31 14:05` as `14:05` today and `31 Jan, 14:05` on other days.
+pub fn clock(at: &str, today: &str) -> String {
+    match at.split_once(' ') {
+        None => String::new(),
+        Some((day, time)) if day == today => time.into(),
+        Some((day, time)) => date(day).map_or(at.into(), |date| format!("{date}, {time}")),
+    }
+}
+
+/// The same for the beginning of an hour, and `31 Jan` for a whole day.
+pub fn time(begins: &str, today: &str) -> String {
+    if begins.contains(' ') { clock(begins, today) } else { date(begins).unwrap_or_default() }
+}
+
+/// Without the day of an hour, for the axis of a chart.
+pub fn time_short(begins: &str) -> String {
+    begins.split_once(' ').map_or_else(|| time(begins, ""), |(_, hour)| hour.into())
 }
 
 #[cfg(test)]
@@ -755,9 +781,12 @@ mod tests {
     #[test]
     fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
         let short = [0, 950, 999, 1000, 1234, 9949, 9950, 84_210, 999_499, 999_500, 1_234_567, 12_000_000, 999_600_000, 3_000_000_000].map(tokens);
-        assert_eq!(short, ["0", "950", "999", "1k", "1.2k", "9.9k", "10k", "84k", "999k", "1M", "1.2M", "12M", "1B", "3B"]);
+        assert_eq!(short, ["0", "950", "999", "1k", "1.23k", "9.95k", "9.95k", "84.2k", "999k", "1M", "1.23M", "12M", "1B", "3B"]);
+        assert_eq!([99_960, 100_000, 1_640_000_000, 1_864_947_947, 5_000_000_000_000].map(tokens), ["100k", "100k", "1.64B", "1.86B", "5000B"]);
+        assert_eq!([share(1, 1), share(556, 1000), share(1, 9000), share(0, 0)], ["100.0%", "55.6%", "<0.1%", "0.0%"]);
         assert_eq!(full(&Window { used: 84_210, size: Some(200_000) }), Some(42));
-        assert_eq!(window(&Window { used: 84_210, size: Some(200_000) }), "Context window: 42% · 84k of 200k");
+        assert_eq!(window(&Window { used: 84_210, size: Some(200_000) }), "Context window: 42% · 84.2k of 200k");
+        assert_eq!([time("2026-01-02 14:00", "2026-01-02"), time("2026-01-01 14:00", "2026-01-02"), time("2026-01-02", "2026-01-02"), time_short("2026-01-01 14:00")], ["14:00", "1 Jan, 14:00", "2 Jan", "14:00"]);
         assert_eq!([full(&Window { used: 5, size: None }), full(&Window { used: 9, size: Some(3) })], [None, Some(100)]);
     }
 
@@ -944,7 +973,6 @@ mod tests {
         assert_eq!([None, Some(900), Some(22_400), Some(80_000), Some(3_900_000)].map(took), ["", "", "22 s", "1 min 20 s", "1 h 5 min"]);
         let looked = |files, searches| { let (verb, what, rest) = looked(files, searches, false); format!("{verb} {what} {rest}") };
         assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Read 6 files and searched twice", "Read 1 file ", "Searched 7 times "]);
-        assert_eq!([0, 7, 8, 80, -3].map(calm), ["Pondering…", "Pondering…", "Mulling it over…", "Pondering…", "Pondering…"]);
         assert_eq!([thinking(true, None), thinking(true, Some(9)), thinking(false, None)], ["Thinking", "Thinking", "Thought"]);
         assert_eq!([0, 2_810, 65_000].map(|ms| thinking(false, Some(ms))), ["Thought for 1 s", "Thought for 3 s", "Thought for 1 min"]);
         let end = |at: &str, seconds| ended(&Ended { at: at.into(), seconds }, "2026-01-31");

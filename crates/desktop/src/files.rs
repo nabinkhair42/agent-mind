@@ -1,15 +1,17 @@
 //! The files that an agent names in its text. A text is not to be trusted, so a path counts only below the session's folder.
 
-use crate::app::{self, Diff};
+use crate::app::{self, App, Diff, What};
 use crate::pictures;
+pub use agentmind_engine::files::{find, find_from};
+use agentmind_engine::files::{stamp, text};
 use gpui_kit::RenderImage;
-use std::io::Read as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// A larger file is not shown.
-const LARGEST: u64 = 4 << 20;
+/// When a file was changed last, and its size. None for one that cannot be read.
+pub type Stamp = Option<(SystemTime, u64)>;
+
 /// The longest side of a picture in memory.
 pub const LONGEST: u32 = 1600;
 
@@ -91,79 +93,95 @@ pub fn kind(name: &str) -> Option<Kind> {
     (!stem.is_empty()).then_some(kind)
 }
 
-/// The path below the folder, by its words alone. Nothing outside may even be looked at: on Windows a path can name
-/// another computer, and looking connects to it.
-pub fn below(folder: &Path, path: &str) -> Option<PathBuf> {
-    let path = Path::new(path);
-    let real = || folder.canonicalize().ok();
-    let inner = path.strip_prefix(folder).map(Path::to_path_buf).ok();
-    let inner = inner.or_else(|| path.has_root().then(real)?.and_then(|real| Some(path.strip_prefix(real).ok()?.to_path_buf())));
-    let inner = inner.unwrap_or_else(|| path.to_path_buf());
-    let plain: PathBuf = inner.components().filter(|part| *part != Component::CurDir).collect();
-    (plain.file_name().is_some() && plain.components().all(|part| matches!(part, Component::Normal(_)))).then_some(plain)
-}
-
-/// The file, when it is there and also its links lead nowhere outside the folder. Reads the disk.
-pub fn find(folder: &Path, path: &str) -> Option<PathBuf> {
-    let place = folder.join(below(folder, path)?);
-    let real = place.canonicalize().ok()?;
-    (folder.is_absolute() && real.starts_with(folder.canonicalize().ok()?) && real.is_file()).then_some(place)
-}
-
-/// What a file below the folder names, as the path of a file below the folder. That is beside itself, or else at the top.
-pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
-    let mut near: Vec<&str> = from.split('/').collect();
-    near.pop();
-    let stays = path.split('/').all(|part| match part {
-        "" | "." => true,
-        ".." => near.pop().is_some(),
-        part => {
-            near.push(part);
-            true
-        }
-    });
-    let near = (stays && !Path::new(path).has_root()).then(|| near.join("/"));
-    let found = near.iter().map(String::as_str).chain([path]).find_map(|path| find(folder, path))?;
-    let parts = below(folder, found.to_str()?)?;
-    Some(parts.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
-}
-
 /// What the side panel shows of a file.
 pub enum Shown {
     Text(Diff),
     Picture(Arc<RenderImage>),
     /// Why there is nothing to see.
-    Nothing(&'static str),
+    Nothing(String),
 }
 
-/// By this one knows whether a file changed since it was read.
-pub fn stamp(folder: &Path, path: &str) -> Option<(SystemTime, u64)> {
-    let about = find(folder, path)?.metadata().ok()?;
-    Some((about.modified().ok()?, about.len()))
+/// Where the files of a session are.
+#[derive(Clone)]
+pub enum Root {
+    Here(PathBuf),
+    /// On another computer, which gives them only to the same person. With the session.
+    There(Arc<App>, String),
 }
 
-/// Reads the disk, and the filter for secrets takes its time.
-pub fn read(folder: &Path, path: &str) -> Shown {
-    let Some(file) = find(folder, path) else {
-        let there = below(folder, path).is_some_and(|path| folder.join(path).symlink_metadata().is_ok());
-        return Shown::Nothing(if there { "This file cannot be shown." } else { "This file is no longer there." });
-    };
-    let name = path.rsplit('/').next().unwrap_or_default();
-    if kind(name) == Some(Kind::Picture)
-        && let Some(picture) = pictures::read(&file, LONGEST)
-    {
-        return Shown::Picture(picture);
+impl PartialEq for Root {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Here(folder), Self::Here(other)) => folder == other,
+            (Self::There(_, session), Self::There(_, other)) => session == other,
+            _ => false,
+        }
     }
-    let mut bytes = Vec::new();
-    match std::fs::File::open(file).and_then(|file| file.take(LARGEST + 1).read_to_end(&mut bytes)) {
-        Err(_) => return Shown::Nothing("This file cannot be read."),
-        Ok(0) => return Shown::Nothing("This file is empty."),
-        Ok(_) if bytes.len() as u64 > LARGEST => return Shown::Nothing("This file is too large to show."),
-        Ok(_) => {}
+}
+
+/// All of it reads the disk or asks the other computer.
+impl Root {
+    pub fn folder(&self) -> Option<&Path> {
+        if let Self::Here(folder) = self { Some(folder) } else { None }
     }
-    // Only its ending says something here, and a diff cannot name every file.
-    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    app::whole(&plain, &bytes).map_or(Shown::Nothing("This file is binary."), Shown::Text)
+
+    /// See `App::files`.
+    pub fn list(&self, app: &App) -> Result<Vec<String>, String> {
+        match self {
+            Self::Here(folder) if !folder.is_dir() => Err(app::GONE.into()),
+            Self::Here(folder) => app.files(app::HERE, &folder.to_string_lossy()),
+            Self::There(app, session) => app.session_files(session),
+        }
+    }
+
+    /// What a text in the file `from` names, as the path of a file below the folder. An error says why nobody can know.
+    pub fn find(&self, from: &str, path: &str) -> Result<Option<String>, String> {
+        match self {
+            Self::Here(folder) => Ok(find_from(folder, from, path)),
+            Self::There(app, session) => app.find_file(session, from, path),
+        }
+    }
+
+    /// None when it is as it was.
+    pub fn read(&self, path: &str, known: Option<Stamp>) -> Option<(Stamp, Shown)> {
+        let (app, session) = match self {
+            Self::Here(folder) => {
+                let stamp = stamp(folder, path);
+                return (known != Some(stamp)).then(|| (stamp, read(folder, path)));
+            }
+            Self::There(app, session) => (app, session),
+        };
+        let file = match app.open_file(session, path, known.flatten()) {
+            Ok(file) => file,
+            // What was read before stays while the other computer is away.
+            Err(why) => return known.is_none().then(|| (None, Shown::Nothing(why))),
+        };
+        let shown = match file.what {
+            What::Same => return None,
+            What::Nothing(why) => Shown::Nothing(why),
+            What::Picture => pictures::decode(&file.bytes, LONGEST).map_or(Shown::Nothing("This file cannot be shown.".into()), Shown::Picture),
+            What::Text { cut } => Shown::Text(Diff { text: String::from_utf8_lossy(&file.bytes).into_owned(), cut }),
+        };
+        Some((file.stamp, shown))
+    }
+
+    /// A picture that a text in the file `from` names.
+    pub fn picture(&self, from: &str, path: &str) -> Option<Arc<RenderImage>> {
+        let path = self.find(from, path).ok()??;
+        match self {
+            Self::Here(folder) => pictures::read(&find(folder, &path)?, LONGEST),
+            Self::There(..) => match self.read(&path, None)?.1 {
+                Shown::Picture(picture) => Some(picture),
+                _ => None,
+            },
+        }
+    }
+}
+
+fn read(folder: &Path, path: &str) -> Shown {
+    let named = kind(path.rsplit('/').next().unwrap_or_default()) == Some(Kind::Picture);
+    let picture = find(folder, path).filter(|_| named).and_then(|file| pictures::read(&file, LONGEST));
+    picture.map(Shown::Picture).unwrap_or_else(|| text(folder, path).map_or_else(|why| Shown::Nothing(why.into()), Shown::Text))
 }
 
 /// The changed file that a text means. A name alone counts when only one file has it.
@@ -221,29 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn only_files_below_the_folder_are_found() {
-        let root = std::env::temp_dir().join(format!("agentmind-files-{}", std::process::id()));
-        let folder = root.join("shop");
-        std::fs::create_dir_all(folder.join("src")).unwrap();
-        std::fs::write(folder.join("src/cart.rs"), "").unwrap();
-        std::fs::write(root.join("secret.rs"), "").unwrap();
-        let found = Some(folder.join("src").join("cart.rs"));
-        assert_eq!(find(&folder, "src/cart.rs"), found);
-        assert_eq!(find(&folder, "./src/cart.rs"), found);
-        assert_eq!(find(&folder, &folder.join("src/cart.rs").to_string_lossy()), found);
-        assert_eq!(find(&folder, &folder.canonicalize().unwrap().join("src/cart.rs").to_string_lossy()), found);
-        for bad in ["src", "src/none.rs", "../secret.rs", "src/../../secret.rs", &root.join("secret.rs").to_string_lossy(), ""] {
-            assert_eq!(find(&folder, bad), None, "{bad}");
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(root.join("secret.rs"), folder.join("link.rs")).unwrap();
-            assert_eq!(find(&folder, "link.rs"), None, "a link leads out of the folder");
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn a_file_is_read_with_limits_and_without_its_secrets() {
         let root = std::env::temp_dir().join(format!("agentmind-read-{}", std::process::id()));
         let folder = root.join("shop");
@@ -252,7 +247,7 @@ mod tests {
         put("docs/a b.rs", b"let a = 1;\r\npassword = abcdefgh\r\n\xe2\x80\xaeb");
         put("a.bin", b"a\0b");
         put("none.txt", b"");
-        put("large.txt", &vec![b'a'; LARGEST as usize + 1]);
+        put("large.txt", &vec![b'a'; (4 << 20) + 1]);
         put("logo.svg", b"<svg/>");
         put("bad.png", b"\x89PNG\0");
         image::RgbaImage::new(40, 20).save(folder.join("logo.png")).unwrap();
@@ -260,7 +255,7 @@ mod tests {
         let text = |path: &str| match read(&folder, path) {
             Shown::Text(diff) => diff.text,
             Shown::Picture(picture) => format!("{} wide", picture.size(0).width.0),
-            Shown::Nothing(why) => why.into(),
+            Shown::Nothing(why) => why,
         };
         assert_eq!(text("docs/a b.rs"), "--- a/a_b.rs\n+++ b/a_b.rs\n@@ -1,3 +1,3 @@\n let a = 1;\n password = [secret removed: password]\n <U+202E>b\n");
         assert_eq!(text("logo.svg"), "--- a/logo.svg\n+++ b/logo.svg\n@@ -1,1 +1,1 @@\n <svg/>\n");

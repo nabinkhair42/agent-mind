@@ -254,7 +254,7 @@ impl Transcript {
             cx.notify();
         });
         let files = cx.observe(&rich.files, |_, _, cx| cx.notify());
-        let pictures = cx.subscribe(&rich.files, |this, _, _: &PictureRead, cx| this.picture_was_read(cx));
+        let pictures = cx.subscribe(&rich.files, |this, _, read: &PictureRead, cx| this.picture_was_read(read.0, cx));
         Self {
             shared,
             rich,
@@ -572,8 +572,11 @@ impl Transcript {
         self.measure(id, cx);
     }
 
-    /// The same for the pictures in the texts.
-    fn picture_was_read(&mut self, cx: &mut Context<Self>) {
+    /// The same for the pictures in the texts and those of a message.
+    fn picture_was_read(&mut self, message: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(key) = message {
+            return self.measure((key, 0), cx);
+        }
         let with: Vec<_> = self.texts.iter().filter(|(_, ready)| ready.body.contains("![")).map(|(id, _)| *id).collect();
         with.into_iter().for_each(|id| self.measure(id, cx));
     }
@@ -584,6 +587,11 @@ impl Transcript {
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
         }
         cx.notify();
+    }
+
+    /// The turn that runs, when it can be stopped from here.
+    pub fn turn(&self) -> Option<String> {
+        self.live.as_ref()?.picture.turn.clone()
     }
 
     /// Another picture of what the agent does.

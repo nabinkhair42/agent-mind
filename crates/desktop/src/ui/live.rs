@@ -31,6 +31,8 @@ const NOTE: usize = usize::MAX - 1;
 #[derive(Clone, Default, PartialEq)]
 pub struct Picture {
     pub line: Option<SharedString>,
+    /// What stands there instead when `line` says no more than that it works: the agent's own word, if it has one.
+    word: SharedString,
     /// `line` says no more than that it works.
     calm: bool,
     /// `line` is what one of the steps says too.
@@ -45,6 +47,8 @@ pub struct Picture {
     pub words: Vec<SharedString>,
     since: Option<i64>,
     waited: i64,
+    /// What names the turn for a stop.
+    pub turn: Option<String>,
 }
 
 impl Picture {
@@ -68,10 +72,12 @@ impl Picture {
             step: matches!(live.doing, Some(Doing::Uses(..))),
             told: live.told,
             line,
+            word: if live.word.is_empty() { "Working".into() } else { shown_path(&live.word).into() },
             rows,
             words: live.words.iter().map(|text| secret::markdown(text).into()).collect(),
             since: live.since,
             waited: live.waited,
+            turn: live.turn,
         }
     }
 }
@@ -148,7 +154,7 @@ impl Following {
         self.over = if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
         if self.over.is_some() {
             // The words may still change, and the line only waits.
-            new = Picture { told: was.told || self.last_key > newest, words: new.words, ..was };
+            new = Picture { told: was.told || self.last_key > newest, words: new.words, turn: None, ..was };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
             self.printed.clear();
@@ -226,11 +232,11 @@ impl Following {
         Some(end - self.picture.since? - self.picture.waited).filter(|seconds| *seconds > 0 && !self.picture.still)
     }
 
-    /// What it does, or a calm word where the steps below say it or nobody knows. `listed` says that there are steps below.
+    /// What it does, or only that it works where the steps below say it or nobody knows. `listed` says that there are steps below.
     pub fn line(&self, listed: bool, view: &Entity<Transcript>, cx: &App) -> Option<Div> {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
-        let shown = if calm { words::calm(seconds.unwrap_or_default()).into() } else { line.clone() };
+        let shown = if calm { self.picture.word.clone() } else { line.clone() };
         let time = seconds.map(|seconds| div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000)))));
         let opens = listed || self.folded && !self.picture.rows.is_empty();
         let chevron = opens.then(|| Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown }).with_size(theme::BODY).flex_none());
@@ -350,6 +356,12 @@ mod tests {
         assert_eq!(live.steps(&[]).len(), 3);
         live.show(Picture::of(thought(false)));
         assert_eq!(live.steps(&[])[2].body, "In cents.");
+    }
+
+    #[test]
+    fn the_word_is_the_agents_own_or_a_plain_one() {
+        let word = |word: &str| Picture::of(Live { doing: Some(Doing::Works), word: word.into(), ..Live::default() }).word;
+        assert_eq!([word("Calculating…"), word("")], ["Calculating…", "Working"]);
     }
 
     #[test]

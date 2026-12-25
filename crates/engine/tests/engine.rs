@@ -3,7 +3,7 @@
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
-use agentmind_engine::app::{AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Link, Way};
+use agentmind_engine::app::{AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Link, Past, THIS_COMPUTER, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::live::Doing;
 use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
@@ -249,8 +249,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(app.size(&asks).unwrap().added, 1);
     let usage = app.detail(&asks).unwrap().usage.unwrap();
     assert_eq!((usage.total.total(), usage.window.unwrap().used, app.detail(&open).unwrap().usage), (90, 90, None));
-    assert_eq!(app.usage(100_000).unwrap().agents, [("claude".into(), usage.total)]);
-    assert_eq!(app.usage(1).unwrap().total.total(), 0, "that was not today");
+    let (used, computers) = app.usage(Past::Days(100_000)).unwrap();
+    assert_eq!((used.sums(None, None).agents, computers), (vec![("claude".into(), usage.total, 1)], vec![(0, THIS_COMPUTER.into())]));
+    assert_eq!(app.usage(Past::Hours(24)).unwrap().0.sums(None, None).total.total(), 0, "that was not today");
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
     // It is committed and pushed, so the default branch has all of it.

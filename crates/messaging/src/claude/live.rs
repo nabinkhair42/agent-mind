@@ -199,7 +199,12 @@ impl Told {
         let mut out = Vec::new();
         match row["kind"].as_str().unwrap_or_default() {
             "rested" => out.push(Did::Rested),
-            "began" => out.push(Did::Began),
+            "began" => {
+                out.push(Did::Began);
+                // Without a name this Claude Code cannot stop a turn from a mod.
+                out.extend(row["turn"].as_str().map(|turn| Did::Turn(turn.into())));
+            }
+            "word" => out.push(Did::Word(text("text"))),
             "step" => {
                 self.end(&mut out);
                 out.extend(self.tools.drain(..).map(Did::Ends));
@@ -254,13 +259,14 @@ mod tests {
     #[test]
     fn an_answer_in_pieces_makes_one_picture() {
         let (mut told, mut turn) = (Told::default(), Turn::default());
+        assert_eq!(told.row(&json!({ "kind": "word", "text": "Calculating…" })), [Did::Word("Calculating…".into())]);
         let mut take = |row: Value| {
             told.row(&row).into_iter().for_each(|did| turn.take(did, 100));
             let live = turn.live(100);
             (live.doing, live.thought, live.words)
         };
         take(json!({ "kind": "rested" }));
-        assert_eq!(take(json!({ "kind": "began" })).0, Some(Doing::Works));
+        assert_eq!(take(json!({ "kind": "began", "turn": "t1" })).0, Some(Doing::Works));
         take(json!({ "kind": "step", "step": 0 }));
         take(json!({ "kind": "thinking", "index": 0, "text": "I look " }));
         assert_eq!(take(json!({ "kind": "thinking", "index": 0, "text": "first.\n" })), (Some(Doing::Thinks(String::new())), "I look first.".into(), vec![]));

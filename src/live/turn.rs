@@ -1,6 +1,7 @@
 //! One turn of an agent, put together from what its source tells.
 
-use super::{Did, Doing, Live, Now};
+use super::{Did, Doing, Live, Now, line};
+use crate::models::is_id;
 use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, titled};
 use crate::store::{BODY, clean_body, clip};
@@ -41,6 +42,8 @@ pub struct Turn {
     since: Option<i64>,
     asked: Option<i64>,
     waited: i64,
+    name: Option<String>,
+    word: String,
     parts: Vec<Part>,
     steps: Vec<Taken>,
     /// It said something after `steps`. The next step begins a new list.
@@ -74,6 +77,8 @@ impl Turn {
         match did {
             Did::Rested => *self = Self { said: self.said, last: self.last, heard: at, ..Self::default() },
             Did::Began => *self = Self { runs: true, since: Some(at), said: self.said, last: self.last, heard: self.heard, ..Self::default() },
+            Did::Turn(name) => self.name = Some(name).filter(|name| is_id(name)),
+            Did::Word(word) => self.word = line(&word),
             // Without its beginning, a piece could be the rest of a secret.
             Did::Thinks { id, more: true, .. } | Did::Says { id, more: true, .. } if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
             Did::Thinks { id, text, more } => self.write(id, What::Thought, text, more, at),
@@ -126,7 +131,7 @@ impl Turn {
                 }
                 self.parts.retain(|part| part.what == What::Words);
                 self.steps.clear();
-                (self.runs, self.since, self.asked, self.waited) = (false, None, None, 0);
+                (self.runs, self.since, self.asked, self.waited, self.name) = (false, None, None, 0, None);
             }
         }
     }
@@ -250,7 +255,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, note: String::new() }
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), word: self.word.clone(), note: String::new() }
     }
 }
 

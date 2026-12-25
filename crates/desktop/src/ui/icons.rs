@@ -14,6 +14,7 @@ use std::time::Duration;
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
 #[include = "agentmind.svg"]
+#[include = "stop.svg"]
 #[include = "working-*.svg"]
 struct Marks;
 

@@ -26,6 +26,8 @@ mod session_view;
 mod settings;
 mod shell;
 mod sidebar;
+#[cfg(windows)]
+pub mod tray;
 pub mod transcript;
 pub mod updates;
 

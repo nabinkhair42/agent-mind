@@ -64,6 +64,10 @@ The follow-ups that wait for one session, in the order they were written until a
 What an agent does from one question of the person until it waits for the next one.
 _Avoid_: Run, round
 
+**Stop**:
+To end the turn that runs, before the agent is done. The session stays open, and its queue is paused.
+_Avoid_: Cancel, interrupt, kill, abort
+
 **Thinking**:
 What a model writes for itself before it answers. The finished piece is a thought.
 _Avoid_: Reasoning
@@ -124,8 +128,16 @@ Finished its work while it was not on screen or another app was in front, or mar
 _Avoid_: New, unseen, notification
 
 **Fork**:
-A new session that goes on from another one with all it knows. The other one stays as it is. Made with "Branch in new chat" below an answer, it knows the other one only up to that answer.
-_Avoid_: Branch (only on that button and on its New task page), duplicate
+A new session that goes on from another one with all it knows. The other one stays as it is.
+_Avoid_: Duplicate
+
+**Branch**:
+A fork that knows the other session only up to one answer. Made with "Branch in new chat" below that answer.
+_Avoid_: Rewind, checkpoint
+
+**Edit**:
+Sends other words in place of something the person wrote in a session, from the pencil below it. The work goes on in a new session, without that message and all that came after it. The old session stays as it is, and so do the files.
+_Avoid_: Rewrite, revert
 
 **Ask**:
 What an agent does to another session when it needs to know something from it. A copy of that session answers at once and is gone then, so the session itself hears nothing of it.
@@ -208,7 +220,7 @@ How much a model can have in front of it at once. A session shows how full it is
 _Avoid_: Memory, limit
 
 **Usage**:
-The tokens that sessions used in a time, by agent and by model.
+The tokens that sessions used in a time, by hour or day, by type, by agent and by model.
 _Avoid_: Cost, spending, consumption
 
 **Knowledge graph**:

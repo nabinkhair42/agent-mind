@@ -24,6 +24,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 mod apart;
+mod files;
 mod nearby;
 mod reconnect;
 mod two_teams;
@@ -51,7 +52,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, tells_steps: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, tells_steps: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -1367,9 +1368,28 @@ impl Handler for Models {
     fn session_models(&self, session: &str) -> Result<Vec<Model>, String> {
         Ok(vec![Model { id: "opus".into(), name: format!("Opus for {session}"), ..Model::default() }])
     }
+    fn stop(&self, session: &str, turn: &str) -> Result<(), String> {
+        if turn == "t1" && session == "s" { Ok(()) } else { Err(format!("no {turn} in {session}")) }
+    }
     fn live(&self) -> Live {
         Live { chooses: self.1, switches: self.1, ..self.0.live() }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_from_the_persons_other_device_or_a_teammates_ends_that_turn_at_once() {
+    let net = Net::new();
+    let app = App::default();
+    let ana = net.open("ana", Models(app.clone(), true)).await;
+    tokio::spawn(ana.clone().run());
+    let cat = net.open("cat", ()).await;
+    cat.join(&invite(&ana)).await.unwrap();
+    for mine in [false, true] {
+        ana.set_mine(&cat.id(), mine).await.unwrap();
+        cat.stop(&ana.id(), "s", "t1").await.unwrap();
+        assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
+    }
+    assert!(app.0.lock().unwrap().is_empty(), "a stop is no follow-up");
 }
 
 #[tokio::test(flavor = "multi_thread")]

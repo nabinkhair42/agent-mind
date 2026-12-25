@@ -8,16 +8,22 @@ pub use live::listen;
 use crate::local::{LIMIT, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
 use agentmind::models::{self, Choice, Model, is_id};
+use agentmind::store::held;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long ago a session may have changed to still count as open. OpenCode has no "closed" session: the
 /// server can continue any of them, so the board shows the ones a person is likely still working with.
 const RECENT: Duration = Duration::from_secs(24 * 3600);
+
+/// The copies that nobody wrote to yet. OpenCode puts a note into each, and gives it a turn of its own before a message
+/// that waits in its queue.
+static COPIES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// The largest answer that is read. Fifty sessions take a few hundred kilobytes.
 const LARGEST: u64 = 16 << 20;
@@ -211,6 +217,7 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictu
     if let Some((name, args)) = crate::command(text) {
         return run(state, session, name, args);
     }
+    let now = now || held(&COPIES).remove(session);
     let mut body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
     if !pictures.is_empty() {
         body["files"] = pictures.iter().map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" })).collect();
@@ -225,14 +232,34 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictu
     }
 }
 
-/// Copies a session with all it holds and returns the copy's id. No model is asked.
-pub fn fork(state: &Path, session: &str) -> Res<String> {
+/// Ends the turn that `Server::turn` named. OpenCode stops whatever runs, so AgentMind looks first whether it still is that
+/// one. False when it was over before.
+// shortcut: a turn that begins between the two questions would be stopped, name the turn when OpenCode takes one.
+pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
-    let (status, answer) = server
-        .request("POST", &format!("/api/session/{session}/fork"), Some("{}"))
+    if server.turn(session)? != turn {
+        return Ok(false);
+    }
+    let (status, answer) = server.request("POST", &format!("/api/session/{session}/interrupt"), Some("{}"))?;
+    match status {
+        200..=299 => Ok(answer["interrupted"] == true),
+        _ => Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
+/// Copies a session with all it holds, or with all that stands before one message, and returns the copy's id. No model is
+/// asked.
+pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
+    let body = before.map_or_else(|| json!({}), |message| json!({ "before": message }));
+    let (status, answer) = post(state, &format!("/api/session/{session}/fork"), body, crate::agents::start_opencode)?
         .map_err(|e| format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text."))?;
     match status {
-        200 => Ok(answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?.into()),
+        200 => {
+            let copy = answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?;
+            held(&COPIES).insert(copy.into());
+            Ok(copy.into())
+        }
+        404 if before.is_some() => Err("OpenCode does not know this message any more.".into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
         _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
     }
@@ -245,6 +272,13 @@ impl Server {
             return Err(format!("OpenCode answered {status}").into());
         }
         Ok(answer)
+    }
+
+    /// A name for the turn that runs. OpenCode gives a turn none, so it is the end of the turn before, which stays the same
+    /// until this one ends too.
+    fn turn(&self, session: &str) -> Res<String> {
+        let ended = self.get(&format!("/api/session/{session}/message?limit=1&order=desc&type=idle"))?;
+        Ok(ended["data"][0]["id"].as_str().unwrap_or("first").into())
     }
 
     /// One HTTP/1.1 request to the local server, without a library: the answer is small JSON.
@@ -298,7 +332,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[test]
     fn answers_are_read_plain_and_chunked() {
@@ -481,6 +515,7 @@ mod tests {
             log.lock().unwrap().push(format!("{line} {body}"));
             Some(match () {
                 _ if line.starts_with("POST /api/session/ses_a/fork ") => (200, json!({ "data": { "id": "ses_copy" } })),
+                _ if line.starts_with("POST /api/session/ses_copy/prompt ") => (200, json!({})),
                 _ if line.starts_with("POST /api/session/ses_odd/fork ") => (200, json!({ "data": { "id": "../x" } })),
                 _ => (404, json!({})),
             })
@@ -496,10 +531,43 @@ mod tests {
         assert!(fork("ses_a", " ").is_err() && fork("ses_odd", "x").unwrap_err().contains("which session"));
         assert!(fork("ses_gone", "x").unwrap_err().contains("does not know"));
         assert!(fork("ses_unknown", "x").unwrap_err().contains("not on this computer") && fork("--x", "x").is_err());
+        assert_eq!(super::fork(&dir, "ses_a", Some("msg_2")).unwrap(), "ses_copy");
+        for key in ["k", "l"] {
+            send(&dir, "ses_copy", key, "hi", false, &[], &Choice::default()).unwrap();
+        }
+        assert!(super::fork(&dir, "ses_gone", Some("msg_2")).unwrap_err().to_string().contains("this message"));
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
         assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
-        assert_eq!(requests.len(), 3, "nothing is asked without text, for an unknown session or a strange id");
+        assert_eq!(requests[3], r#"POST /api/session/ses_a/fork HTTP/1.1 {"before":"msg_2"}"#);
+        assert!(requests[4].contains(r#""steer""#) && requests[5].contains(r#""queue""#), "the first message goes along with OpenCode's note");
+        assert_eq!(requests.len(), 7, "nothing is asked without text, for an unknown session or a strange id");
+    }
+
+    #[test]
+    fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
+        let (requests, runs) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new("i1")));
+        let (log, ended) = (requests.clone(), runs.clone());
+        let dir = serve("stop", move |line, _| {
+            log.lock().unwrap().push(line.to_string());
+            Some(match () {
+                _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=idle ") => (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] })),
+                _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
+                _ => (404, json!({})),
+            })
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('opencode.db#ses_a', 0, 'ses_a', '/w', '', 0)", []).unwrap();
+        let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
+        let stop = |session: &str, turn: &str| crate::stop(&store, &homes, session, turn).map_err(|e| e.to_string());
+        let stopped = || agentmind::turns::stopped(&store.conn, "ses_a").unwrap();
+        // The turn is over, and the next one runs.
+        stop("ses_a", "i0").unwrap();
+        assert!(!stopped() && requests.lock().unwrap().iter().all(|line| line.starts_with("GET ")));
+        assert!(stop("ses_b", "i1").unwrap_err().contains("not on this computer") && stop("ses_a", "a\nb").is_err());
+        stop("ses_a", "i1").unwrap();
+        assert!(stopped() && requests.lock().unwrap().last().unwrap().starts_with("POST "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

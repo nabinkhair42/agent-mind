@@ -122,8 +122,8 @@ impl EditBox {
         let (shared, session, at) = (self.shared.clone(), self.session.clone(), self.at.clone());
         cx.spawn_in(window, async move |this, cx| {
             let (backend, id, message) = (shared.backend.clone(), session.clone(), at.clone());
-            let sent = cx.background_spawn(async move { backend.edit(&id, &message, &whole(&text, &named, |id| backend.mention(id, true))?, &choice) }).await;
-            match sent {
+            let answer = cx.background_spawn(async move { backend.edit(&id, &message, &whole(&text, &named, |id| backend.mention(id, true))?, &choice) }).await;
+            match answer {
                 Ok(now) => {
                     shared.drafts().write(&draft(&session, &at), String::new());
                     let _ = cx.update(|_, cx| shared.save_drafts(cx));
@@ -132,7 +132,9 @@ impl EditBox {
                     while now != session && !known(&shared, &now) && since.elapsed() < PATIENCE {
                         cx.background_executor().timer(LOOK).await;
                     }
-                    let _ = this.update(cx, |_, cx| cx.emit(Left(Some(now))));
+                    if this.update(cx, |_, cx| cx.emit(Left(Some(now)))).is_err() {
+                        let _ = cx.update(|window, cx| sent().show(window, cx));
+                    }
                 }
                 Err(why) => {
                     let why = format!("Your edit was not sent. {}", words::plainly(&why));
@@ -149,6 +151,11 @@ impl EditBox {
         })
         .detach();
     }
+}
+
+/// For someone who is on another page when it was sent.
+fn sent() -> Toast {
+    Toast::new("edited", Tone::Good, "Your edit was sent").about("The chat goes on in a new session.")
 }
 
 /// The key of an unsent edit among the drafts.
@@ -235,7 +242,7 @@ impl Transcript {
         let show = move |_: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |_, cx| cx.emit(open.clone()));
         };
-        Toast::new("edited", Tone::Good, "Your edit was sent").about("The chat goes on in a new session.").act("Open", show).show(window, cx);
+        sent().act("Open", show).show(window, cx);
         cx.emit(Edited);
     }
 }

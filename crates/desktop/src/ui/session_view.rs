@@ -14,6 +14,7 @@ use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, note};
 use crate::files_view::FilesView;
 use crate::theme;
+use agentmind_desktop::files::Root;
 use agentmind_desktop::app::{Detail, Link};
 use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::words;
@@ -198,9 +199,12 @@ impl SessionView {
         (self.detail, self.tab, self.whole) = (None, Tab::Changes, false);
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
-        let folder = session.folder.clone().filter(|_| session.state != State::Elsewhere);
-        self.files.update(cx, |files, cx| files.show(folder.clone(), window, cx));
-        self.rich.files.update(cx, |files, cx| files.open(folder, session.computer.clone(), cx));
+        let at = match &session.computer {
+            Some(_) => Some(Root::There(self.shared.backend.clone(), session.id.clone())),
+            None => session.folder.clone().map(Root::Here),
+        };
+        self.files.update(cx, |files, cx| files.show(at.clone(), window, cx));
+        self.rich.files.update(cx, |files, cx| files.open(at, session.computer.clone(), cx));
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
@@ -227,7 +231,8 @@ impl SessionView {
 
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let asked = self.transcript.read(cx).asked();
+        let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
+        self.composer.update(cx, |c, cx| c.works(turn, cx));
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());
         // The agent has it, so its record shows it soon.

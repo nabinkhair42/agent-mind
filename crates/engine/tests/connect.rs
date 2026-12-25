@@ -1,8 +1,9 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
 
-use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
+use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, What, only_nearby};
 use agentmind_engine::graph::Place;
+use agentmind_engine::pictures::{self, Picture};
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -50,8 +51,8 @@ fn session(n: u8) -> String {
 }
 
 /// Adds a session as Claude Code would. The person stopped it, so its agent, which is not here, is not asked to go on.
-fn work(folders: &Folders, n: u8, messages: usize) {
-    let project = folders.claude.join("projects/shop");
+fn work(claude: &Path, n: u8, messages: usize) {
+    let project = claude.join("projects/shop");
     fs::create_dir_all(&project).unwrap();
     let row = |i| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"/made/up","message":{{"content":"made up {i} {}"}}}}"#, "words ".repeat(40)) + "\n";
     fs::write(project.join(format!("{}.jsonl", session(n))), (0..messages).map(row).collect::<String>() + STOPPED).unwrap();
@@ -160,6 +161,8 @@ fn computers_connect_and_come_back_by_themselves() {
     asleep(&root.join("sleep"));
     a_broken_connection(&root.join("broken"));
     follow_ups_wait(&root.join("waiting"));
+    files_cross(&root.join("files"));
+    files_open(&root.join("open"));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -169,8 +172,8 @@ fn on_the_same_network(root: &Path) {
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     ana.app.set_name("Ana").unwrap();
     ben.app.set_name("Ben").unwrap();
-    work(&ana.folders, 1, 3);
-    work(&ben.folders, 2, 20_000);
+    work(&ana.folders.claude, 1, 3);
+    work(&ben.folders.claude, 2, 20_000);
     until("the history of 20,000 messages is read", 120, || ben.app.search("19999").is_ok_and(|hits| !hits.is_empty()));
     assert_eq!((ana.app.reach(), ana.link()), (Reach::Off, None));
 
@@ -197,7 +200,7 @@ fn on_the_same_network(root: &Path) {
     assert!(ana.sees(2, 20_000) && !ana.app.computers()[1].synced_at.is_empty());
     until("both are online", 10, || ben.link() == Some(Link::Online));
 
-    work(&ana.folders, 3, 1);
+    work(&ana.folders.claude, 3, 1);
     until("a new session shows on the other computer", 5, || ben.sees(3, 1));
     ben.app.set_name("Ben's PC").unwrap();
     until("a new name shows on the other computer", 5, || ana.app.computers()[1].name == "Ben's PC");
@@ -209,7 +212,7 @@ fn on_the_same_network(root: &Path) {
     assert!(!there.online);
     assert_eq!(ana.app.link(&there.id).problem(&there.name).unwrap(), "Ben's PC is offline. Try again when AgentMind is open there.");
     ana.app.set_name("Ana's Mac").unwrap();
-    work(&ana.folders, 4, 1);
+    work(&ana.folders.claude, 4, 1);
     until("the new session is read", 10, || ana.app.overview().unwrap().sessions.iter().any(|s| s.id.ends_with(&session(4))));
     let ben = open(root, "ben", &network);
     until("back after a restart: both are online", 10, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
@@ -239,8 +242,8 @@ fn through_a_relay(root: &Path) {
     });
     let (at_ana, at_ben) = (Handle::default(), Handle::default());
     let (ana, ben) = (open(root, "ana", &relayed(&map, &at_ana)), open(root, "ben", &relayed(&map, &at_ben)));
-    work(&ana.folders, 1, 3);
-    work(&ben.folders, 2, 2_000);
+    work(&ana.folders.claude, 1, 3);
+    work(&ben.folders.claude, 2, 2_000);
     until("the history of 2,000 messages is read", 60, || ben.app.search("1999").is_ok_and(|hits| !hits.is_empty()));
     let invite = timed("invite", || ana.app.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Everywhere);
@@ -257,7 +260,7 @@ fn through_a_relay(root: &Path) {
         endpoint.remove_relay(&first).await;
     });
     until("the computer is at another relay", 60, || endpoint.addr().relay_urls().any(|url| *url == moved));
-    work(&ana.folders, 3, 1);
+    work(&ana.folders.claude, 3, 1);
     until("a new session arrives there", 60, || ben.sees(3, 1));
     until("both are online", 30, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
     println!("{:>8.2} s  in all since it moved", begun.elapsed().as_secs_f32());
@@ -276,8 +279,8 @@ fn a_broken_connection(root: &Path) {
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     ana.app.set_name("Ana").unwrap();
     ben.app.set_name("Ben").unwrap();
-    work(&ana.folders, 1, 3);
-    work(&ben.folders, 2, 3);
+    work(&ana.folders.claude, 1, 3);
+    work(&ben.folders.claude, 2, 3);
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
     until("both have the session of the other", 20, || ana.sees(2, 3) && ben.sees(1, 3) && ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
     let there = format!("session:@1/{}", session(2));
@@ -293,7 +296,7 @@ fn a_broken_connection(root: &Path) {
         assert_eq!(refused.as_deref(), Some("Ben is not connected."));
     }
     assert!(ben.app.send(&format!("session:@1/{}", session(1)), "no", &Choice::default()).is_err());
-    work(&ben.folders, 4, 1);
+    work(&ben.folders.claude, 4, 1);
     std::thread::sleep(Duration::from_secs(4));
     assert!(!ana.sees(4, 0) && ana.sees(2, 3), "nothing new comes, and what was there stays");
 
@@ -308,7 +311,7 @@ fn follow_ups_wait(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     ben.app.set_name("Ben").unwrap();
-    work(&ben.folders, 2, 3);
+    work(&ben.folders.claude, 2, 3);
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     drop(ben);
@@ -385,6 +388,110 @@ fn follow_ups_wait(root: &Path) {
     assert_eq!((ana.queue(2, true), ben.queue(2, false)), before);
 }
 
+fn files_cross(root: &Path) {
+    println!("Pictures and files:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    let (png, there) = (&b"\x89PNG\r\n\x1a\n"[..], format!("session:@1/{}", session(2)));
+    work(&ben.folders.claude, 2, 1);
+    let picture = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"#;
+    let row = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:07Z","cwd":"/made/up","message":{{"content":[{{"type":"text","text":"made up look"}},{picture}]}}}}"#) + "\n";
+    let transcript = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
+    fs::write(&transcript, fs::read_to_string(&transcript).unwrap() + &row).unwrap();
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("both are online", 20, || ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0));
+
+    // The picture of a message there is read here, also once more without that computer.
+    let key = || ana.app.messages(&there, Place::Latest).ok()?.messages.iter().find(|m| m.body.contains("made up look")).map(|m| m.key);
+    until("the message with a picture is here", 10, || key().is_some());
+    let shown = || matches!(&ana.app.pictures(key().unwrap()).unwrap().unwrap()[..], [Picture::Bytes(bytes)] if bytes == png);
+    assert!(shown());
+
+    // What is sent while it is away waits, also over a restart, and goes once.
+    let folders = ben.folders.clone();
+    drop(ben);
+    until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    assert!(shown());
+    let log = root.join("run 1.log");
+    fs::write(&log, "made up lines").unwrap();
+    let (copy, file) = (ana.app.keep_picture(png).unwrap().unwrap(), ana.app.keep_file(&log).unwrap());
+    ana.app.send(&there, &pictures::with(&format!("Read @{file} please"), &[copy]), &Choice::default()).unwrap();
+    fs::remove_file(&log).unwrap();
+    drop(ana);
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    until("the follow-up is there", 20, || !ben.queue(2, false).is_empty() && ana.queue(2, true)[0].1 == Some(Way::There));
+    let texts = || -> Vec<String> {
+        let store = agentmind::store::Store::open(&folders.graph()).unwrap();
+        let mut stmt = store.conn.prepare("SELECT text FROM follow_up ORDER BY id").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    let got = texts();
+    assert_eq!(got.len(), 1);
+    let (words, copies) = pictures::taken(&got[0]);
+    let named = words.split(['@', ' ']).find(|word| word.ends_with("-run_1.log")).unwrap();
+    assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{got:?}");
+    assert_eq!((fs::read(named).unwrap(), fs::read(&copies[0]).unwrap()), (b"made up lines".to_vec(), png.to_vec()));
+
+    // From a computer that ben calls his own they arrive the same way, although the words count as typed there.
+    ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
+    let copy = ana.app.keep_picture(png).unwrap().unwrap();
+    ana.app.send(&there, &pictures::with("From my own", &[copy]), &Choice::default()).unwrap();
+    until("the second one is there", 10, || texts().len() == 2);
+    let (words, copies) = pictures::taken(&texts()[1]);
+    assert_eq!((words.as_str(), fs::read(&copies[0]).unwrap()), ("From my own", png.to_vec()));
+}
+
+fn files_open(root: &Path) {
+    println!("Files of a session:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    let (shop, there) = (root.join("shop"), format!("session:@1/{}", session(2)));
+    fs::create_dir_all(shop.join("docs")).unwrap();
+    let png = &b"\x89PNG\r\n\x1a\n"[..];
+    for (name, bytes) in [("cart.rs", &b"let total = 1;\nlet password = \"hunter2-made-up-9f8e7d\";\n"[..]), ("docs/guide.md", b"See cart.rs"), ("shop.png", png)] {
+        fs::write(shop.join(name), bytes).unwrap();
+    }
+    fs::write(root.join("outside.rs"), "made up").unwrap();
+    // Whole at once, because the engine reads it the moment it is there.
+    let at = serde_json::to_string(&shop).unwrap();
+    work(&root.join("draft"), 2, 1);
+    let written = fs::read_to_string(root.join("draft/projects/shop").join(format!("{}.jsonl", session(2)))).unwrap();
+    let project = ben.folders.claude.join("projects/shop");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(format!("{}.jsonl", session(2))), written.replace("\"/made/up\"", &at)).unwrap();
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("both are online", 20, || ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0));
+
+    // A teammate gets none of them, and reads what to do.
+    let refused = |why: String| assert!(why.contains("My device"), "{why}");
+    refused(ana.app.session_files(&there).unwrap_err());
+    refused(ana.app.find_file(&there, "", "cart.rs").unwrap_err());
+    refused(ana.app.open_file(&there, "cart.rs", None).unwrap_err());
+
+    ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
+    until("ben's files open", 20, || ana.app.find_file(&there, "", "cart.rs").inspect_err(|why| println!("{why}")).is_ok());
+    // Git lists them. Where this test finds no git, the question still came through.
+    match ana.app.session_files(&there) {
+        Ok(mut all) => {
+            all.sort();
+            assert_eq!(all, ["cart.rs", "docs/guide.md", "shop.png"]);
+        }
+        Err(why) => assert!(why.to_lowercase().contains("git"), "{why}"),
+    }
+    let find = |from: &str, path: &str| ana.app.find_file(&there, from, path).unwrap();
+    assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
+    assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
+    assert_eq!([find("", "../outside.rs"), find("", &root.join("outside.rs").to_string_lossy())], [None, None]);
+
+    let file = ana.app.open_file(&there, "cart.rs", None).unwrap();
+    let text = String::from_utf8(file.bytes).unwrap();
+    assert!(file.what == What::Text { cut: false } && text.contains(" let total = 1;\n") && !text.contains("hunter2"), "{text}");
+    assert_eq!(ana.app.open_file(&there, "cart.rs", file.stamp).unwrap().what, What::Same);
+    let picture = ana.app.open_file(&there, "shop.png", None).unwrap();
+    assert_eq!((picture.what, &picture.bytes[..]), (What::Picture, png));
+    assert!(matches!(ana.app.open_file(&there, "../outside.rs", None).unwrap().what, What::Nothing(_)));
+}
+
 /// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only
 /// then. An invite written until then works on the same network only.
 fn a_slow_relay(root: &Path) {
@@ -442,7 +549,7 @@ fn asleep(root: &Path) {
     until("a computer that fell asleep shows offline", 90, || ana.link() == Some(Link::Offline));
     assert_eq!(ana.queue(9, true), [row("sent into its sleep", Some(Way::Leaving))], "it may have arrived");
     ana.send(9, "written while it slept");
-    work(&ana.folders, 1, 1);
+    work(&ana.folders.claude, 1, 1);
     std::thread::sleep(Duration::from_secs(12));
     signal(&sleeper, "-CONT");
     until("back after it woke up", 15, || ana.link() == Some(Link::Online));
@@ -473,7 +580,7 @@ fn a_computer_in_a_program_of_its_own() {
     let ben = open(&root, "ben", &direct());
     let invite = std::env::var("AGENTMIND_TEST_INVITE").unwrap();
     if !invite.is_empty() {
-        work(&ben.folders, 9, 1);
+        work(&ben.folders.claude, 9, 1);
         ben.app.join(&invite).unwrap();
         println!("joined");
     }

@@ -130,8 +130,13 @@ impl Main {
             async {}
         })
         .detach();
-        // Closing the window quits everywhere but on a Mac. There the Dock opens it again and the menu quits.
+        // Closing the window quits on Linux. On a Mac the Dock opens it again, and on Windows the icon beside the clock.
         cx.set_quit_mode(QuitMode::Default);
+        #[cfg(windows)]
+        {
+            let main = self.clone();
+            ui::tray::show(move |cx| main.show(None, cx), cx);
+        }
         *self.shared.borrow_mut() = Ok(shared);
     }
 
