@@ -10,7 +10,7 @@ Finished source is joined in the branch `next` (`../new-feature-next`), so that 
 
 | Joined in `next` | Being finished | Joins last |
 |---|---|---|
-| `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro` | `prompt-window` (holds `prompt-engine` and `models`), `follow-up-errors`, `thinking`, `live` | `reconnect` (holds `many-check`), after its security review |
+| `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro` | `prompt-window` (holds `prompt-engine` and `models`), `follow-up-errors`, `claude-sessions`, `codex-sessions`, `thinking`, `live` | `reconnect` (holds `many-check`), after its security review |
 
 | What | Branch | Next step |
 |---|---|---|
@@ -36,9 +36,9 @@ Finished source is joined in the branch `next` (`../new-feature-next`), so that 
 | Out of credit (23) | `follow-up-errors` | Being written |
 | Kiro (16) | `kiro` | Source finished (`15cdd76`), read only, not compiled. Built from public facts: check one real session of each kind first |
 | Antigravity: new tasks and follow-ups (15) | none | Read only for now |
-| Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none | The owner stumbled over it in the installed app. Being looked up again; then it follows `prompt-window` |
+| Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | `prompt-window`  | The research is finished: open sessions need the add-on, one click is enough, and no restart. The button is being written |
 | Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | `thinking`, `live` | The first real follow-ups, to Copilot in VS Code, worked but did not feel smooth. Six helpers do the research for every agent; then a plan for the owner |
-| Write to a finished session, and it goes on (issue 37) | none | The owner met the refusal in the installed app. The rule is our own. Comes first in the research |
+| Write to a finished session, and it goes on (issue 37) | `claude-sessions`, `codex-sessions`, `follow-up-errors` | The research is finished and shows that it works for Claude Code, Codex, OpenCode and Copilot in VS Code. Being written. Codex sessions from a terminal are refused today through a wrong check; that goes too |
 | What the same session showed better in Codex: changes after a push, empty projects in the sidebar, time of a message (issue 38) | `large-changes`, `session-menu`, `prompt-window`, `thinking` | Found on two pictures of the owner. The changes after a push (`6e5cfb9`) and the row "14 more projects" (`ee6cfdb`) are written, not compiled. The time of a message is being written |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | `follow-up-errors` | Found by reading, not seen yet. Being written |
 
