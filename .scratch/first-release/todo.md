@@ -12,6 +12,10 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | What | Branch | Next step |
 |---|---|---|
 | Steps and agents of a session on another computer (issue 39) | `remote-steps` | In work. The owner decided: they are shown |
+| Pictures and files in the prompt box | `attachments` | In work |
+| Another model and strength in an open session | `models` | In work |
+| What the reviewers found in the window | `window-fixes` | In work |
+| What the reviewers found in the engine | `engine-fixes` | In work |
 | Tokens used (issue 39) | `usage` | In work: research for each agent, then a first page |
 | Finding, disconnecting and reconnecting computers (issue 39) | none, merged | Built: AgentMind looks on every network in two ways at once, and one open firewall should be enough. Not proven between the real Mac and PC. When it fails, `finding.log` from both computers says why |
 | A running session as it happens, thinking and steps (issue 39) | none, merged | Finished. Every step shows within half a second, also without the add-on. Left, by hand: real agents, the moving star, less motion. The owner decides whether a teammate's session shows its steps too |
@@ -38,7 +42,9 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Search: each session once, at most three lines for each, and commands such as New task | none, merged | Left: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | none, merged | Left: one real try of Open in |
 | A card beside a session in the sidebar, as in Codex (issue 36) | none, merged | Finished, with "14 more projects" |
-| Sidebar: finished chats show too, "Show more" in a project, and the row of the other projects moves to the end when opened | none, on `next` | Finished. Asked for by the owner on 25 December, with the add-on's button at the right |
+| Sidebar: finished chats show too, "Show more" in a project, and the row of the other projects moves to the end when opened | none, merged | Finished. Asked for by the owner on 25 December, with the add-on's button at the right |
+| Prompt box: chips for files and sessions, colors for Markdown and code, a block for pasted code | none, merged | Finished. Asked for by the owner on 25 December |
+| Buttons as large as Tallwatch's: 32 px, 28 px in a row, icons 16 px | none, merged | Finished |
 | A teammate's large changes load faster | none, merged | Left: measure it between two real computers |
 | Every page and state looked at again and corrected | none, merged | Finished, on 260 pictures. Left: two unlike lines in a change are marked word by word, because of the UI kit |
 | Window buttons at the left on Linux | none, merged | Left: run its test and look at it on Linux |

@@ -50,6 +50,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Feature | Status |
 |---|---|
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
+| Files and sessions are blue chips in the box and chips in the sent message; Markdown and code have their colors while they are written, and pasted code becomes a block of code | Built and seen in the window with made-up sessions |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
