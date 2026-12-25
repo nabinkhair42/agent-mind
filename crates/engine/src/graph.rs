@@ -1015,6 +1015,29 @@ mod tests {
         assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
         // The same when the page starts there.
         assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
+        assert_eq!(read(Place::From(all[1].key))[..], all[1..]);
+        assert!(all[1].worked && !all[2].worked, "nothing takes four minutes without a step");
+        let made: Vec<_> = changed(&store.conn, all[1].key).unwrap().into_iter().map(|step| (step.kind, step.text, step.more)).collect();
+        assert_eq!(made, [(Kind::Changed, "src/cart.rs".into(), String::new()), (Kind::Committed, "Round once".into(), "1a2b3c4".into())]);
+        assert_eq!(owner(&store.conn, all[1].key).unwrap(), "session:b");
+
+        // What the reader notes about thoughts, steps and turns.
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO thought(owner, key, at, title, ms, text) VALUES
+                   ('session:b', '1', '2026-03-01T10:01:00.000Z', 'Counting', 2000, 1), ('session:b', '2', '2026-03-01T10:02:00.000Z', '', 1500, 0),
+                   ('session:b', '3', '2026-03-01T10:05:00.000Z', '', NULL, 0);
+                 INSERT INTO worked VALUES ('session:b', '2026-03-01T10:04:30.000Z');
+                 INSERT INTO turn_time VALUES ('session:b', '2026-03-01T10:05:01.000Z', 301000, 1);",
+            )
+            .unwrap();
+        let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
+        let all = read(Place::Latest);
+        let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
+        assert_eq!(all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(), [None, thought("Counting", Some(3500), true), thought("", None, false)]);
+        assert!(all[2].worked);
+        assert_eq!(all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(), [None, None, Some(301)]);
     }
 
     #[test]

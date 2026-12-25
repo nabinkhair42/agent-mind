@@ -422,6 +422,42 @@ mod tests {
     }
 
     #[test]
+    fn thoughts_steps_and_turns_are_known_while_a_message_grows() {
+        use crate::steps::{Kind, stretch};
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        let start = 1_798_091_000_000i64;
+        let put = |id: &str, kind: &str, seq: i64, at: i64, data: Value| {
+            theirs.execute("INSERT OR REPLACE INTO session_message VALUES (?1, 'ses_1', ?2, ?3, ?4, ?4, ?5)", (id, kind, seq, start + at, data.to_string())).unwrap();
+            theirs.execute("INSERT OR REPLACE INTO session_v2 VALUES ('ses_1', 'p', NULL, '/none/shop', 'Cents', ?1, ?2)", (start, start + at + seq)).unwrap();
+        };
+        let thinking = |ended: Option<i64>| json!({"type":"reasoning","text":"**Counting**\n\nIn cents.","time":{"created":start + 1000,"completed":ended.map(|ms| start + ms)}});
+        let failed = json!({"type":"tool","name":"bash","state":{"status":"error","input":{"command":"cargo test"},"error":{"message":"left: 1049"}},"time":{"created":start + 4000,"ran":start + 4000,"completed":start + 9000}});
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        let mut ingester = Ingester::new();
+        put("m1", "user", 1, 0, json!({"text":"Count in cents"}));
+        put("m2", "assistant", 2, 1000, json!({"content":[thinking(None)]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title FROM thought"), [""; 0], "it still thinks");
+
+        put("m2", "assistant", 3, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test"}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        put("m2", "assistant", 4, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test fails."}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting20001"]);
+        assert_eq!(column(&store, "SELECT owner FROM worked"), ["session:ses_1"]);
+        let answer = store.conn.query_row("SELECT rowid FROM node WHERE body = 'One test fails.'", [], |r| r.get(0)).unwrap();
+        let steps = stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap();
+        let seen: Vec<_> = steps.iter().map(|step| (step.kind, step.text.as_str(), step.more.as_str(), step.ms, step.failed)).collect();
+        assert_eq!(seen, [(Kind::Thought, "Counting", "In cents.", Some(2000), false), (Kind::Ran, "cargo test", "left: 1049", Some(5000), true)]);
+        drop((store, theirs));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_failed_session_leaves_no_made_up_project_id_behind() {
         let dir = std::env::temp_dir().join(format!("agentmind-opencode-split-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

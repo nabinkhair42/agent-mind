@@ -2,8 +2,8 @@
 
 use super::{Shared, secret};
 use crate::theme;
-use agentmind_desktop::app::shown_path;
-use agentmind_desktop::graph::{Page, Place};
+use agentmind_desktop::app::{Steps, shown_path};
+use agentmind_desktop::graph::{Kind, Page, Place, Step};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
@@ -14,15 +14,14 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 /// Older messages are read when this many are left above the view.
 const AHEAD: usize = 12;
-/// An opened line of work names this many files; the rest are a number.
-const NAMED: usize = 20;
 /// The space above the first message and below the last.
 const ENDS: Pixels = px(28.);
 /// The question being read is the last one that starts in this first part of the view.
@@ -34,20 +33,55 @@ pub struct OpenFile(pub String);
 /// Another question came into view.
 pub struct Moved;
 
+/// A message, or something the agent did before it, which has the key of that message.
+#[derive(Clone, PartialEq, Default)]
 struct Row {
     key: i64,
     you: bool,
     time: String,
     body: SharedString,
-    /// What the agent did before this message.
-    work: Option<Work>,
+    /// The time and length of the turn that ended with this message.
+    ended: Option<SharedString>,
+    /// None for the message itself.
+    done: Option<Done>,
 }
 
-struct Work {
-    label: SharedString,
-    /// Paths as the graph has them, and hashes with their messages.
-    files: Vec<String>,
-    commits: Vec<(String, String)>,
+#[derive(Clone, PartialEq)]
+struct Done {
+    /// Tells the rows before one message apart. The line that opens to all others is 0.
+    n: usize,
+    /// How many rows it stands under, which close with it.
+    depth: usize,
+    what: What,
+    /// Whether it is open, when there is something to open.
+    open: Option<bool>,
+    /// What opens below it. For the line this is read when somebody opens it.
+    inner: Vec<Row>,
+}
+
+#[derive(Clone, PartialEq)]
+enum What {
+    /// "Worked for 4 min", or only a thought.
+    Line { label: SharedString, thought: bool },
+    Step(Shown),
+    /// What a thought says, which is the body of its row.
+    Text,
+    Note(SharedString),
+}
+
+/// One step in the words of the window, such as "Changed", "cart.rs" and "in src".
+#[derive(Clone, PartialEq)]
+struct Shown {
+    kind: Kind,
+    failed: bool,
+    verb: SharedString,
+    text: SharedString,
+    rest: SharedString,
+    took: SharedString,
+    /// The last lines of a failed one.
+    last: SharedString,
+    /// The path to show the changes of, as the graph has it.
+    file: Option<String>,
 }
 
 /// Where the conversation starts on the screen, and where each row on it does.
@@ -85,8 +119,6 @@ pub struct Transcript {
     /// Who wrote the prompts of a sub-agent. None for a session, where the person did.
     lead: Option<&'static str>,
     rows: Rc<Vec<Row>>,
-    /// The messages whose line of work is open.
-    opened: Rc<HashSet<i64>>,
     older: bool,
     newer: bool,
     /// None until the first page of this session arrives.
@@ -116,7 +148,6 @@ impl Transcript {
             agent: "Agent",
             lead: None,
             rows: Rc::default(),
-            opened: Rc::default(),
             older: false,
             newer: false,
             answer: None,
@@ -130,7 +161,7 @@ impl Transcript {
 
     pub fn open(&mut self, session: String, agent: &'static str, message: Option<i64>, cx: &mut Context<Self>) {
         (self.session, self.agent) = (Some(session), agent);
-        (self.rows, self.opened, self.answer, self.again) = (Rc::default(), Rc::default(), None, false);
+        (self.rows, self.answer, self.again) = (Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
         *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
@@ -144,12 +175,13 @@ impl Transcript {
         self.lead = Some(lead);
     }
 
-    /// Adds what was said since. A reader who is further up is not moved.
+    /// Adds what was said since, and shows the last message as it is now: some agents write it bit by bit, and its turn may
+    /// have ended. A reader who is further up is not moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
             self.again = true;
         } else if !self.newer {
-            self.read(self.rows.last().map_or(Place::Latest, |row| Place::After(row.key)), cx);
+            self.read(self.rows.last().map_or(Place::Latest, |row| Place::From(row.key)), cx);
         }
     }
 
@@ -204,10 +236,25 @@ impl Transcript {
 
     fn add(&mut self, place: Place, mut new: Vec<Row>, older: bool, newer: bool, cx: &mut Context<Self>) {
         self.answer = Some(Ok(()));
-        let count = new.len();
         // The list may still be drawing with the old rows, so they are copied when they are shared.
-        let mut old = std::mem::take(&mut self.rows);
-        let kept = Rc::get_mut(&mut old).map(std::mem::take).unwrap_or_default();
+        let mut kept = Rc::unwrap_or_clone(std::mem::take(&mut self.rows));
+        if let Place::From(key) = place {
+            let end = new.iter().take_while(|row| row.key == key).count();
+            if end == 0 {
+                // It is gone, because its transcript was rewritten.
+                self.rows = Rc::new(kept);
+                return self.read(Place::Latest, cx);
+            }
+            let from = kept.iter().position(|row| row.key == key).unwrap_or(kept.len());
+            let last = renewed(&kept[from..], new.drain(..end).collect());
+            if kept[from..] != last[..] {
+                let (range, count) = (from..kept.len(), last.len());
+                kept.splice(range.clone(), last);
+                let up = self.scroller.read(cx).is_scrolled_up();
+                self.resize(range, count, up, cx);
+            }
+        }
+        let count = new.len();
         self.scroller.update(cx, |scroller, cx| match place {
             Place::Latest | Place::Around(_) => {
                 (self.older, self.newer) = (older, newer);
@@ -223,7 +270,7 @@ impl Transcript {
                 new.extend(kept);
                 scroller.prepend(count, cx);
             }
-            Place::After(_) => {
+            Place::After(_) | Place::From(_) => {
                 self.newer = newer;
                 let added = std::mem::replace(&mut new, kept);
                 new.extend(added);
@@ -235,22 +282,68 @@ impl Transcript {
         self.rows = Rc::new(new);
     }
 
-    fn unfold(&mut self, key: i64, cx: &mut Context<Self>) {
-        let opened = Rc::make_mut(&mut self.opened);
-        if !opened.remove(&key) {
-            opened.insert(key);
+    /// Opens or closes one of the rows before a message.
+    fn unfold(&mut self, key: i64, n: usize, cx: &mut Context<Self>) {
+        let Some(ix) = self.rows.iter().position(|row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == n)) else { return };
+        let end = under(&self.rows, ix);
+        let mut inner = Vec::new();
+        if let Some(done) = &mut Rc::make_mut(&mut self.rows)[ix].done {
+            let open = !done.open.unwrap_or_default();
+            done.open = Some(open);
+            if open {
+                inner = done.inner.clone();
+            }
+            if open && inner.is_empty() {
+                self.look_up(key, cx);
+            }
         }
-        if let Some(ix) = self.rows.iter().position(|row| row.key == key) {
-            // At its end the list grows upward, which would take the line away from under the pointer.
-            let drawn = self.drawn.borrow();
-            let top = drawn.start + ENDS;
-            let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).map(|&(item_ix, y)| ListOffset { item_ix, offset_in_item: top - y });
-            self.scroller.update(cx, |scroller, cx| {
-                scroller.remeasure_items(ix..ix + 1, cx);
-                first.map(|first| scroller.scroll_to_offset(first, cx));
+        self.replace(ix, ix + 1..end, inner, cx);
+    }
+
+    /// Reads what the agent did before a message, for its line that was just opened.
+    fn look_up(&mut self, key: i64, cx: &mut Context<Self>) {
+        let backend = self.shared.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let steps = cx.background_spawn(async move { backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) }) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // It may be closed again, or another session may be here.
+                let waits = |row: &Row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == 0 && done.open == Some(true) && done.inner.is_empty());
+                let Some(ix) = this.rows.iter().position(waits) else { return };
+                let Some(done) = &mut Rc::make_mut(&mut this.rows)[ix].done else { return };
+                done.inner = opened(key, matches!(done.what, What::Line { thought: true, .. }), steps);
+                let inner = done.inner.clone();
+                this.replace(ix, ix + 1..ix + 1, inner, cx);
             });
-        }
+        })
+        .detach();
+    }
+
+    /// Puts other rows below the one at `ix`, which may look different now.
+    fn replace(&mut self, ix: usize, range: Range<usize>, new: Vec<Row>, cx: &mut Context<Self>) {
+        let count = new.len();
+        Rc::make_mut(&mut self.rows).splice(range.clone(), new);
+        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
+        self.resize(range, count, true, cx);
         cx.notify();
+    }
+
+    /// Tells the list that there are other rows in this place. `keep` holds what is on the screen where it is: at its end
+    /// the list grows upward, which would take a line away from under the pointer.
+    fn resize(&mut self, range: Range<usize>, count: usize, keep: bool, cx: &mut Context<Self>) {
+        let drawn = self.drawn.borrow();
+        let top = drawn.start + ENDS;
+        let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).filter(|_| keep).map(|&(ix, y)| {
+            let item_ix = if ix < range.end { ix.min(range.start + count.saturating_sub(1)) } else { ix - range.len() + count };
+            ListOffset { item_ix, offset_in_item: top - y }
+        });
+        self.scroller.update(cx, |scroller, cx| {
+            if range.len() == count {
+                scroller.remeasure_items(range, cx);
+            } else {
+                scroller.splice(range, count, cx);
+            }
+            first.map(|first| scroller.scroll_to_offset(first, cx));
+        });
     }
 
     fn latest(&mut self, cx: &mut Context<Self>) {
@@ -269,86 +362,213 @@ type Rows = (Vec<Row>, bool, bool);
 
 /// Runs in the background.
 fn rows(page: Page) -> Rows {
-    let row = |m: agentmind_desktop::graph::Message| {
+    let mut rows = Vec::with_capacity(page.messages.len());
+    for m in page.messages {
         let you = m.who == "user";
         // People expect their own line breaks to stay; Markdown would join the lines.
         let body = if you { m.body.replace('\n', "  \n") } else { m.body };
-        let work = words::worked(m.after.filter(|_| !you), m.files.len(), m.commits.len()).map(|label| Work {
-            label: label.into(),
-            files: m.files,
-            commits: m.commits.into_iter().map(|c| (c.hash, shown_path(&c.message))).collect(),
+        let (files, commits) = (m.files.len(), m.commits.len());
+        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
+        let line = worked.or_else(|| {
+            let thought = m.thought?;
+            let label = [words::thinking(false, thought.ms), shown_path(&thought.title)].into_iter().filter(|part| !part.is_empty());
+            Some((label.collect::<Vec<_>>().join(" · "), thought.text, true))
         });
-        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), work }
-    };
-    (page.messages.into_iter().map(row).collect(), page.older, page.newer)
-}
-
-/// The name of a file, and its folder.
-fn in_folder(path: &str) -> (String, String) {
-    path.rsplit_once('/').map_or((path.into(), String::new()), |(folder, name)| (name.into(), folder.into()))
-}
-
-/// "Worked for 4 min", which opens to the files and commits of that time.
-fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (quiet, view, files_view) = (cx.theme().muted_foreground, view.clone(), view.clone());
-    let line = v_flex().w_full().pb(theme::CLOSE).text_size(theme::BODY).text_color(quiet);
-    if work.files.is_empty() && work.commits.is_empty() {
-        return line.child(work.label.clone()).into_any_element();
+        rows.extend(line.map(|(label, opens, thought)| {
+            let done = Done { n: 0, depth: 0, what: What::Line { label: label.into(), thought }, open: opens.then_some(false), inner: Vec::new() };
+            Row { key: m.key, done: Some(done), ..Row::default() }
+        }));
+        let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
+        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), ended, done: None });
     }
-    let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };
-    let button = Button::new(("work", key as u64))
-        .ghost()
-        .small()
-        .ml(-theme::CLOSE)
-        .px(theme::CLOSE)
-        .accessibility_label(work.label.clone())
-        .aria_expanded(open)
-        .child(h_flex().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(work.label.clone()).child(Icon::new(icon).with_size(theme::BODY)))
-        .on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, cx)));
-    let row = |icon: Icon, first: AnyElement, second: AnyElement| {
-        h_flex().w_full().min_w_0().gap(theme::CLOSE).child(icon.with_size(theme::SMALL_ICON).flex_none()).child(first).child(second)
-    };
-    let files = work.files.iter().take(NAMED).enumerate().map(|(ix, path)| {
-        let ((name, folder), path, view) = (in_folder(&shown_path(path)), path.clone(), files_view.clone());
-        let label = format!("Show the changes of {name}");
-        let name = div().flex_none().max_w(relative(0.7)).text_color(cx.theme().foreground).child(secret::line("name", &name, cx));
-        let folder = div().min_w_0().truncate().text_size(theme::SMALL).child(folder);
-        Button::new(("file", ix))
-            .ghost()
-            .small()
-            .max_w_full()
-            .ml(-theme::CLOSE)
-            .px(theme::CLOSE)
-            .accessibility_label(label)
-            .child(row(Icon::new(IconName::File), name.into_any_element(), folder.into_any_element()).text_size(theme::BODY).text_color(quiet))
-            .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone()))))
-    });
-    let more = work.files.len().saturating_sub(NAMED);
-    let commits = work.commits.iter().map(|(hash, message)| {
-        let hash = div().flex_none().text_size(theme::SMALL).font_family(cx.theme().mono_font_family.clone()).child(hash.clone());
-        let message = div().min_w_0().text_color(cx.theme().foreground).child(secret::line("commit", message, cx));
-        row(Icon::new(assets::IconName::GitCommitHorizontal), message.into_any_element(), hash.into_any_element()).h(theme::WIDE)
-    });
-    line.items_start()
-        .child(button)
-        .when(open, |d| {
-            let more = (more > 0).then(|| h_flex().pl(theme::SMALL_ICON + theme::CLOSE).child(format!("{} more", words::count(more, "file"))));
-            d.child(v_flex().id(("done", key as u64)).w_full().items_start().pt(theme::TIGHT).children(files).children(more).children(commits))
-        })
-        .into_any_element()
+    (rows, page.older, page.newer)
 }
 
-fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (row, theme) = (&rows[ix], cx.theme());
-    let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
-        (_, None) => px(0.),
-        (false, Some(true)) => theme::BEFORE_YOU,
-        (true, Some(false)) => theme::AFTER_YOU,
-        (false, Some(false)) => theme::WIDE,
-        (true, Some(true)) => theme::CLOSE,
+/// The end of the rows that close with the one at `ix`.
+fn under(rows: &[Row], ix: usize) -> usize {
+    let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
+    ix + 1 + rows[ix + 1..].iter().take_while(|row| depth(row) > depth(&rows[ix])).count()
+}
+
+/// The rows of the last message as they were read again. What is open there stays open.
+fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
+    if let Some(Done { open: Some(true), inner, what, .. }) = old.first().and_then(|row| row.done.as_ref())
+        && let Some(done) = new.first_mut().and_then(|row| row.done.as_mut())
+        && done.open.is_some()
+    {
+        done.open = Some(true);
+        if done.what == *what {
+            done.inner = inner.clone();
+        }
+        new.splice(1..1, old[1..under(old, 0)].iter().cloned());
+    }
+    new
+}
+
+/// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
+/// Runs on the window's thread, but only for what one message took.
+fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
+    let count = Cell::new(0);
+    let row = |depth: usize, what: What, inner: Vec<Row>| {
+        count.set(count.get() + 1);
+        Row { key, done: Some(Done { n: count.get(), depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
     };
-    let name = if row.you { lead.unwrap_or("You") } else { agent };
-    let text = TextView::markdown(("message", row.key as u64), row.body.clone())
+    let text = |depth: usize, step: &Step| Row { body: secret::markdown(&step.more).into(), ..row(depth, What::Text, Vec::new()) };
+    if let ([step], None, true) = (&read.steps[..], &read.note, thought)
+        && step.kind == Kind::Thought
+        && !step.more.is_empty()
+    {
+        return vec![text(1, step)];
+    }
+    let one = |depth: usize, step: &Step| {
+        let says = step.kind == Kind::Thought && !step.more.is_empty();
+        row(depth, What::Step(shown(step)), if says { vec![text(depth + 1, step)] } else { Vec::new() })
+    };
+    let looks = |step: &Step| matches!(step.kind, Kind::Read | Kind::Searched) && !step.failed;
+    let changes = |step: &Step| step.kind == Kind::Changed && !step.failed;
+    let mut rows = Vec::new();
+    for run in read.steps.chunk_by(|a, b| (looks(a) && looks(b)) || (changes(a) && changes(b))) {
+        let [first, _, ..] = run else {
+            rows.extend(run.iter().map(|step| one(1, step)));
+            continue;
+        };
+        let names = |kind: Kind| run.iter().filter(|step| step.kind == kind).map(|step| step.text.as_str()).collect::<HashSet<_>>().len();
+        let (kind, (verb, text, rest)) = if changes(first) {
+            let more = names(Kind::Changed) - 1;
+            let rest = if more > 0 { format!("and {}", words::count(more, "more file")) } else { String::new() };
+            (Kind::Changed, (words::step(Kind::Changed, false), name_of(&first.text).0, rest))
+        } else {
+            let searches = run.iter().filter(|step| step.kind == Kind::Searched).count();
+            (Kind::Looked, words::looked(names(Kind::Read), searches))
+        };
+        // Agents do these at the same time, so nobody knows how long they took together.
+        let all = Shown { kind, verb: verb.into(), text: text.into(), rest: rest.into(), ..shown(&Step::new(kind, "")) };
+        rows.push(row(1, What::Step(all), run.iter().map(|step| one(2, step)).collect()));
+    }
+    rows.extend(read.note.map(|note| row(1, What::Note(note.into()), Vec::new())));
+    rows
+}
+
+/// A step in words.
+fn shown(step: &Step) -> Shown {
+    let (text, rest) = match step.kind {
+        Kind::Read | Kind::Changed => name_of(&step.text),
+        Kind::Committed => (shown_path(&step.text), step.more.clone()),
+        _ => (shown_path(&step.text), String::new()),
+    };
+    let thought = step.kind == Kind::Thought;
+    let verb = match step.kind {
+        Kind::Thought => words::thinking(false, step.ms),
+        _ if step.failed => "Failed".into(),
+        kind => words::step(kind, false).into(),
+    };
+    Shown {
+        kind: step.kind,
+        failed: step.failed,
+        verb: verb.into(),
+        text: text.into(),
+        rest: rest.into(),
+        took: if thought { String::new() } else { words::took(step.ms) }.into(),
+        last: if step.failed { step.more.clone() } else { String::new() }.into(),
+        file: (step.kind == Kind::Changed && !step.failed && !step.text.is_empty()).then(|| step.text.clone()),
+    }
+}
+
+/// The name of a file, and "in" its folder. An address of a page stays whole.
+fn name_of(path: &str) -> (String, String) {
+    let path = shown_path(path);
+    let split = path.rsplit_once(['/', '\\']).filter(|(folder, name)| !folder.is_empty() && !name.is_empty() && !path.contains("://"));
+    split.map_or((path.clone(), String::new()), |(folder, name)| (name.into(), format!("in {folder}")))
+}
+
+/// One of the rows before a message. `next` is the row after it.
+fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+    let (key, n, quiet) = (row.key, done.n, cx.theme().muted_foreground);
+    let last = next.is_none_or(|next| next.done.is_none());
+    let side = (theme::SMALL_ICON + theme::CLOSE) * done.depth.saturating_sub(1) as f32;
+    let place = div().w_full().max_w(theme::MEASURE).pl(side).when(last, |d| d.pb(theme::CLOSE)).text_size(theme::BODY).text_color(quiet);
+    let place = place.when(last && next.is_some_and(|next| next.you), |d| d.pb(theme::AFTER_YOU));
+    let chevron = done.open.map(|open| Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none());
+    let button = |label: String| {
+        let button = Button::new(ElementId::from(format!("done-{key}-{n}"))).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
+        let view = view.clone();
+        button.accessibility_label(label).when_some(done.open, |b, open| {
+            b.aria_expanded(open).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, n, cx)))
+        })
+    };
+    let place = match &done.what {
+        What::Line { label, .. } => {
+            let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
+            if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words) }
+        }
+        What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
+        What::Text => {
+            let text = prose(ElementId::from(format!("thought-{key}-{n}")), row.body.clone(), cx);
+            place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).line_height(relative(theme::READING_LINES)).child(text))
+        }
+        What::Step(step) => {
+            let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
+            let mono = cx.theme().mono_font_family.clone();
+            let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(mono.clone()).text_size(theme::SMALL));
+            let words = h_flex()
+                .min_w_0()
+                .gap(theme::CLOSE)
+                .text_size(theme::BODY)
+                .text_color(quiet)
+                .child(icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color))
+                .child(div().flex_none().text_color(color).child(step.verb.clone()))
+                .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
+                .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().child(step.rest.clone())))
+                .children(chevron);
+            let label = [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ");
+            let words = match &step.file {
+                _ if done.open.is_some() => button(label).child(words).into_any_element(),
+                Some(path) => {
+                    let (view, path) = (view.clone(), path.clone());
+                    let show = move |_: &ClickEvent, _: &mut Window, cx: &mut App| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone())));
+                    button(format!("Show the changes of {}", step.text)).child(words).on_click(show).into_any_element()
+                }
+                None => words.into_any_element(),
+            };
+            let took = div().flex_none().ml_auto().text_size(theme::SMALL).child(step.took.clone());
+            let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().min_w_0().child(words)).child(took);
+            let lines = (!step.last.is_empty()).then(|| {
+                div()
+                    .ml(theme::SMALL_ICON + theme::CLOSE)
+                    .mb(theme::CLOSE)
+                    .px(theme::NEAR)
+                    .py(theme::CLOSE)
+                    .rounded(theme::SURFACE_RADIUS)
+                    .bg(cx.theme().muted)
+                    .font_family(mono)
+                    .text_size(theme::SMALL)
+                    .line_height(theme::CODE_LINE)
+                    .child(secret::whole("last", &step.last, cx))
+            });
+            place.child(line).children(lines)
+        }
+    };
+    div().w_full().flex().justify_center().child(place).into_any_element()
+}
+
+fn icon(step: &Shown) -> Icon {
+    match step.kind {
+        _ if step.failed => Icon::new(IconName::CircleX),
+        Kind::Thought => Icon::new(assets::IconName::Brain),
+        Kind::Ran => Icon::new(IconName::SquareTerminal),
+        Kind::Read => Icon::new(IconName::File),
+        Kind::Searched | Kind::Looked => Icon::new(IconName::Search),
+        Kind::Changed => Icon::new(assets::IconName::Pencil),
+        Kind::Asked => Icon::new(assets::IconName::Bot),
+        Kind::Used => Icon::new(assets::IconName::Wrench),
+        Kind::Committed => Icon::new(assets::IconName::GitCommitHorizontal),
+    }
+}
+
+/// Markdown as the conversation shows it.
+fn prose(id: ElementId, body: SharedString, cx: &App) -> TextView {
+    let theme = cx.theme();
+    TextView::markdown(id, body)
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -389,7 +609,25 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
             if !event.is_right_click() && (url.starts_with("https://") || url.starts_with("http://")) {
                 cx.open_url(url);
             }
-        });
+        })
+}
+
+fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
+    let (row, theme) = (&rows[ix], cx.theme());
+    if let Some(before) = &row.done {
+        return done(row, before, rows.get(ix + 1), view, cx);
+    }
+    let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
+        (_, None) => px(0.),
+        (false, Some(true)) => theme::BEFORE_YOU,
+        (true, Some(false)) => theme::AFTER_YOU,
+        (false, Some(false)) => theme::WIDE,
+        // The time stands there under the pointer.
+        (true, Some(true)) => theme::AFTER_YOU,
+    };
+    let below = if row.ended.is_some() { below.max(theme::UNDER) } else { below };
+    let name = if row.you { lead.unwrap_or("You") } else { agent };
+    let text = prose(("message", row.key as u64).into(), row.body.clone(), cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
         // No person wrote this, so it is no blue bubble.
@@ -405,6 +643,13 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
     };
+    // Both stand in the free space below the message, so nothing moves.
+    let quiet = |below: Pixels| div().absolute().right_0().bottom(below).h(theme::AFTER_YOU).flex().items_center().text_size(theme::SMALL).text_color(theme.muted_foreground);
+    let ended = row.ended.clone().map(|ended| quiet(below - theme::UNDER).child(ended));
+    let said_at = (row.you && !row.time.is_empty()).then(|| {
+        let hidden = !window.last_input_was_keyboard();
+        quiet(below - theme::AFTER_YOU).when(hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.))).child(row.time.clone())
+    });
     // Who speaks shows in the shape. Screen readers get it in words, with the time.
     let said = div().id("said").group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));
     div()
@@ -413,11 +658,14 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
         .justify_center()
         .child(
             v_flex()
+                .group("answer")
+                .relative()
                 .w_full()
                 .max_w(theme::MEASURE)
                 .pb(below)
-                .children(row.work.as_ref().map(|done| work(row.key, done, opened.contains(&row.key), view, cx)))
-                .child(said.w_full().flex().child(text)),
+                .child(said.w_full().flex().child(text))
+                .children(ended)
+                .children(said_at),
         )
         .into_any_element()
 }
@@ -443,7 +691,7 @@ impl Render for Transcript {
             Some(Ok(())) if empty => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
-        let (rows, opened, view, agent, partial) = (self.rows.clone(), self.opened.clone(), cx.entity(), self.agent, self.newer);
+        let (rows, view, agent, partial) = (self.rows.clone(), cx.entity(), self.agent, self.newer);
         let lead = self.lead;
         // The composer lies over the end of a session's conversation.
         let over = if lead.is_some() { px(0.) } else { theme::OVERLAP };
@@ -455,10 +703,10 @@ impl Render for Transcript {
             .size_full()
             .on_prepaint(move |bounds, _, _| place.borrow_mut().start = bounds.top())
             .child(
-                MessageScroller::new("conversation", self.scroller.clone(), move |ix, _, cx| match rows.get(ix) {
+                MessageScroller::new("conversation", self.scroller.clone(), move |ix, window, cx| match rows.get(ix) {
                     Some(_) => {
                         let drawn = drawn.clone();
-                        let row = div().child(message(&rows, ix, agent, lead, &opened, &view, cx));
+                        let row = div().child(message(&rows, ix, agent, lead, &view, window, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
                     None => div().into_any_element(),
@@ -509,7 +757,7 @@ mod tests {
     #[test]
     fn the_question_in_view_is_known_from_where_the_rows_are() {
         // Two questions with two answers each.
-        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None };
+        let row = |key: i64| Row { key, you: key % 3 == 0, ..Row::default() };
         let rows: Vec<Row> = (0..6).map(row).collect();
         let at = |ix: usize, y: f32| (ix, px(100. + y));
         let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
@@ -529,5 +777,113 @@ mod tests {
         drawn.jumped = Some((90, None));
         assert_eq!(drawn.look(&rows, px(500.), false).now, Some(90));
         assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
+    }
+
+    fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::graph::Message {
+        agentmind_desktop::graph::Message {
+            key,
+            who: who.into(),
+            body: body.into(),
+            at: "2026-01-31 14:05".into(),
+            after: Some(250),
+            files: vec![],
+            commits: vec![],
+            worked: false,
+            thought: None,
+            ended: None,
+        }
+    }
+
+    fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
+        rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }).0
+    }
+
+    /// Each row as it reads, with a sign for one that opens.
+    fn read(rows: &[Row]) -> Vec<String> {
+        let word = |row: &Row| match &row.done {
+            None => row.body.to_string(),
+            Some(done) => {
+                let what = match &done.what {
+                    What::Line { label, .. } => label.to_string(),
+                    What::Step(step) => [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into(),
+                    What::Text => row.body.to_string(),
+                    What::Note(note) => note.to_string(),
+                };
+                format!("{}{what}{}", "  ".repeat(done.depth), if done.open.is_some() { " >" } else { "" })
+            }
+        };
+        rows.iter().map(word).collect()
+    }
+
+    #[test]
+    fn work_and_thoughts_have_a_line_that_opens_only_to_something() {
+        use agentmind_desktop::graph::{Ended, Thought};
+        let mut worked = message(2, "assistant", "Done.");
+        (worked.worked, worked.files) = (true, vec!["a.rs".into(), "b.rs".into()]);
+        worked.ended = Some(Ended { at: "2026-01-31 14:05".into(), seconds: Some(250) });
+        let thought = |key, title: &str, text| {
+            let thought = Some(Thought { title: title.into(), ms: Some(2810), text });
+            agentmind_desktop::graph::Message { thought, after: Some(9), ..message(key, "assistant", "Yes.") }
+        };
+        let rows = page(vec![message(1, "user", "Count"), worked, thought(3, "Counting", true), thought(4, "", false)]);
+        assert_eq!(read(&rows), ["Count", "Worked for 4 min · 2 files >", "Done.", "Thought for 3 s · Counting >", "Yes.", "Thought for 3 s", "Yes."]);
+        assert_eq!(rows[2].ended.as_deref(), Some("14:05 · 4 min"));
+    }
+
+    #[test]
+    fn an_opened_line_shows_the_steps_and_joins_those_of_one_kind() {
+        let step = |kind, text: &str| Step::new(kind, text);
+        let thought = Step { more: "In cents.".into(), ms: Some(2810), ..step(Kind::Thought, "Counting") };
+        let failed = Step { failed: true, more: "left: 1049".into(), ..step(Kind::Ran, "cargo test") };
+        let steps = vec![
+            thought.clone(),
+            step(Kind::Read, "src/a.rs"),
+            step(Kind::Searched, "cents"),
+            step(Kind::Read, "src/a.rs"),
+            step(Kind::Changed, "src/a.rs"),
+            step(Kind::Changed, "src/b.rs"),
+            failed,
+            Step { more: "1a2b3c4".into(), ..step(Kind::Committed, "Count in cents") },
+        ];
+        let rows = opened(7, false, Steps { steps, note: Some("A sentence.".into()) });
+        assert_eq!(
+            read(&rows),
+            [
+                "  Thought for 3 s Counting >",
+                "  Looked at 1 file and searched once >",
+                "  Changed a.rs and 1 more file >",
+                "  Failed cargo test",
+                "  Committed Count in cents 1a2b3c4",
+                "  A sentence.",
+            ]
+        );
+        let below = |ix: usize| rows[ix].done.as_ref().unwrap().inner.clone();
+        assert_eq!(read(&below(1)), ["    Read a.rs in src", "    Searched for cents", "    Read a.rs in src"]);
+        assert_eq!(read(&below(0)), ["    In cents."]);
+        let mut numbers: Vec<usize> = rows.iter().chain(rows.iter().flat_map(|row| &row.done.as_ref().unwrap().inner)).map(|row| row.done.as_ref().unwrap().n).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!((numbers.len(), numbers[0]), (12, 1), "each has its own, and the line has 0");
+        // A line that is only a thought opens to its words at once.
+        assert_eq!(read(&opened(7, true, Steps { steps: vec![thought], note: None })), ["  In cents."]);
+    }
+
+    #[test]
+    fn a_message_that_grew_keeps_what_is_open_above_it() {
+        let say = |body: &str| {
+            let mut message = message(2, "assistant", body);
+            message.worked = true;
+            page(vec![message])
+        };
+        let mut old = say("One");
+        let steps = opened(2, false, Steps { steps: vec![Step::new(Kind::Ran, "cargo test")], note: None });
+        let line = old[0].done.as_mut().unwrap();
+        (line.open, line.inner) = (Some(true), steps.clone());
+        old.splice(1..1, steps);
+        assert_eq!(under(&old, 0), 2);
+        assert!(renewed(&old, say("One")) == old);
+        let new = renewed(&old, say("One test fails."));
+        assert_eq!(read(&new), ["Worked for 4 min >", "  Ran cargo test", "One test fails."]);
+        assert!(new[..2] == old[..2]);
     }
 }
