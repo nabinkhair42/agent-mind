@@ -34,6 +34,7 @@ Run it with `help` for the other commands. Set `AGENTMIND_HOME` to keep the grap
 
 ## Learn more
 
+- [Vision](docs/vision.md)
 - [Product and features](docs/product.md)
 - [Glossary](GLOSSARY.md)
 - [How it is built](docs/architecture.md) and [why](docs/adr/)

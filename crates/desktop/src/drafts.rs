@@ -221,11 +221,12 @@ impl Drafts {
             return;
         }
         let Some((model, effort, at)) = &chosen.left else { return };
-        let shows = chosen.picked.is_in(session.model.as_deref(), session.effort.as_deref()) || (model, effort) != (&record.0, &record.1);
+        let shows = chosen.picked.is_in(session.model.as_deref(), session.effort.as_deref());
+        let other = (model, effort) != (&record.0, &record.1);
         if !list.is_empty() {
-        } else if failed {
+        } else if failed && !shows {
             chosen.left = None;
-        } else if shows || session.state != State::Working && now - at > SHOWS {
+        } else if shows || other || session.state != State::Working && now - at > SHOWS {
             self.chosen.remove(&session.id);
         }
     }
@@ -246,6 +247,14 @@ impl Drafts {
     pub fn give_back(&mut self, key: &str, text: &str) {
         let both = joined([text, self.text(key)]);
         self.write(key, both);
+    }
+
+    /// Something for the box of a session that is not on the screen now: for the follow-up that is edited there, or the draft.
+    pub fn add_later(&mut self, key: &str, text: &str) {
+        match self.edits.get_mut(key) {
+            Some(edit) => edit.now = joined([edit.now.as_str(), text]),
+            None => self.give_back(key, text),
+        }
     }
 
     pub fn trouble(&mut self, key: &str, why: String) {
@@ -460,6 +469,9 @@ mod tests {
         let text = crate::pictures::with("Why?", &copy);
         let mut drafts = Drafts::default();
         drafts.write("a", text.clone());
+        drafts.edits.insert("b".into(), Edit { followup: 1, whole: "Look".into(), was: "Look".into(), now: "Look here".into() });
+        drafts.add_later("b", &crate::pictures::with("", &copy));
+        assert_eq!((drafts.edits["b"].now.clone(), drafts.text("b")), (crate::pictures::with("Look here", &copy), ""));
         assert_eq!(drafts.kept().text("a"), text);
         assert_eq!([&*plain(&text), &*plain("[Picture]\nWhy?"), &*plain(&crate::pictures::with("", &copy))], ["Why?", "Why?", ""]);
         // A session that the sentence names is told below the pictures, and changing the follow-up shows both again.
@@ -518,6 +530,16 @@ mod tests {
         let mut answered = drafts.clone();
         assert_eq!(look(&mut answered, &with("new", State::Working), &[], 312), None);
         assert_eq!(look(&mut drafts, &old, &[], 500), None, "its agent did not say which it was");
+
+        // An older one that failed does not keep the choice.
+        let older = Followup { failed: Some("no".into()), ..row(1, "older") };
+        drafts.choose(&old, picked("new"));
+        drafts.leave("s", "next".into(), Vec::new(), false, picked("new").choice(), 0);
+        drafts.queued("s", 9, "next");
+        look(&mut drafts, &old, &[older.clone(), row(9, "next")], 1);
+        look(&mut drafts, &old, std::slice::from_ref(&older), 300);
+        look(&mut drafts, &with("new", State::Working), &[older], 312);
+        assert_eq!(drafts.chosen("s", None), None);
 
         // It failed, so the choice waits for another text.
         drafts.choose(&old, picked("new"));
