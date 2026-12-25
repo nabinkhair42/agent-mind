@@ -22,6 +22,11 @@ pub fn surface(cx: &App) -> Div {
         .when(!theme.is_dark(), |d| d.shadow(vec![shadow]))
 }
 
+/// A raised card. Its edge is see-through, as in Tallwatch, so it also shows on the raised grey of the dark look.
+pub fn card(cx: &App) -> Div {
+    surface(cx).border_1().border_color(cx.theme().sidebar_accent)
+}
+
 /// "6 files +214 −18".
 pub fn size(files: usize, added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();

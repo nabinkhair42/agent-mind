@@ -5,6 +5,7 @@ mod read;
 mod words;
 
 use crate::theme;
+use crate::ui::popup::{self, Item, Opens};
 use crate::ui::{panel, parts, secret};
 use agentmind_desktop::app::{self, Compare, Kind, shown_path};
 use agentmind_desktop::layout::Layout;
@@ -16,7 +17,6 @@ use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffMode, DiffSide, DiffState,
 };
 use gpui_kit::component::list::{List, ListEvent, ListState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -696,43 +696,22 @@ impl Changes {
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = words::scopes().into_iter().find(|(compare, ..)| *compare == self.compare).map_or("Changes", |(_, title, _)| title);
         let name = h_flex().gap(px(6.)).text_size(theme::BODY).child(now).child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).text_color(cx.theme().muted_foreground));
-        let view = cx.entity();
         // It never reaches past the panel, in which it starts where the button does.
         let most = (self.width - theme::PANEL_SIDE * 2.).max(theme::MENU_LEAST);
-        Button::new("compare")
+        let button = Button::new("compare")
             .h(theme::SEND)
             .px(theme::NEAR)
             .border_0()
             .bg(cx.theme().sidebar_accent)
             .rounded_full()
             .accessibility_label(format!("Compare: {now}"))
-            .child(name)
-            .dropdown_menu(move |menu, _, cx| {
-                let this = view.read(cx);
-                let mut menu = menu.accessibility_label("Compare").min_w(px(0.)).max_w(most);
-                for (ix, (compare, title, meaning)) in words::scopes().into_iter().enumerate() {
-                    let (line, choose, reads) = (view.clone(), view.clone(), this.reads(ix));
-                    let meaning = match &this.branches {
-                        Some((_, base)) if compare == Compare::Branch => format!("since {base}").into(),
-                        _ => SharedString::from(meaning),
-                    };
-                    let said = meaning.clone();
-                    let label = match &reads {
-                        Some(Ok(count)) => format!("{title}, {meaning}, {}", agentmind_desktop::words::count(*count, "file")),
-                        Some(Err(why)) => format!("{title}, not possible: {why}"),
-                        None => format!("{title}, {meaning}"),
-                    };
-                    let item = PopupMenuItem::element(move |_, cx| scope_line(title, said.clone(), line.read(cx).reads(ix), cx).max_w(most - theme::MENU_AROUND));
-                    let item = item.accessibility_label(label).checked(this.compare == compare).disabled(matches!(reads, Some(Err(_))));
-                    menu = menu.item(item.on_click(move |_, window, cx| choose.update(cx, |this, cx| this.choose(compare.clone(), window, cx))));
-                }
-                menu
-            })
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                if *open {
-                    this.read_counts(cx);
-                }
-            }))
+            .child(name);
+        let this = cx.weak_entity();
+        Opens::new("compare", "Compare", &cx.entity(), compares, button).wide(theme::MENU_LEAST.min(most), most).on_open_change(move |open, _, cx| {
+            if open {
+                let _ = this.update(cx, |this, cx| this.read_counts(cx));
+            }
+        })
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -995,19 +974,23 @@ fn number(at: &DiffLinePosition) -> (bool, usize) {
     (at.side() == DiffSide::Original, at.line())
 }
 
-fn scope_line(title: &'static str, meaning: SharedString, reads: Reads, cx: &App) -> Div {
-    let quiet = cx.theme().muted_foreground;
-    let name = div().flex_none().child(title);
-    let line = |words: SharedString| div().min_w_0().text_size(theme::SMALL).text_color(quiet).child(words);
-    let row = v_flex().flex_1().min_w_0().py(px(5.)).pr(theme::TIGHT).text_size(theme::BODY);
-    match reads {
-        Some(Err(why)) => row.child(name).child(line(why).whitespace_normal()),
-        reads => {
-            let count = reads.and_then(Result::ok);
-            let count = div().flex_none().pl(theme::NEAR).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).children(count.map(agentmind_desktop::words::number));
-            row.child(h_flex().w_full().gap(theme::CLOSE).child(name).child(line(meaning).flex_1().truncate()).child(count))
-        }
-    }
+/// What can be compared. Each says what it holds and how many files that is, or why it is not possible.
+fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> {
+    let changes = this.read(cx);
+    let row = |(ix, (compare, title, meaning)): (usize, (Compare, &'static str, &'static str))| {
+        let meaning = match &changes.branches {
+            Some((_, base)) if compare == Compare::Branch => format!("Since {base}").into(),
+            _ => SharedString::from(meaning),
+        };
+        let (about, count, off) = match changes.reads(ix) {
+            Some(Err(why)) => (why, None, true),
+            reads => (meaning, reads.and_then(Result::ok), false),
+        };
+        let (this, now) = (this.clone(), changes.compare == compare);
+        let take = move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.choose(compare.clone(), window, cx));
+        popup::Row::Item(Item { name: title.into(), about: Some(about), note: count.map(|count| agentmind_desktop::words::number(count).into()), now, off, take: Some(Rc::new(take)), ..Item::default() })
+    };
+    words::scopes().into_iter().enumerate().map(row).collect()
 }
 
 /// The header of a file. The kit draws the arrow before it and the lines around it.

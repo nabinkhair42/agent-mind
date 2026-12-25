@@ -6,6 +6,7 @@ use crate::theme;
 use crate::ui::composer::chooser::{Chooser, Target, with_list};
 use crate::ui::composer::{field, problem, writing};
 use crate::ui::parts::{self, Toast, Tone};
+use crate::ui::popup::{self, Item, Opens};
 use crate::ui::secret;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, Shared, StopEditing};
@@ -16,12 +17,11 @@ use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
-const WARNING: &str = "Sending this edit will replace the reply and remove later messages from this chat.";
+const WARNING: &str = "The chat goes on from here in a new session. This one keeps its later messages.";
 /// How long to wait until a session that just began has been read, and how often to look.
 const PATIENCE: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_millis(200);
@@ -265,13 +265,14 @@ pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElemen
     let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| can_fork(session)))?;
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
     let why = if session.computer.is_some() { Some("On another device") } else { session.folder.is_none().then_some("No folder") };
-    let (key, from, menus) = (row.key, view.clone(), view.clone());
+    let (key, menus) = (row.key, view.clone());
     let button = Button::new(("more", key as u64)).ghost().xsmall().icon(IconName::Ellipsis).tooltip("More").accessibility_label("More for the answer");
-    let button = button.dropdown_menu(move |menu, _, _| {
+    let rows = move |from: &Entity<Transcript>, _: &mut App| {
         let (from, asked) = (from.clone(), Asked { id: session.id.clone(), what: What::Fork, at: Some(at.clone()) });
-        menu.accessibility_label("Answer").item(session_menu::row(("Branch in new chat", icon.clone()), "", why, None).on_click(move |_, _, cx| from.update(cx, |_, cx| cx.emit(asked.clone()))))
-    });
-    let button = button.on_open_change(move |open, _, cx| {
+        let branch = Item::new("Branch in new chat", icon.clone(), move |_, cx| from.update(cx, |_, cx| cx.emit(asked.clone())));
+        vec![popup::Row::Item(Item { note: why.map(Into::into), off: why.is_some(), ..branch })]
+    };
+    let button = Opens::new(("more", key as u64), "Answer", view, rows, button).on_open_change(move |open, _, cx| {
         menus.update(cx, |this, cx| {
             this.menu = open.then_some(key);
             cx.notify();

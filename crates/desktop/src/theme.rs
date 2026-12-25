@@ -129,8 +129,7 @@ pub const COMPUTER: Pixels = px(144.);
 pub const EDIT_NOTE: Pixels = px(240.);
 /// A prompt box narrower than this shows the state of a session as a dot.
 pub const NARROW_BOX: Pixels = px(480.);
-/// The corners of a menu, and of its rows, which stand 4 px inside.
-pub const MENU_RADIUS: Pixels = px(10.);
+/// The corners of a small button.
 pub const MENU_ROW_RADIUS: Pixels = px(6.);
 /// A menu above its button: at most this high, and this part of the window.
 pub const CHOICES_MENU: Pixels = px(260.);
@@ -236,6 +235,8 @@ pub const SMALL_MENU: Pixels = px(200.);
 /// The strengths of a model, and the most that a menu of models is high.
 pub const STRENGTHS_MENU: Pixels = px(150.);
 pub const MODELS_MENU: Pixels = px(420.);
+/// How much of the window a menu can be high.
+pub const MENU_SHARE: f32 = 0.6;
 /// The menu below the title of a session.
 pub const SESSION_MENU: Pixels = px(220.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.
@@ -257,8 +258,6 @@ pub const TOKENS_CARD: Pixels = px(260.);
 pub const PANEL_SIDE: Pixels = px(10.);
 pub const MENU_WIDTH: Pixels = px(320.);
 pub const MENU_LEAST: Pixels = px(200.);
-/// What the check mark and the edges of a menu take beside its words.
-pub const MENU_AROUND: Pixels = px(48.);
 pub const FINDER_HEIGHT: Pixels = px(340.);
 /// The list of files beside their lines, and the width that a panel needs to have both.
 pub const FILE_LIST: Pixels = px(250.);
@@ -283,6 +282,8 @@ pub const SIDE_BY_SIDE: Pixels = px(720.);
 /// The strength of a tint, and how far its word is mixed with the color of the text.
 const TINT: f32 = 0.12;
 const CLOSER: f32 = 0.2;
+/// The light behind a red row of a menu.
+pub const RED_LIGHT: f32 = 0.1;
 
 /// Soft greys, with blue as the only accent. What red and green mean stands in docs/design.md.
 struct Colors {
@@ -661,7 +662,9 @@ mod tests {
             pairs.extend([c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (c.accent, below, clear)));
             pairs.extend([(c.danger, c.composer, clear), (c.ink, c.composer, clear), (c.ink, c.raised, c.selected)]);
             let merged = format!("#{:06x}", MERGED[(look == "dark") as usize]);
-            pairs.push((&merged, c.raised, clear));
+            // A red row of a menu, and its light.
+            let light = format!("{}{:02x}", c.danger, (RED_LIGHT * 255.).round() as u8);
+            pairs.extend([(&*merged, c.raised, clear), (c.danger, c.raised, &light)]);
             for (text, below, state) in pairs {
                 let found = contrast(parse(text), over(parse(state), parse(below)));
                 assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");

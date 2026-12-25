@@ -2,7 +2,7 @@
 
 use super::settings::Page;
 use super::sidebar::Go;
-use super::{OpenSession, Shared, command, icons, now, parts};
+use super::{OpenSession, Shared, command, icons, now, panel, parts};
 use crate::theme;
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::layout::Look;
@@ -317,7 +317,7 @@ impl Render for Results {
 /// The field, what was found, and the keys that work here.
 pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
-    let field = command::card(cx).flex_none().h(theme::PALETTE_FIELD).child(
+    let field = panel::card(cx).flex_none().h(theme::PALETTE_FIELD).child(
         h_flex()
             .size_full()
             .px(theme::NEAR)
@@ -326,7 +326,7 @@ pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &
             .child(Input::new(search).appearance(false).aria_label("Search").text_size(theme::READING).flex_1().min_w_0().px_0()),
     );
     let height = theme::PALETTE_LIST.min(window.viewport_size().height * theme::PALETTE_SHARE);
-    let list = command::card(cx).h(height).p(theme::TIGHT).child(results.clone());
+    let list = panel::card(cx).h(height).p(theme::TIGHT).child(results.clone());
     // In place of an empty list it is said there.
     let searching = results.read(cx).searching && !results.read(cx).rows.is_empty();
     let keys = command::keys(searching.then_some("Searching…"), cx);

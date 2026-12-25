@@ -6,7 +6,8 @@ pub mod chooser;
 mod looks;
 mod queue;
 
-use super::model_menu::{self, Opener, Row};
+use super::model_menu;
+use super::popup::{Opener, Opens, Row};
 use super::parts::{self, Tone};
 use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_menu};
 use chooser::{Chooser, Target};
@@ -20,7 +21,6 @@ use agentmind_desktop::task::{Picked, works_with};
 use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -629,7 +629,7 @@ impl Composer {
             }
             Step::OpenIn => {
                 let path = path?;
-                small_button("open-in", "Open in", cx).dropdown_menu(move |menu, _, _| session_menu::places(menu, &path)).into_any_element()
+                Opens::new("open-in", "Open in", &cx.entity(), move |_, _| session_menu::places(&path), small_button("open-in", "Open in", cx)).into_any_element()
             }
             Step::OpenCode => {
                 let path = path.filter(|_| folder::has_code())?;
@@ -886,7 +886,7 @@ impl Render for Composer {
                 let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
                 let words = model_menu::label(name, effort, cx);
                 let button = picker::button("Model", icons::agent(session.agent), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
-                Some(div().min_w_0().ml(-theme::CLOSE).child(Opener::draw(&self.opener, "Model", &cx.entity(), rows, button, cx)).into_any_element())
+                Some(div().min_w_0().ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
             }
             models => {
                 let shown = picked.map_or_else(|| session.clone(), |picked| Arc::new(Session { model: picked.model.map(|model| model.name), effort: picked.effort, ..(*session).clone() }));
@@ -906,7 +906,7 @@ impl Render for Composer {
         let mode = (can || mode.is_some()).then(|| {
             let (id, name) = mode.map_or((None, "Mode".to_string()), |mode| (Some(mode.id), mode.name));
             if can {
-                return Opener::draw_mode(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
+                return model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
             }
             let whole = SharedString::from(format!("Mode: {name}"));
             let words = div().min_w_0().truncate().child(name);
@@ -1017,7 +1017,7 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
         // `saving` keeps the drafts of this test out of the person's own folder.
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
         cx.update(gpui_kit::init);
         let session = Session {
             id: "session:a".into(), title: "Count".into(), project: "shop".into(), at: 0, agent: None, computer: None, state: State::Working, needs_you: None,

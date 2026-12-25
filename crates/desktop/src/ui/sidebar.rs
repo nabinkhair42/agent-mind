@@ -1,9 +1,10 @@
 //! The way through the app, beside every page: actions, the board, and each project with its sessions.
 
-use super::session_menu::{self, Asked, What};
+use super::session_menu::{self, Asked, Menus, What};
 use super::settings::Page;
 use super::menu::{RestartToUpdate, Shortcuts};
 use super::parts::{self, Tone, sign};
+use super::popup::{Item, Opens, Row};
 use super::preview::{card, here};
 use super::updates::{self, State};
 use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, secret, toggle_at};
@@ -15,7 +16,7 @@ use agentmind_desktop::sidebar::{Line, Unfolded, hold, lines};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, DropdownMenu as _, PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -66,8 +67,7 @@ pub struct Sidebar {
     cursor: Go,
     /// Which of the buttons in that row they are on.
     button: Option<What>,
-    /// In the row that the arrow keys are on.
-    chosen: FocusHandle,
+    menus: Menus,
     /// The session below the pointer, or the project as `project_pin` names it.
     hovered: Option<String>,
     /// The session whose card is open.
@@ -102,7 +102,7 @@ impl Sidebar {
             page: Go::Board,
             cursor: Go::Board,
             button: None,
-            chosen: cx.focus_handle(),
+            menus: Menus::new(cx),
             hovered: None,
             card: None,
             resting: Task::ready(()),
@@ -412,17 +412,14 @@ impl Sidebar {
                     }))
                     .child(div().flex_1().min_w_0().child(title))
                     .children(icons::worktree(session, cx))
-                    .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)))
-                    .when(lit, |d| d.child(session_menu::chosen(&self.chosen)))
-                    .test_support();
-                let (view, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
-                let button = session_menu::letters(button, &view, &session);
+                    .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)));
+                let button = self.menus.of(button, &cx.entity(), session, lit, &self.shared).test_support();
                 let card = (self.card.as_ref() == Some(&session.id)).then(|| {
                     // Beside the sidebar. Near the bottom of the window it moves up.
                     let place = div().absolute().top_0().left(theme::SIDEBAR + theme::TIGHT);
-                    place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(&session, &self.shared, window, cx))))
+                    place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(session, &self.shared, window, cx))))
                 });
-                row.relative().children(card).child(button.context_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx))).into_any_element()
+                row.relative().children(card).child(button).into_any_element()
             }
         }
     }
@@ -459,26 +456,19 @@ impl Sidebar {
         let (name, quiet) = (self.computer(), theme::label(cx.theme()));
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(laptop()).child(div().flex_1().min_w_0().truncate().child(name.clone()));
-        let (this, title) = (cx.entity(), name.clone());
         let user = Button::new("user").ghost().w_full().h(theme::BUTTON).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
-        let user = user.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-            let title = title.clone();
-            let about = PopupMenuItem::element(move |_, cx| {
-                let version = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(format!("AgentMind {}", updates::VERSION));
-                let name = div().truncate().font_weight(FontWeight::MEDIUM).text_color(cx.theme().foreground).child(title.clone());
-                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(version)
-            });
-            let item = |name: &'static str, icon: Icon| PopupMenuItem::new(name).icon(session_menu::roomy(icon));
+        let rows = |this: &Entity<Self>, cx: &mut App| {
             let (this, archived) = (this.clone(), Page::Archived);
-            menu.accessibility_label("This device")
-                .min_w(theme::SIDEBAR - theme::CLOSE * 2. - px(1.))
-                .item(about.icon(session_menu::roomy(Icon::new(assets::IconName::Laptop))).disabled(true))
-                .separator()
-                .item(item("Settings", Icon::new(IconName::Settings)).action(Box::new(OpenSettings)))
-                .item(item(archived.name(), archived.icon()).on_click(move |_, _, cx| this.update(cx, |this, cx| this.press(Go::Settings(archived), cx))))
-                .separator()
-                .item(item("Keyboard shortcuts", Icon::new(assets::IconName::Keyboard)).action(Box::new(Shortcuts)))
-        });
+            let archive = Item::new(archived.name(), archived.icon(), move |_, cx| this.update(cx, |this, cx| this.press(Go::Settings(archived), cx)));
+            vec![
+                Row::Line(format!("AgentMind {}", updates::VERSION).into()),
+                Row::Item(Item::of("Settings", IconName::Settings, OpenSettings, cx)),
+                Row::Item(archive),
+                Row::Item(Item::of("Keyboard shortcuts", assets::IconName::Keyboard, Shortcuts, cx)),
+            ]
+        };
+        let wide = theme::SIDEBAR - theme::CLOSE * 2. - px(1.);
+        let user = Opens::new("user", "This device", &cx.entity(), rows, user).anchor(Anchor::BottomLeft).wide(wide, wide);
         let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
         let settings = settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx));
         h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).children(self.update_button(cx))
@@ -582,8 +572,10 @@ impl Render for Sidebar {
         let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);
         let theme = cx.theme();
         let (side, line) = (theme.sidebar, theme.border);
+        self.menus.forget();
         let view = v_flex()
             .id("sidebar")
+            .child(self.menus.at.clone())
             .key_context("Cards")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
@@ -593,7 +585,7 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
             .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
                 this.put_away(cx);
-                this.chosen.dispatch_action(&ShowContextMenu, window, cx);
+                this.menus.show(&cx.entity(), &this.shared, window, cx);
             }))
             // A press opens the session or its menu, and scrolling takes the row away from below the pointer.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.put_away(cx)))

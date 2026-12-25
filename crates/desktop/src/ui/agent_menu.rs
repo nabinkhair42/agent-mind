@@ -2,7 +2,8 @@
 //! for the mode that it works in.
 
 use super::picker::{self, Chosen};
-use super::model_menu::{self, Item, Opener, Pick, PickMode, Row};
+use super::model_menu::{self, Pick, PickMode};
+use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply};
 use agentmind_desktop::graph::Agent;
@@ -128,7 +129,7 @@ impl AgentMenu {
         let words = model_menu::label(model.unwrap_or(agent.into()), effort, cx);
         let button = picker::button("Agent", icons::agent(Some(menu.agent)), words, true, true, menu.opener.read(cx).is_open(), disabled, cx)
             .accessibility_label(label.into_iter().flatten().collect::<Vec<_>>().join(", "));
-        Opener::draw(&menu.opener, "Agent", this, rows, button, cx)
+        Opens::new("agent", "Agent", this, rows, button).opener(&menu.opener).anchor(Anchor::BottomLeft).aside()
     }
 
     /// Nothing where no mode can be chosen.
@@ -139,7 +140,7 @@ impl AgentMenu {
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        Some(Opener::draw_mode(&menu.modes, this, mode_rows, mode.as_ref().map(|mode| mode.id.as_str()), name, false, disabled, cx))
+        Some(model_menu::mode_button(&menu.modes, this, mode_rows, mode.as_ref().map(|mode| mode.id.as_str()), name, false, disabled, cx))
     }
 }
 

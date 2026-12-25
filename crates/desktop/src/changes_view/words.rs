@@ -87,9 +87,9 @@ pub fn kind(kind: Kind) -> &'static str {
 /// The choices of the menu: what is compared, its name, and what it holds.
 pub fn scopes() -> [(Compare, &'static str, &'static str); 3] {
     [
-        (Compare::Session, "This session", "files it edited, with later work in them"),
-        (Compare::Uncommitted, "Uncommitted", "all since the last commit"),
-        (Compare::Branch, "Whole branch", "since the default branch"),
+        (Compare::Session, "This session", "Files it edited, with later work in them"),
+        (Compare::Uncommitted, "Uncommitted", "All since the last commit"),
+        (Compare::Branch, "Whole branch", "Since the default branch"),
     ]
 }
 

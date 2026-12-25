@@ -1,10 +1,11 @@
 //! A menu to choose one of a few things: its button, and a list above it that can have a field to search in.
 
+use super::popup::{INSET, Item, Opener, Opens, Row, floating, menu_row};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -107,6 +108,8 @@ pub struct Picker {
     list: Entity<ListState<Choices>>,
     button: FocusHandle,
     open: bool,
+    /// Of the menu, when there is no field.
+    opener: Entity<Opener>,
     _watch: Subscription,
 }
 
@@ -127,7 +130,7 @@ impl Picker {
             ListEvent::Cancel => this.show(false, window, cx),
             ListEvent::Select(_) => {}
         });
-        Self { name, search, top: false, list, button: cx.focus_handle(), open: false, _watch: watch }
+        Self { name, search, top: false, list, button: cx.focus_handle(), open: false, opener: cx.new(Opener::new), _watch: watch }
     }
 
     pub fn at_top(self) -> Self {
@@ -175,9 +178,10 @@ impl Picker {
     }
 
     /// `empty` stands on the button while nothing is chosen, and `whole` is for the pointer.
-    pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> impl IntoElement + use<> {
+    pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> AnyElement {
         let picker = this.read(cx);
-        let (list, search, open, top) = (picker.list.clone(), picker.search, picker.open, picker.top);
+        let (list, search, top) = (picker.list.clone(), picker.search, picker.top);
+        let open = picker.open || picker.opener.read(cx).is_open();
         let choices = list.read(cx).delegate();
         let chosen = choices.all.iter().find(|choice| Some(&choice.id) == choices.chosen.as_ref()).map(|choice| choice.name.clone());
         let bright = chosen.is_some() && !disabled;
@@ -186,13 +190,16 @@ impl Picker {
         let words = words.when(top, |d| d.child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).flex_none().text_color(cx.theme().muted_foreground)));
         let button = button(picker.name, icon, words, bright, false, open, disabled, cx)
             .when(top && !open, |b| b.bg(theme::idle(cx.theme())))
-            .track_focus(&picker.button)
             .accessibility_label(format!("{}: {name}", picker.name))
             .when_some(whole.filter(|_| !open), |b, whole| b.tooltip(whole));
-        let (view, width) = (this.clone(), if search.is_some() { theme::MENU } else { theme::SMALL_MENU });
+        // Else above its button: the box of a new task stands at the end of the window.
+        let anchor = if top { Anchor::TopLeft } else { Anchor::BottomLeft };
+        let Some(search) = search else {
+            return Opens::new((picker.name, 1usize), picker.name, this, rows, button).opener(&picker.opener).anchor(anchor).aside().into_any_element();
+        };
+        let (view, button) = (this.clone(), button.track_focus(&picker.button));
         Popover::new((picker.name, 1usize))
-            // Else above its button: the box of a new task stands at the end of the window.
-            .anchor(if top { Anchor::TopLeft } else { Anchor::BottomLeft })
+            .anchor(anchor)
             .offset(theme::TIGHT)
             .appearance(false)
             .open(open)
@@ -201,14 +208,28 @@ impl Picker {
             .trigger(button)
             .content(move |_, window, cx| {
                 let high = theme::CHOICES_MENU.min(window.viewport_size().height * theme::CHOICES_SHARE);
-                let list = List::new(&list).max_h(high).p(theme::TIGHT).when_some(search, |list, words| list.search_placeholder(words));
-                floating(cx).w(width).ml(-ASIDE).child(list)
+                let list = List::new(&list).max_h(high).p(theme::TIGHT).search_placeholder(search);
+                floating(list, cx).w(theme::MENU).ml(-INSET)
             })
+            .into_any_element()
     }
 }
 
-/// So far a menu begins before its button: the icons in it stand in one line with the one on the button.
-pub const ASIDE: Pixels = px(5.);
+fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
+    let choices = this.read(cx).list.read(cx).delegate();
+    let row = |choice: &Choice| {
+        let (this, id) = (this.clone(), choice.id.clone());
+        let take = move |_: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                this.choose(&id, cx);
+                cx.emit(Chosen);
+            })
+        };
+        let now = choices.chosen.as_ref() == Some(&choice.id);
+        Row::Item(Item { note: choice.note.clone(), now, off: choice.disabled, ..Item::new(choice.name.clone(), choice.icon.clone(), take) })
+    };
+    choices.all.iter().map(row).collect()
+}
 
 /// The quiet button that a menu opens from.
 #[allow(clippy::too_many_arguments)]
@@ -225,16 +246,4 @@ pub fn button(name: &'static str, icon: Icon, words: Div, bright: bool, small: b
         .disabled(disabled)
         .when(open, |b| b.bg(theme.list_hover))
         .child(content.child(icon.with_size(theme::SMALL_ICON).flex_none()).child(words))
-}
-
-/// What every menu and list that floats looks like: the kit's own menus have the same grey, hairline and rows.
-pub fn floating(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex().occlude().bg(theme.popover).text_color(theme.popover_foreground).border_1().border_color(theme.foreground.opacity(0.1)).rounded(theme::MENU_RADIUS).shadow_lg()
-}
-
-/// A row in one of them.
-pub fn menu_row<T: Styled>(row: T) -> T {
-    // The corners of the row and of the menu share their center.
-    row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(theme::MENU_ROW_RADIUS)
 }

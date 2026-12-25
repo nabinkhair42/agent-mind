@@ -8,6 +8,7 @@ use super::icons::{self, mark};
 use super::links::Rich;
 use super::marks::Marks;
 use super::parts::{self, Tone};
+use super::popup::Opens;
 use super::session_menu::{self, Asked};
 use super::transcript::{Edited, OpenFile, Transcript};
 use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
@@ -19,7 +20,6 @@ use agentmind_desktop::app::{Detail, Link};
 use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, v_flex};
@@ -471,8 +471,8 @@ impl SessionView {
                 Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
             })
         });
-        session_menu::letters(menu, &view, &session)
-            .child(button.dropdown_menu(move |menu, window, cx| session_menu::menu(menu, &view, &session, &shared, window, cx).min_w(theme::TITLE)))
+        let rows = move |view: &Entity<Self>, cx: &mut App| session_menu::rows(view, &session, &shared, cx);
+        menu.child(Opens::new("title", "Session", &view, rows, button).wide(theme::TITLE, theme::TITLE))
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

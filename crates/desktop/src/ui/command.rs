@@ -1,7 +1,7 @@
 //! What Search and the list above the box have in common, after Tallwatch's command list: rows of one height on a raised card,
 //! one of them lit, their details at the right end, and below the card the keys that work.
 
-use super::{icons, now, panel, secret};
+use super::{icons, now, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -11,11 +11,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
-
-/// A raised card. Its edge is see-through, as in Tallwatch, so it also shows on the raised grey of the dark look.
-pub fn card(cx: &App) -> Div {
-    panel::surface(cx).border_1().border_color(cx.theme().sidebar_accent)
-}
 
 /// The words above a group of rows.
 pub fn heading(words: impl Into<SharedString>, cx: &App) -> Div {

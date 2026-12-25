@@ -7,7 +7,7 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 
 use super::{looks, outside, tipped};
 use crate::theme;
-use crate::ui::{Shared, command, icons, parts::Tone, preview::on_rest};
+use crate::ui::{Shared, command, icons, panel, parts::Tone, preview::on_rest};
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, clip, hide};
 use agentmind_desktop::drafts::{Drafts, Handed, Named, Sessions};
 use agentmind_desktop::graph::{Found, Hit, Session};
@@ -813,7 +813,7 @@ impl Render for Chooser {
                     this.close(cx);
                 }
             }))
-            .child(command::card(cx).p(theme::TIGHT).child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)))
+            .child(panel::card(cx).p(theme::TIGHT).child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)))
             .children(keys.then(|| command::keys(goes_on, cx)))
             .child(LiveRegion::new("chosen", said).absolute().size_0().overflow_hidden());
         deferred(floating).into_any_element()

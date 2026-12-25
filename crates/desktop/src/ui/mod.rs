@@ -18,6 +18,7 @@ mod new_task;
 pub mod panel;
 pub mod parts;
 mod picker;
+pub mod popup;
 mod preview;
 mod results;
 pub mod secret;
@@ -48,14 +49,16 @@ use gpui_kit::*;
 use menu::RestartToUpdate;
 use shell::window_buttons;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Pin, Rename, Mark, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 28] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 24] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -81,11 +84,6 @@ pub fn bind_keys(cx: &mut App) {
         // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
         ("menu", Box::new(ShowContextMenu), Some("Cards")),
         ("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
-        // While it is open.
-        ("p", Box::new(Pin), Some("PopupMenu")),
-        ("r", Box::new(Rename), Some("PopupMenu")),
-        ("u", Box::new(Mark), Some("PopupMenu")),
-        ("a", Box::new(Archive), Some("PopupMenu")),
         ("secondary-/", Box::new(menu::Shortcuts), None),
         ("secondary-q", Box::new(Quit), None),
     ];
@@ -120,6 +118,8 @@ pub struct Shared {
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
+    /// Folders of sessions that are not there any more.
+    pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
 }
 

@@ -3,14 +3,14 @@
 use super::icons::{self, mark};
 use super::parts::{self, Tone, sign};
 use super::preview::here;
-use super::session_menu::{self, Asked, What};
+use super::session_menu::{self, Asked, Menus, What};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place, older};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
-use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -34,8 +34,7 @@ pub struct Board {
     columns: [Vec<Arc<Session>>; 4],
     lists: [ListState; 4],
     selected: Option<String>,
-    /// In the selected card.
-    chosen: FocusHandle,
+    menus: Menus,
     /// The mouse is down. Cards wait to move until it is up, so a click always lands on the card it started on.
     pressed: bool,
     /// How much each session changed, with the time of its last activity when Git was asked.
@@ -69,7 +68,7 @@ impl Board {
             columns: Default::default(),
             lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
             selected: None,
-            chosen: cx.focus_handle(),
+            menus: Menus::new(cx),
             pressed: false,
             sizes: HashMap::new(),
             unmeasured: Vec::new(),
@@ -414,9 +413,7 @@ impl Board {
     }
 
     fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (board, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
-        let card = card.when(selected, |d| d.child(session_menu::chosen(&self.chosen)));
-        session_menu::letters(card, &board, &session).test_support().context_menu(move |menu, window, cx| session_menu::menu(menu, &board, &session, &shared, window, cx)).into_any_element()
+        self.menus.of(card, &cx.entity(), session, selected, &self.shared).test_support().into_any_element()
     }
 }
 
@@ -515,8 +512,10 @@ fn quiet(text: String, cx: &App) -> Div {
 impl Render for Board {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = column_width(page_width(&self.shared, window));
+        self.menus.forget();
         div()
             .id("board")
+            .child(self.menus.at.clone())
             .key_context("Cards")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.along(-1, cx)))
@@ -528,7 +527,7 @@ impl Render for Board {
                     cx.emit(OpenSession { id, hit: None });
                 }
             }))
-            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menus.show(&cx.entity(), &this.shared, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))

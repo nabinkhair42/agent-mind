@@ -108,6 +108,7 @@ impl Main {
             starters: Rc::default(),
             sessions: Rc::default(),
             kept: Arc::new(Mutex::new(Kept::load())),
+            gone: Rc::default(),
             updates: updates.clone(),
         };
         let main = self.clone();

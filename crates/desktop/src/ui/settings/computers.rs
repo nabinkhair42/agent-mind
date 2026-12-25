@@ -3,13 +3,13 @@
 mod nearby;
 
 use super::super::parts::{self, Tone};
-use super::super::{Back, Shared, now, session_menu::{loses, roomy, row as menu_row}};
+use super::super::popup::{Item, Opens, Row};
+use super::super::{Back, Shared, now};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -385,13 +385,11 @@ impl Computers {
         let (name, note, control) = match &self.name {
             None => (THIS_COMPUTER, Ok("Reading its name.".into()), None),
             Some(Ok(name)) => {
-                let this = cx.entity().downgrade();
-                let rename = more("more-here", name, cx).track_focus(&self.rename).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let rows = |this: &Entity<Self>, _: &mut App| {
                     let this = this.clone();
-                    menu.item(PopupMenuItem::new("Rename").icon(roomy(Icon::new(assets::IconName::Pencil))).on_click(move |_, window, cx| {
-                        let _ = this.update(cx, |this, cx| this.start_renaming(window, cx));
-                    }))
-                });
+                    vec![Row::Item(Item::new("Rename", assets::IconName::Pencil, move |window, cx| this.update(cx, |this, cx| this.start_renaming(window, cx))))]
+                };
+                let rename = Opens::new("more-here", "This device", &cx.entity(), rows, more("more-here", name, cx)).focus(&self.rename).anchor(Anchor::TopRight);
                 let note = if self.team.is_empty() { "Your team will see this name." } else { THIS_COMPUTER };
                 (name.as_str(), Ok(note.into()), Some(rename.into_any_element()))
             }
@@ -425,30 +423,23 @@ impl Computers {
                     cx.listener(move |this, _, window, cx| this.act(id.clone(), Act::Reconnect, window, cx)),
                 )
             });
-            let (this, asked, apart) = (cx.entity().downgrade(), other.clone(), link.apart());
+            let (asked, apart) = (other.clone(), link.apart());
             let working = matches!(busy, Some(Act::Disconnect | Act::Remove));
-            let more = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some()).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                let (this, asked) = (this.clone(), asked.clone());
-                let mine = {
+            let entries = move |this: &Entity<Self>, _: &mut App| {
+                let item = |name: &'static str, icon: assets::IconName, act: fn(&mut Self, &Computer, &mut Window, &mut Context<Self>)| {
                     let (this, asked) = (this.clone(), asked.clone());
-                    menu_row((if asked.mine { "Not my device" } else { "My device" }, assets::IconName::Laptop.into()), "", None, None).on_click(move |_, window, cx| {
-                        let _ = this.update(cx, |this, cx| match asked.mine {
-                            true => this.act(asked.id.clone(), Act::Mine(false), window, cx),
-                            false => this.ask_if_mine(&asked, window, cx),
-                        });
-                    })
+                    Item::new(name, icon, move |window, cx| this.update(cx, |this, cx| act(this, &asked, window, cx)))
                 };
-                let menu = menu.item(mine);
-                let menu = if apart { menu } else {
-                    let (this, id) = (this.clone(), asked.id.clone());
-                    menu.item(menu_row(("Disconnect", assets::IconName::Unplug.into()), "", None, None).on_click(move |_, window, cx| {
-                        let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Disconnect, window, cx));
-                    }))
+                let mine = match asked.mine {
+                    true => item("Not my device", assets::IconName::Laptop, |this, asked, window, cx| this.act(asked.id.clone(), Act::Mine(false), window, cx)),
+                    false => item("My device", assets::IconName::Laptop, |this, asked, window, cx| this.ask_if_mine(asked, window, cx)),
                 };
-                menu.item(loses("Remove", assets::IconName::Trash, cx).on_click(move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.ask_to_remove(&asked, window, cx));
-                }))
-            });
+                let disconnect = (!apart).then(|| item("Disconnect", assets::IconName::Unplug, |this, asked, window, cx| this.act(asked.id.clone(), Act::Disconnect, window, cx)));
+                let remove = Item { loses: true, ..item("Remove", assets::IconName::Trash, |this, asked, window, cx| this.ask_to_remove(asked, window, cx)) };
+                [Some(mine), disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
+            };
+            let button = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some());
+            let more = Opens::new(("more", ix), "Device", &cx.entity(), entries, button).anchor(Anchor::TopRight);
             let state = h_flex().gap(theme::NEAR).children(reconnect).child(state(word, &link, cx)).child(more);
             let note = if other.mine { format!("Your device · {note}") } else { note };
             let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));

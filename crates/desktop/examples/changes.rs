@@ -16,8 +16,10 @@ mod secret;
 mod theme;
 #[path = "../src/ui/icons.rs"]
 mod icons;
+#[path = "../src/ui/popup.rs"]
+mod popup;
 mod ui {
-    pub(crate) use crate::{panel, parts, secret};
+    pub(crate) use crate::{panel, parts, popup, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};
