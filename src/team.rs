@@ -8,6 +8,7 @@
 use crate::ingest::Agent;
 use crate::models::Choice;
 use crate::store::{LATEST_TIME, Store, index_later, index_now, put_edge, put_node};
+use crate::usage;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -134,6 +135,9 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     }
     // Before it knew sub-agents, this computer skipped those of its teammates. So it asks for everything once more.
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_subagents', '1')", [])? == 1 {
+        tx.execute("UPDATE computer SET cursor = 0", [])?;
+    }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_usage', '1')", [])? == 1 {
         tx.execute("UPDATE computer SET cursor = 0", [])?;
     }
     let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
@@ -528,13 +532,15 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
 }
 
 /// Which agent a session has. Only the name of its transcript says that, and that stays here, so it goes along as the third
-/// line of the session's body, after the model and the effort.
+/// line of the session's body, after the model and the effort. The lines after it say how many tokens it used.
 fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
     let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
     let path: Option<String> = tx.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?.query_row([session], |r| r.get(0)).optional()?;
     if let Some(path) = path {
         let Choice { model, effort } = Choice::from_body(body);
-        *body = [&model.unwrap_or_default(), &effort.unwrap_or_default(), Agent::of_source(&path).name()].join("\n");
+        let mut lines = vec![model.unwrap_or_default(), effort.unwrap_or_default(), Agent::of_source(&path).name().into()];
+        lines.extend(usage::tell(tx, id)?);
+        *body = lines.join("\n");
     }
     Ok(())
 }
@@ -548,9 +554,16 @@ pub fn told_agent(body: &str) -> Option<Agent> {
 fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     let (id, kind) = (stored_id(n, &row.0), kind_of(&row.0));
     let old = read_row(tx, &id)?;
+    let mut counted = 0;
     tx.prepare_cached("DELETE FROM edge WHERE src = ?1")?.execute([&id])?;
     if let Some([label, body, at]) = &row.1 {
-        put_node(tx, &id, kind, label, body, at)?;
+        let mut body = body.clone();
+        if kind == "session" {
+            let end = body.match_indices('\n').nth(2).map_or(body.len(), |(end, _)| end);
+            let told = body.split_off(end);
+            counted = usage::hear(tx, &id, told_agent(&body), told.lines())?;
+        }
+        put_node(tx, &id, kind, label, &body, at)?;
         // `put_node` keeps the later time, but the owner knows best. Without a time from the owner, the one we have stays.
         tx.prepare_cached("UPDATE node SET at = ?2 WHERE id = ?1 AND at <> ?2 AND ?2 <> ''")?.execute([&id, at])?;
         if kind == "session" {
@@ -558,6 +571,9 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
         }
     } else {
         tx.prepare_cached("DELETE FROM node WHERE id = ?1")?.execute([&id])?;
+        if kind == "session" {
+            counted = usage::hear(tx, &id, None, [].into_iter())?;
+        }
     }
     for [rel, target, at] in &row.2 {
         let stored = stored_id(n, target);
@@ -572,7 +588,7 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
     for [_, target, _] in old.2.iter().filter(|[_, target, _]| label_of(target).is_some()) {
         tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([target])?;
     }
-    Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64)
+    Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64 + 200 * counted)
 }
 
 /// What makes two names look the same.
