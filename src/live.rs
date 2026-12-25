@@ -143,6 +143,8 @@ impl Turn {
             }
             Did::Over => {
                 for part in self.parts.iter_mut().filter(|part| part.what == What::Words && part.done.is_none()) {
+                    // The source did not say that they are whole, so they end where somebody stopped them.
+                    part.text = unfinished(&part.text);
                     part.done = Some(at);
                     self.said += 1;
                 }
@@ -421,8 +423,8 @@ mod tests {
         assert_eq!(turn.live(25).doing, Some(Doing::Asks));
         turn.take(Did::Ends("q".into()), 27);
         assert_eq!((turn.live(27).waited, turn.live(27).doing), (7, Some(Doing::Agents(3))));
-        // The end can come before the end of the last words.
-        turn.take(says("x", "Done.", false), 28);
+        // The end can come before the end of the last words. Then the last one can be a piece of a secret.
+        turn.take(says("x", "Done. ghp_a1B2a1B2", false), 28);
         turn.take(Did::Over, 28);
         let live = turn.live(29);
         assert_eq!((live.doing, live.words.last().cloned(), live.since, turn.said), (None, Some("Done.".to_string()), None, 2));

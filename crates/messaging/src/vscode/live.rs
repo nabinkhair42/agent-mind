@@ -85,7 +85,10 @@ impl Chat {
             }
             "chat/inputRequested" => out.push(Did::Asks(action["request"]["id"].as_str().unwrap_or_default().into())),
             "chat/inputCompleted" => out.push(Did::Ends(text("requestId"))),
-            "chat/turnComplete" | "chat/turnCancelled" | "chat/error" => {
+            kind @ ("chat/turnComplete" | "chat/turnCancelled" | "chat/error") => {
+                if kind == "chat/turnComplete" {
+                    self.wrote(&mut out);
+                }
                 *self = Self::default();
                 out.push(Did::Over);
             }
@@ -184,7 +187,8 @@ pub(super) mod tests {
             (json!({ "type": "chat/delta", "partId": "m", "content": "are three" }), Some(Doing::Works), "There are"),
             (json!({ "type": "chat/toolCallStart", "toolCallId": "b", "toolName": "bash" }), Some(Doing::Uses(Kind::Used, "bash".into())), "There are three"),
             (json!({ "type": "chat/toolCallReady", "toolCallId": "b", "toolInput": "pwd", "confirmed": "setting" }), ran("pwd"), "There are three"),
-            (json!({ "type": "chat/turnComplete", "duration": 9 }), None, "There are three"),
+            (json!({ "type": "chat/responsePart", "part": { "kind": "markdown", "id": "n", "content": ", all done" } }), ran("pwd"), "There are three, all"),
+            (json!({ "type": "chat/turnComplete", "duration": 9 }), None, "There are three, all done"),
         ];
         for (action, doing, words) in steps {
             told.action(&action).into_iter().for_each(|(did, at)| turn.take(did, at));
