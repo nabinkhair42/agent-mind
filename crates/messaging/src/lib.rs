@@ -447,7 +447,6 @@ pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &
     start(store, agent, cwd, &signed("Task", sender, text)?)
 }
 
-/// The folder the graph is in. None for a graph in memory.
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
     check(text)?;
@@ -467,7 +466,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
             enqueue(store, &copy, text)?;
             Ok(copy)
         }
-        Agent::Copilot | Agent::Antigravity => Err("AgentMind cannot fork a session of this agent.".into()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
     }
 }
 
@@ -476,6 +475,7 @@ fn is_id(session: &str) -> bool {
     session.starts_with(|c: char| c.is_ascii_alphanumeric()) && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The folder the graph is in. None for a graph in memory.
 fn data_folder(store: &Store) -> Option<&Path> {
     store.conn.path().and_then(|p| Path::new(p).parent()).filter(|p| !p.as_os_str().is_empty())
 }

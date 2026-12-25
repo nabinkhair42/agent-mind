@@ -166,7 +166,7 @@ pub fn start_codex(folder: &Path, from: Option<&str>, text: &str) -> Res<String>
 fn codex_thread(folder: &Path, from: Option<&str>, text: &str, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
-        command.args(["exec", "--json"]).args(from.iter().flat_map(|session| ["fork", session])).arg("-");
+        command.args(["exec", "--json"]).args(from.iter().flat_map(|session| ["fork", *session])).arg("-");
         command.current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
         Ok(())
