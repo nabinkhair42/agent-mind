@@ -392,6 +392,12 @@ impl Handler for Here {
         session_models(&self.folders, session)
     }
 
+    fn stop(&self, session: &str, turn: &str) -> Reply<()> {
+        stop(&self.folders, session, turn)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     fn live(&self) -> Live {
         let store = held(&self.store);
         let live = self.agents.live();
@@ -515,6 +521,12 @@ impl Handler for Here {
 pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for a stop, which an agent can also take seconds to answer.
+pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

@@ -225,6 +225,21 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictu
     }
 }
 
+/// Ends the turn that `Server::turn` named. OpenCode stops whatever runs, so AgentMind looks first whether it still is that
+/// one. False when it was over before.
+// shortcut: a turn that begins between the two questions would be stopped, name the turn when OpenCode takes one.
+pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    if server.turn(session)? != turn {
+        return Ok(false);
+    }
+    let (status, answer) = server.request("POST", &format!("/api/session/{session}/interrupt"), Some("{}"))?;
+    match status {
+        200..=299 => Ok(answer["interrupted"] == true),
+        _ => Err(format!("OpenCode did not stop ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
 /// Copies a session with all it holds and returns the copy's id. No model is asked.
 pub fn fork(state: &Path, session: &str) -> Res<String> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
@@ -245,6 +260,13 @@ impl Server {
             return Err(format!("OpenCode answered {status}").into());
         }
         Ok(answer)
+    }
+
+    /// A name for the turn that runs. OpenCode gives a turn none, so it is the end of the turn before, which stays the same
+    /// until this one ends too.
+    fn turn(&self, session: &str) -> Res<String> {
+        let ended = self.get(&format!("/api/session/{session}/message?limit=1&order=desc&type=idle"))?;
+        Ok(ended["data"][0]["id"].as_str().unwrap_or("first").into())
     }
 
     /// One HTTP/1.1 request to the local server, without a library: the answer is small JSON.
@@ -500,6 +522,32 @@ mod tests {
         let requests = requests.lock().unwrap();
         assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
         assert_eq!(requests.len(), 3, "nothing is asked without text, for an unknown session or a strange id");
+    }
+
+    #[test]
+    fn a_stop_ends_only_the_turn_it_was_meant_for_and_the_queue_waits() {
+        let (requests, runs) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new("i1")));
+        let (log, ended) = (requests.clone(), runs.clone());
+        let dir = serve("stop", move |line, _| {
+            log.lock().unwrap().push(line.to_string());
+            Some(match () {
+                _ if line.starts_with("GET /api/session/ses_a/message?limit=1&order=desc&type=idle ") => (200, json!({ "data": [{ "id": *ended.lock().unwrap() }] })),
+                _ if line.starts_with("POST /api/session/ses_a/interrupt ") => (200, json!({ "interrupted": true })),
+                _ => (404, json!({})),
+            })
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('opencode.db#ses_a', 0, 'ses_a', '/w', '', 0)", []).unwrap();
+        let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
+        let stop = |session: &str, turn: &str| crate::stop(&store, &homes, session, turn).map_err(|e| e.to_string());
+        let stopped = || agentmind::turns::stopped(&store.conn, "ses_a").unwrap();
+        // The turn is over, and the next one runs.
+        stop("ses_a", "i0").unwrap();
+        assert!(!stopped() && requests.lock().unwrap().iter().all(|line| line.starts_with("GET ")));
+        assert!(stop("ses_b", "i1").unwrap_err().contains("not on this computer") && stop("ses_a", "a\nb").is_err());
+        stop("ses_a", "i1").unwrap();
+        assert!(stopped() && requests.lock().unwrap().last().unwrap().starts_with("POST "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

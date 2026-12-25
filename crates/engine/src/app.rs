@@ -842,6 +842,17 @@ impl App {
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
 
+    /// Ends the turn that a picture of the session named, see `Live::turn`, and never the one after it. A teammate's computer
+    /// has to be there now: nothing waits for it. Can take ten seconds.
+    pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<()> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.team.ask(&computer, async |team| team.stop(&computer, &there, turn).await);
+        }
+        crate::team::stop(&self.folders, session.trim_start_matches("session:"), turn)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {

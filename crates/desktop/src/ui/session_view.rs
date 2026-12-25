@@ -225,7 +225,8 @@ impl SessionView {
 
     /// Puts each message of the person where it stands now: on the tray, or below the conversation.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let asked = self.transcript.read(cx).asked();
+        let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
+        self.composer.update(cx, |c, cx| c.works(turn, cx));
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());
         // The agent has it, so its record shows it soon.

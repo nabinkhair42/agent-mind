@@ -44,7 +44,7 @@ impl Chat {
     fn joined(&mut self, turn: &Value) -> Vec<(Did, i64)> {
         let mut out = at(vec![Did::Rested], None);
         if !turn.is_null() {
-            out.extend(at(vec![Did::Began], turn["startedAt"].as_str()));
+            out.extend(at(began(&turn["id"]), turn["startedAt"].as_str()));
             let mut parts = Vec::new();
             turn["responseParts"].as_array().into_iter().flatten().for_each(|part| self.part(part, &mut parts));
             let over: Vec<String> = parts.iter().filter_map(|did| if let Did::Ends(id) = did { Some(id.clone()) } else { None }).collect();
@@ -59,7 +59,7 @@ impl Chat {
         let (id, ask) = (text("toolCallId"), format!("ask/{}", text("toolCallId")));
         let mut out = Vec::new();
         match action["type"].as_str().unwrap_or_default() {
-            "chat/turnStarted" => return at(vec![Did::Began], action["startedAt"].as_str()),
+            "chat/turnStarted" => return at(began(&action["turnId"]), action["startedAt"].as_str()),
             "chat/responsePart" => self.part(&action["part"], &mut out),
             "chat/delta" => out.push(Did::Says { id: text("partId"), text: text("content"), more: true }),
             "chat/reasoning" => {
@@ -142,6 +142,10 @@ impl Chat {
     fn wrote(&mut self, out: &mut Vec<Did>) {
         out.extend(self.writes.take().map(Did::Ends));
     }
+}
+
+fn began(turn: &Value) -> Vec<Did> {
+    [Did::Began].into_iter().chain(turn.as_str().map(|id| Did::Turn(id.into()))).collect()
 }
 
 fn at(did: Vec<Did>, time: Option<&str>) -> Vec<(Did, i64)> {

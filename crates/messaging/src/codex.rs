@@ -3,7 +3,7 @@
 mod server;
 
 use server::switch;
-pub use server::{join, listen, note_joins};
+pub use server::{join, listen, note_joins, stop};
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};

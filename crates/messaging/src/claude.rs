@@ -11,7 +11,7 @@ pub use live::listen;
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
 use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
-use agentmind::models::Choice;
+use agentmind::models::{Choice, is_id};
 use agentmind::pictures;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
+/// How long the mod has to take a stop. It looks five times a second.
+const STOPS: Duration = Duration::from_secs(3);
+const SILENT: &str = "Claude Code did not answer. Stop it there.";
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
 const MODE: &str = "--permission-mode";
@@ -276,7 +279,7 @@ fn keeps(kept: &[String], modes: &[Mode], mode: &str) -> bool {
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
 /// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
-/// `live` and `quiet` say whether a page follows the session, see [`listen`].
+/// `live` and `quiet` say whether a page follows the session, see [`listen`], and `stop` names a turn to end, see [`stop`].
 // shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
 // that felt.
 pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
@@ -295,9 +298,28 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
     })
 }
 
+/// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
+/// one that nobody took is gone again and stops nothing later.
+pub fn stop(data: &Path, session: &str, turn: &str) -> Res<()> {
+    if !plugin_alive(data, session) {
+        return Err(SILENT.into());
+    }
+    let file = signal(data, session, "stop");
+    std::fs::write(&file, turn)?;
+    let began = Instant::now();
+    while began.elapsed() < STOPS {
+        if !file.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Without a file it was taken in this moment.
+    if std::fs::remove_file(&file).is_ok() { Err(SILENT.into()) } else { Ok(()) }
+}
+
 /// `rest` waits, and gives what there is to say besides. None ends it.
 fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
-    let (mut turn, mut last) = (0, None);
+    let (mut turn, mut last, stop) = (0, None, waiting.with_extension("stop"));
     loop {
         if turn % 50 == 0 {
             writeln!(out, "beat")?;
@@ -308,6 +330,13 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
             writeln!(out, "look")?;
         } else if now.is_some() && turn % 10 == 0 {
             writeln!(out, "again")?;
+        }
+        if let Ok(name) = std::fs::read_to_string(&stop)
+            && !name.is_empty() // It is being written.
+            && std::fs::remove_file(&stop).is_ok()
+            && is_id(&name)
+        {
+            writeln!(out, "stop {name}")?;
         }
         out.flush()?;
         (turn, last) = (turn + 1, now);
@@ -445,13 +474,31 @@ mod tests {
             match turn {
                 3 => written(1),
                 5 => written(2),
+                7 => std::fs::write(file.with_extension("stop"), "turn-1").unwrap(),
+                8 => std::fs::write(file.with_extension("stop"), "turn-1\nlook").unwrap(),
                 12 => std::fs::remove_file(&file).unwrap(),
                 _ => {}
             }
             (turn < 51).then_some((turn == 1).then_some("live"))
         })
         .unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nagain\nbeat\n");
+        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nstop turn-1\nagain\nbeat\n");
+        assert!(!file.with_extension("stop").exists());
+    }
+
+    #[test]
+    fn a_stop_that_nobody_takes_is_gone() {
+        let data = std::env::temp_dir().join(format!("agentmind-claude-stop-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("claude")).unwrap();
+        let file = signal(&data, "s", "stop");
+        assert!(stop(&data, "s", "t").is_err() && !file.exists(), "there is no add-on");
+        std::fs::write(signal(&data, "s", "alive"), "").unwrap();
+        assert!(stop(&data, "s", "t").is_err() && !file.exists());
+        let taken = file.clone();
+        let child = std::thread::spawn(move || while std::fs::remove_file(&taken).is_err() {});
+        stop(&data, "s", "t").unwrap();
+        child.join().unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

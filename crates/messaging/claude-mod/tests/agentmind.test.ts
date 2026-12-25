@@ -261,3 +261,29 @@ test('a page hears the turn from the beginning of the present answer, and nothin
   await world.clock.advance(1)
   expect(told()).toHaveLength(6)
 })
+
+test('a stop names the running turn, and Claude Code is asked for that one only', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const stopped: string[] = []
+  on('turn.abort', ($, e) => {
+    stopped.push(e.turnId)
+    if (e.turnId !== 't2') throw new Error('another turn runs')
+    return { value: undefined }
+  })
+  await $.session.start(start)
+  said.say('live\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 'helper', text: 'x', agentId: 'a1' })
+  await $.turn.start({ turnId: 't2', text: 'x' })
+  await world.clock.advance(1)
+  expect(world.told).toContain('"turn":"t2"')
+  expect(world.told).not.toContain('helper')
+  said.say('stop t1\nstop t2\n')
+  await world.clock.advance(1)
+  expect(stopped).toEqual(['t1', 't2'])
+  // The child is still heard after a refusal.
+  said.say('quiet\nlive\n')
+  await world.clock.advance(1)
+  expect(world.told.match(/rested/g)).toHaveLength(2)
+})

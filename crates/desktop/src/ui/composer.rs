@@ -34,6 +34,9 @@ use std::time::Duration;
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
 
+/// How long a turn has to end after a stop. One that still runs then can be stopped again.
+const STOPS: Duration = Duration::from_secs(10);
+
 /// What the page of the session has to know.
 pub enum Did {
     /// A text left the box, so the conversation goes to its end.
@@ -78,6 +81,9 @@ pub struct Composer {
     /// The follow-up whose button began that. 0 is Continue, which is for all, and -1 is none.
     pressed: i64,
     checking: Task<()>,
+    /// The turn that runs, when it can be stopped from here, and the one that the person stops.
+    turn: Option<String>,
+    stopping: Option<String>,
     /// Holds the follow-up that is being edited, and those behind it.
     holding: Task<()>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
@@ -134,6 +140,8 @@ impl Composer {
             busy: Vec::new(),
             pressed: -1,
             checking: Task::ready(()),
+            turn: None,
+            stopping: None,
             holding: Task::ready(()),
             ringed: false,
             focused: false,
@@ -174,6 +182,35 @@ impl Composer {
                 cx.notify();
             });
         });
+    }
+
+    /// Which turn runs, as the live line has it.
+    pub fn works(&mut self, turn: Option<String>, cx: &mut Context<Self>) {
+        if self.turn != turn {
+            self.turn = turn;
+            cx.notify();
+        }
+    }
+
+    /// Ends the turn that runs, and nothing after it.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some((id, turn)) = self.id().zip(self.turn.clone()) else { return };
+        self.stopping = Some(turn.clone());
+        let shared = self.shared.clone();
+        shared.drafts().forgive(&id);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (backend, session, name) = (shared.backend.clone(), id.clone(), turn.clone());
+            match cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await {
+                Ok(()) => cx.background_executor().timer(STOPS).await,
+                Err(why) => shared.drafts().trouble(&id, format!("It still works. {}", words::plainly(&why))),
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.stopping.take_if(|stopping| *stopping == turn);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The model that the person chose and that the session does not show yet.
@@ -762,9 +799,11 @@ impl Render for Composer {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
+        let stopping = self.turn.is_some() && self.stopping == self.turn;
         // A few words in the line below the text, all of it for the pointer, and what can be done about it.
         let line = match notice {
             _ if note.is_some() => note.clone().map(|note| (note.to_string(), note.to_string(), None)),
+            _ if stopping => Some(("Stopping".to_string(), "Stopping".to_string(), None)),
             _ if editing => Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string(), None)),
             Some(notice) => Some((notice.short, notice.whole, notice.step)),
             // Where the reason would stand is a text that was typed before.
@@ -846,10 +885,16 @@ impl Render for Composer {
             let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
             why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
         };
-        let sends = if editing { "Save the follow-up" } else { "Send the follow-up" };
-        let send = send_button(sends, open && !empty && !self.chooser.read(cx).adding(), cx)
+        let (adding, stops) = (self.chooser.read(cx).adding(), self.turn.is_some() && empty && !editing);
+        let sends = match () {
+            _ if stops => "Stop the agent",
+            _ if editing => "Save the follow-up",
+            _ => "Send the follow-up",
+        };
+        let send = send_button(sends, if stops { !stopping } else { open && !empty && !adding }, cx)
             .when(editing, |b| b.icon(IconName::Check))
-            .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)));
+            .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
+            .on_click(cx.listener(move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) }));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
@@ -886,5 +931,46 @@ impl Render for Composer {
             .pb(theme::APART)
             .child(both)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::updates::Updates;
+    use agentmind_desktop::app::App as Backend;
+    use agentmind_desktop::graph::Latest;
+    use gpui_kit::test::TestWindowExt as _;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+        // `saving` keeps the drafts of this test out of the person's own folder.
+        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+        cx.update(gpui_kit::init);
+        let session = Session {
+            id: "session:a".into(), title: "Count".into(), project: "shop".into(), at: 0, agent: None, computer: None, state: State::Working, needs_you: None,
+            blocked: None, folder: None, worktree: None, latest: Latest::default(), agents_working: 0, queued: 0, failed: None, followup: None, model: None,
+            effort: None, was_open: false, goes_on: false, needs_app: false, joinable: false, paused: None, rights: None,
+        };
+        let (composer, cx) = cx.add_window_view(|window, cx| {
+            let mut composer = Composer::new(shared, window, cx);
+            composer.show(Arc::new(session), window, cx);
+            composer
+        });
+        let mut button = |turn: Option<&str>, text: &str| {
+            composer.update_in(cx, |composer, window, cx| {
+                composer.works(turn.map(String::from), cx);
+                composer.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
+            });
+            cx.run_until_parked();
+            cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
+        };
+        assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Send the follow-up", "Stop the agent", "Send the follow-up"]);
+        std::fs::remove_dir_all(data).unwrap();
     }
 }

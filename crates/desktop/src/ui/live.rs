@@ -45,6 +45,8 @@ pub struct Picture {
     pub words: Vec<SharedString>,
     since: Option<i64>,
     waited: i64,
+    /// What names the turn for a stop.
+    pub turn: Option<String>,
 }
 
 impl Picture {
@@ -72,6 +74,7 @@ impl Picture {
             words: live.words.iter().map(|text| secret::markdown(text).into()).collect(),
             since: live.since,
             waited: live.waited,
+            turn: live.turn,
         }
     }
 }
@@ -148,7 +151,7 @@ impl Following {
         self.over = if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
         if self.over.is_some() {
             // The words may still change, and the line only waits.
-            new = Picture { told: was.told || self.last_key > newest, words: new.words, ..was };
+            new = Picture { told: was.told || self.last_key > newest, words: new.words, turn: None, ..was };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
             self.printed.clear();

@@ -31,7 +31,7 @@ function pass($, told) {
 }
 
 // One child says `beat` every ten seconds, `look` when the queue has something new, and `again` while something waits.
-// `live` and `quiet` say whether a page follows the session.
+// `live` and `quiet` say whether a page follows the session, and `stop` names the turn that a person wants to end.
 async function follow($, program) {
   const session = await $.session.id()
   const { token } = await $.process.open({ argv: [program, 'claude-follow', session] })
@@ -48,6 +48,11 @@ async function follow($, program) {
         return
       }
       for (const line of lines) {
+        if (line.startsWith('stop ')) {
+          // Claude Code refuses when another turn runs by now, and then there is nothing to do.
+          void $.turn.abort({ turnId: line.slice(5) }).catch(() => {})
+          continue
+        }
         // An older agentmind prints its help instead.
         if (!['beat', 'look', 'again', 'live', 'quiet'].includes(line)) return
         isReady = isFollowed = true
@@ -140,7 +145,8 @@ export function register(on, options) {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turn = []
-      tell($, { kind: 'began', at: await $.clock.now() })
+      // AgentMind offers a stop only for a turn whose name it knows.
+      tell($, { kind: 'began', at: await $.clock.now(), turn: e.turnId })
     }
     return next(e)
   })

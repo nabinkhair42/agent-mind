@@ -1367,6 +1367,9 @@ impl Handler for Models {
     fn session_models(&self, session: &str) -> Result<Vec<Model>, String> {
         Ok(vec![Model { id: "opus".into(), name: format!("Opus for {session}"), ..Model::default() }])
     }
+    fn stop(&self, session: &str, turn: &str) -> Result<(), String> {
+        if turn == "t1" && session == "s" { Ok(()) } else { Err(format!("no {turn} in {session}")) }
+    }
     fn live(&self) -> Live {
         Live { chooses: self.1, switches: self.1, ..self.0.live() }
     }
@@ -1408,6 +1411,9 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     let odd = Choice { model: Some("a b".into()), effort: None };
     assert!(matches!(cat.follow_up(&ana.id(), "f3", "s", "hi", &odd).await, Delivery::Refused(_)));
     assert_eq!((new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()), ("cat to s with opus: hi", 1));
+
+    cat.stop(&ana.id(), "s", "t1").await.unwrap();
+    assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
 
     // A teammate that does not look at it first. This computer does.
     let odd = Choice { model: Some("--dangerous".into()), effort: None };

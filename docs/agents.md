@@ -357,6 +357,20 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
+## Stopping a turn
+
+Read in the public source and types in December 2026, and tried with stand-ins only.
+
+| Agent | How | What it checks |
+|---|---|---|
+| Claude Code | `$.turn.abort({ turnId })` in the add-on, with the `turnId` of `turn.start`. Running tools are stopped. It leaves no row `[Request interrupted`, so only the add-on says that the turn was stopped (`turn.complete` with the reason `aborted`) | Refuses when another turn runs |
+| Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
+| OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
+| Copilot in VS Code | The action [`chat/turnCancelled`](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/actions.ts) with the `turnId`, which a client may send | VS Code 1.151.1 stops whatever runs in that chat, so AgentMind looks at `activeTurn` first |
+| Antigravity, Kiro, Cursor, Copilot in a terminal | No public way in | |
+
+The add-on's module does not load when it reads `$.turn.abort` without calling it. The call exists in every Claude Code that takes the add-on and was tried here (2.1.337, 2.1.345 and 2.1.352).
+
 ## Starting a task
 
 | Agent | Command | Limit |

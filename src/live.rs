@@ -3,6 +3,7 @@
 //! [`Turn`] makes one picture of them ([`Live`]).
 
 use crate::ingest::{Agent, Event, claude_running, said, texts};
+use crate::models::is_id;
 use crate::pictures;
 use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, thought, thought_id, titled, tool};
@@ -19,6 +20,8 @@ pub enum Did {
     /// Nothing runs, and nothing told before counts. A stream begins with this, also after its connection was lost.
     Rested,
     Began,
+    /// The agent's name for the turn that runs, told only when AgentMind can stop it by that name.
+    Turn(String),
     /// `more` adds to the text of the same id, and otherwise this is all of it.
     Thinks { id: String, text: String, more: bool },
     Says { id: String, text: String, more: bool },
@@ -68,6 +71,8 @@ pub struct Live {
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
+    /// What names the running turn for a stop. None when it cannot be stopped from AgentMind.
+    pub turn: Option<String>,
     /// Why nobody can say more, as a sentence. Only for a session on another computer.
     pub note: String,
 }
@@ -93,6 +98,7 @@ impl Live {
             words: self.words.iter().take(MOST_WORDS).map(|text| clean_body(text)).collect(),
             since: self.since.map(|since| since.clamp(0, now)),
             waited: self.waited.clamp(0, now),
+            turn: self.turn.filter(|turn| is_id(turn)),
             note: String::new(),
         }
     }
@@ -143,6 +149,7 @@ pub struct Turn {
     since: Option<i64>,
     asked: Option<i64>,
     waited: i64,
+    name: Option<String>,
     parts: Vec<Part>,
     steps: Vec<Taken>,
     /// It said something after `steps`. The next step begins a new list.
@@ -176,6 +183,7 @@ impl Turn {
         match did {
             Did::Rested => *self = Self { said: self.said, last: self.last, heard: at, ..Self::default() },
             Did::Began => *self = Self { runs: true, since: Some(at), said: self.said, last: self.last, heard: self.heard, ..Self::default() },
+            Did::Turn(name) => self.name = Some(name).filter(|name| is_id(name)),
             // Without its beginning, a piece could be the rest of a secret.
             Did::Thinks { id, more: true, .. } | Did::Says { id, more: true, .. } if !self.parts.iter().any(|part| part.id == id && part.done.is_none()) => {}
             Did::Thinks { id, text, more } => self.write(id, What::Thought, text, more, at),
@@ -228,7 +236,7 @@ impl Turn {
                 }
                 self.parts.retain(|part| part.what == What::Words);
                 self.steps.clear();
-                (self.runs, self.since, self.asked, self.waited) = (false, None, None, 0);
+                (self.runs, self.since, self.asked, self.waited, self.name) = (false, None, None, 0, None);
             }
         }
     }
@@ -352,7 +360,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, note: String::new() }
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), note: String::new() }
     }
 }
 
@@ -696,11 +704,12 @@ mod tests {
             words: vec!["password=zebrafish1".into(); MOST_WORDS + 1],
             since: Some(i64::MAX),
             waited: -5,
+            turn: Some("a\nb".into()),
             note: "Look here.".into(),
             ..Live::default()
         };
         let live = sent.checked(100);
-        assert!(!format!("{live:?}").contains("zebrafish1"));
+        assert!(!format!("{live:?}").contains("zebrafish1") && live.turn.is_none());
         assert_eq!((live.steps.len(), live.words.len(), live.since, live.waited, live.note.as_str()), (MOST_STEPS, MOST_WORDS, Some(100), 0, ""));
         let step = &live.steps[0].step;
         assert!(step.ms.is_none() && step.text.starts_with("a b") && step.text.chars().count() <= 301, "{step:?}");
