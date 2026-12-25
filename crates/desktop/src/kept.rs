@@ -155,6 +155,7 @@ pub(crate) mod tests {
             needs_app: false,
             joinable: false,
             paused: None,
+            rights: None,
         }
     }
 

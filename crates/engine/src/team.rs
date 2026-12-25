@@ -296,8 +296,12 @@ const OFFER: Duration = Duration::from_secs(10 * 60);
 impl Handler for Here {
     fn follow_up(&self, session: &str, text: &str, sender: &Peer) -> Reply<String> {
         let store = held(&self.store);
-        if !graph::sources(&store.conn).map_err(app::text)?.contains_key(&own(session)) {
-            return Err("that session is not on this computer".into());
+        let sources = graph::sources(&store.conn).map_err(app::text)?;
+        let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
+        if let Err(why) = self.agents.goes_on(*agent)
+            && !self.agents.live().contains_key(&own(session))
+        {
+            return Err(why.to_string());
         }
         let id = messaging::enqueue_from(&store, session, sender, text).map_err(app::text)?;
         self.agents.wake();
@@ -328,7 +332,8 @@ impl Handler for Here {
             *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents });
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
-        Live { sessions, folders, projects, agents, ..Default::default() }
+        let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), ..Default::default() }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {

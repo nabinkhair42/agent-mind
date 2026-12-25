@@ -64,12 +64,12 @@ Antigravity:
 | Agent | Source | Tells us |
 |---|---|---|
 | Claude Code | `claude agents --json` | open sessions, whether each is busy, what it waits for (`waitingFor`), and when this run of it began (`startedAt`, in milliseconds) |
-| Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock` | only that the session is open |
+| Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
 | Copilot in the terminal, Antigravity | nothing is read | they show as Finished |
 
-The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind.
+The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind. A server keeps the lock for 60 seconds after the last window left the session, so a closed one shows as Ready until then.
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
 
@@ -93,7 +93,8 @@ OpenCode and VS Code never close a session: they can continue any of them. VS Co
 
 - It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. `source` in the first row says nothing about it: a terminal now runs its sessions in a shared background server and saves them as `vscode`.
 - After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
-- **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue.
+- **A finished session** goes on with `codex exec resume --json --skip-git-repo-check <id> -`: the same thread with its model, sandbox, approval rule and folder (from 0.174.0 on). Full access stays full access. What needs a permission is refused, because nobody can answer. If another program has the session open, Codex refuses and sends nothing; then use the queue. AgentMind does all of this (`crates/messaging/src/codex.rs`) and shows what the session may do, from its last `turn_context` row (`sandbox_policy` and `permission_profile`; the wider one counts). The turn runs to its end when AgentMind closes.
+- **Never queue while `codex exec` runs the session.** The message is started and cut off when that program ends. So a session that AgentMind started or continued counts as working until the program has ended.
 - A second program can follow, steer, stop and approve sessions of the shared server, also from the middle of a turn. For the app, the editor extension and `--no-daemon` only the transcript is left.
 - The transcript keeps thinking as summaries, the time of each thought, and `duration_ms` for a turn.
 

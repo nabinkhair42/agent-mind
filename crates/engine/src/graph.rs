@@ -3,6 +3,7 @@
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+pub use agentmind::turns::Rights;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params, params_from_iter};
@@ -85,6 +86,8 @@ pub struct Session {
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
+    /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
+    pub rights: Option<Rights>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -279,6 +282,7 @@ impl Graph {
                     needs_app: false,
                     joinable: false,
                     paused: None,
+                    rights: None,
                 });
             }
         }
