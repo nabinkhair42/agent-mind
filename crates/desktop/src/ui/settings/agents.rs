@@ -87,7 +87,7 @@ impl Agents {
     }
 
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
-        quiet_button(("again", ix), "Check again", cx).xsmall().px(theme::CLOSE).loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        quiet_button(("again", ix), "Check again", cx).small().loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {

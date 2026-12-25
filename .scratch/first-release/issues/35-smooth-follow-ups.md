@@ -9,13 +9,14 @@
 The owner sent two follow-ups to GitHub Copilot in VS Code from the installed app on 25 December 2026. Both arrived and were answered: the first real follow-ups. But it did not feel smooth. VS Code showed the thinking with a title and its time, let the words come one after another, and showed the time and duration of the turn. AgentMind showed only the finished answer.
 
 - [x] Research for OpenCode and Copilot, tried with stand-in models: [the report](../follow-ups-research/opencode-and-copilot.md)
-- [ ] Research for Claude Code and Codex: the best way in for every kind of session, and whether its thinking and words can be followed live
+- [x] Research for Claude Code, tried with a stand-in model: [the report](../follow-ups-research/claude-code.md)
+- [x] Research for Codex, tried with a stand-in model: [the report](../follow-ups-research/codex.md). It covers the best way in for every kind of session, and whether its thinking and words can be followed live
 - [x] Research: how the best other products do it, and what they show between Enter and the first word: [the report](../follow-ups-research/other-products.md)
 - [x] Research for Antigravity, Kiro and Replit, and for protocols that several agents share: [the report](../follow-ups-research/antigravity-kiro-replit-protocols.md)
 - [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured
 - [ ] A plan from it, which the owner sees before it is built
 - [ ] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
-- [ ] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
+- [x] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
 - [ ] The box is closed only when an agent can truly not take a message. An agent that did not answer once does not make its sessions "finished"
 - [ ] A session that the person stopped in Claude Code says that it waits for them
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other

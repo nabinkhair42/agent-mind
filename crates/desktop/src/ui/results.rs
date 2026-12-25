@@ -309,8 +309,8 @@ impl Results {
             .child(div().flex_1().min_w_0().when(matches!(self.rows[ix], Row::Hit(..) | Row::More(..)), |d| d.text_color(theme.muted_foreground)).child(text))
             .when_some(beside, |d, (place, ago)| {
                 let beside = h_flex().flex_none().max_w(relative(0.4)).text_size(theme::SMALL).text_color(theme.muted_foreground);
-                // A long place is cut, never the time.
-                d.child(beside.child(div().min_w_0().truncate().child(place)).child(div().flex_none().child(format!(" · {ago}"))))
+                // A long place is cut, never the time. It ends at a whole letter, and what is left of its room belongs before it.
+                d.child(beside.child(div().min_w_0().truncate().text_right().child(place)).child(div().flex_none().child(format!(" · {ago}"))))
             })
             .when(chosen, |d| d.child(Icon::new(IconName::Check).with_size(theme::ICON).flex_none().text_color(theme.muted_foreground)))
             // There is one lit row for the pointer and the arrow keys together.

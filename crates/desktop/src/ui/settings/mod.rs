@@ -191,7 +191,7 @@ fn heading(page: Page, cx: &App) -> Div {
 
 /// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.
 fn card(name: impl IntoElement, state: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>, foot: Option<&'static str>, cx: &App) -> Div {
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(cx.theme().border)).child(row));
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| div().px(theme::NEAR).when(ix > 0, |d| d.border_t_1().border_color(cx.theme().sidebar_accent)).child(row));
     panel::tray(cx)
         .w_full()
         .child(named(name, state, cx))

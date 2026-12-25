@@ -37,6 +37,10 @@ _Avoid_: Reply, prompt, interrupt
 **Command**:
 A follow-up that begins with `/` and a name the session's agent lists, such as `/compact`. The agent runs it instead of reading it.
 
+**Add-on**:
+The small part of AgentMind that a person adds to Claude Code with one click, so that its open sessions take follow-ups. Its code calls it a mod, as Claude Code does.
+_Avoid_: Plugin, extension, mod
+
 **Mention**:
 A file or a session that a person names with `@` in a follow-up or a task. A session goes along as a short quote about it.
 _Avoid_: Tag, reference
@@ -69,6 +73,9 @@ _Avoid_: Running, active
 **Ready**:
 The session is open and can take a follow-up now.
 _Avoid_: Idle, waiting
+
+**Open**:
+The session is open, but its agent does not say whether it works. It takes follow-ups.
 
 **Finished**:
 The session is no longer open.

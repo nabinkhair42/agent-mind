@@ -62,9 +62,8 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
-| Choose the model and the effort of a new task | Written in the window, not tried yet; the engine lists no models yet |
 | Send to an open Codex session that was started in a terminal | Built |
-| Send to an open Claude Code session, through a mod the person installs once | Built |
+| Send to an open Claude Code session, through an add-on that one click in the box or in Settings adds, and one in Settings removes | Built; the click was tried with a stand-in only |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written, by dragging or with the keyboard; not tried yet |
@@ -74,7 +73,10 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Send a picture | Not built. [OpenCode surely takes one](agents.md#pictures) |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
-| Choose the model and the effort of a new task, and see what a session last used | The engine is built, also for teammates' sessions; tried with stand-in agents. The window does not show it yet |
+| Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
+| Keep what was typed for each session and for a new task, also after a restart | Built |
+| Show a message from Enter until the agent's own record has it | Built; no agent says yet that it has a message but has not started |
+| Send a waiting follow-up into the running turn | The window has it; no agent offers it yet |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
