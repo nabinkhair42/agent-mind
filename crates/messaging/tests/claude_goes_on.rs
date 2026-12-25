@@ -1,0 +1,175 @@
+//! Goes on with finished Claude Code sessions, against a stand-in for `claude`: a copy of this program.
+
+use agentmind::ingest::Ingester;
+use agentmind::store::Store;
+use agentmind_messaging::{Agent, Blocked, Homes, deliver, enqueue, enqueue_command, queued};
+use serde_json::json;
+use std::io::Write;
+use std::path::Path;
+use std::process::exit;
+use std::{env, fs};
+
+const IDS: [&str; 4] = [
+    "11111111-0000-4000-8000-000000000001",
+    "22222222-0000-4000-8000-000000000002",
+    "33333333-0000-4000-8000-000000000003",
+    "44444444-0000-4000-8000-000000000004",
+];
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap() {
+        "claude" => claude(&args),
+        _ if args.iter().any(|a| a == "--list") => println!("a_finished_session_goes_on_once_as_itself: test"),
+        _ => a_finished_session_goes_on_once_as_itself(),
+    }
+}
+
+fn row(mode: &str, text: &str) -> String {
+    let now = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ')";
+    let at: String = rusqlite::Connection::open_in_memory().unwrap().query_row(now, [], |r| r.get(0)).unwrap();
+    let project = env::var("PROJECT").unwrap();
+    let row = json!({ "type": "user", "timestamp": at, "permissionMode": mode, "origin": { "kind": "human" }, "cwd": project, "message": { "content": text } });
+    format!("{row}\n")
+}
+
+fn claude(args: &[String]) {
+    let root = env::var("FAKE").unwrap();
+    let file = |name: &str| Path::new(&root).join(name);
+    let fails = |why: &str| {
+        eprintln!("{why}");
+        exit(1);
+    };
+    match args[0].as_str() {
+        "--version" => println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap()),
+        "plugin" => println!("[]"),
+        "auth" => {}
+        "agents" if file("off").exists() => fails("'claude agents --json' is disabled by the 'disableAgentView' setting."),
+        "agents" => {
+            fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
+            println!("{}", fs::read_to_string(file("rows")).unwrap());
+        }
+        "stop" => fs::write(file("stopped"), &args[1]).unwrap(),
+        "--resume" => {
+            let here = env::current_dir().unwrap();
+            fs::write(file("started"), json!({ "in": here, "args": args }).to_string()).unwrap();
+            match fs::read_to_string(file("answer")).unwrap_or_default().as_str() {
+                "untrusted" => fails("Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry."),
+                "copy" => println!("backgrounded · 99999999\n  claude agents"),
+                "silent" => {}
+                _ => {
+                    let transcript = file("projects/shop").join(format!("{}.jsonl", args[1]));
+                    fs::File::options().append(true).open(transcript).unwrap().write_all(row("acceptEdits", args.last().unwrap()).as_bytes()).unwrap();
+                    println!("Starting background service…\nbackgrounded · {} · name\n  claude agents", &args[1][..8]);
+                }
+            }
+        }
+        other => panic!("{other}"),
+    }
+}
+
+// One test in a program of its own, because it changes this process's environment.
+fn a_finished_session_goes_on_once_as_itself() {
+    let root = env::temp_dir().join(format!("agentmind-goes-on-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (bin, project) = (root.join("bin"), root.join("shop"));
+    for dir in [&bin, &project, &root.join("projects/shop"), &root.join("data")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::copy(env::current_exe().unwrap(), bin.join(format!("claude{}", env::consts::EXE_SUFFIX))).unwrap();
+    // SAFETY: this is the only test in this program and no thread is running yet.
+    unsafe {
+        env::set_var("FAKE", &root);
+        env::set_var("PROJECT", &project);
+        env::set_var("PATH", &bin); // So a real agent can never be found.
+        env::set_var("SHELL", bin.join("none"));
+    }
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    let transcript = |id: &str| root.join("projects/shop").join(format!("{id}.jsonl"));
+    write("version", "2.1.352");
+    write("rows", "[]");
+    let homes = Homes { data: root.join("data"), codex: root.join("codex"), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let mut store = Store::open(&homes.data.join("graph.db")).unwrap();
+    let mut reader = Ingester::new();
+    for id in IDS {
+        fs::write(transcript(id), row("acceptEdits", "Fix the cart")).unwrap();
+        reader.file(&mut store, Agent::Claude, &transcript(id)).unwrap();
+    }
+    let last = |store: &Store, id: &str| queued(store, id).unwrap().pop().unwrap();
+    let why = |store: &Store, id: &str| Blocked::named(last(store, id).status.strip_prefix("failed: ").unwrap());
+    let started = || fs::read_to_string(root.join("started")).ok().map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap());
+    let again = || fs::remove_file(root.join("started")).unwrap();
+
+    // It goes on as itself, in its folder, with the rights it had. It counts as arrived when its transcript shows it.
+    let text = "--resume \"$(id)\" %PATH%\nsecond line";
+    enqueue(&store, IDS[0], text).unwrap();
+    enqueue(&store, IDS[0], "for the mod to collect").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    let (did, plugin) = (started().unwrap(), homes.data.join("claude-mod"));
+    assert_eq!(Path::new(did["in"].as_str().unwrap()).canonicalize().unwrap(), project.canonicalize().unwrap());
+    let args: Vec<&str> = did["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
+    assert_eq!(args[..7], ["--resume", IDS[0], "--bg", "--permission-mode", "acceptEdits", "--plugin-dir", plugin.to_str().unwrap()]);
+    assert_eq!(args[7], "--settings");
+    assert_eq!(args[9..], ["--", text]);
+    assert!(plugin.join("hooks/register.js").is_file() && plugin.join(".claude-plugin/plugin.json").is_file());
+    assert!(queued(&store, IDS[0]).unwrap()[0].given.is_some(), "nothing shows yet that it arrived");
+    reader.file(&mut store, Agent::Claude, &transcript(IDS[0])).unwrap();
+    again();
+    write("rows", &json!([{ "id": "11111111", "sessionId": IDS[0], "pid": 1, "kind": "background", "status": "busy" }]).to_string());
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
+    let statuses: Vec<_> = queued(&store, IDS[0]).unwrap().into_iter().map(|q| q.status).collect();
+    assert_eq!(statuses, ["sent", "waiting"], "it is open now, so its mod takes the other one");
+    let asked = || fs::read_to_string(root.join("asked")).unwrap().len();
+    let before = asked();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert!(started().is_none() && asked() == before, "asking again at once starts no program");
+
+    // It was open after all: Claude Code gave the words to a copy, which is stopped.
+    write("rows", "[]");
+    write("answer", "copy");
+    enqueue(&store, IDS[1], "one").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
+    assert_eq!((why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()), (Some(Blocked::OpenElsewhere), "99999999"));
+    write("answer", "untrusted");
+    enqueue(&store, IDS[1], "two").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert_eq!(why(&store, IDS[1]), Some(Blocked::FolderNotTrusted));
+    write("answer", "silent");
+    enqueue(&store, IDS[1], "three").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert!(agentmind_messaging::unsure(&last(&store, IDS[1]).status));
+
+    // One that ran in the background before takes no options, and does not go on with other rights.
+    write("answer", "");
+    write("rows", &json!([{ "id": "33333333", "sessionId": IDS[2], "kind": "background", "state": "stopped" }]).to_string());
+    again();
+    enqueue(&store, IDS[2], "one").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert_eq!((why(&store, IDS[2]), started()), (Some(Blocked::OtherRights), None));
+    fs::create_dir_all(root.join("jobs/33333333")).unwrap();
+    write("jobs/33333333/state.json", &json!({ "respawnFlags": ["--permission-mode", "acceptEdits"] }).to_string());
+    enqueue(&store, IDS[2], "two").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    assert_eq!(started().unwrap()["args"], json!(["--resume", IDS[2], "--bg", "--", "two"]));
+
+    // Only commands that Claude Code has everywhere, and they leave no words in the transcript.
+    again();
+    enqueue_command(&store, IDS[3], "/compact keep the names").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    assert_eq!((last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]), ("sent", &json!("/compact keep the names")));
+    again();
+    enqueue_command(&store, IDS[3], "/made-up").unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+
+    write("off", "");
+    enqueue(&store, IDS[3], "one").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert_eq!(why(&store, IDS[3]), Some(Blocked::BackgroundOff));
+    fs::remove_file(root.join("off")).unwrap();
+    fs::remove_dir_all(&project).unwrap();
+    enqueue(&store, IDS[3], "two").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert_eq!((why(&store, IDS[3]), started()), (Some(Blocked::FolderGone), None));
+    drop(store); // Windows does not delete an open file.
+    fs::remove_dir_all(&root).unwrap();
+}

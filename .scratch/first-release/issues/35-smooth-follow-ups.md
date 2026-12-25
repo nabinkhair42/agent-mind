@@ -26,6 +26,8 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [ ] The time and duration of a turn are shown
 - [ ] Streamed text passes the secret filter too, also when a secret comes in two pieces
 
+Claude Code, on branch `claude-sessions` (25 December 2026): a session with the mod passes thinking, words and tools on piece by piece, a waiting follow-up can go into the running turn, and a follow-up leaves as soon as the session is free. Sub-agents are left out of the stream.
+
 ## Facts
 
 - Sending takes about a second. What a person feels is the silence afterwards: the message is nowhere on the screen until the agent has written it to its file.

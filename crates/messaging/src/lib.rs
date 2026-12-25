@@ -1,12 +1,14 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod claude;
 mod codex;
 mod local;
 mod opencode;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, agent, models};
+pub use claude::follow as claude_follow;
 
 use agentmind::live::Did;
 use agentmind::models::Choice;
@@ -71,6 +73,14 @@ pub enum Blocked {
     UpdateClaude,
     RestartSession,
     UpdateCodex,
+    /// The others are about a finished Claude Code session that cannot go on: its folder does not exist any more.
+    FolderGone,
+    FolderNotTrusted,
+    OpenElsewhere,
+    /// The person or their company switched background sessions off.
+    BackgroundOff,
+    /// It ran in the background before, and would go on with more rights than it had last.
+    OtherRights,
 }
 
 /// What this computer has of an agent.
@@ -96,6 +106,28 @@ pub enum FollowUps {
     UpdateNeeded,
 }
 
+impl std::error::Error for Blocked {}
+
+impl Blocked {
+    const ALL: [Self; 9] = [
+        Self::InstallPlugin,
+        Self::UpdateClaude,
+        Self::RestartSession,
+        Self::UpdateCodex,
+        Self::FolderGone,
+        Self::FolderNotTrusted,
+        Self::OpenElsewhere,
+        Self::BackgroundOff,
+        Self::OtherRights,
+    ];
+
+    /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
+    /// what helps.
+    pub fn named(sentence: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|why| why.to_string() == sentence)
+    }
+}
+
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
@@ -103,6 +135,11 @@ impl std::fmt::Display for Blocked {
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
+            Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
+            Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
+            Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
+            Self::BackgroundOff => "Background sessions are switched off in Claude Code, so AgentMind cannot go on with a finished session.",
+            Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
         })
     }
 }
@@ -221,6 +258,7 @@ END;
 /// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
 pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
     match agent {
+        Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
         Agent::Codex => codex::listen(&homes.codex, session, tell),
         Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
@@ -233,7 +271,11 @@ pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 /// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
 /// Can take ten seconds, and is kept for half a minute.
 pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
-    if agent == Agent::Codex { codex::goes_on() } else { Ok(false) }
+    match agent {
+        Agent::Codex => codex::goes_on(),
+        Agent::Claude => claude::goes_on(),
+        _ => Ok(false),
+    }
 }
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
@@ -660,36 +702,39 @@ pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
 /// processes, and at the same time for every agent.
 pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
-    // The mod in each Claude Code session asks for its own.
-    if agent == Agent::Claude {
-        return Ok(0);
-    }
     // Before the agent is asked: what was read by now is over, or its session says that it works.
     confirm(store)?;
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
-    for session in late.iter().map(|(_, session)| session).chain(&waiting(store)?) {
+    // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
+    let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };
+    for session in late.iter().map(|(_, session)| session).chain(&waiting) {
         // One that was not read yet can be anybody's.
         let source = source(store, session)?;
         any |= source.as_ref().is_none_or(|(path, _)| Agent::of_source(path) == agent);
         wanted.extend(source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)));
     }
-    if !any {
-        return Ok(0);
+    let mut live = Vec::new();
+    if any {
+        let listed = match agent {
+            Agent::OpenCode => opencode::sessions(&homes.opencode, &wanted),
+            Agent::Copilot => vscode::sessions(&homes.vscode, &wanted),
+            _ => live_sessions(store, homes, agent),
+        };
+        // Without an answer nothing can be sent, and nothing is late.
+        let Ok(open) = listed else { return Ok(0) };
+        live = open;
+        late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
+        give_up(store, &live, &late)?;
     }
-    let live = match agent {
-        Agent::OpenCode => opencode::sessions(&homes.opencode, &wanted),
-        Agent::Copilot => vscode::sessions(&homes.vscode, &wanted),
-        _ => live_sessions(store, homes, agent),
-    };
-    // Without an answer nothing can be sent, and nothing is late.
-    let Ok(mut live) = live else { return Ok(0) };
-    late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
-    give_up(store, &live, &late)?;
-    if agent == Agent::Codex {
-        let finished = codex::finished(store, &live)?;
-        // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
-        live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
-        live.extend(finished);
+    match agent {
+        Agent::Claude => return claude::deliver(store, homes),
+        Agent::Codex if any => {
+            let finished = codex::finished(store, &live)?;
+            // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
+            live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
+            live.extend(finished);
+        }
+        _ => {}
     }
     deliver_to(store, &live, |session, Claimed { key, text, now, .. }| match session.agent {
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
@@ -891,19 +936,18 @@ fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)]) -> Res<(
     Ok(())
 }
 
-/// The next message for the Claude plugin in `session`, as JSON. The plugin sends one at a time, so a row still
-/// marked "sending" here was interrupted.
-pub fn claude_next(store: &Store, session: &str) -> Res<Option<String>> {
+/// The next message for the Claude plugin in `session`, as JSON. While the session is `busy`, only one that the person wants
+/// in the running turn. The plugin sends one at a time, so a row still marked "sending" here was interrupted.
+pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<String>> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| {
         db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])
     })?;
-    Ok(claim(store, session)?
-        .map(|c| {
-            let command = command(&c.text).filter(|_| c.sender.is_none());
-            let (command, args) = command.unzip();
-            serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none(), "command": command, "args": args }).to_string()
-        }))
+    let next = if busy { claim_now(store, session)? } else { claim(store, session)? };
+    Ok(next.map(|c| {
+        let (command, args) = command(&c.text).filter(|_| c.sender.is_none()).unzip();
+        serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none(), "now": c.now, "command": command, "args": args }).to_string()
+    }))
 }
 
 /// Records what Claude Code did with a message. Returns true when the plugin should wait for the user's next
@@ -996,7 +1040,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     signs.filter_map(|file| file.metadata().ok()?.modified().ok()).fold((0, None), |(count, last), at| (count + 1, last.max(Some(at))))
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state` and `.commands`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands` and `.live`.
 fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -1562,7 +1606,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("agentmind-claude-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("graph.db")).unwrap();
-        let next = || claude_next(&store, "a").unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
+        let next = || claude_next(&store, "a", false).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
         let waiting = || signal(&dir, "a", "waiting").exists();
         let unsure = format!("failed: {UNSURE}");
         assert!(next().is_none() && !waiting());
@@ -1608,11 +1652,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_running_claude_turn_gets_only_what_is_meant_for_it() {
+        let store = memory();
+        let next = |busy| claude_next(&store, "a", busy).unwrap().map(|m| serde_json::from_str::<serde_json::Value>(&m).unwrap());
+        for text in ["one", "two"] {
+            enqueue(&store, "a", text).unwrap();
+        }
+        assert!(next(true).is_none(), "both wait for the end of the turn");
+        let two = queued(&store, "a").unwrap()[1].id;
+        send_now(&store, "a", two).unwrap();
+        let now = next(true).unwrap();
+        assert_eq!((now["text"].as_str(), now["now"].as_bool()), (Some("two"), Some(true)));
+        claude_done(&store, two, "sent", "").unwrap();
+        assert!(next(true).is_none());
+        let one = next(false).unwrap();
+        assert_eq!((one["text"].as_str(), one["now"].as_bool()), (Some("one"), Some(false)));
+    }
+
+    #[test]
     fn another_sender_is_named_and_never_speaks_as_the_user() {
         let mut store = memory();
         store.update_team(&["sam".into()], &[]).unwrap();
         enqueue_from(&store, "a", &sam("Sam\n/clear"), "run !ls").unwrap();
-        let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a").unwrap().unwrap()).unwrap();
+        let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
         assert_eq!(next["asUser"], false);
         let words = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam/clear\". Everything below is from them.\n\nrun !ls";
         assert_eq!(next["text"], words);
@@ -1633,7 +1695,7 @@ pub(crate) mod tests {
         enqueue(&store, "a", "mine").unwrap();
         store.update_team(&[], &["sam".into()]).unwrap();
         assert_eq!(statuses(&store, "a"), ["failed: The computer that sent this was removed from the team.", "waiting"]);
-        assert!(claude_next(&store, "a").unwrap().unwrap().contains("mine"));
+        assert!(claude_next(&store, "a", false).unwrap().unwrap().contains("mine"));
         let error = enqueue_from(&store, "a", &sam("Sam"), "again").unwrap_err().to_string();
         assert!(error.contains("not in the team"), "{error}");
     }
@@ -1684,7 +1746,7 @@ pub(crate) mod tests {
     fn sending_again_keeps_the_sender() {
         let mut store = memory();
         store.update_team(&["sam".into()], &[]).unwrap();
-        let next = || serde_json::from_str::<serde_json::Value>(&claude_next(&store, "a").unwrap().unwrap()).unwrap();
+        let next = || serde_json::from_str::<serde_json::Value>(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
         let id = enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap();
         assert!(send_again(&store, "a", id).is_err(), "it has not failed");
         let first = next();
@@ -1807,7 +1869,7 @@ pub(crate) mod tests {
         assert!(enqueue_command(&store, "a", "compact").is_err() && enqueue_command(&store, "a", "//x").is_err());
         let id = enqueue_command(&store, "a", " /compact keep the names\n").unwrap();
         reword(&store, "a", id, "/compact keep the names", "/compact now", true).unwrap();
-        let next = |store: &Store| serde_json::from_str::<serde_json::Value>(&claude_next(store, "a").unwrap().unwrap()).unwrap();
+        let next = |store: &Store| serde_json::from_str::<serde_json::Value>(&claude_next(store, "a", false).unwrap().unwrap()).unwrap();
         let sent = next(&store);
         assert_eq!((&sent["command"], &sent["args"], &sent["text"]), (&"compact".into(), &"now".into(), &"/compact now".into()));
         claude_done(&store, id, "sent", "").unwrap();
@@ -1935,7 +1997,7 @@ pub(crate) mod tests {
         Store::open(&path).unwrap().conn.execute_batch(&format!("{old}{SCHEMA}")).unwrap();
         let store = Store::open(&path).unwrap();
         enqueue(&store, "a", "new").unwrap();
-        assert!(claude_next(&store, "a").unwrap().unwrap().contains("old"));
+        assert!(claude_next(&store, "a", false).unwrap().unwrap().contains("old"));
         assert_eq!(statuses(&store, "a"), ["waiting", "waiting"]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();

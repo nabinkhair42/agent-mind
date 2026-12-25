@@ -17,8 +17,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
 pub const RUNNING: &str = "The task is running, so do not start it again.";
 
-const QUICK: Duration = Duration::from_secs(10);
-const SLOW: Duration = Duration::from_secs(30);
+pub(crate) const QUICK: Duration = Duration::from_secs(10);
+pub(crate) const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 /// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
 const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -30,6 +30,8 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
     let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
+        // Written by the first mod that asks for something new while a turn runs.
+        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says == b"joins");
         session.blocked = match session.can_send {
             true => None,
             false => Some(no_plugin()),
@@ -40,7 +42,7 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
 /// or change what the agent may do.
-const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
+pub(crate) const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
 
 /// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
 pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
@@ -245,9 +247,7 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
 pub fn start_claude(folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    if !run("claude", &["auth", "status"], None, QUICK)?.ok {
-        return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
-    }
+    signed_in()?;
     // Everything after `--` is the prompt, even if it looks like an option.
     let chosen = [("model", &choice.model), ("effort", &choice.effort)];
     let chosen: Vec<String> = chosen.iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect();
@@ -255,7 +255,7 @@ pub fn start_claude(folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     args.extend(chosen.iter().map(String::as_str));
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
-    let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
+    let short = short(&printed);
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
         let rows = claude_rows(&["--all"]).unwrap_or_default();
@@ -272,6 +272,15 @@ pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on t
 /// OpenCode's window starts the same server, and uses this one when it is opened later.
 pub fn start_opencode() -> Res<()> {
     if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
+}
+
+pub(crate) fn signed_in() -> Res<()> {
+    if run("claude", &["auth", "status"], None, QUICK)?.ok { Ok(()) } else { Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into()) }
+}
+
+/// The first part of the id of a session that Claude Code just started in the background. Empty when it did not say it.
+pub(crate) fn short(printed: &str) -> &str {
+    printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default()
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
@@ -360,8 +369,12 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
-    Ok(serde_json::from_str(&run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?.out)?)
+pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?;
+    if let Some(why) = crate::claude::refused(&output.err).filter(|_| !output.ok) {
+        return Err(why.into());
+    }
+    Ok(serde_json::from_str(&output.checked()?)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
@@ -398,20 +411,20 @@ fn needs_you(row: &Value) -> Option<String> {
     })
 }
 
-struct Output {
+pub(crate) struct Output {
     program: String,
-    ok: bool,
-    out: String,
-    err: String,
+    pub ok: bool,
+    pub out: String,
+    pub err: String,
 }
 
 impl Output {
-    fn checked(self) -> Res<String> {
+    pub fn checked(self) -> Res<String> {
         if self.ok { Ok(self.out) } else { Err(format!("{} refused: {}", self.program, self.err.trim()).into()) }
     }
 }
 
-fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
+pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
     let mut child = launch(program, &|command| {
         command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
@@ -462,7 +475,7 @@ fn collect(pipe: Receiver<Vec<u8>>) -> String {
 }
 
 #[derive(Debug)]
-struct NotFound(String);
+pub(crate) struct NotFound(String);
 
 impl std::error::Error for NotFound {}
 

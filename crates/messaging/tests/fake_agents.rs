@@ -271,6 +271,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
+    let joins = || live_sessions(&store, &homes, Agent::Claude).unwrap()[0].joins;
+    assert!(!joins(), "an older mod waits for the end of the turn");
+    fs::write(root.join("claude/7c5dcf5d-full.alive"), "joins").unwrap();
+    assert!(joins());
     let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
     let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
     assert_eq!([deliver(), deliver()], [1, 0]);

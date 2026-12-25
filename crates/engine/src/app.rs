@@ -16,7 +16,7 @@ pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, Given, MAX_BYTES, RUNNING, unsure};
+pub use agentmind_messaging::{AgentState, Blocked, CLAUDE_NEEDED, Command, FollowUps, Given, MAX_BYTES, RUNNING, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -252,6 +252,9 @@ impl App {
                     session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
                 } else {
                     match self.agents.goes_on(agent) {
+                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                            session.blocked = Some(Blocked::FolderGone.to_string());
+                        }
                         Ok(goes_on) => session.goes_on = goes_on,
                         Err(why) => session.blocked = Some(why.to_string()),
                     }

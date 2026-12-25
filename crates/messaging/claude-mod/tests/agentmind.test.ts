@@ -1,15 +1,34 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+type Child = { say: (text: string) => void, pieces: string[], heard?: (text: string) => void }
+
 // Stands in for Claude Code and for the agentmind program.
 function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
-  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status }
+  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1' }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
-  on('session.id', () => ({ value: 's1' }))
+  on('session.id', () => ({ value: world.id }))
+  // Without a child, as with an older agentmind or Claude Code, the mod does the work itself.
+  on('process.open', ($, e) => {
+    if (world.child === undefined) throw new Error('made up')
+    world.opened.push(e.argv)
+    return { value: { token: 't' as never } }
+  })
+  on('process.read', async () => {
+    const child = world.child!
+    const text = child.pieces.shift() ?? await new Promise<string>((heard) => { child.heard = heard })
+    return { value: { stream: 'stdout', text } }
+  })
+  on('process.close', () => ({ value: undefined }))
+  on('process.send', ($, e) => {
+    world.told += e.text
+    return { value: undefined }
+  })
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
-    if (e.path.endsWith('/.agentmind/claude/s1.alive')) world.beats++
+    if (e.path.endsWith('/.agentmind/claude/s1.alive') && e.text === 'joins') world.beats++
     if (e.path.endsWith('.state')) world.signs.push(e.path)
     if (e.path.endsWith('/.agentmind/claude/s1.commands')) world.commands = e.text
     return { value: undefined }
@@ -40,12 +59,23 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
   on('turn.complete', () => ({ text: '' }))
   return world
 }
+// The child of the mod: what it says arrives in pieces that need not be whole lines.
+function child(world: { child?: Child }) {
+  const made: Child = { pieces: [], say: (text) => {
+    const heard = made.heard
+    made.heard = undefined
+    if (heard) heard(text)
+    else made.pieces.push(text)
+  } }
+  world.child = made
+  return made
+}
 const start = { surface: 'terminal', isInteractive: true, cwd: '/work' }
 
 test('an idle session with nothing waiting starts one program in total', async ($, on) => {
   const world = fakes(on)
   await $.session.start(start)
-  await world.clock.advance(60_000)
+  await world.clock.advance(58_000)
   expect(world.runs).toEqual([['agentmind', 'help']])
   expect(world.beats).toBe(6)
 })
@@ -111,6 +141,23 @@ test('after a Stop it asks again only when a turn has completed', async ($, on) 
   expect(world.submitted).toHaveLength(2)
 })
 
+test('a stop or an error is told before the next follow-up is asked for, and that of a helper is not', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  const end = { turnId: 't', answer: '', durationMs: 0, isAborted: false }
+  await $.turn.complete({ ...end, reason: 'error', agentId: 'a1' })
+  await $.turn.complete({ ...end, reason: 'answer' })
+  expect(world.runs).toEqual([])
+  await $.turn.complete({ ...end, reason: 'error' })
+  world.queue.push({ id: 1, text: 'one', asUser: true })
+  said.say('look\n')
+  await world.clock.advance(1)
+  expect(world.runs.slice(0, 2)).toEqual([['agentmind', 'claude-ended', 's1', 'error'], ['agentmind', 'claude-next', 's1']])
+})
+
 test('AgentMind learns which commands there are, and none is left behind', async ($, on) => {
   const world = fakes(on)
   await $.session.start(start)
@@ -132,4 +179,85 @@ test('a command is run as one, and a refused one says why', async ($, on) => {
   world.queue.push({ id: 2, text: '/gone', asUser: true, command: 'gone', args: '' })
   await world.clock.advance(2000)
   expect(world.runs.at(-1)?.slice(0, 4)).toEqual(['agentmind', 'claude-done', '2', 'dropped'])
+})
+
+test('the child says when to look, and nothing else is started', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  await $.session.start(start)
+  said.say('be')
+  said.say('at\n')
+  await world.clock.advance(20_000)
+  expect(world.opened).toEqual([['agentmind', 'claude-follow', 's1']])
+  expect([world.beats, world.runs]).toEqual([1, []])
+  world.queue.push({ id: 1, text: 'one', asUser: true })
+  said.say('look\n')
+  await world.clock.advance(1)
+  expect(world.submitted).toEqual([{ text: 'one', asUser: true }])
+  expect(world.runs[0]).toEqual(['agentmind', 'claude-next', 's1'])
+})
+
+test('a running turn gets only what is meant for it, and the next one goes when it ends', async ($, on) => {
+  const world = fakes(on, { status: 'busy' })
+  const said = child(world)
+  await $.session.start(start)
+  world.queue.push({ id: 1, text: 'now', asUser: true, now: true })
+  said.say('beat\nlook\n')
+  await world.clock.advance(1)
+  expect(world.runs[0]).toEqual(['agentmind', 'claude-next', 's1', 'busy'])
+  expect(world.submitted).toEqual([{ text: 'now', asUser: true }]) // Claude Code does not tell a test of `wait: false`.
+  world.queue.push({ id: 2, text: 'later', asUser: true })
+  said.say('again\n')
+  await world.clock.advance(1)
+  expect(world.submitted).toHaveLength(1)
+  world.status = 'idle'
+  await $.session.state({ status: 'idle' })
+  await world.clock.advance(1)
+  expect(world.submitted[1]).toEqual({ text: 'later', asUser: true })
+})
+
+test('after /clear the new session gets a child of its own', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(2000)
+  world.id = 's2'
+  said.say('beat\n')
+  await world.clock.advance(4000)
+  expect(world.opened.map((argv) => argv[2])).toEqual(['s1', 's2'])
+})
+
+test('a page hears the turn from the beginning of the present answer, and nothing after it is closed', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  let go = () => {}
+  on('turn.step', async function* ($, e) {
+    yield { kind: 'thinking', index: 0, text: 'made ' }
+    await new Promise<void>((resolve) => { go = resolve })
+    yield { kind: 'thinking', index: 0, text: 'up' }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 't', text: 'x' })
+  const step = { turnId: 't', index: 0, model: 'm', messageCount: 1 }
+  const answer = (async () => { const pieces = []; for await (const piece of $.turn.step(step)) pieces.push(piece); return pieces })()
+  await world.clock.advance(1)
+  expect(told()).toEqual([])
+  said.say('live\n')
+  await world.clock.advance(1)
+  expect(told().map(({ kind, text }) => text ?? kind)).toEqual(['rested', 'began', 'step', 'made '])
+  go()
+  expect((await answer).length).toBe(3)
+  await world.clock.advance(1)
+  expect(told().slice(4).map(({ kind, text }) => text ?? kind)).toEqual(['up', 'stop'])
+  said.say('quiet\n')
+  await world.clock.advance(1)
+  await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  await world.clock.advance(1)
+  expect(told()).toHaveLength(6)
 })

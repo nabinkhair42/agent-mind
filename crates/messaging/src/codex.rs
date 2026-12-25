@@ -136,7 +136,7 @@ fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<(
     }
     let folder = Path::new(&session.cwd);
     if !folder.is_dir() {
-        return Err("The folder of this session does not exist any more, so Codex cannot go on in it.".into());
+        return Err(Blocked::FolderGone.into());
     }
     match codex_exec(Some(&session.session), folder, text, &Choice::default()) {
         Err(e) if e.to_string().contains("already has an active writer") => agents::send(session, text),
