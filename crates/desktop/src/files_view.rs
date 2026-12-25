@@ -8,8 +8,8 @@ use crate::ui::links::Rich;
 use crate::ui::secret::{self, Cover};
 use crate::ui::transcript::{Transcript, prose};
 use crate::ui::{Shared, parts};
-use agentmind_desktop::app::{GONE, HERE, is_full, shown_path};
-use agentmind_desktop::files::{find, kind, read, stamp};
+use agentmind_desktop::app::{GONE, is_full, shown_path};
+use agentmind_desktop::files::{Root, Stamp, find, kind};
 use agentmind_desktop::tree::{Tree, above};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
@@ -20,9 +20,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Selectabl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 /// The lines wait this long for their colors, so that a file does not flash black first.
 const COLORING: Duration = Duration::from_millis(80);
@@ -31,7 +30,8 @@ const PROSE: usize = 256 << 10;
 /// So many lines stand above the one that was asked for.
 const ABOVE: usize = 5;
 
-type Stamp = Option<(SystemTime, u64)>;
+/// The list of another computer is asked for again after this time at the earliest.
+const AGAIN: Duration = Duration::from_secs(10);
 
 struct Shown {
     path: String,
@@ -43,7 +43,7 @@ enum Body {
     Lines(Lines),
     Picture(Arc<RenderImage>),
     /// Why there is nothing to see.
-    Nothing(&'static str),
+    Nothing(SharedString),
 }
 
 struct Lines {
@@ -63,13 +63,15 @@ struct Lines {
 enum Ready {
     Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, prose: Option<String> },
     Picture(Arc<RenderImage>),
-    Nothing(&'static str),
+    Nothing(String),
 }
 
 pub struct FilesView {
     shared: Shared,
-    /// None for a session on another computer, whose files are not here.
-    folder: Option<PathBuf>,
+    /// None while no session is open, and for one whose folder is not known.
+    at: Option<Root>,
+    /// When the list was asked for last.
+    asked: Option<Instant>,
     list: (Entity<ListState<Rows>>, Subscription),
     /// None until the first answer, and then why there is no list.
     listed: Option<Result<(), SharedString>>,
@@ -124,7 +126,8 @@ impl FilesView {
         .detach();
         Self {
             shared,
-            folder: None,
+            at: None,
+            asked: None,
             list: Self::new_list(window, cx),
             listed: None,
             list_task: Task::ready(()),
@@ -172,9 +175,9 @@ impl FilesView {
     }
 
     /// Another session: nothing of the one before stays.
-    pub fn show(&mut self, folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, at: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
         self.put(None, cx);
-        (self.folder, self.list, self.listed) = (folder, Self::new_list(window, cx), None);
+        (self.at, self.asked, self.list, self.listed) = (at, None, Self::new_list(window, cx), None);
         (self.list_task, self.listing, self.list_again) = (Task::ready(()), false, false);
         (self.wanted, self.browsing, self.source) = (None, false, false);
         (self.file_task, self.reading) = (Task::ready(()), None);
@@ -182,7 +185,7 @@ impl FilesView {
     }
 
     pub fn here(&self) -> bool {
-        self.folder.is_some()
+        self.at.is_some()
     }
 
     pub fn open(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,8 +204,12 @@ impl FilesView {
 
     /// Reads the list and the file again. The place in both stays.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(folder) = self.folder.clone() else { return };
+        let Some(at) = self.at.clone() else { return };
         self.read(window, cx);
+        if at.folder().is_none() && self.listed == Some(Ok(())) && self.asked.is_some_and(|asked| asked.elapsed() < AGAIN) {
+            return;
+        }
+        self.asked = Some(Instant::now());
         // Starting over each time would never finish while an agent writes quickly.
         if self.listing {
             self.list_again = true;
@@ -212,11 +219,8 @@ impl FilesView {
         let (backend, before) = (self.shared.backend.clone(), self.list.0.read(cx).delegate().tree.clone());
         self.list_task = cx.spawn_in(window, async move |this, cx| {
             let list = async move {
-                if !folder.is_dir() {
-                    return Err(GONE.to_string());
-                }
-                let paths = backend.files(HERE, &folder.to_string_lossy())?;
-                Ok((paths != before.paths).then(|| (is_full(&paths), Arc::new(Tree::new(paths)))))
+                let paths = at.list(&backend)?;
+                Ok::<_, String>((paths != before.paths).then(|| (is_full(&paths), Arc::new(Tree::new(paths)))))
             };
             let list = cx.background_spawn(list).await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -262,7 +266,7 @@ impl FilesView {
 
     /// Reads the chosen file, when it is another one or changed since. An answer about an earlier one is never shown.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(folder), Some((path, _))) = (self.folder.clone(), self.wanted.clone()) else { return };
+        let (Some(at), Some((path, _))) = (self.at.clone(), self.wanted.clone()) else { return };
         if let Some((reading, again)) = &mut self.reading
             && *reading == path
         {
@@ -273,7 +277,7 @@ impl FilesView {
         let known = self.next.as_ref().or(self.shown.as_ref()).filter(|shown| shown.path == path).map(|shown| shown.stamp);
         self.file_task = cx.spawn_in(window, async move |this, cx| {
             let of = path.clone();
-            let ready = cx.background_spawn(async move { ready(&folder, &of, known) }).await;
+            let ready = cx.background_spawn(async move { ready(&at, &of, known) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let again = this.reading.take().is_some_and(|(_, again)| again);
                 match ready {
@@ -295,7 +299,7 @@ impl FilesView {
         let place = before.and_then(|shown| if let Body::Lines(lines) = &shown.body { lines.diff.read(cx).top_visible_line(DiffSide::Modified) } else { None });
         let (line, same) = (self.wanted.as_ref().and_then(|(_, line)| *line), before.is_some());
         let body = match ready {
-            Ready::Nothing(why) => Body::Nothing(why),
+            Ready::Nothing(why) => Body::Nothing(why.into()),
             Ready::Picture(picture) => Body::Picture(picture),
             Ready::Lines { file, covers, digits, cut, prose } => {
                 let diff = cx.new(|cx| {
@@ -309,7 +313,7 @@ impl FilesView {
                     diff
                 });
                 let prose = prose.map(|text| {
-                    self.rich.files.update(cx, |files, cx| files.within(self.folder.clone(), path.clone(), cx));
+                    self.rich.files.update(cx, |files, cx| files.within(self.at.clone(), path.clone(), cx));
                     (cx.new(|cx| TextViewState::markdown(&text, cx).hit_testable(true)), SharedString::from(text))
                 });
                 self.colored = Some(cx.observe_in(&diff, window, |this, _, window, cx| this.arrive(window, cx)));
@@ -395,15 +399,16 @@ impl FilesView {
             button.selected(layout.wrap).toggled(layout.wrap).on_click(cx.listener(|this, _, _, cx| this.wrap(cx)))
         });
         let says = if places::has_code() { "Open in VS Code".into() } else { format!("Show in {}", places::FILES) };
-        let out = parts::icon("open-in", Lucide::ArrowUpRight, says).on_click(cx.listener(|this, _, window, cx| {
-            let (Some(folder), Some((path, line))) = (this.folder.clone(), this.wanted.clone()) else { return };
+        // A program here cannot open what is on another computer.
+        let out = self.at.as_ref().and_then(Root::folder).is_some().then(|| parts::icon("open-in", Lucide::ArrowUpRight, says).on_click(cx.listener(|this, _, window, cx| {
+            let (Some(Root::Here(folder)), Some((path, line))) = (this.at.clone(), this.wanted.clone()) else { return };
             cx.spawn_in(window, async move |_, cx| {
                 if let Some(file) = cx.background_spawn(async move { find(&folder, &path) }).await {
                     let _ = cx.update(|window, cx| places::open_file(file, line, window, cx));
                 }
             })
             .detach();
-        }));
+        })));
         let wide = self.width >= theme::WITH_FILE_LIST;
         let says = if wide && layout.file_list { "Hide the list of files" } else { "Show the list of files" };
         let list = parts::icon("file-list", Lucide::ListTree, says).when(wide, |b| b.selected(layout.file_list).toggled(layout.file_list));
@@ -416,13 +421,13 @@ impl FilesView {
                 this.browse(window, cx);
             }
         }));
-        let buttons = h_flex().flex_none().gap(px(2.)).children(wrap).child(list).children(source).child(out);
+        let buttons = h_flex().flex_none().gap(px(2.)).children(wrap).child(list).children(source).children(out);
         h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::PANEL_SIDE).pr(theme::NEAR).gap(px(10.)).child(title).child(buttons)
     }
 
     fn body(&self, shown: &Shown, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match &shown.body {
-            Body::Nothing(why) => note(None, *why, cx).into_any_element(),
+            Body::Nothing(why) => note(None, why.clone(), cx).into_any_element(),
             Body::Picture(picture) => {
                 let picture = img(picture.clone()).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown).rounded(theme::SURFACE_RADIUS);
                 let label = SharedString::from(shown_path(&shown.path));
@@ -497,12 +502,9 @@ fn go_to(diff: &mut DiffState, line: usize, cx: &mut Context<DiffState>) {
 }
 
 /// None when it is as it was. Not on the window's thread.
-fn ready(folder: &Path, path: &str, known: Option<Stamp>) -> Option<(Stamp, Ready)> {
-    let stamp = stamp(folder, path);
-    if known == Some(stamp) {
-        return None;
-    }
-    let ready = match read(folder, path) {
+fn ready(at: &Root, path: &str, known: Option<Stamp>) -> Option<(Stamp, Ready)> {
+    let (stamp, shown) = at.read(path, known)?;
+    let ready = match shown {
         agentmind_desktop::files::Shown::Nothing(why) => Ready::Nothing(why),
         agentmind_desktop::files::Shown::Picture(picture) => Ready::Picture(picture),
         agentmind_desktop::files::Shown::Text(diff) => {

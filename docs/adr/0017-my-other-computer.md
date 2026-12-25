@@ -13,6 +13,7 @@ Only the computer that receives the words can say so, after a question, and it k
 ## Consequences
 
 - Whoever controls the other computer has the same power over the agents here as the person has. The question says that in plain words.
+- That computer also opens the files below the folders of the sessions here, to read only: the list, the text without its secrets, and pictures. It could have had an agent here read them out anyway. A path counts only below the folder, also through links, and this computer finds it, never the one that asks. A teammate's computer gets the changed files and nothing more.
 - The rights are those of the moment in which the follow-up goes. When the person takes "My device" back, one that still waits goes by the rules for teammates.
 - What an agent there writes with `agentmind tell` keeps its note, because no person typed it. Commands with `/` still go only to a session on the same computer.
 - For teammates nothing changed for the agent. In the conversation a person sees only the words and "From" with the name, below the message.

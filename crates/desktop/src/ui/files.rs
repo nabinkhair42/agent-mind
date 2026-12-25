@@ -1,10 +1,10 @@
-//! The files and pictures that an agent names in its text. Only what lies below the session's folder on this computer is
-//! ever read or opened, and nothing is fetched from the network.
+//! The files and pictures that an agent names in its text. Only what lies below the session's folder is ever read or
+//! opened, on this computer or on another one of the same person, and nothing is fetched from the internet.
 
 use super::secret;
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
-use agentmind_desktop::files::{self, Kind, LONGEST, Named};
+use agentmind_desktop::files::{self, Kind, LONGEST, Named, Root};
 use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
@@ -12,7 +12,6 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,14 +40,14 @@ pub struct PictureRead(pub Option<i64>);
 /// What the texts of the open session can name.
 #[derive(Default)]
 pub struct Files {
-    /// None for a session on another computer, whose files are not here.
-    folder: Option<PathBuf>,
+    /// None for a session whose folder is not known.
+    at: Option<Root>,
     /// The file that the text itself is, or nothing.
     from: String,
     /// What the session changed, as the graph names it.
     changed: Vec<String>,
-    /// What the pointer was on, and whether it is there.
-    there: HashMap<String, bool>,
+    /// What the pointer was on: its path below the folder when it is there, or why nobody can know.
+    there: HashMap<String, Result<Option<String>, String>>,
     /// None while it is read, and for good when it cannot be shown.
     pictures: HashMap<String, Option<Picture>>,
     /// The teammate's computer that the session is on.
@@ -78,17 +77,17 @@ impl EventEmitter<PictureRead> for Files {}
 
 impl Files {
     /// `computer` is the name of the teammate's computer that the session is on.
-    pub fn open(&mut self, folder: Option<PathBuf>, computer: Option<String>, cx: &mut Context<Self>) {
+    pub fn open(&mut self, at: Option<Root>, computer: Option<String>, cx: &mut Context<Self>) {
         let sent = std::mem::take(&mut self.sent).into_values().flatten().flatten().flatten();
         for picture in self.pictures.drain().filter_map(|(_, picture)| picture?.image).chain(sent) {
             cx.drop_image(picture, None);
         }
-        *self = Self { folder, computer, ..Self::default() };
+        *self = Self { at, computer, ..Self::default() };
     }
 
     /// The text is a file itself, which names others beside it.
-    pub fn within(&mut self, folder: Option<PathBuf>, from: String, cx: &mut Context<Self>) {
-        self.open(folder, None, cx);
+    pub fn within(&mut self, at: Option<Root>, from: String, cx: &mut Context<Self>) {
+        self.open(at, None, cx);
         self.from = from;
     }
 
@@ -97,32 +96,34 @@ impl Files {
     }
 
     fn changes_of(&self, path: &str) -> Option<&String> {
-        files::among(&self.changed, Some(self.folder.as_deref()?), path)
+        // The folder of another computer is not known here, so a whole path is one of its files only once it said so.
+        let found = self.there.get(path).and_then(|there| there.as_ref().ok()?.as_deref());
+        files::among(&self.changed, self.at.as_ref()?.folder(), found.unwrap_or(path))
     }
 
     fn opens(&self, path: &str) -> bool {
-        self.changes_of(path).is_some() || self.there.get(path) == Some(&true)
+        self.changes_of(path).is_some() || matches!(self.there.get(path), Some(Ok(Some(_))))
     }
 
     /// What a click does, in words.
     fn says(&self, path: &str) -> String {
         match self.there.get(path) {
-            _ if self.folder.is_none() => "On another device".into(),
             _ if self.changes_of(path).is_some() => "Show its changes".into(),
-            Some(true) => "Show the file".into(),
-            Some(false) => "Not in the folder of this session".into(),
+            Some(Ok(Some(_))) => "Show the file".into(),
+            Some(Ok(None)) => "Not in the folder of this session".into(),
+            Some(Err(why)) => why.clone(),
             None => String::new(),
         }
     }
 
     /// The pointer came to it.
     fn look(&mut self, path: String, cx: &mut Context<Self>) {
-        let (Some(folder), from) = (self.folder.clone(), self.from.clone()) else { return };
+        let (Some(at), from) = (self.at.clone(), self.from.clone()) else { return };
         cx.spawn(async move |this, cx| {
-            let (of, asked) = (folder.clone(), path.clone());
-            let there = cx.background_spawn(async move { files::find_from(&of, &from, &asked).is_some() }).await;
+            let (of, asked) = (at.clone(), path.clone());
+            let there = cx.background_spawn(async move { of.find(&from, &asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.folder == Some(folder) && this.there.insert(path, there) != Some(there) {
+                if this.at == Some(at) && this.there.insert(path, there.clone()) != Some(there) {
                     cx.notify();
                 }
             });
@@ -134,13 +135,19 @@ impl Files {
         if let Some(path) = self.changes_of(&path).cloned() {
             return cx.emit(ShowChanged(path));
         }
-        let (Some(folder), from) = (self.folder.clone(), self.from.clone()) else { return };
+        let (Some(at), from) = (self.at.clone(), self.from.clone()) else { return };
         cx.spawn(async move |this, cx| {
-            let of = folder.clone();
-            let found = cx.background_spawn(async move { files::find_from(&of, &from, &path) }).await;
+            let (of, asked) = (at.clone(), path.clone());
+            let found = cx.background_spawn(async move { of.find(&from, &asked) }).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(path) = found.filter(|_| this.folder == Some(folder)) {
-                    cx.emit(ShowFile { path, line });
+                if this.at != Some(at) {
+                    return;
+                }
+                this.there.insert(path.clone(), found.clone());
+                match (this.changes_of(&path).cloned(), found) {
+                    (Some(path), _) => cx.emit(ShowChanged(path)),
+                    (None, Ok(Some(path))) => cx.emit(ShowFile { path, line }),
+                    _ => cx.notify(),
                 }
             });
         })
@@ -156,14 +163,14 @@ impl Files {
 
     fn read(&mut self, url: &str, cx: &mut Context<Self>) {
         let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
-        let (Some(folder), Some(named), from) = (self.folder.clone(), named, self.from.clone()) else { return };
+        let (Some(at), Some(named), from) = (self.at.clone(), named, self.from.clone()) else { return };
         let (url, asked) = (url.to_string(), Instant::now());
         self.pictures.entry(url.clone()).or_default();
         cx.spawn(async move |this, cx| {
-            let of = folder.clone();
-            let image = cx.background_spawn(async move { pictures::read(&files::find(&of, &files::find_from(&of, &from, &named.path)?)?, LONGEST) }).await;
+            let of = at.clone();
+            let image = cx.background_spawn(async move { of.picture(&from, &named.path) }).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(image) = image.filter(|_| this.folder == Some(folder)) else { return };
+                let Some(image) = image.filter(|_| this.at == Some(at)) else { return };
                 let size = image.size(0).map(|side| px(side.0 as f32));
                 this.pictures.insert(url, Some(Picture { size, image: Some(image), drawn: asked }));
                 this.forget(asked, cx);
@@ -516,6 +523,7 @@ mod tests {
     use super::*;
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
+    use std::path::PathBuf;
 
     #[gpui_kit::test]
     fn only_pictures_below_the_folder_are_shown(cx: &mut TestAppContext) {
@@ -528,14 +536,14 @@ mod tests {
         let files = cx.update(|cx| cx.new(|_| Files::default()));
         let mut shown = |folder: Option<PathBuf>, url: &str| {
             files.update(cx, |files, cx| {
-                files.open(folder, None, cx);
+                files.open(folder.map(Root::Here), None, cx);
                 files.prepare(url, cx);
             });
             cx.run_until_parked();
             files.update(cx, |files, cx| files.picture(url, cx).map(|(size, _)| size))
         };
         assert_eq!(shown(Some(folder.clone()), "in.png"), Some(size(px(40.), px(20.))));
-        assert_eq!(shown(None, "in.png"), None, "on another device");
+        assert_eq!(shown(None, "in.png"), None, "no folder is known");
         for url in ["../out.png", "https://a.example/in.png", "file:///in.png", "data:image/png;base64,AA==", "none.png"] {
             assert_eq!(shown(Some(folder.clone()), url), None, "{url}");
         }

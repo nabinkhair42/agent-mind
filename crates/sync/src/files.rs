@@ -2,7 +2,7 @@
 //! holds up nothing else. The bytes come after a message on the same stream, in pieces.
 
 use crate::contact::{cut, receive, send, why_closed, why_not};
-use crate::questions::{Ask, Delivery, News, check, clean, question, said};
+use crate::questions::{Ask, Delivery, News, ONLY_MINE, check, clean, question, said};
 use crate::{ASK, Error, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::{Attached, LARGEST_ALL, LARGEST_FILE, MOST_SHOWN};
 use agentmind::pictures::LARGEST;
@@ -10,13 +10,35 @@ use agentmind::store::held;
 use agentmind::team::Peer;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime};
 use tokio::time::timeout;
 
 /// Each piece has a minute, so a slow connection can still carry a large file.
 const PIECE: usize = 128 * 1024;
 /// Until the other computer takes a file. It can still be busy with another one from here.
 const TURN: Duration = Duration::from_secs(10 * 60);
+/// A file below a session's folder, for the same person on another computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Opened {
+    /// When it was changed last, and its size.
+    pub stamp: Option<(SystemTime, u64)>,
+    pub what: What,
+    #[serde(skip)]
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum What {
+    /// As it was when it was asked for before.
+    Same,
+    /// As a diff in which nothing changed, already through the filter for secrets.
+    Text { cut: bool },
+    Picture,
+    /// Why there is nothing to see.
+    Nothing(String),
+}
+
 /// What stands beside a file that an older AgentMind cannot take or show.
 pub const NEEDS_NEW: &str = "Needs the new AgentMind there";
 
@@ -95,6 +117,43 @@ impl Team {
         let got = got.map_err(|_| cut(why_closed(&conn, &peer), &peer.name));
         conn.close(VarInt::from_u32(0), b"");
         got?.map_err(|why| said(&peer.name, &why).into())
+    }
+
+    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
+    pub async fn open_file(&self, computer: &str, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Res<Opened> {
+        let ask = Ask::OpenFile { session: session.into(), path: path.into(), known };
+        check(&ask)?;
+        let (conn, peer) = self.connect(computer, ASK).await?;
+        let got: Res<Result<Opened, String>> = async {
+            let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
+            send(&mut tx, &clean(&ask)?).await?;
+            let (mut file, size): (Opened, u64) = match receive(&mut rx, MAX_SHORT, TURN).await? {
+                Ok(file) => file,
+                Err(why) => return Ok(Err(why)),
+            };
+            if size > LARGEST_FILE {
+                return Ok(Err("the file is too large".into()));
+            }
+            file.bytes = read(&mut rx, size).await?;
+            Ok(Ok(file))
+        }
+        .await;
+        let got = got.map_err(|_| cut(why_closed(&conn, &peer), &peer.name));
+        conn.close(VarInt::from_u32(0), b"");
+        got?.map_err(|why| said(&peer.name, &why).into())
+    }
+
+    /// The other side of `open_file`.
+    pub(crate) async fn show_file(&self, tx: &mut SendStream, (session, path): (String, String), known: Option<(SystemTime, u64)>, peer: Peer) -> Res<()> {
+        let turn = held(&self.carrying).entry((peer.id.clone(), false)).or_default().clone();
+        let _one_at_a_time = turn.lock().await;
+        let handler = self.handler.clone();
+        let file = tokio::task::spawn_blocking(move || if handler.trusts(&peer) { handler.open_file(&session, &path, known) } else { Err(ONLY_MINE.into()) }).await?;
+        send(tx, &clean(&file.as_ref().map(|file| (file, file.bytes.len())))?).await?;
+        match file {
+            Ok(file) => write(tx, &file.bytes).await,
+            Err(_) => Ok(()),
+        }
     }
 
     /// The other side of `pictures`.

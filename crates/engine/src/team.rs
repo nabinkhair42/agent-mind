@@ -2,6 +2,7 @@
 
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
+use crate::files;
 use crate::graph;
 use agentmind::attached::{self, Attached};
 use agentmind::models::{Choice, Model};
@@ -12,13 +13,13 @@ use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, Work, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{JoinHandle, block_in_place};
@@ -516,6 +517,19 @@ impl Handler for Here {
 
     fn files(&self, folder: &str) -> Reply<Vec<String>> {
         changes::files(folder.as_ref()).map_err(text)
+    }
+
+    fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+        let folder = app::folder(&self.store, &own(session))?;
+        if folder.is_dir() { changes::files(&folder).map_err(text) } else { Err(app::GONE.into()) }
+    }
+
+    fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        Ok(files::find_from(&app::folder(&self.store, &own(session))?, from, path))
+    }
+
+    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        Ok(files::opened(&app::folder(&self.store, &own(session))?, path, known))
     }
 
     fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {

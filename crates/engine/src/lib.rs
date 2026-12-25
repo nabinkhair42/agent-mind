@@ -2,6 +2,7 @@
 
 mod agents;
 pub mod app;
+pub mod files;
 pub mod graph;
 pub mod import;
 pub mod live;

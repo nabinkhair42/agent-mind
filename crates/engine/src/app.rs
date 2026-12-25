@@ -32,11 +32,13 @@ pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Delivery, Near, Network};
+pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 pub type Reply<T> = Result<T, String>;
 
@@ -706,6 +708,31 @@ impl App {
         }
         self.newer(computer)?;
         self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
+    }
+
+    /// The files below the folder of a session, which can be on another computer of the same person. Like `files`.
+    pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.takes_files(&computer)?;
+                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable)
+            }
+            None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
+        }
+    }
+
+    /// What a text in the file `from` of a session on another computer names, as the path of a file below its folder.
+    pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
+        self.takes_files(&computer)?;
+        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
+    }
+
+    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
+    pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
+        self.takes_files(&computer)?;
+        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
     }
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.

@@ -2,6 +2,7 @@
 
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
+use crate::files::Opened;
 use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
@@ -34,6 +35,7 @@ pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
+pub(crate) const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
@@ -200,6 +202,17 @@ pub trait Handler: Send + Sync + 'static {
     fn pictures(&self, _message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// The files below a session's folder, like `files`. This and the next two are asked for computers that it trusts only.
+    fn session_files(&self, _session: &str) -> Result<Vec<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What a text in the file `from`, or in the session when that is empty, names: the path of a file below the folder.
+    fn find_file(&self, _session: &str, _from: &str, _path: &str) -> Result<Option<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    fn open_file(&self, _session: &str, _path: &str, _known: Option<(SystemTime, u64)>) -> Result<Opened, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
     fn fate(&self, _queued: &str, _sender: &Peer) -> Fate {
         Fate::Waits
@@ -276,6 +289,11 @@ pub(crate) enum Ask {
     Give { file: Attached },
     /// The answer has their sizes, and their bytes follow.
     Pictures { message: String },
+    /// Only for a computer that `takes_files`, like the next two.
+    SessionFiles { session: String },
+    FindFile { session: String, from: String, path: String },
+    /// The bytes follow the answer.
+    OpenFile { session: String, path: String, known: Option<(SystemTime, u64)> },
     /// Only for a computer that `answers`.
     Question { session: String, text: String },
 }
@@ -380,6 +398,16 @@ impl Team {
         self.ask(computer, &Ask::Files { folder: folder.into() }).await
     }
 
+    /// The files below the folder of a session there.
+    pub async fn session_files(&self, computer: &str, session: &str) -> Res<Vec<String>> {
+        self.ask(computer, &Ask::SessionFiles { session: session.into() }).await
+    }
+
+    /// See `Handler::find_file`.
+    pub async fn find_file(&self, computer: &str, session: &str, from: &str, path: &str) -> Res<Option<String>> {
+        self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
+    }
+
     /// Moves a follow-up that waits on the other computer: before another one from here, or behind them all. Both are named
     /// by their requests. Doing it twice changes nothing.
     pub async fn move_follow_up(&self, computer: &str, request: &str, before: Option<&str>) -> Res<()> {
@@ -462,6 +490,10 @@ impl Team {
                 }
                 Ok(()) if let Ask::Pictures { message } = ask => {
                     self.show(&mut tx, message, &peer).await?;
+                    continue;
+                }
+                Ok(()) if let Ask::OpenFile { session, path, known } = ask => {
+                    self.show_file(&mut tx, (session, path), known, peer).await?;
                     continue;
                 }
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
@@ -597,6 +629,9 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             }
             serde_json::to_value(handler.files(&folder)?)
         }
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } if !handler.trusts(peer) => return Err(ONLY_MINE.into()),
+        Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session)?),
+        Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
         Ask::Move { request, before } => {
             // Only this teammate's own requests are found.
             let queued = |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
@@ -667,8 +702,11 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
+        Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
+        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
+        Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } => return Err("The request is not valid.".into()),
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

@@ -63,9 +63,9 @@ pub fn small(button: Button) -> Button {
 
 /// A button that starts something. While that runs, its icon is a spinner of the same size, and it cannot be pressed again.
 pub fn starts(button: Button, icon: impl Into<Icon>, running: bool) -> Button {
-    // An icon has more space of its own than a letter.
-    let closer = |icon: Icon| icon.ml(px(-2.));
-    if running { button.icon(turning(closer(IconName::LoaderCircle.into()))).loading(true) } else { button.icon(closer(icon.into())) }
+    // An icon has more space of its own than a letter. The button would cut off what is moved out of its content.
+    let button = button.pl(theme::BUTTON_SIDE - px(2.));
+    if running { button.icon(turning(IconName::LoaderCircle.into())).loading(true) } else { button.icon(icon.into()) }
 }
 
 fn turning(icon: Icon) -> Spinner {

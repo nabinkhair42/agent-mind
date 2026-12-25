@@ -216,7 +216,8 @@ fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoEleme
 fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (role, color) = if note.is_ok() { (Role::Status, theme.muted_foreground) } else { (Role::Alert, theme::danger(theme)) };
-    div().id(about).role(role).text_color(color).child(note.unwrap_or_else(|why| why))
+    let words = Some(note.unwrap_or_else(|why| why)).filter(|words| !words.is_empty()); // An empty line would be as high as one with words.
+    div().id(about).role(role).text_color(color).children(words)
 }
 
 fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, _: &App) -> Button {

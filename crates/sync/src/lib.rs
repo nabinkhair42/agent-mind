@@ -12,7 +12,7 @@ mod invites;
 mod nearby;
 mod questions;
 
-pub use files::NEEDS_NEW;
+pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, Paused, RETRY, Work};

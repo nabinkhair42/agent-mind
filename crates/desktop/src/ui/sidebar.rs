@@ -2,7 +2,7 @@
 
 use super::session_menu::{self, Asked, What};
 use super::settings::Page;
-use super::menu::{CheckForUpdates, RestartToUpdate, Shortcuts};
+use super::menu::{RestartToUpdate, Shortcuts};
 use super::parts::{self, Tone, sign};
 use super::preview::{card, here};
 use super::updates::{self, State};
@@ -481,28 +481,25 @@ impl Sidebar {
         });
         let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
         let settings = settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx));
-        h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).child(self.update_button(cx))
+        h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).children(self.update_button(cx))
     }
 
-    /// Looks for a newer version, shows how far that is, and starts it. General says the rest.
-    fn update_button(&self, cx: &App) -> impl IntoElement + use<> {
+    /// Only while there is a newer version: how far it is, and starts it. General says the rest.
+    fn update_button(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let (updates, quiet) = (self.shared.updates.read(cx), theme::label(cx.theme()));
+        if !updates.is_out() {
+            return None;
+        }
         let ready = updates.waiting().map(|version| format!("Restart to update to AgentMind {version}"));
-        let running = matches!(updates.state, State::Checking | State::Loading(..));
-        let found = ready.is_some() || matches!(updates.state, State::Found(_));
-        let words = match &ready {
-            Some(words) => words.clone(),
-            None if running || found => updates.words().unwrap_or_default(),
-            None => "Check for updates".into(),
-        };
-        let restart = ready.is_some();
+        let (running, restart) = (matches!(updates.state, State::Loading(..)), ready.is_some());
+        let words = ready.unwrap_or_else(|| updates.words().unwrap_or_default());
         let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words).loading(running);
         let button = button.when(running, |button| button.icon(parts::spinner(theme::ICON, quiet))).on_click(move |_, window, cx| {
-            let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(CheckForUpdates) };
+            let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(OpenSettings) };
             window.dispatch_action(act, cx)
         });
-        let dot = found.then(|| div().absolute().top(px(4.)).right(px(4.)).child(sign(Tone::You, cx)));
-        div().relative().flex_none().child(button).children(dot)
+        let dot = (!running).then(|| div().absolute().top(px(4.)).right(px(4.)).child(sign(Tone::You, cx)));
+        Some(div().relative().flex_none().child(button).children(dot))
     }
 }
 
