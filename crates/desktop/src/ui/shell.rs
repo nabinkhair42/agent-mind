@@ -231,13 +231,15 @@ impl Shell {
             self.shared.save_kept(cx);
         }
         self.sessions = self.shared.kept().named(&overview.sessions);
+        // The page can still show a session that left the lists with its computer.
+        let all = [&self.sessions[..], &self.shared.kept().named(&overview.apart)].concat();
         self.shared.sessions.replace(self.sessions.clone());
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
         self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));
         self.arrange(cx);
         if let Some(session) = &self.session {
-            session.update(cx, |session, cx| session.update(&self.sessions, window, cx));
+            session.update(cx, |session, cx| session.update(&all, window, cx));
         }
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.show(self.sessions.clone(), cx));
@@ -252,7 +254,7 @@ impl Shell {
 
     fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
-        let Some(session) = overview.sessions.iter().find(|s| s.id == *id).cloned() else { return };
+        let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.id == *id).cloned() else { return };
         match what {
             What::Rename => return self.rename(session, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),

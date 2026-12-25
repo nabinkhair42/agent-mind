@@ -563,11 +563,11 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.remove(&team[1].id).unwrap();
     assert_eq!(app.computers().len(), 1);
     assert!(changes.recv_timeout(Duration::from_secs(2)).is_ok(), "the board is told to look again");
-    until(5, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
+    until(5, &|find| find(&theirs).is_none());
     let ana = other.computers()[1].id.clone();
     assert!(until_true(10, &|| other.link(&ana) == Link::Removed));
     assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
-    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Elsewhere));
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_none());
     assert!(!got().contains("hello"));
     drop(other);
 

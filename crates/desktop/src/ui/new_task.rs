@@ -176,7 +176,7 @@ impl NewTask {
             let row = |c: &Computer| Choice {
                 id: c.id.clone(),
                 name: c.name.clone().into(),
-                note: (!c.online).then(|| "Offline".into()),
+                note: (!c.online).then(|| if self.shared.backend.link(&c.id).apart() { "Not connected" } else { "Offline" }.into()),
                 icon: icons::computer(c.id == HERE),
                 disabled: !c.online,
             };

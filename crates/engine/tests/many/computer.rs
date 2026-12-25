@@ -1,7 +1,7 @@
 //! What run.sh needs on each made-up computer and the `agentmind` command does not offer: made-up sessions, stand-in
 //! agents, an engine that sends follow-ups or uses a relay of our own, and a comparison of all graphs.
 
-use agentmind_engine::app::{App, HERE};
+use agentmind_engine::app::{App, HERE, Nearby, Step};
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 use iroh::endpoint::presets;
@@ -300,6 +300,8 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             let found = app.computers().into_iter().find(|c| c.name == *name).ok_or("no such computer")?;
             app.remove(&found.id).map(|()| "removed".into())?
         }
+        // As two people do it: this one looks until it sees a computer of this name, then calls it or waits for its call.
+        ["find", name, part @ ("call" | "wait"), limit] => find(app, name, *part == "call", Duration::from_secs(number(limit)))?,
         ["stop"] => {
             app.stop();
             exit(0)
@@ -320,6 +322,36 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
         ["flood", me, first, last, limit] => flood(app, me, number(first)..=number(last), Duration::from_secs(number(limit)))?,
         _ => return Err("unknown order".into()),
     })
+}
+
+fn find(app: &App, name: &str, calls: bool, limit: Duration) -> Res<String> {
+    let looking = app.look_nearby()?;
+    let (begun, mut steps) = (Instant::now(), Vec::new());
+    let mut wait = |what: &str, done: &dyn Fn(&Nearby) -> bool| {
+        loop {
+            let now = looking.now();
+            if done(&now) {
+                steps.push(format!("{what} after {:.1} s", begun.elapsed().as_secs_f32()));
+                return Ok(now);
+            }
+            if matches!(now.step, Step::Failed(_)) || begun.elapsed() > limit {
+                return Err(format!("not {what}, {}: {now:?}", steps.join(", ")));
+            }
+            sleep(BLINK);
+        }
+    };
+    let row = |now: &Nearby| now.found.iter().find(|row| row.name == name).cloned();
+    let id = row(&wait("found", &|now| row(now).is_some())?).ok_or("it left")?.id;
+    if calls {
+        looking.connect(&id);
+    } else {
+        wait("called", &|now| row(now).is_some_and(|row| row.calls))?;
+        looking.compare(&id);
+    }
+    let Step::Comparing { digits, .. } = wait("compared", &|now| matches!(now.step, Step::Comparing { .. }))?.step else { return Err("no digits".into()) };
+    looking.answer(true);
+    wait("connected", &|now| matches!(now.step, Step::Connected { .. }))?;
+    Ok(format!("{digits} {}", steps.join(", ")))
 }
 
 fn graph_id(app: &App, session: &str) -> Res<String> {

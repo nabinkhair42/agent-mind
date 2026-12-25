@@ -7,6 +7,7 @@ use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+use agentmind::team::from_computer;
 pub use agentmind::turns::Rights;
 use agentmind::turns::Why;
 pub use agentmind::worktree::Worktree;
@@ -363,15 +364,16 @@ impl Graph {
         Ok(sessions)
     }
 
-    /// Stops any search still running: only the newest one matters.
-    pub fn search(&self, query: &str) -> Result<Vec<Found>> {
+    /// Stops any search still running: only the newest one matters. `apart` has the numbers of the computers whose sessions
+    /// are left out.
+    pub fn search(&self, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
         let turn = self.latest_search.fetch_add(1, Ordering::SeqCst) + 1;
         self.stop_search.interrupt();
         let finder = held(&self.finder);
         if turn != self.latest_search.load(Ordering::SeqCst) {
             return Ok(Vec::new());
         }
-        search(&finder.conn, query)
+        search(&finder.conn, query, apart)
     }
 }
 
@@ -796,7 +798,7 @@ fn marked(name: &str, query: &str) -> String {
 }
 
 /// Sessions with matching commits or files, newest first, then those with matching messages, best first.
-fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
+fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
     // shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only
     // weaker ones, look up the session of every match if that is ever missed.
     const NAMES: usize = 1_000;
@@ -813,6 +815,7 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
         count: usize,
     }
     let (mut order, mut found): (Vec<String>, HashMap<String, Matches>) = Default::default();
+    let left_out = |session: &str| from_computer(session).is_some_and(|n| apart.contains(&n));
 
     // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
     // rare one never reads the table.
@@ -829,6 +832,9 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
     while let Some(row) = rows.next()? {
         read += 1;
         let session: String = row.get(0)?;
+        if left_out(&session) {
+            continue;
+        }
         if !found.contains_key(&session) {
             if order.len() == 10 {
                 continue;
@@ -858,7 +864,7 @@ fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
     while let Some(row) = rows.next()? {
         read += 1;
         let session = row.get_ref(2)?.as_str()?;
-        if best.len() == 50 && !found.contains_key(session) {
+        if left_out(session) || best.len() == 50 && !found.contains_key(session) {
             continue;
         }
         let matches = found.entry(session.into()).or_default();
@@ -1047,7 +1053,7 @@ mod tests {
         assert!(new.len() > 60);
         assert_eq!(new, old);
         for (query, want) in wanted {
-            let hits = graph.search(query).unwrap().into_iter().flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
+            let hits = graph.search(query, &HashSet::new()).unwrap().into_iter().flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
             assert_eq!(hits.filter(|(_, h)| h.message.is_none()).map(|(s, h)| (s, h.text.replace(['\u{2}', '\u{3}'], ""))).collect::<Vec<_>>(), want, "{query}");
         }
     }
@@ -1122,7 +1128,7 @@ mod tests {
         drop(store);
         // Many messages of sub-agents, and still only sessions here.
         assert_eq!(graph.sessions(&live).unwrap().len(), 3);
-        assert_eq!(graph.search("coupons").unwrap()[0].more, Some(148));
+        assert_eq!(graph.search("coupons", &HashSet::new()).unwrap()[0].more, Some(148));
     }
 
     #[test]
@@ -1299,7 +1305,7 @@ mod tests {
     #[test]
     fn search_finds_messages_commits_and_half_typed_words() {
         let graph = graph("search");
-        let found = graph.search("coup").unwrap();
+        let found = graph.search("coup", &HashSet::new()).unwrap();
         // The commit, and two of the 150 messages.
         assert_eq!((found.len(), found[0].session.as_str(), found[0].more), (1, "session:a", Some(148)));
         let hits = &found[0].hits;
@@ -1308,9 +1314,9 @@ mod tests {
         assert!(hits[0].text.ends_with("Add \u{2}coupons\u{3}"), "{}", hits[0].text);
         assert_eq!(marked("src/Cart.rs, cartons and Übercart", "cart"), "src/\u{2}Cart\u{3}.rs, \u{2}cartons\u{3} and Über\u{2}cart\u{3}");
         // Number 7, and 70 to 79.
-        assert_eq!(graph.search("note 7 coupons").unwrap()[0].more, Some(8));
+        assert_eq!(graph.search("note 7 coupons", &HashSet::new()).unwrap()[0].more, Some(8));
         for nothing in ["", "c", "\" OR *", "user", "zebra"] {
-            assert!(graph.search(nothing).unwrap().is_empty(), "{nothing}");
+            assert!(graph.search(nothing, &HashSet::new()).unwrap().is_empty(), "{nothing}");
         }
     }
 
@@ -1331,7 +1337,7 @@ mod tests {
         }
         tx.commit().unwrap();
         drop(store);
-        let found = |query: &str| graph.search(query).unwrap().iter().map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more)).collect::<Vec<_>>();
+        let found = |query: &str| graph.search(query, &HashSet::new()).unwrap().iter().map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more)).collect::<Vec<_>>();
         // Of two equal ones the newer comes first.
         assert_eq!(found("coupons"), ["session:a 3 Some(148)", "session:c 1 Some(0)", "session:b 1 Some(0)"]);
         assert_eq!(found("basket"), ["session:b 3 Some(2)"]);

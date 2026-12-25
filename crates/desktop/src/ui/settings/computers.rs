@@ -20,6 +20,13 @@ const TICK: Duration = Duration::from_secs(1);
 const COPIED: Duration = Duration::from_secs(2);
 const CONNECTED: Duration = Duration::from_secs(20);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Disconnect,
+    Reconnect,
+    Remove,
+}
+
 enum Invite {
     None,
     Making,
@@ -40,8 +47,8 @@ pub struct Computers {
     /// The button for the invite, which gets it when Cancel goes away.
     inviting: FocusHandle,
     team: Vec<Computer>,
-    /// The computer that is being removed, or why it was not.
-    removing: Option<(String, Option<String>)>,
+    /// What is being done with which computer, or why that failed.
+    doing: Option<(String, Act, Option<String>)>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
     /// Connecting to one on the same network.
@@ -111,7 +118,7 @@ impl Computers {
             rename: cx.focus_handle(),
             inviting: cx.focus_handle(),
             team: Vec::new(),
-            removing: None,
+            doing: None,
             connecting: false,
             finder,
             invite: Invite::None,
@@ -311,27 +318,41 @@ impl Computers {
             let (this, id) = (this.clone(), id.clone());
             alert
                 .title(format!("Remove {name} from the team?"))
-                .description("This is for good, on every computer of the team. It keeps what it already has, and needs a new invite to come back.")
+                .description("It leaves the whole team for good, and keeps what it already has.")
                 .confirm()
                 .ok_text("Remove")
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.remove(id.clone(), window, cx));
+                    let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
                     true
                 })
         });
     }
 
-    fn remove(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
-        self.removing = Some((id.clone(), None));
+        self.doing = Some((id.clone(), act, None));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let asked = id.clone();
-            let removed = cx.background_spawn(async move { backend.remove(&asked) }).await;
-            let failed = removed.err().map(|e| format!("It was not removed. {e}"));
+            let done = cx.background_spawn(async move {
+                match act {
+                    Act::Disconnect => backend.disconnect(&asked),
+                    Act::Reconnect => backend.reconnect(&asked),
+                    Act::Remove => backend.remove(&asked),
+                }
+            });
+            let not = match act {
+                Act::Disconnect => "It was not disconnected.",
+                Act::Reconnect => "It was not connected.",
+                Act::Remove => "It was not removed.",
+            };
+            let failed = done.await.err().map(|e| format!("{not} {e}"));
             finish(&this, failed.clone(), cx, |this, _, cx| {
-                this.removing = failed.map(|why| (id, Some(why)));
+                // The person may have begun something with another one since.
+                if this.doing.as_ref().is_some_and(|(now, ..)| *now == id) {
+                    this.doing = failed.map(|why| (id, act, Some(why)));
+                }
                 this.look(cx);
             });
         })
@@ -374,21 +395,39 @@ impl Computers {
         let now = now();
         let mut rows = vec![self.here(cx).into_any_element()];
         for (ix, other) in self.team.iter().enumerate() {
-            let (busy, failed) = match &self.removing {
-                Some((id, why)) if *id == other.id => (why.is_none(), why.clone()),
-                _ => (false, None),
+            let (busy, failed) = match &self.doing {
+                Some((id, act, why)) if *id == other.id => (why.is_none().then_some(*act), why.clone()),
+                _ => (None, None),
             };
             let link = self.shared.backend.link(&other.id);
             let (word, note) = status(other, &link, now);
-            let word = if busy { "Removing" } else { word };
-            let (this, asked) = (cx.entity().downgrade(), other.clone());
-            let remove = more(("more", ix), &other.name, cx).loading(busy).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let word = match busy {
+                Some(Act::Disconnect) => "Disconnecting",
+                Some(Act::Reconnect) => "Connecting",
+                Some(Act::Remove) => "Removing",
+                None => word,
+            };
+            let reconnect = (link == Link::Disconnected).then(|| {
+                let (id, name) = (other.id.clone(), format!("Reconnect {}", other.name));
+                parts::small(quiet_button(("reconnect", ix), "Reconnect", cx)).accessibility_label(name).loading(busy == Some(Act::Reconnect)).disabled(busy.is_some()).on_click(
+                    cx.listener(move |this, _, window, cx| this.act(id.clone(), Act::Reconnect, window, cx)),
+                )
+            });
+            let (this, asked, apart) = (cx.entity().downgrade(), other.clone(), link.apart());
+            let working = matches!(busy, Some(Act::Disconnect | Act::Remove));
+            let more = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some()).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (this, asked) = (this.clone(), asked.clone());
+                let menu = if apart { menu } else {
+                    let (this, id) = (this.clone(), asked.id.clone());
+                    menu.item(PopupMenuItem::new("Disconnect").icon(roomy(Icon::new(assets::IconName::Unplug))).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Disconnect, window, cx));
+                    }))
+                };
                 menu.item(PopupMenuItem::new("Remove").icon(roomy(Icon::new(assets::IconName::Trash))).on_click(move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.ask_to_remove(&asked, window, cx));
                 }))
             });
-            let state = h_flex().gap(theme::NEAR).child(state(word, &link, cx)).child(remove);
+            let state = h_flex().gap(theme::NEAR).children(reconnect).child(state(word, &link, cx)).child(more);
             let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
@@ -434,18 +473,18 @@ impl Computers {
             Invite::Waiting { code, made, .. } => {
                 let (age, limit) = (made.elapsed().unwrap_or_default(), only_nearby(code));
                 let code = div().px(theme::CLOSE).py(px(2.)).rounded(theme::SMALL_RADIUS).bg(theme.muted).font_family(theme.mono_font_family.clone()).child(beginning(code));
-                let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(format!("{} · keep AgentMind open on both computers", time_left(age).unwrap_or_default()));
+                let left = div().text_color(theme.muted_foreground).font_features(theme::numbers()).child(format!("{} · keep AgentMind open", time_left(age).unwrap_or_default()));
                 let shown = h_flex().flex_wrap().gap_x(theme::NEAR).gap_y(theme::TIGHT).text_size(theme::SMALL).child(code).child(left);
                 let how = match (limit, self.shared.backend.reach()) {
                     // That stays so when the internet is back.
                     (Some(limit), _) => limit,
                     // Sooner it may only not be connected yet.
-                    (None, Reach::Nearby) if age > CONNECTED => "The internet cannot be reached, so only a computer on the same network can join.",
-                    _ => "Paste it in Settings on the other computer. It works once.",
+                    (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
+                    _ => "Paste it on the other computer. It works once.",
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok("Make an invite here, then paste it in Settings on the other computer.".into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok("Paste it on the other computer.".into())), None),
         };
         let invite = v_flex().child(row("invite-note", "Invite another computer", note, button, cx)).children(shown.map(|shown| shown.pb(theme::NEAR)));
 
@@ -461,10 +500,10 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other computer.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("When the other computer made the invite.".into())),
+            false => self.join_note.clone().unwrap_or(Ok("Paste an invite from the other computer.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
-        let shares = "Computers in a team share all their sessions, directly and encrypted. What was shared cannot be taken back.";
+        let shares = "A team shares all its sessions, encrypted. What was shared cannot be taken back.";
         card("Connect a computer", None, [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()], Some(shares), cx)
     }
 }
@@ -479,7 +518,7 @@ fn computer(row: Div, icon: assets::IconName, online: bool, cx: &App) -> Div {
 
 fn state(word: &'static str, link: &Link, cx: &App) -> Div {
     let tone = match link {
-        _ if matches!(word, "Connecting" | "Removing") => Tone::Busy,
+        _ if matches!(word, "Connecting" | "Disconnecting" | "Removing") => Tone::Busy,
         _ if link.online() => Tone::Good,
         // Only a new invite helps.
         Link::Removed => Tone::You,

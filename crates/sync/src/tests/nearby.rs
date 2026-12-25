@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::nearby::*;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const TIMES: Times = Times { visible: Duration::from_secs(60), person: Duration::from_secs(20), join: Duration::from_secs(20) };
 
@@ -26,7 +26,7 @@ async fn look_as(team: &Arc<Team>, times: Times) -> Pc {
     let endpoint = loopback().await;
     let (seen, found) = mpsc::channel(1000);
     let name = shown_name(&team.name().await.unwrap());
-    let look = team.look(endpoint.clone(), name, Finder { seen: found, _task: JoinSet::new() }, times);
+    let look = team.look(endpoint.clone(), name, Finder { seen: found, calling: watch::channel(None).0, log: Default::default(), _task: JoinSet::new() }, times);
     Pc { team: team.clone(), look, endpoint, seen }
 }
 

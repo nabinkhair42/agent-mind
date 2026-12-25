@@ -13,7 +13,7 @@ use super::transcript::{OpenFile, Transcript};
 use super::{Shared, ToggleChanges, folded, header, header_side, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
-use agentmind_desktop::app::Detail;
+use agentmind_desktop::app::{Detail, Link};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -222,6 +222,10 @@ impl SessionView {
             if !matches!(self.session.state, State::Finished | State::Elsewhere) {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
             }
+            // Why its computer cannot be reached can change without the session.
+            if self.session.state == State::Elsewhere {
+                self.show_changes(window, cx);
+            }
         }
         self.follow(cx);
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
@@ -251,7 +255,17 @@ impl SessionView {
         self.unread = !self.changes_seen(window);
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
-            State::Elsewhere => Place::Elsewhere(words::computer(&self.session).unwrap_or("the computer it ran on").into()),
+            State::Elsewhere => {
+                let (backend, name) = (&self.shared.backend, words::computer(&self.session).unwrap_or("The other computer"));
+                let id = detail.computer.clone().unwrap_or_default();
+                let link = backend.link(&id);
+                let why = match link.problem(name) {
+                    Some(why) => why,
+                    None if backend.computers().iter().any(|computer| computer.id == id) => format!("Connecting to {name}."),
+                    None => format!("{name} is no longer in the team."),
+                };
+                Place::Elsewhere { why, reconnect: (link == Link::Disconnected).then_some(id) }
+            }
             _ => Place::Here,
         };
         let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());

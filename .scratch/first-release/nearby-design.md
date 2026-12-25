@@ -1,6 +1,6 @@
 # Connecting computers that are near each other
 
-Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. What is built, and how it differs from this design, stands in [issue 30](issues/30-connect-nearby.md).
+Research and design, 24 December 2026. The code was read at commit 7d085ee, and the parts about joining and removing again at 66d7e89. What is built, and how it differs from this design, stands in [issue 30](issues/30-connect-nearby.md). Since 25 December 2026 finding uses two ways at once and most texts are shorter: [ADR 0004](../../docs/adr/0004-direct-team-sync.md#computers-on-the-same-network) and `crates/desktop/src/settings.rs` have what is true now.
 
 How sure each statement is:
 

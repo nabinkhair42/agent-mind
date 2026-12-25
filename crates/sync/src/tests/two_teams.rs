@@ -336,7 +336,7 @@ async fn two_of_one_team_find_each_other_also_after_one_heard_that_the_other_doe
     // The same as above, and her refusal arrives before he joins her again.
     let old = ben.id();
     ana.db({ let old = old.clone(); move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?) }).await.unwrap();
-    ana.hang_up(&[old]);
+    ana.hang_up(&[old], REFUSED);
     hears_of_it(&ben, &[&ana]).await;
     ben.join(&invite(&ana)).await.unwrap();
     assert!(knows(&ana, &ben.id()).await);

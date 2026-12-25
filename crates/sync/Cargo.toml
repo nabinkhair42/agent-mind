@@ -9,13 +9,18 @@ agentmind = { path = "../.." }
 agentmind-changes = { path = "../changes" }
 data-encoding = "2"
 iroh = "1.7.0"
+# As in iroh. The networks of this computer.
+netdev = "0.48.1"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.11"
 swarm-discovery = "0.6.6"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6.1"
 
 [dev-dependencies]
 # With a relay that runs inside the test.
 iroh = { version = "1.7.0", features = ["test-utils"] }
-tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }

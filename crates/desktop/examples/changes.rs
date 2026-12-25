@@ -122,7 +122,7 @@ fn make(case: &str, root: &Path, data: &Path) -> Source {
     let mut source = Source { session: "session:made-up".into(), place: Place::Here, commit: None };
     match case {
         "gone" => folder = root.join("gone"),
-        "elsewhere" => source.place = Place::Elsewhere("Studio Mac".into()),
+        "elsewhere" => source.place = Place::Elsewhere { why: "Studio Mac is not connected.".into(), reconnect: Some("made up".into()) },
         "no-git" => {}
         "huge" => {
             git(root, &["init", "-q", "-b", "main"]);

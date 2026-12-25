@@ -24,7 +24,7 @@ use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -44,6 +44,8 @@ pub struct App {
 pub struct Overview {
     /// Latest activity first.
     pub sessions: Vec<Arc<Session>>,
+    /// Sessions of computers that this one is not connected to any more. No list has them, but one can be open on the page.
+    pub apart: Vec<Arc<Session>>,
     pub projects: Vec<String>,
     /// The local date, to leave it out of today's times.
     pub today: String,
@@ -96,6 +98,8 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+    /// The id of the teammate's computer it is on. None for this one.
+    pub computer: Option<String>,
 }
 
 /// What an agent did between a message and the one before it.
@@ -260,7 +264,7 @@ impl App {
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
                         _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
-                        Some(link @ (Link::Removed | Link::Stopped(_))) => link.problem(name),
+                        Some(link) if link.apart() || matches!(link, Link::Stopped(_)) => link.problem(name),
                         // What is not known does not keep anybody from writing.
                         _ => match last_open.entry(computer).or_insert_with(|| last_open_on(&store, computer)) {
                             None => None,
@@ -300,7 +304,9 @@ impl App {
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
-        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects, today })
+        let apart = apart(&computers, &removed, &near);
+        let (apart, sessions) = sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
+        Ok(Overview { sessions, apart, projects, today })
     }
 
     /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
@@ -335,12 +341,14 @@ impl App {
     }
 
     pub fn detail(&self, session: &str) -> Reply<Detail> {
+        let computer = self.elsewhere(session)?.map(|(computer, _)| computer);
         let store = self.graph()?.store();
         Ok(Detail {
             today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
+            computer,
         })
     }
 
@@ -428,7 +436,12 @@ impl App {
     }
 
     pub fn search(&self, query: &str) -> Reply<Vec<graph::Found>> {
-        self.graph()?.search(query).map_err(text)
+        let graph = self.graph()?;
+        let apart = {
+            let store = graph.store();
+            apart(&store.computers().map_err(text)?, &store.removed().map_err(text)?, &self.team.near())
+        };
+        graph.search(query, &apart).map_err(text)
     }
 
     /// Where a new task can run on a computer.
@@ -451,7 +464,7 @@ impl App {
     /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
     pub fn send(&self, session: &str, message: &str) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
-            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
+            if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
             let id = messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
@@ -638,6 +651,15 @@ impl App {
         self.name().map(|name| sync::shown_name(&name))
     }
 
+    /// Breaks the connection to a computer until `reconnect`. It stays in the team, and what it sent stays here.
+    pub fn disconnect(&self, computer: &str) -> Reply<()> {
+        self.team.change(async |team| team.disconnect(computer).await)
+    }
+
+    pub fn reconnect(&self, computer: &str) -> Reply<()> {
+        self.team.change(async |team| team.reconnect(computer).await)
+    }
+
     /// Removes a computer from the whole team for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.remove(computer).await)
@@ -720,6 +742,12 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The numbers of the computers that were removed or disconnected, here or there.
+fn apart(computers: &HashMap<i64, (String, String)>, removed: &[String], near: &[Near]) -> HashSet<i64> {
+    let apart = |id: &String| removed.contains(id) || near.iter().any(|near| near.peer.id == *id && near.link.apart());
+    computers.iter().filter(|(_, (id, _))| apart(id)).map(|(n, _)| *n).collect()
 }
 
 /// The agent of a teammate's finished session, which its computer does not name: only Codex numbers its sessions by time.

@@ -57,6 +57,8 @@ pub fn status(computer: &Computer, link: &Link, now: i64) -> (&'static str, Stri
         Link::FirstSync(percent) => ("Online", format!("Getting its sessions, {percent}%")),
         Link::Online => ("Online", synced),
         Link::Offline => ("Offline", synced),
+        Link::Disconnected => ("Disconnected", synced),
+        Link::DisconnectedThere => ("Disconnected", "Press Reconnect on that computer.".into()),
         Link::Removed => ("Removed", wrong()),
         Link::Stopped(_) => ("Not syncing", wrong()),
     }
@@ -131,21 +133,14 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// Where to look when finding fails. Nobody can tell which of the causes it is, so it claims none.
-const CHECK: &str = if cfg!(target_os = "macos") {
-    "Also check that AgentMind is on in System Settings > Privacy & Security > Local Network."
-} else if cfg!(windows) {
-    "Also check that this network is set to Private, and that Windows Firewall allows AgentMind."
-} else {
-    "Also check that your firewall lets in UDP port 5353."
-};
-
-/// What to do while this computer looks for others on the network.
-pub fn searching(found: bool, waited: Duration) -> String {
-    if found || waited < Duration::from_secs(15) {
-        return r#"Press "Look for computers" in Settings > Computers on the other computer too."#.into();
+/// What to do while this computer looks for others on the network. `blocked` says that the system itself is in the way.
+pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
+    match blocked {
+        _ if found || waited < Duration::from_secs(15) => r#"Press "Look for computers" on the other computer too."#,
+        true if cfg!(target_os = "macos") => "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite.",
+        true => "Allow AgentMind in Windows Firewall, or use an invite.",
+        false => "No computer found yet. Use an invite instead.",
     }
-    format!("No computer found yet. Both must be on the same network and look at the same time. Guest networks and VPNs often keep computers apart. An invite works there too. {CHECK}")
 }
 
 /// What will be shared once both people confirm. `here` and `there` are the sizes of the two teams, where 1 is no team, and
@@ -154,15 +149,11 @@ pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     const GONE: &str = "What was shared cannot be taken back.";
     let joins = match (here > 1, there > 1) {
         (false, false) => format!("Both computers will share all their sessions. {GONE}"),
-        (false, true) => format!("This computer joins a team of {}. All of them will see its sessions, and it will see theirs. {GONE}", words::number(there)),
-        (true, false) => format!("The other computer joins your team of {}. It will see all your team's sessions, and your team will see its sessions. {GONE}", words::number(here)),
-        (true, true) => "Both computers already have a team. If it is the same one, they find each other again. Two different teams cannot be connected.".into(),
+        (false, true) => format!("This computer joins a team of {}, and they share all their sessions. {GONE}", words::number(there)),
+        (true, false) => format!("The other computer joins your team of {}, and they share all their sessions. {GONE}", words::number(here)),
+        (true, true) => "Both computers already have a team. Two different teams cannot be connected.".into(),
     };
-    match removed {
-        1 if there > 1 => format!("{joins} This computer removed 1 computer before. If it is in that team, it will be out of it."),
-        2.. if there > 1 => format!("{joins} This computer removed {} computers before. If they are in that team, they will be out of it.", words::number(removed)),
-        _ => joins,
-    }
+    if removed > 0 && there > 1 { format!("{joins} Computers that you removed before will be out of that team.") } else { joins }
 }
 
 /// The digits to compare: as they are drawn, and as a screen reader says them, one by one.
@@ -175,8 +166,8 @@ pub fn digits(all: &str) -> (String, String) {
 pub fn outcome(step: &Step) -> Option<Result<String, String>> {
     Some(match step {
         Step::Looking | Step::Calling(_) | Step::Comparing { .. } => return None,
-        Step::Confirmed => Ok(r#"Confirmed here. Now press "They match" on the other computer too."#.into()),
-        Step::Connecting => Ok("Connecting. This can take up to a minute, and goes on if you leave this page.".into()),
+        Step::Confirmed => Ok(r#"Now press "They match" on the other computer too."#.into()),
+        Step::Connecting => Ok("Connecting. This can take up to a minute.".into()),
         Step::Connected { dropped } => Ok(match &dropped[..] {
             [] => "Connected.".into(),
             [one] => format!("Connected. {one} is out of the team, because another computer had removed it."),
@@ -184,22 +175,20 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
         }),
         Step::Failed(why) => Err(match why {
             Why::Differs => concat!(
-                "Nothing was shared from this computer. Somebody on this network may be posing as the other one. ",
-                r#"Press "They don't match" there too. If "They match" was already pressed there, look at its team list now and remove the computer that was just added. "#,
-                "What that one already received cannot be taken back."
+                "Nothing was shared from this computer. Somebody may be posing as the other one. ",
+                r#"If "They match" was pressed there, remove the computer that was just added there."#
             )
             .into(),
             Why::DiffersThere => concat!(
-                "The other computer says that the numbers differ. Nothing was shared from that computer. Somebody on this network may be posing as one of the two. ",
-                r#"If "They match" was already pressed here, look at the team list on this page now and remove the computer that was just added. "#,
-                "What that one already received cannot be taken back."
+                "The other computer says that the numbers differ. Somebody may be posing as one of the two. ",
+                r#"If "They match" was pressed here, remove the computer that was just added."#
             )
             .into(),
-            Why::NoAnswer => "The other computer does not answer. Its firewall may be in the way. Press Connect on that computer instead, or use an invite.".into(),
-            Why::Busy => "The other computer is busy. Try again in a moment, press Connect on that computer, or use an invite.".into(),
+            Why::NoAnswer => "The other computer does not answer. Press Connect there, or use an invite.".into(),
+            Why::Busy => "The other computer is busy. Try again in a moment.".into(),
             Why::Stopped => "The other computer stopped. Nothing was shared.".into(),
             Why::TooLong => "This took too long. Press Connect again.".into(),
-            Why::OtherVersion => "The other computer has another version of AgentMind. Update AgentMind on both computers.".into(),
+            Why::OtherVersion => "The other computer has another version. Update AgentMind on both.".into(),
             Why::NotJoinedThere => "The other computer did not join. Its screen says why.".into(),
             Why::NotJoined(why) => format!("The computers did not connect. {why}"),
         }),
@@ -210,7 +199,7 @@ pub fn outcome(step: &Step) -> Option<Result<String, String>> {
 pub fn over(over: &Over) -> Result<String, String> {
     match over {
         Over::Time => Ok("AgentMind stopped looking.".into()),
-        Over::Attempts => Err("AgentMind stopped looking, because three comparisons failed. Somebody on this network may be disturbing. An invite is safer here.".into()),
+        Over::Attempts => Err("AgentMind stopped looking after three failed comparisons. Use an invite.".into()),
         Over::Broken(why) => Err(format!("This computer cannot look for others. Use an invite. {why}")),
     }
 }
@@ -347,7 +336,7 @@ mod tests {
             one("d", "Studio Mac", ""),
         ];
         assert_eq!(
-            [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (3, Link::Removed)]
+            [(0, Link::Online), (1, Link::Connecting), (1, Link::FirstSync(0)), (1, Link::FirstSync(40)), (2, Link::Offline), (2, Link::Disconnected), (2, Link::DisconnectedThere), (3, Link::Removed)]
                 .map(|(ix, link)| status(&all[ix], &link, now))
                 .each_ref()
                 .map(|(word, note)| (*word, note.as_str())),
@@ -357,6 +346,8 @@ mod tests {
                 ("Online", "Getting its sessions"),
                 ("Online", "Getting its sessions, 40%"),
                 ("Offline", "Synced 3 h ago"),
+                ("Disconnected", "Synced 3 h ago"),
+                ("Disconnected", "Press Reconnect on that computer."),
                 ("Removed", "Studio Mac no longer knows this computer. Ask for a new invite."),
             ]
         );
@@ -392,21 +383,23 @@ mod tests {
         };
         let gone = "What was shared cannot be taken back.";
         says(1, 1, 0, "Both computers will share all their sessions.", gone);
-        says(1, 4, 0, "This computer joins a team of 4. All of them", gone);
-        says(3, 1, 0, "The other computer joins your team of 3. It will", gone);
+        says(1, 4, 0, "This computer joins a team of 4, and they", gone);
+        says(3, 1, 0, "The other computer joins your team of 3, and they", gone);
         says(3, 4, 0, "Both computers already have a team.", "Two different teams cannot be connected.");
         // Removals come along, and matter only to a team.
         says(1, 1, 2, "Both computers will share", gone);
         says(3, 1, 2, "The other computer joins", gone);
-        says(1, 4, 1, "This computer joins", "This computer removed 1 computer before. If it is in that team, it will be out of it.");
-        says(3, 4, 2, "Both computers already", "This computer removed 2 computers before. If they are in that team, they will be out of it.");
+        says(1, 4, 1, "This computer joins", "Computers that you removed before will be out of that team.");
+        says(3, 4, 2, "Both computers already", "Computers that you removed before will be out of that team.");
     }
 
     #[test]
     fn looking_and_connecting_say_what_to_do_next() {
         let secs = Duration::from_secs;
-        let there = |text: String| text.starts_with("Press \"Look for computers\"");
-        assert!(there(searching(false, secs(14))) && there(searching(true, secs(60))) && !there(searching(false, secs(15))));
+        let there = |text: &str| text.starts_with("Press \"Look for computers\"");
+        assert!(there(searching(false, secs(14), true)) && there(searching(true, secs(60), true)));
+        assert_eq!(searching(false, secs(15), false), "No computer found yet. Use an invite instead.");
+        assert!(searching(false, secs(15), true).starts_with("Allow AgentMind in "));
         assert_eq!(digits("482913"), ("482 913".into(), "4, 8, 2, 9, 1, 3".into()));
         assert_eq!(digits("482 913").0, "482 913");
 

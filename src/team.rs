@@ -94,6 +94,15 @@ pub struct Peer {
     pub synced_at: String,
 }
 
+/// Who broke the connection to a computer that is still in the team. It comes back without an invite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Apart {
+    /// The person here, so only they can connect it again.
+    Here,
+    /// The person there.
+    There,
+}
+
 pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     let ours: fn(&str) -> String = |id| {
         format!("({id} GLOB 'session:[^@]*' OR {id} GLOB 'message:[^@]*' OR {id} GLOB 'commit:[^@]*' OR {id} GLOB 'project:local/*')")
@@ -236,9 +245,29 @@ impl Store {
             self.conn.execute(now, [])?;
         }
         self.conn.execute("INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING", [id])?;
+        self.reconnect(id)?;
         // One that knew this computer until now is left as it is, because its next refusal would be a real one.
         self.conn.execute("DELETE FROM meta WHERE key = 'refused:' || ?1 AND value <> '0' AND EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND synced_at = '')", [id])?;
         self.conn.execute("UPDATE meta SET value = 'unheard' WHERE key = 'refused:' || ?1 AND value <> '0'", [id]).map(drop)
+    }
+
+    /// Breaks the connection to a computer until `reconnect`. What it sent stays.
+    pub fn disconnect(&self, peer: &str) -> Result<()> {
+        self.set_meta(&format!("apart:{peer}"), "here").map(drop)
+    }
+
+    pub fn reconnect(&self, peer: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM meta WHERE key = 'apart:' || ?1", [peer]).map(drop)
+    }
+
+    /// Notes whether a computer says that the person there broke the connection. What the person here did stays.
+    pub fn note_apart(&self, peer: &str, there: bool) -> Result<()> {
+        let sql = if there { "INSERT OR IGNORE INTO meta VALUES ('apart:' || ?1, 'there')" } else { "DELETE FROM meta WHERE key = 'apart:' || ?1 AND value = 'there'" };
+        self.conn.execute(sql, [peer]).map(drop)
+    }
+
+    pub fn apart(&self, peer: &str) -> Result<Option<Apart>> {
+        Ok(self.meta(&format!("apart:{peer}"))?.map(|who| if who == "here" { Apart::Here } else { Apart::There }))
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {

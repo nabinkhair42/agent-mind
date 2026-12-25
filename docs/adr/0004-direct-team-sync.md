@@ -61,9 +61,19 @@ We did not take back the removal instead. A removal that can be undone would nee
 
 So the two are new computers for each other. They see each other's earlier sessions twice, and follow-ups that waited for the old one stay failed.
 
+## Disconnect and Reconnect
+
+A removal cannot be undone, so there is a second action that can. **Disconnect breaks the connection between two computers until the person who pressed it presses Reconnect.** It needs no invite, because both keep each other's key, and it lasts after a restart.
+
+- **Nothing goes in either direction,** follow-ups and tasks included. The engine enforces it: the computer that disconnected neither calls nor answers the other one, whatever the window shows. The other one is told that it was disconnected, so it stops calling, says so, and offers no Reconnect of its own.
+- **It is between these two only.** Other computers of the team go on with both. Nobody else hears of it.
+- **The sessions of a disconnected or removed computer leave the board, the sidebar and the search, on both sides,** as Codex shows none of a host that is switched off. They stay stored, so Reconnect shows them again at once. A page that is open stays, and says why nothing can be sent. Agents that ask the knowledge graph still find them.
+- **Follow-ups that were already on their way** wait here as for a computer that is closed, 7 days at most, and go after Reconnect. New ones are refused. What the other computer had already received is still done there.
+- **An invite or a comparison between the two also ends it,** because both people did that on purpose.
+
 ## Computers on the same network
 
-After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too (mDNS, with the crate `swarm-discovery`). Two people compare six digits and confirm on both computers. Then an ordinary invite travels over that connection.
+After the button "Look for computers", a computer shows itself for ten minutes to everyone on its network and finds others that look too. Two people compare six digits and confirm on both computers. Then an ordinary invite travels over that connection.
 
 - **A key that is never saved does the finding,** on an endpoint of its own. Strangers never see the key that the team knows, and no server is asked before both confirmed.
 - **Both people confirm**, because each "They match" protects only the computer on which it is pressed.
@@ -71,7 +81,16 @@ After the button "Look for computers", a computer shows itself for ten minutes t
 - **Nothing that the other side wrote stands beside the digits,** and names in the list show no digits when they have four or more.
 - **Removals travel along,** as with every invite. A computer that one side removed before drops out of the team of the other, and the window names it.
 
-Finding fails on networks that keep devices apart, and often behind a firewall. The invite stays for that, and for computers far apart.
+**Two ways to find run at the same time,** because in the first test between a Mac and a PC the first one alone found nothing:
+
+- **mDNS, on every network of the computer.** Before, the system chose one network, which on a PC with virtual machines can be the wrong one.
+- **Small messages of our own on UDP port 28463** (`crates/sync/src/hello.rs`): to everyone at once every 2 seconds, to each of the 254 addresses around this computer every 15 seconds, and an answer to whoever asks. They reach networks that drop messages to many computers.
+
+**One open firewall is enough.** A firewall lets in the answers to what its own computer sent. So a closed computer finds an open one by asking it. When the open one calls the closed one, it says so in its message, and the closed one sends something to the caller, which opens the way back. The same happens once more when the invite is used. Because both use the same port, two closed computers also find each other.
+
+The messages say what mDNS said before: a throwaway key, a port, and the name that the page shows before the click. Answers go only to addresses in a network of this computer and are no larger than the question. The last looking writes `finding.log` into the data folder: which ways were tried on which network and what was heard, without names of computers, keys or whole addresses. The number 28463 must stay, or versions do not find each other this way.
+
+Finding still fails on networks that keep devices apart, such as many guest networks. The invite stays for that, and for computers far apart.
 
 ## After a theft
 

@@ -61,8 +61,8 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone, PartialEq)]
 pub enum Place {
     Here,
-    /// The name of the computer that has the project.
-    Elsewhere(String),
+    /// On a computer that cannot be asked: why, and its id when connecting to it again helps.
+    Elsewhere { why: String, reconnect: Option<String> },
 }
 
 /// The session whose changes are shown, and one of its commits when only that is.
@@ -143,6 +143,8 @@ pub struct Changes {
     side_by_side: bool,
     wrap: bool,
     width: Pixels,
+    /// Connecting again, or why that failed.
+    reconnecting: Option<Result<(), SharedString>>,
     _watch: Vec<Subscription>,
 }
 
@@ -207,6 +209,7 @@ impl Changes {
             side_by_side: layout.side_by_side,
             wrap: layout.wrap,
             width: px(0.),
+            reconnecting: None,
             _watch: watch,
         }
     }
@@ -225,7 +228,7 @@ impl Changes {
             return self.refresh(window, cx);
         }
         self.compare = source.commit.clone().map_or(Compare::Session, Compare::Commit);
-        self.source = Some(source);
+        (self.source, self.reconnecting) = (Some(source), None);
         (self.shown, self.next, self.failed, self.wanted, self.jump, self.finder) = (None, None, None, None, None, None);
         (self.counts, self.branches, self.list) = ([None, None, None], None, None);
         self.outdated = true;
@@ -957,6 +960,21 @@ impl Changes {
         }
     }
 
+    /// Connects to the computer that has the changes again. They follow by themselves.
+    fn reconnect(&mut self, computer: String, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        self.reconnecting = Some(Ok(()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { backend.reconnect(&computer) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.reconnecting = done.err().map(|why| Err(why.into()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The way to the commits, when they can say what git cannot find.
     fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
         let useful = self.compare == Compare::Session && self.committed;
@@ -1140,9 +1158,16 @@ impl Render for Changes {
         let Some(source) = &self.source else { return outside };
         let focus = self.focus.clone();
         let empty = |instead: AnyElement| div().id("changes").track_focus(&focus).flex_1().min_h_0().child(instead);
-        if let Place::Elsewhere(computer) = &source.place {
-            let why = format!("The changes are on {}, which cannot be reached now.", shown_path(computer));
-            return outside.child(empty(note(Some("Not available"), why, cx).into_any_element()));
+        if let Place::Elsewhere { why, reconnect } = &source.place {
+            let why = match &self.reconnecting {
+                Some(Err(failed)) => failed.clone(),
+                _ => shown_path(why).into(),
+            };
+            let button = reconnect.clone().map(|computer| {
+                let button = parts::normal("reconnect", "Reconnect").loading(matches!(self.reconnecting, Some(Ok(()))));
+                button.mt(theme::CLOSE).on_click(cx.listener(move |this, _, _, cx| this.reconnect(computer.clone(), cx)))
+            });
+            return outside.child(empty(note(None, why, cx).children(button).into_any_element()));
         }
         let toolbar = self.toolbar(cx);
         let list = self.content().filter(|shown| !shown.files.is_empty()).cloned().and_then(|shown| self.file_list(&shown, window, cx));

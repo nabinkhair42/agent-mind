@@ -129,8 +129,9 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 |---|---|
 | Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
 | A computer joins with an invite that works once | Built, in Settings and for the command line |
-| Two computers on the same network find each other, and connect after both people compared six digits | Built, in Settings. Tried only on one Mac, with up to three windows on made-up data at a time, and between Linux containers without a window; never between two real computers, and never on Windows |
+| Two computers on the same network find each other in two ways at once, and connect after both people compared six digits. It is enough when the firewall of one of them is open | Built, in Settings. Between a Mac and a PC the first version found nothing. This one connected once between Linux containers without a window: with multicast and broadcast blocked, with either firewall closed, with both closed, and with a second network. Not yet between the Mac and the PC |
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
+| Disconnect a computer and reconnect it without an invite. Its sessions leave the board, the sidebar and the search on both sides, and come back | Built, in Settings; tried between engines on one computer, and the window with made-up data on macOS |
 | See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |

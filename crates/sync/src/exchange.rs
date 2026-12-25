@@ -1,7 +1,7 @@
 //! The sync itself: when it is worth a call, and what two computers of a team tell each other then.
 
 use crate::contact::{ADDRESS, HINT, address, address_at, closed_with, cut, keep_address, possible, receive, send, why_closed};
-use crate::{MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once};
+use crate::{DISCONNECTED, MAX_ADDRESSES, MAX_HINTS, MAX_SHORT, MESSAGE_WAIT, REFUSED, Res, SYNC, Team, clean_name, log_once};
 use agentmind::store::{Store, held};
 use agentmind::team::Batch;
 use iroh::endpoint::{Connection, VarInt};
@@ -95,7 +95,7 @@ impl Team {
     pub(crate) async fn sync_with(&self, id: &str) -> Res<()> {
         let (conn, peer) = self.connect(id, SYNC).await?;
         let done = self.exchange(&conn, id).await;
-        if done.is_err() && closed_with(&conn, REFUSED) {
+        if done.is_err() && (closed_with(&conn, REFUSED) || closed_with(&conn, DISCONNECTED)) {
             return Err(cut(why_closed(&conn, &peer), &peer.name));
         }
         conn.close(VarInt::from_u32(0), b"");

@@ -170,7 +170,7 @@ impl Finder {
 
     fn list(&self, since: Instant, cx: &mut Context<Self>) -> AnyElement {
         let found = &self.now.found;
-        let note = outcome(&self.now.step).unwrap_or_else(|| Ok(searching(!found.is_empty(), since.elapsed())));
+        let note = outcome(&self.now.step).unwrap_or_else(|| Ok(searching(!found.is_empty(), since.elapsed(), self.now.blocked).into()));
         let note = note.map(SharedString::from).map_err(SharedString::from);
         let top = match &self.now.over {
             Some(why) => {
