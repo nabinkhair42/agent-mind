@@ -12,7 +12,6 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | What | Branch | Next step |
 |---|---|---|
 | Steps and agents of a session on another computer (issue 39) | none, merged | A running session there shows its steps as they come. Steps have plain names, and a command, search or started agent opens to its result. Both computers need the new AgentMind. Left: try it between the Mac and the PC; steps of OpenCode, Antigravity and Kiro do not open |
-| Pictures and files in the prompt box | `attachments` | In work |
 | Another model and strength in an open session | `models` | In work |
 | Sessions of Cursor (issue 41) | `cursor` | In work |
 | What the reviewers found in the window | none, merged | Finished: commits of a session whose folder is gone; what the agent asks; the first start; Open folder for a task; errors in red; the window comes back where it was. Left, by hand: Windows, two screens, the folder dialog |
@@ -24,7 +23,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Buttons, badges, toasts and skeletons (issue 39) | none, merged | Finished. Left, by hand: a toast that closes by itself, less motion, a screen reader, Windows |
 | Menu bar, version and updates (issue 39) | none, merged | Finished. Left: every menu by hand, also with the window closed; a new version over a running one; Windows. The owner decides where new versions come from and who keeps the key; until then nothing is looked for |
 | Pictures that a person attached to a message (issue 39) | none, merged | Finished for Claude Code, Codex, OpenCode and Copilot. Looked at with a made-up Claude Code session. Left, by hand: real pictures from each agent |
-| Pictures and files in the prompt box | `attachments` | Finished for this computer, with stand-ins only. Left, by hand: one picture to each agent, pasting and dropping on each system, and Claude Code's question in a session that was opened in a terminal. Not built: pictures for a session on another computer |
+| Pictures and files in the prompt box | none, merged | Finished for this computer, with stand-ins only. Left, by hand: one picture to each agent, pasting and dropping on each system, and Claude Code's question in a session that was opened in a terminal. Not built: pictures for a session on another computer |
 | The foot of the sidebar, and pinned projects (issue 39) | none | Finished: a menu of this computer, a button for Settings and one for new versions. Left: the owner says what else the menu should hold; the blue dot of a found version was not looked at |
 | The window that installs the Mac app (issue 39) | none, merged | Finished: app at the left, an arrow, Applications at the right. Looked at in Finder in dark; the picture is light in both looks, because Finder writes the names in black |
 | Notices out of the prompt box, and worktrees (issue 39) | none, merged | Finished. Left: a real agent in a new worktree, above all whether Codex may write there, and both dialogs by hand. The owner decides whether "Bring work back" stays as uncommitted changes |
