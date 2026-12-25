@@ -43,7 +43,7 @@ A computer that has a team can invite only computers without one. Uniting two te
 - **The former team gets nothing.** Once somebody new has joined a removed computer, that computer no longer answers or calls those that refused it, whatever they say later. It keeps them on its own list, and tells nobody that they are removed. An invite between the two ends this. So does a teammate that names them, but only after this computer has a new key.
 - **A computer that was removed, and has another team now, keeps its key and that team.** It needs a new key to come back, and its present team would not know it with that one.
 
-- **While a computer joins another one, it lets nobody in.** Otherwise it could bring two teams together, because each one saw it without a team.
+- **While a computer joins another one, it lets nobody in.** Otherwise it could bring two teams together, because each one saw it without a team. When the answer is lost, the other one has stored it already. So both sides count again at the next try.
 
 To move a team into another one, its computers leave it one by one. The design of [connecting nearby](../../.scratch/first-release/nearby-design.md#decisions-for-the-owner) has the steps.
 
@@ -53,7 +53,7 @@ Each of the two shuts out the key of the other for good, and that stays so. They
 
 - **The one that makes the invite gets a new key first**, if it has no team and knows that a computer it removed shuts it out too. It knows that when it was refused before it removed the other one. Otherwise it asks that computer when a person uses its invite here. Such an invite never works, and the window says to make one on this side.
 - **The one that uses the invite** gets its new key as after every removal.
-- **A computer that has a team keeps its key**, because its team knows only that one. The window says what to do: another computer of the team removes it and takes it in again with an invite. Then it has a new key and its team.
+- **A computer that has a team keeps its key**, because its team knows only that one. The window says what to do: another computer of the team removes it and takes it in again with an invite. That works only once every computer of the team has told it of the removal, because one that has not still counts. Then it has a new key and its team.
 
 **Asking shows this computer's network address to the one that was removed,** and that it is on. So it asks only when a person used its invite, this computer has no team, and the answer is not known yet. Whoever has a stolen computer can see that address once, if it gets somebody without a team to use its invite. An invite with a new key would show it the same, because joining contacts whoever made the invite. Never asking would mean a new key on a guess: then a computer that removed another one, and tries the wrong direction first, stays in the list of the other one twice, with its sessions.
 

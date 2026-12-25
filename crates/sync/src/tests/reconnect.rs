@@ -84,6 +84,31 @@ async fn one_that_was_refused_and_then_removed_the_other_needs_no_second_try() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_that_came_back_and_is_removed_before_the_two_talked_hears_of_it() {
+    let net = Net::new();
+    let ((ben, _), ana) = (net.start("ben").await, net.open("ana", ()).await);
+    ana.join(&invite(&ben)).await.unwrap();
+    ana.sync_with(&ben.id()).await.unwrap();
+    let old = ana.id();
+    // The second time, she has only just joined him again.
+    for _ in 0..2 {
+        ben.remove(&ana.id()).await.unwrap();
+        assert!(matches!(ana.follow(&ben.id(), &tokio::sync::Notify::new()).await, Ok(Link::Removed)));
+        assert!(held(&ana.store).refused_by(&ben.id()).unwrap());
+        assert_eq!(size(&ana).await, 1);
+        if ana.id() == old {
+            ana.join(&invite(&ben)).await.unwrap();
+            net.moved(&ana);
+            assert!(ana.id() != old && size(&ana).await == 2);
+        }
+    }
+    let eve = net.open("eve", ()).await;
+    tokio::spawn(ana.clone().run());
+    eve.join(&invite(&ana)).await.unwrap();
+    assert_eq!(held(&ana.store).former().unwrap(), [ben.id()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_new_key_is_made_when_only_one_removed_the_other() {
     let net = Net::new();
     let ((ana, _), (ben, _)) = (net.start("ana").await, net.start("ben").await);
@@ -238,4 +263,66 @@ async fn two_that_join_each_other_at_the_same_moment_become_one_team() {
     let (a, b) = tokio::join!(ana.join(&from_ben), ben.join(&from_ana));
     assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
     met(&ana, &ben).await;
+}
+
+/// Ben has a team, and lets in ana, who does not hear of it.
+async fn unanswered(net: &Net) -> ([Arc<Team>; 3], String) {
+    let ((ana, _), (ben, _), (bob, _)) = (net.start("ana").await, net.start("ben").await, net.start("bob").await);
+    bob.join(&invite(&ben)).await.unwrap();
+    met(&bob, &ben).await;
+    let open = invite(&ben);
+    assert_eq!(knock(&ana, &ben, &open, 0).await, None);
+    assert!(knows(&ben, &ana.id()).await && !knows(&ana, &ben.id()).await);
+    // He calls her, and she does not know him.
+    eventually("ben not to count ana", async || size(&ben).await == 2).await;
+    ([ana, ben, bob], open)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_missed_the_answer_gets_in_with_the_same_invite() {
+    let net = Net::new();
+    let ([ana, ben, bob], open) = unanswered(&net).await;
+    ana.join(&open).await.unwrap();
+    met(&ana, &ben).await;
+    met(&ana, &bob).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_missed_the_answer_does_not_bring_the_team_that_it_found_meanwhile() {
+    let net = Net::new();
+    let ([ana, ben, bob], _) = unanswered(&net).await;
+    let (cy, _) = net.start("cy").await;
+    ana.join(&invite(&cy)).await.unwrap();
+    met(&ana, &cy).await;
+    is_told(&ana, &invite(&ben), "Both computers already have a team").await;
+    assert!(!knows(&ana, &ben.id()).await && !knows(&cy, &ben.id()).await && !knows(&bob, &cy.id()).await);
+    assert_eq!((size(&ana).await, size(&ben).await), (2, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_gets_a_team_between_two_tries_does_not_bring_it() {
+    let net = Net::new();
+    let ((ana, _), (cy, _), (bob, _)) = (net.start("ana").await, net.start("cy").await, net.start("bob").await);
+    let ben = net.open("ben", ()).await;
+    ben.join(&invite(&bob)).await.unwrap();
+    let (from_ana, from_ben) = (invite(&ana), invite(&ben));
+    let (joined, _) = tokio::join!(ana.join(&from_ben), async {
+        // Ben stores her, and his answer is lost.
+        let conn = loop {
+            let conn = ben.bound().accept().await.unwrap().await.unwrap();
+            if conn.alpn() == JOIN {
+                break conn; // The others are bob, who calls.
+            }
+        };
+        let (_tx, mut rx) = conn.accept_bi().await.unwrap();
+        let first: Knock = receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await.unwrap();
+        assert_eq!(first.team, 0);
+        ben.add_peer(ana.id(), first.name, first.addr).await.unwrap();
+        conn.close(VarInt::from_u32(0), b"");
+        tokio::spawn(ben.clone().run());
+        cy.join(&from_ana).await.unwrap();
+    });
+    let error = joined.unwrap_err().to_string();
+    assert!(error.starts_with("Both computers already have a team"), "{error}");
+    assert!(!knows(&ana, &ben.id()).await && !knows(&cy, &ben.id()).await);
 }

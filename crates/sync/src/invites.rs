@@ -178,7 +178,9 @@ impl Team {
         }
         let together = self.touch(&id, |t| t.link.online());
         let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
+        let two_teams = || Err(way_out("Both computers already have a team, and two teams cannot be connected."));
         let mut renewed = false;
+        let mut was_alone = false;
         for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
             if addr.id == endpoint.id() {
@@ -193,6 +195,10 @@ impl Team {
             let one_at_a_time = self.admitting.lock().await;
             let inviter = id.clone();
             let team = self.db(move |s| Ok(s.other_team(&inviter)?)).await?;
+            // Somebody joined between two tries, and the inviter perhaps let this one in while it was alone.
+            if was_alone && team > 0 && self.peer(&id).await?.is_none() {
+                return two_teams();
+            }
             let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint), team };
             let reply = timeout(HELLO_WAIT, async {
                 let (mut tx, mut rx) = conn.open_bi().await?;
@@ -214,7 +220,8 @@ impl Team {
                     if refused.await? > 0 {
                         return Err(way_out(&format!(
                             "{they} once removed this one, so this one needs a new key. To keep its present team, remove this \
-                             computer on another one of that team, join again with an invite from there, and then try this again."
+                             computer on another one of that team, wait until every computer of that team has been online, join again \
+                             with an invite from there, and then try this again."
                         )));
                     }
                     self.renew_key().await?;
@@ -227,7 +234,7 @@ impl Team {
                     sleep(Duration::from_secs(2)).await;
                     continue;
                 }
-                _ if closed_with(&conn, TWO_TEAMS) => return Err(way_out("Both computers already have a team, and two teams cannot be connected.")),
+                _ if closed_with(&conn, TWO_TEAMS) => return two_teams(),
                 _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
                 _ if closed_with(&conn, REFUSED) => {
@@ -236,6 +243,7 @@ impl Team {
                 // The invite lets in the same computer again, so nothing can go wrong twice.
                 _ if tries_left > 0 => {
                     drop(one_at_a_time);
+                    was_alone |= team == 0;
                     // Perhaps many ask at the same moment, or the two ask each other. Then one of them has to be first.
                     sleep(Duration::from_secs(if endpoint.id() < addr.id { 1 } else { 2 })).await;
                     continue;
@@ -243,7 +251,10 @@ impl Team {
                 _ if nearby => return Err("The connection dropped while joining. Press Connect again.".into()),
                 _ => return Err("The connection dropped while joining. Try again with the same invite.".into()),
             };
+            let inviter = id.clone();
             self.add_peer(id, name.clone(), addr).await?;
+            // It stored this one before it answered, so whatever it refuses from now on is a real removal.
+            self.db(move |s| Ok(s.note_refusal(&inviter, false)?)).await?;
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
             if together && known && nearby {
@@ -297,10 +308,15 @@ impl Team {
             // One computer at a time is counted and let in, and none while this one is joining another.
             let Ok(one_at_a_time) = timeout(KNOCK_WAIT, self.admitting.lock()).await else { return Ok(Err(unclear)) };
             // Another process can remove a computer too, and that one may have seen the invite.
-            let (removed, teammates) = self.db(|s| Ok((s.removed()?, s.teammates("")?))).await?;
+            let (removed, team) = self.db(|s| Ok((s.removed()?, s.team()?))).await?;
             // A member that comes again may not have heard that it was let in. That takes no invite.
             let known = self.peer(&id).await?.is_some() && !self.is_former(&id).await?;
             if known {
+                // It did not hear that it was let in, and has found another team since.
+                if knock.team > 0 && !team.is_empty() && !team.iter().any(|peer| peer.id == id) {
+                    self.tell();
+                    return Ok(Err(TWO_TEAMS));
+                }
                 if let Some(made) = held(&self.invites).get_mut(&knock.secret).filter(|made| made.check(removed.len()).is_ok()) {
                     made.member = true;
                 }
@@ -315,7 +331,7 @@ impl Team {
                     return Ok(Err(REMOVED));
                 }
                 // Only now, or somebody without an invite could find out that this computer has a team.
-                if knock.team > 0 && teammates > 0 {
+                if knock.team > 0 && !team.is_empty() {
                     self.tell(); // A teammate can know better whether it is one of them.
                     return Ok(Err(TWO_TEAMS));
                 }
