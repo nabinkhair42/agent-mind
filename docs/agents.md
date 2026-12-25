@@ -118,6 +118,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 - **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
 - **Claude Code writes the rows of one answer together,** when that answer is done: its thought, its text and its tools. The result of each tool follows when the tool ends. So without the add-on a long thought shows nothing new until it is over, and the page says only that it works.
 - **A stream can be there and say little.** The add-on does not say how a tool ended, or what was done before the page opened. That comes from the transcript, by the id of the tool. When the transcript is more than five seconds ahead of the stream, the page shows the transcript.
+- **A call begins without its input.** Claude Code's add-on, VS Code and OpenCode first tell only the name of the tool, and the command or file when all of it is written, which takes a while for a long one. Until then a step has a kind and no text (`tool` in `src/steps.rs`). When the second message is lost, the transcript fills it in, by the id of the call.
 - **After a lost stream** AgentMind connects anew and starts with all that runs. VS Code's `reconnect` is not needed for that.
 - **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
 - **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
@@ -372,6 +373,33 @@ What surprised:
 - The change in Codex and in OpenCode counts for everything that follows in that session, also for what the person writes there. Folder, sandbox and permissions are not named in the request and stay.
 - A follow-up with a choice never goes into a running turn, because that turn keeps its model.
 - Claude Code asks for its next follow-up itself and has no place for a model. If a waiting one was chosen for another model than the one before it, it fails with the reason instead of going out with the wrong one. A `/model` that a person types between two follow-ups with the same choice is not noticed.
+
+## Tokens
+
+`src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated, and there are no prices. Everything here comes from public source and was tested with made-up rows, never with a real session.
+
+"New input" never includes the cache. "Output" always includes the thinking, which is also kept apart where the agent says it.
+
+| Agent | Where | What to know |
+|---|---|---|
+| Claude Code | `message.usage` of `assistant` rows | `input_tokens` is without the cache. The window size is not in the transcript |
+| Codex | `token_usage_record`, one row for each answer, since 0.153.0. Before that the `token_count` events | `input_tokens` includes both cache numbers, `output_tokens` the reasoning. `model_context_window` is the window size |
+| OpenCode | `tokens` in the data of a message | `input` is without the cache, `output` without the reasoning. No window size |
+| Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The limit of the window is only sent to a running client |
+| Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows nothing |
+| Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
+
+What would be counted wrongly:
+
+- **Claude Code writes one answer as several rows**, one for each part, all with the same `message.id` and with numbers that repeat or grow. The largest of each number counts. A resumed or forked session, and a side question in `subagents/`, begin with copies that keep the id; `forkedFrom.sessionId` names the session that they belong to. Other providers behind Claude Code send no `requestId` and can repeat an id, so there the session is part of the key. A resumed copy without `forkedFrom` counts for the session that was read first.
+- **An adviser of Claude Code is missing from the numbers of the answer.** It stands in `usage.iterations` as `advisor_message` with a model of its own.
+- **`token_count` of Codex repeats** when only the limits of the subscription changed. The running total tells whether it is new. A fork and a sub-agent begin with the `token_count` rows of the other thread, but a sub-agent without its records, so these events count only in transcripts from before 0.153.0 and until the first record.
+- **The sums of Copilot are for the whole session.** They count only while there is no record of an answer. A session of an older version that never ended shows nothing.
+- **OpenCode's fork copies messages under new ids** but with their times, which are the key. Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
+
+**The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Only Codex writes down the size, so only its sessions get a percentage. No agent writes down at which point it will compact.
+
+Sources, read on 25 December 2026: [Codex, protocol](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/protocol/src/protocol.rs), [Codex, session state](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/core/src/state/session.rs), [OpenCode, usage](https://github.com/anomalyco/opencode/blob/990ce89a6a615c017e76714a9612e4e5ae9bcf53/packages/core/src/session/usage.ts), [Copilot SDK](https://github.com/github/copilot-sdk/tree/51b960e490c19e8b593c9fc28f1276922f4a0407), and the readers [ccusage](https://github.com/ccusage/ccusage/tree/1e2ec0285d5f380c8960a9f03b8e8480e15494e8), [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [tokscale](https://github.com/junhoyeo/tokscale/tree/7edbf6f87e4290c82f4d1fc0bde7a54b388459cf) and [T3 Code](https://github.com/pingdotgg/t3code/tree/31e4649d991c8a4a2c5b0c465b935e95407c6de0).
 
 ## Forking a session
 

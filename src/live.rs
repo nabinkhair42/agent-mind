@@ -8,6 +8,7 @@ use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, thought, thought_id, titled, tool};
 use crate::store::{BODY, clean_body, clip};
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,7 +36,7 @@ pub enum Did {
     Over,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Doing {
     /// It works, and nothing says what it does.
     Works,
@@ -50,7 +51,8 @@ pub enum Doing {
 }
 
 /// Everything here went through the secret filter.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Live {
     /// None while it does not work.
     pub doing: Option<Doing>,
@@ -66,10 +68,38 @@ pub struct Live {
     pub since: Option<i64>,
     /// How many seconds of that it waited for the person.
     pub waited: i64,
+    /// Why nobody can say more, as a sentence. Only for a session on another computer.
+    pub note: String,
+}
+
+/// The most steps and texts that are taken from another computer.
+pub const MOST_STEPS: usize = 2000;
+const MOST_WORDS: usize = 100;
+
+impl Live {
+    /// What another computer sent, as far as it is believed here: through this computer's secret filter, and never long.
+    pub fn checked(self, now: i64) -> Self {
+        let line = |text: String| steps::checked(Step::new(Kind::Used, &text)).text;
+        let doing = self.doing.map(|doing| match doing {
+            Doing::Thinks(title) => Doing::Thinks(line(title)),
+            Doing::Uses(kind, about) => Doing::Uses(kind, line(about)),
+            other => other,
+        });
+        Self {
+            doing,
+            thought: clean_body(&self.thought),
+            steps: self.steps.into_iter().take(MOST_STEPS).map(|now| Now { step: steps::checked(now.step), ..now }).collect(),
+            told: self.told,
+            words: self.words.iter().take(MOST_WORDS).map(|text| clean_body(text)).collect(),
+            since: self.since.map(|since| since.clamp(0, now)),
+            waited: self.waited.clamp(0, now),
+            note: String::new(),
+        }
+    }
 }
 
 /// A step of the turn that runs.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Now {
     pub step: Step,
     pub runs: bool,
@@ -254,7 +284,7 @@ impl Turn {
         let began = if known { self.steps[ix].began } else { at };
         self.steps.retain(|taken| !known || taken.id != id);
         let texts = about.split(if kind == Kind::Changed { ", " } else { "\0" });
-        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step::new(kind, text), shown: OnceCell::new() });
+        let taken = texts.map(|text| Taken { id: id.into(), began, runs: true, step: Step { id: id.into(), ..Step::new(kind, text) }, shown: OnceCell::new() });
         self.steps.splice(ix..ix, taken);
     }
 
@@ -274,10 +304,12 @@ impl Turn {
     /// The steps, together with what the agent's record says about the same turn: how a tool ended, and what was done before
     /// the source began to tell.
     pub fn steps(&self, record: Option<&Turn>) -> Vec<Now> {
-        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && a.step.text == b.step.text;
+        // A tool is told when its call begins. What it is about comes later, from the source or from the record.
+        let bare = |taken: &Taken| taken.step.text.is_empty();
+        let same = |a: &Taken, b: &Taken| !a.id.is_empty() && a.id == b.id && (a.step.text == b.step.text || bare(a) || bare(b));
         let before = record.filter(|record| !record.told || self.told).into_iter().flat_map(|record| &record.steps);
         let before = before.filter(|taken| taken.began < self.heard && !self.steps.iter().any(|own| same(own, taken)));
-        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| !known.runs && same(known, taken))).unwrap_or(taken));
+        let own = self.steps.iter().map(|taken| record.and_then(|record| record.steps.iter().find(|known| (!known.runs || bare(taken)) && same(known, taken))).unwrap_or(taken));
         // Codex names the commands that a script ran, so the script itself is no step.
         let shown = before.chain(own).filter(|taken| taken.runs || (taken.step.kind, taken.step.text.as_str()) != (Kind::Used, "exec"));
         shown.map(|taken| Now { step: taken.shown().clone(), runs: taken.runs }).filter(|now| !steps::nothing(&now.step)).collect()
@@ -320,7 +352,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited }
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, note: String::new() }
     }
 }
 
@@ -580,6 +612,12 @@ mod tests {
         record.take(Did::Ends("a".into()), 11);
         record.take(Did::Fails { id: "b".into(), output: "No rule.".into() }, 13);
         assert_eq!(shown(stream.steps(Some(&record))), ["ls false false ", "make false true No rule."]);
+
+        // The stream told only that a command begins, and never what it is.
+        stream.take(uses("c", Kind::Ran, ""), 14);
+        assert_eq!(shown(stream.steps(Some(&record))).last().unwrap(), " true false ");
+        record.take(uses("c", Kind::Ran, "make test"), 14);
+        assert_eq!(shown(stream.steps(Some(&record))).last().unwrap(), "make test true false ");
     }
 
     #[test]
@@ -646,5 +684,27 @@ mod tests {
             turn.take(uses("a", "bash", &json!({ "command": format!("curl -H 'Authorization: Bearer {secret}'") })), 1);
             assert_eq!(turn.live(1).doing, Some(Doing::Uses(Kind::Ran, "curl -H 'Authorization: Bearer [secret removed: GitHub token]'".into())));
         }
+    }
+
+    #[test]
+    fn a_picture_from_another_computer_is_not_believed() {
+        let step = |text: &str, more: &str| Step { ms: Some(i64::MAX), more: more.into(), ..Step::new(Kind::Ran, text) };
+        let now = Now { step: step(&format!("a\n{}", "b ".repeat(400)), "password=zebrafish1"), runs: true };
+        let sent = Live {
+            doing: Some(Doing::Thinks("password=zebrafish1".into())),
+            steps: vec![now; MOST_STEPS + 1],
+            words: vec!["password=zebrafish1".into(); MOST_WORDS + 1],
+            since: Some(i64::MAX),
+            waited: -5,
+            note: "Look here.".into(),
+            ..Live::default()
+        };
+        let live = sent.checked(100);
+        assert!(!format!("{live:?}").contains("zebrafish1"));
+        assert_eq!((live.steps.len(), live.words.len(), live.since, live.waited, live.note.as_str()), (MOST_STEPS, MOST_WORDS, Some(100), 0, ""));
+        let step = &live.steps[0].step;
+        assert!(step.ms.is_none() && step.text.starts_with("a b") && step.text.chars().count() <= 301, "{step:?}");
+        // An older or a newer AgentMind leaves out or adds something.
+        assert_eq!(serde_json::from_str::<Live>(r#"{"told":true,"later":1}"#).unwrap(), Live { told: true, ..Live::default() });
     }
 }

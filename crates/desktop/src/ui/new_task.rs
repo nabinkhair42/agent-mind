@@ -17,11 +17,15 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The key of an unsent task among the drafts. No session has it.
 const DRAFT: &str = "new-task";
+
+/// The last row of the menu of projects. No folder has this name.
+const OPEN: &str = "";
 
 /// The choices of where to work.
 const FOLDER: &str = "folder";
@@ -55,6 +59,9 @@ pub struct NewTask {
     /// None until they have been read.
     folders: Option<Reply<Vec<Folder>>>,
     project: Entity<Picker>,
+    /// Folders without a session that the person opened here.
+    opened: Vec<Folder>,
+    opening: Task<()>,
     reading: Task<()>,
     /// Whether the task runs in the project's folder or in a new worktree.
     place: Entity<Picker>,
@@ -118,14 +125,16 @@ impl NewTask {
                 this.read_folders(window, cx);
                 this.chose(window, cx);
             }),
-            cx.subscribe_in(&project, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
+            cx.subscribe_in(&project, window, |this, menu, _: &Chosen, window, cx| {
+                if menu.read(cx).chosen(cx).is_some_and(|id| id == OPEN) { this.open_folder(window, cx) } else { this.chose(window, cx) }
+            }),
             cx.subscribe_in(&place, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&agent, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, opened: Vec::new(), opening: Task::ready(()), reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,25 +208,69 @@ impl NewTask {
             let asked = computer.clone();
             let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update(cx, |this, cx| {
+                let folders = if computer == HERE { folders.map(|all| task::with_opened(all, &this.opened)) } else { folders };
                 if this.folders.as_ref() == Some(&folders) {
                     return this.read_branches(cx);
                 }
-                let found = folders.as_deref().unwrap_or_default();
-                let name = |f: &Folder| words::project(&f.project).to_string();
-                let rows = found.iter().map(|f| {
-                    let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
-                    Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), icon: Icon::new(IconName::Folder), disabled: false }
-                });
-                let rows = rows.collect::<Vec<_>>();
-                let kept = this.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
-                let last = kept.or_else(|| this.shared.last.borrow().folders.get(&computer).cloned());
-                let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
-                this.project.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
-                this.folders = Some(folders);
-                this.read_branches(cx);
+                this.offer(&computer, folders, cx);
                 cx.notify();
             });
         });
+    }
+
+    /// Fills the menu of projects. The choice stays, or it is the last one.
+    fn offer(&mut self, computer: &str, folders: Reply<Vec<Folder>>, cx: &mut Context<Self>) {
+        let found = folders.as_deref().unwrap_or_default();
+        let name = |f: &Folder| words::project(&f.project).to_string();
+        let rows = found.iter().map(|f| {
+            let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
+            Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), icon: Icon::new(IconName::Folder), disabled: false }
+        });
+        let open = Choice { id: OPEN.into(), name: "Open folder…".into(), note: None, icon: Icon::new(IconName::FolderOpen), disabled: false };
+        let rows = rows.chain((computer == HERE && folders.is_ok()).then_some(open)).collect::<Vec<_>>();
+        let kept = self.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
+        let last = kept.or_else(|| self.shared.last.borrow().folders.get(computer).cloned());
+        let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
+        self.project.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
+        self.folders = Some(folders);
+        self.read_branches(cx);
+    }
+
+    /// Lets the person choose any folder of this computer, with the dialog of the system.
+    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The row is no project, so the one before stays chosen meanwhile.
+        if let Some(folders) = self.folders.clone() {
+            self.offer(HERE, folders, cx);
+        }
+        let asked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
+        self.opening = cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = asked.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                match answer {
+                    Ok(paths) => {
+                        let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else { return this.focus(window, cx) };
+                        this.take_folder(&path, cx);
+                        this.chose(window, cx);
+                    }
+                    Err(why) => this.told = Some(Err(format!("The dialog for a folder did not open. {why:#}"))),
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    fn take_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        // Another computer can have been chosen while the dialog was open.
+        let here = self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE);
+        let Some(Ok(folders)) = self.folders.clone().filter(|_| here) else { return };
+        let project = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        self.opened.push(Folder { project, path: path.to_string_lossy().into_owned() });
+        let folders = task::with_opened(folders, &self.opened);
+        let Some(folder) = folders.iter().find(|f| Path::new(&f.path) == path).cloned() else { return };
+        self.shared.last.borrow_mut().folders.insert(HERE.into(), (folder.project, folder.path));
+        // Not the one that was chosen before.
+        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
+        self.offer(HERE, Ok(folders), cx);
     }
 
     /// Asks git which branches the chosen project has, when it is on this computer.
@@ -428,7 +481,7 @@ impl Render for NewTask {
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",
-            Some(Ok(folders)) if folders.is_empty() => "No project yet",
+            Some(Ok(folders)) if folders.is_empty() => if self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE) { "Choose a folder" } else { "No project yet" },
             Some(Ok(_)) => "Choose a project",
             // The line below says why there is none to choose.
             Some(Err(_)) => "Project",

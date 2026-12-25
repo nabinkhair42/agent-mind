@@ -10,6 +10,7 @@ use crate::secrets::clean;
 use crate::store::{Store, clean_body, clip, put_edge, put_node};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter, types::Value as SqlValue};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -19,7 +20,7 @@ use std::sync::LazyLock;
 
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Thought,
     Ran,
@@ -36,7 +37,7 @@ pub enum Kind {
 }
 
 /// One thing an agent did. Its texts went through the secret filter.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Step {
     pub kind: Kind,
     /// The title of a thought, which can be empty, or what `tool` says, or what a commit says.
@@ -46,12 +47,36 @@ pub struct Step {
     /// How long it took, in milliseconds, when that is known.
     pub ms: Option<i64>,
     pub failed: bool,
+    /// The agent's own id of it, by which `Record::output` finds the rest. Empty when there is none.
+    #[serde(default)]
+    pub id: String,
+}
+
+/// The whole of one step, read when somebody opens it. It went through the secret filter.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Output {
+    /// The whole command, what it looked for, or the task of an agent. Empty for any other tool.
+    pub asked: String,
+    /// The last lines of what came back. None when the record does not have it.
+    pub text: Option<String>,
+    /// How many lines stood before those.
+    pub cut: usize,
 }
 
 impl Step {
     pub fn new(kind: Kind, text: &str) -> Self {
-        Self { kind, text: text.into(), more: String::new(), ms: None, failed: false }
+        Self { kind, text: text.into(), more: String::new(), ms: None, failed: false, id: String::new() }
     }
+
+    /// Whether it opens to what came back. A changed file opens its diff instead, and a file that was read is in the project.
+    pub fn opens(&self) -> bool {
+        !self.id.is_empty() && returns(self.kind)
+    }
+}
+
+fn returns(kind: Kind) -> bool {
+    matches!(kind, Kind::Ran | Kind::Searched | Kind::Asked | Kind::Used)
 }
 
 /// What an agent thought in one row of its transcript, or in one part of an OpenCode message, and for how many
@@ -379,10 +404,109 @@ impl Stretch {
     }
 }
 
+/// The transcript of a session or a sub-agent, to look up one step in it.
+pub struct Record {
+    agent: Agent,
+    path: String,
+}
+
+/// None when it was not read on this computer.
+pub fn record(conn: &Connection, owner: &str) -> Result<Option<Record>> {
+    Ok(transcript(conn, owner)?.0.map(|path| Record { agent: Agent::of_source(&path), path }))
+}
+
+impl Record {
+    /// What came back from the step with this id. None when the transcript or the step is gone, or when it is not a step
+    /// that opens: a file that the agent read is never given out this way.
+    // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
+    pub fn output(&self, id: &str) -> Res<Option<Output>> {
+        let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(None) };
+        let (mut reader, mut line) = (open(&path, 0)?, Vec::new());
+        let (mut asked, mut back): (Option<(Kind, String)>, Option<String>) = (None, None);
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            let text = String::from_utf8_lossy(&line);
+            if !text.contains(id) {
+                continue;
+            }
+            let row: Value = serde_json::from_str(&text).unwrap_or_default();
+            let mut over = false;
+            match self.agent {
+                Agent::Claude => {
+                    for part in row["message"]["content"].as_array().into_iter().flatten() {
+                        if part["type"] == "tool_use" && part["id"] == id {
+                            asked = Some(tool(part["name"].as_str().unwrap_or_default(), &part["input"]));
+                        } else if part["type"] == "tool_result" && part["tool_use_id"] == id {
+                            (back, over) = (Some(texts(&part["content"])), true);
+                        }
+                    }
+                }
+                Agent::Codex => {
+                    let (p, item) = (&row["payload"], &row["payload"]["item"]);
+                    match p["type"].as_str() {
+                        Some("function_call" | "custom_tool_call") if p["call_id"] == id => {
+                            asked = Some(tool(p["name"].as_str().unwrap_or_default(), if p["input"].is_null() { &p["arguments"] } else { &p["input"] }));
+                        }
+                        Some("function_call_output" | "custom_tool_call_output") if p["call_id"] == id => back = Some(without_head(&texts(&p["output"])).into()),
+                        // It says better what the step was.
+                        Some("item_completed") if item["id"] == id => {
+                            let Some((kind, text, printed)) = codex_item(item) else { continue };
+                            let command = item["type"] == "CommandExecution";
+                            asked = Some((kind, if command { tool("shell", item).1 } else { text }));
+                            let answer = texts(&item["result"]["content"]);
+                            let printed = if printed.is_empty() { answer } else { printed.into() };
+                            back = Some(printed).filter(|printed| command || !printed.is_empty()).or(back);
+                            over = true;
+                        }
+                        _ => {}
+                    }
+                }
+                Agent::Copilot => {
+                    let d = &row["data"];
+                    match row["type"].as_str() {
+                        Some("tool.execution_start") if d["toolCallId"] == id => asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"])),
+                        Some("tool.execution_complete") if d["toolCallId"] == id => (back, over) = (Some(copilot_end(d).1.into()), true),
+                        _ => {}
+                    }
+                }
+                _ => return Ok(None),
+            }
+            if over {
+                break;
+            }
+        }
+        let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
+        let asked = if kind == Kind::Used { String::new() } else { clean_body(&asked) };
+        let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
+        if back.len() > LONGEST_OUTPUT {
+            return Err("It is too long to show here.".into());
+        }
+        let (text, cut) = end_of(&back);
+        Ok(Some(Output { asked, text: Some(text), cut }))
+    }
+}
+
+impl Output {
+    /// What another computer sent, as far as it is believed here.
+    pub fn checked(self) -> Self {
+        let (text, cut) = self.text.filter(|text| text.len() <= LONGEST_OUTPUT).map(|text| end_of(&text)).unzip();
+        Self { asked: clean_body(&self.asked), text, cut: self.cut.saturating_add(cut.unwrap_or_default()) }
+    }
+}
+
+/// Codex puts a few lines about a command before what it printed.
+fn without_head(output: &str) -> &str {
+    output.split_once("Output:\n").filter(|(head, _)| head.contains("Wall time") && head.len() < 300).map_or(output, |(_, printed)| printed)
+}
+
 /// What an agent does with one of its tools, and with what: a command, a file as the agent names it, the words
 /// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Clean it first
 /// and put it on one line after that: the filter finds the middle of a key only on lines of its own.
-/// Codex writes the input as a text with JSON in it.
+/// Codex writes the input as a text with JSON in it. The text is empty while the input is not known, and only a tool that
+/// has no kind of its own is told by its name.
 pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let parsed = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
     let fields = parsed.as_ref().unwrap_or(input);
@@ -410,10 +534,13 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
+        "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),
         _ => (Kind::Used, String::new()),
     };
+    // It reads a page and not a file, which only its input says.
+    let kind = if text.is_empty() && name.eq_ignore_ascii_case("webfetch") { Kind::Used } else { kind };
     // `mcp__<server>__<tool>` is a tool of another program.
-    if text.is_empty() { (Kind::Used, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
+    if text.is_empty() && kind == Kind::Used { (kind, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
 }
 
 /// The steps while they are read.
@@ -548,6 +675,7 @@ impl Found {
         self.steps.extend(texts.map(|text| Step::new(kind, text)));
         let range = start..self.steps.len();
         if let Some(id) = id.as_str() {
+            self.steps[range.clone()].iter_mut().for_each(|step| step.id = id.into());
             self.known.insert(id.into(), (range.clone(), at.into()));
         }
         range
@@ -587,7 +715,7 @@ pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
                 [one] if one["type"] == "search" => tool("search", one),
                 _ => tool("shell", item),
             };
-            let command = if kind == Kind::Used { tool("shell", item) } else { (kind, text) };
+            let command = if text.is_empty() { tool("shell", item) } else { (kind, text) };
             (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
         }
         Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
@@ -630,6 +758,13 @@ pub(crate) fn shown(mut step: Step) -> Step {
     step
 }
 
+/// A step that another computer prepared with `shown`, as far as it is believed here.
+pub fn checked(step: Step) -> Step {
+    let text = clip(&clean(&step.text).split_whitespace().collect::<Vec<_>>().join(" "), 300);
+    let id = Some(step.id).filter(|id| id.len() <= 200).unwrap_or_default();
+    Step { text, more: clean_body(&step.more), ms: step.ms.filter(|ms| (0..LONGEST).contains(ms)), id, ..step }
+}
+
 /// A thought of which nothing is known.
 pub(crate) fn nothing(step: &Step) -> bool {
     step.kind == Kind::Thought && step.ms.is_none() && step.text.is_empty() && step.more.is_empty()
@@ -657,13 +792,42 @@ fn time_between(from: &str, to: &str) -> Option<i64> {
     Some((in_day(to)? - in_day(from)?).rem_euclid(86_400_000))
 }
 
-/// The end of what a failed step printed, without the codes that color it in a terminal.
-fn last_lines(output: &str) -> String {
+/// The longest text that a step printed and that is cleaned, in bytes. It is all or nothing: cleaning only the end could
+/// miss a secret that begins before it.
+const LONGEST_OUTPUT: usize = 1 << 20;
+
+/// What a step printed, cleaned, without the codes that color it in a terminal.
+fn printed(output: &str) -> String {
     static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").unwrap());
-    if output.is_empty() || output.len() > 1 << 20 {
-        return String::new(); // Cleaning only its end could miss a secret that begins before it.
+    clean(&CODES.replace_all(output, ""))
+}
+
+/// At most 200 lines and 20,000 characters from its end, and how many lines stood before those.
+fn end_of(output: &str) -> (String, usize) {
+    let output = printed(output);
+    // A line that shows progress writes over itself.
+    let lines: Vec<&str> = output.trim_end().lines().map(|line| line.trim_end().rsplit('\r').next().unwrap_or_default()).collect();
+    let mut left = 20_000;
+    let mut kept: Vec<String> = Vec::new();
+    for line in lines.iter().rev().take(200) {
+        let line = clip(line, 1000);
+        let length = line.chars().count() + 1;
+        if length > left {
+            break;
+        }
+        left -= length;
+        kept.push(line);
     }
-    let output = clean(&CODES.replace_all(output, ""));
+    kept.reverse();
+    (kept.join("\n"), lines.len() - kept.len())
+}
+
+/// The end of what a failed step printed.
+fn last_lines(output: &str) -> String {
+    if output.is_empty() || output.len() > LONGEST_OUTPUT {
+        return String::new();
+    }
+    let output = printed(output);
     let mut lines: Vec<String> = output.lines().rev().map(str::trim_end).filter(|line| !line.is_empty()).take(8).map(|line| clip(line, 300)).collect();
     lines.reverse();
     lines.join("\n")
@@ -738,6 +902,64 @@ mod tests {
     }
 
     #[test]
+    fn a_step_opens_to_what_its_transcript_says_came_back() {
+        let (dir, mut store) = setup("output");
+        let b = A.replace('1', "2");
+        let c = A.replace('1', "3");
+        let long = (1..=320).map(|n| format!("line {n}\n")).collect::<String>() + "\u{1b}[32m10%\r100%\u{1b}[0m password=zebrafish1\n";
+        let claude = |role: &str, part: Value| json!({"type":role,"timestamp":at(1),"message":{"content":[part]}});
+        let used = |id: &str, name: &str, input: Value| claude("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}));
+        let back = |id: &str, content: Value| claude("user", json!({"type":"tool_result","tool_use_id":id,"content":content}));
+        let command = format!("cargo test {}", "x".repeat(400));
+        read(&mut store, Agent::Claude, &dir.join(format!("projects/s/{A}.jsonl")), &[
+            claude("user", json!({"type":"text","text":"Go"})),
+            used("a", "Bash", json!({"command":command})),
+            used("b", "Read", json!({"file_path":"/none/a.rs"})),
+            used("c", "Agent", json!({"description":"Look"})),
+            used("d", "mcp__shop__find", json!({"id":7})),
+            used("e", "Bash", json!({"command":"sleep 9"})),
+            back("a", json!(long)),
+            back("b", json!("fn main() {}")),
+            back("c", json!([{"type":"text","text":"Three."},{"type":"image","source":{}}])),
+            back("d", json!("")),
+        ]);
+        let codex = |kind: &str, payload: Value| json!({"type":kind,"timestamp":at(1),"payload":payload});
+        read(&mut store, Agent::Codex, &dir.join(format!("sessions/rollout-2026-01-02T03-04-05-{b}.jsonl")), &[
+            codex("response_item", json!({"type":"message","role":"user","content":[{"text":"Go"}]})),
+            codex("response_item", json!({"type":"function_call","name":"exec_command","call_id":"a","arguments":"{\"cmd\":\"ls\"}"})),
+            codex("response_item", json!({"type":"function_call_output","call_id":"a","output":"Chunk ID: 1\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\ncart.rs"})),
+            codex("event_msg", json!({"type":"item_completed","item":{"id":"b","type":"McpToolCall","server":"shop","tool":"find","result":{"content":[{"type":"text","text":"7"}]}}})),
+            codex("event_msg", json!({"type":"item_completed","item":{"id":"c","type":"CommandExecution","command":["bash","-lc","rg cents"],"parsed_cmd":[{"type":"search","query":"cents"}],"aggregated_output":"a.rs"}})),
+        ]);
+        let copilot = |kind: &str, data: Value| json!({"type":kind,"timestamp":at(1),"data":data});
+        read(&mut store, Agent::Copilot, &dir.join(format!("session-state/{c}/events.jsonl")), &[
+            copilot("user.message", json!({"content":"Go"})),
+            copilot("tool.execution_start", json!({"toolCallId":"a","toolName":"bash","arguments":{"command":"ls"}})),
+            copilot("tool.execution_complete", json!({"toolCallId":"a","success":true,"result":{"content":"cart.rs"}})),
+        ]);
+        let output = |session: &str, id: &str| record(&store.conn, &format!("session:{session}")).unwrap().unwrap().output(id).unwrap();
+        let says = |session: &str, id: &str| output(session, id).map(|output| (output.asked, output.text));
+
+        let whole = output(A, "a").unwrap();
+        let text = whole.text.clone().unwrap();
+        assert_eq!((whole.asked.as_str(), whole.cut, text.lines().count()), (command.as_str(), 121, 200));
+        assert!(text.starts_with("line 122\n") && text.ends_with("\n100% password=[secret removed: password]"), "{text}");
+        assert_eq!(whole.clone().checked(), whole);
+        let much = Output { text: Some("password=zebrafish1\n".repeat(300)), ..Output::default() }.checked();
+        assert!(much.cut == 100 && !much.text.unwrap().contains("zebrafish1"));
+        assert_eq!(output(A, "b"), None, "what is in a file is not given out");
+        assert_eq!(says(A, "c"), Some(("Look".into(), Some("Three.".into()))));
+        assert_eq!(says(A, "d"), Some((String::new(), Some(String::new()))));
+        assert_eq!(says(A, "e"), Some(("sleep 9".into(), None)));
+        assert!(output(A, "f").is_none() && output(A, "").is_none());
+        assert_eq!(says(&b, "a"), Some(("ls".into(), Some("cart.rs".into()))));
+        assert_eq!(says(&b, "b"), Some((String::new(), Some("7".into()))));
+        assert_eq!(says(&b, "c"), Some(("rg cents".into(), Some("a.rs".into()))));
+        assert_eq!(says(&c, "a"), Some(("ls".into(), Some("cart.rs".into()))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_tool_is_known_by_the_names_of_every_agent() {
         let known = |name: &str, input: Value| {
             let (kind, text) = tool(name, &input);
@@ -754,7 +976,10 @@ mod tests {
         assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs, b.rs");
         assert_eq!(known("Task", json!({"description":"Check the invoices","prompt":"long"})), "Asked Check the invoices");
         assert_eq!(known("mcp__shop__find_order", json!({"id":7})), "Used shop find_order");
-        assert_eq!(known("Bash", Value::Null), "Used Bash");
+        // Its input is not written yet.
+        assert_eq!((known("Bash", Value::Null), known("Read", json!({}))), ("Ran ".into(), "Read ".into()));
+        assert_eq!((known("WebFetch", json!({})), known("TaskStop", json!({"task_id":"b"}))), ("Used WebFetch".into(), "Used TaskStop".into()));
+        assert_eq!(known("Skill", json!({"skill":"pdf"})), "Used the skill pdf");
         assert_eq!([titled("**Counting**\n\nIn cents."), titled("**Bold** words first")], [("Counting", "In cents."), ("", "**Bold** words first")]);
     }
 

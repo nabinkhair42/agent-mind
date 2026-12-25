@@ -70,6 +70,14 @@ impl Commits {
         cx.notify();
     }
 
+    /// The one that a search found, by its id and what it says.
+    pub fn open_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = words::commit_of(self.list.as_deref().unwrap_or_default(), name) {
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+            self.open(ix, window, cx);
+        }
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
             self.focus.focus(window, cx);

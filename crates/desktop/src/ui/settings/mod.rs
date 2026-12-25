@@ -5,6 +5,7 @@ mod archived;
 mod computers;
 mod general;
 mod import;
+mod usage;
 
 use super::session_menu::Asked;
 use super::sidebar::Go;
@@ -22,24 +23,27 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use import::Imports;
 use std::sync::Arc;
+use usage::Usage;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Computers,
     Agents,
     General,
+    Usage,
     Import,
     Archived,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [Self::Computers, Self::Agents, Self::General, Self::Import, Self::Archived];
+    pub const ALL: [Self; 6] = [Self::Computers, Self::Agents, Self::General, Self::Usage, Self::Import, Self::Archived];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Computers => "Computers",
             Self::Agents => "Agents",
             Self::General => "General",
+            Self::Usage => "Usage",
             Self::Import => "Import",
             Self::Archived => "Archived sessions",
         }
@@ -49,19 +53,14 @@ impl Page {
     pub fn group(self) -> &'static str {
         match self {
             Self::Computers | Self::Agents => "Connections",
-            Self::General => "App",
+            Self::General | Self::Usage => "App",
             Self::Import | Self::Archived => "Data & privacy",
         }
     }
 
-    fn about(self) -> &'static str {
-        match self {
-            Self::Computers => "Your computers, and those of your team, share their sessions with each other.",
-            Self::Agents => "The coding agents on this computer, and whether your follow-ups reach them.",
-            Self::General => "How AgentMind looks and behaves on this computer.",
-            Self::Import => "The sessions AgentMind found on this computer, and where it keeps them.",
-            Self::Archived => "They are not in the sidebar or on the board. Search still finds them.",
-        }
+    /// Only where the name does not say what it is for.
+    fn about(self) -> Option<&'static str> {
+        (self == Self::Computers).then_some("Your computers, and those of your team, share their sessions with each other.")
     }
 
     pub fn icon(self) -> Icon {
@@ -69,6 +68,7 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
+            Self::Usage => Icon::new(assets::IconName::ChartColumn),
             Self::Import => Icon::new(assets::IconName::Download),
             Self::Archived => Icon::new(assets::IconName::Archive),
         }
@@ -79,6 +79,7 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
+    Usage(Entity<Usage>),
     Import(Entity<Imports>),
     Archived(Entity<Archived>),
 }
@@ -122,6 +123,7 @@ impl Settings {
             Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
+            Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), cx))),
             Page::Import => View::Import(cx.new(|cx| Imports::new(self.shared.clone(), cx))),
             Page::Archived => {
                 let archived = cx.new(|cx| Archived::new(self.shared.clone(), self.sessions.clone(), window, cx));
@@ -138,7 +140,7 @@ impl Settings {
         match &self.view {
             View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
             View::Archived(archived) => archived.update(cx, |archived, cx| archived.show(sessions.clone(), cx)),
-            View::Computers(_) | View::General | View::Import(_) => {}
+            View::Computers(_) | View::General | View::Usage(_) | View::Import(_) => {}
         }
         self.sessions = sessions;
     }
@@ -165,6 +167,7 @@ impl Render for Settings {
             View::Computers(view) => scrolling(view.clone().into_any_element()),
             View::Agents(view) => scrolling(view.clone().into_any_element()),
             View::General => scrolling(general::page(&self.shared, cx).into_any_element()),
+            View::Usage(view) => scrolling(view.clone().into_any_element()),
             View::Import(view) => scrolling(view.clone().into_any_element()),
             // It can be long, so it is a list, which scrolls by itself.
             View::Archived(view) => view.clone().into_any_element(),
@@ -183,11 +186,11 @@ fn column(content: impl IntoElement) -> Div {
 /// What a row says below its name, and whether that is a problem.
 type Note = Result<SharedString, SharedString>;
 
-/// The name of a page, and what it is for.
+/// The name of a page, and what it is for where that needs a word.
 fn heading(page: Page, cx: &App) -> Div {
     let name = div().id("title").role(Role::Heading).text_size(theme::HEADING).line_height(theme::SETTING_TITLE).child(page.name());
-    let about = div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(page.about());
-    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).child(about)
+    let about = page.about().map(|about| div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(about));
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).children(about)
 }
 
 /// Rows that belong together, on one surface. The tray around it names them, and says below what to know about them.

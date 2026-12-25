@@ -15,7 +15,9 @@ use agentmind_desktop::app::{Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
-use agentmind_desktop::layout::Look;
+use agentmind_desktop::import::Import;
+use agentmind_desktop::layout::{Look, Place};
+use agentmind_desktop::settings::look;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -33,10 +35,18 @@ const TASK: &str = "task";
 /// "2 min" on a card must not stay "2 min".
 const CLOCK: Duration = Duration::from_secs(30);
 
+/// How often new sessions appear while the first reading runs.
+const FILLS: Duration = Duration::from_secs(1);
+
+/// How long the window stays where it is before its place is kept.
+const RESTS: Duration = Duration::from_millis(500);
+
 pub struct Shell {
     shared: Shared,
     /// None until the graph has been read for the first time.
     overview: Option<Result<Overview, String>>,
+    /// How far the first reading of this computer is, until it is done.
+    import: Option<Import>,
     /// Why the last reading failed, while the one before it stays on screen.
     stale: Option<String>,
     /// Every session, by the name that the person gave it.
@@ -65,6 +75,7 @@ pub struct Shell {
     told: Option<String>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
+    placing: Task<()>,
     /// The person asked to read it again.
     trying: bool,
     _watch: Vec<Subscription>,
@@ -80,13 +91,26 @@ impl Shell {
     ) -> Self {
         let layout = shared.layout.get();
         let reading = cx.spawn_in(window, async move |this, cx| {
+            let mut first = true;
             loop {
                 let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
-                let overview = cx.background_spawn(async move { backend.overview() }).await;
-                if this.update_in(cx, |this, window, cx| this.show(overview, window, cx)).is_err() {
+                // Asked before the sessions, which would else miss what was read between the two.
+                let read = cx.background_spawn(async move { (first.then(|| backend.import().ok()).flatten().filter(|import| import.reading), backend.overview()) });
+                let (import, overview) = read.await;
+                first = import.is_some();
+                let shown = this.update_in(cx, |this, window, cx| {
+                    this.import = import;
+                    this.show(overview, window, cx);
+                });
+                if shown.is_err() {
                     return;
                 }
-                let _ = changes.recv().await;
+                if first {
+                    // The engine tells of the sessions only when it has read them all.
+                    cx.background_executor().timer(FILLS).await;
+                } else {
+                    let _ = changes.recv().await;
+                }
             }
         });
         cx.spawn(async move |this, cx| {
@@ -116,6 +140,7 @@ impl Shell {
                 window.close_dialog(cx);
                 this.go(go.clone(), window, cx);
             }),
+            cx.subscribe_in(&board, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
             cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
@@ -125,6 +150,11 @@ impl Shell {
                 _ => {}
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
+                // Once it rests, because it says so for every step while it is dragged.
+                this.placing = cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(RESTS).await;
+                    let _ = this.update_in(cx, |this, window, cx| this.keep_place(window, cx));
+                });
                 this.over &= window.viewport_size().width < theme::ROOMY;
                 this.leave_sidebar(window, cx);
             }),
@@ -174,7 +204,17 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, trying: false, _watch: watch }
+        Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), trying: false, _watch: watch }
+    }
+
+    /// The window opens there again.
+    fn keep_place(&self, window: &Window, cx: &App) {
+        let now = window.inner_window_bounds();
+        let Bounds { origin, size } = now.get_bounds();
+        let screen = window.display(cx).and_then(|screen| screen.uuid().ok()).map(|id| id.into_bytes());
+        let maximized = matches!(now, WindowBounds::Maximized(_));
+        let place = Place { screen, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into(), maximized };
+        self.shared.keep_layout(|layout| layout.window = Some(place), cx);
     }
 
     fn refresh(&self) {
@@ -425,7 +465,7 @@ impl Shell {
             Go::Search => self.search(window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
-            Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
+            Go::Session(id) => self.open(OpenSession { id, hit: None }, window, cx),
             Go::Settings(page) => self.open_settings(page, window, cx),
             Go::Back => self.back(window, cx),
             // The sidebar opens them itself.
@@ -454,7 +494,7 @@ impl Shell {
                 view
             }
         };
-        view.update(cx, |view, cx| view.open(session, open.message, window, cx));
+        view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
         self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
@@ -551,7 +591,7 @@ impl Shell {
         });
         if self.writing && self.settings.is_none() {
             if !forks {
-                return self.open(OpenSession { id, message: None }, window, cx);
+                return self.open(OpenSession { id, hit: None }, window, cx);
             }
             // The person chose a fork meanwhile, and stays to write it.
             self.task.update(cx, |task, cx| task.focus(window, cx));
@@ -580,7 +620,7 @@ impl Shell {
 
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.sidebar.read(cx).beside(step) {
-            self.open(OpenSession { id, message: None }, window, cx);
+            self.open(OpenSession { id, hit: None }, window, cx);
         }
     }
 
@@ -664,7 +704,7 @@ impl Shell {
         let message = |title: &str, text: String| {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
-                .description(EmptyDescription::new().child(text));
+                .description(EmptyDescription::new().font_features(theme::numbers()).child(text));
             Empty::new().h_full().header(header)
         };
         match &self.overview {
@@ -672,11 +712,16 @@ impl Shell {
             Some(Err(e)) => {
                 message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(self.try_again("retry", cx))).into_any_element()
             }
-            Some(Ok(overview)) if overview.sessions.is_empty() => message(
-                "No sessions yet",
-                "Start Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity or Kiro in a project. Its session appears here a few seconds later.".into(),
-            )
-            .into_any_element(),
+            Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
+                Some(import) => {
+                    let far = import.progress.filter(|(_, all)| *all > 0).and_then(|_| look(import, false)).unwrap_or_default();
+                    div().id("reading").role(Role::Status).size_full().child(message("Reading your sessions", far)).into_any_element()
+                }
+                None => {
+                    let start = parts::main("first-task", "New task").on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
+                    message("No sessions yet", "Start an agent in a project.".into()).content(EmptyContent::new().child(start)).into_any_element()
+                }
+            },
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }
@@ -851,7 +896,8 @@ impl Render for Shell {
                     (true, _) => d.child(sidebar).child(page),
                     (false, true) => d
                         .child(page)
-                        .child(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close))
+                        // Below the header, because the window's own buttons are there.
+                        .child(div().absolute().inset_0().top(theme::HEADER).occlude().on_mouse_down(MouseButton::Left, close))
                         .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
                     (false, false) => d.child(page),
                 }

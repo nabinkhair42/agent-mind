@@ -11,12 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// What the window's close button does, which `main.rs` decides.
-pub const CLOSING: &str = if cfg!(target_os = "macos") {
-    "AgentMind keeps working. Click it in the Dock to open the window again, or press ⌘Q to quit."
-} else {
-    "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again."
-};
+/// What the window's close button does, which `main.rs` decides. Not on a Mac, where AgentMind goes on.
+pub const CLOSING: &str = "Closing the window quits AgentMind. Follow-ups wait, and this computer is offline for your team until you open it again.";
 
 /// How many bytes the files in a folder have. It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
@@ -247,17 +243,14 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         // The sessions tell sooner than the agent's program when one was restarted.
         FollowUps::Ready | FollowUps::RestartNeeded => {
             let line = match (all, can) {
-                (0, _) => "Follow-ups reach it. No session is open.".into(),
-                (1, 1) => "Follow-ups reach its open session.".into(),
+                _ if all == can => "Ready".into(),
                 (1, _) => "Follow-ups do not reach its open session.".into(),
-                _ if all == can => format!("Follow-ups reach all {all} open sessions."),
                 (_, 0) => format!("Follow-ups do not reach its {all} open sessions."),
                 _ => format!("Follow-ups reach {can} of {all} open sessions."),
             };
             match agent {
                 Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
                 Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
-                Agent::Copilot if all == 0 => Standing { line: "No session is open. Follow-ups reach its sessions in VS Code, but not those in a terminal.".into(), ..Standing::default() },
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
                     let (needs, how, command) = match loads_alone(version) {
@@ -476,9 +469,9 @@ mod tests {
         let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
         assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
         assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
-        assert_eq!(line(Agent::Copilot), "No session is open. Follow-ups reach its sessions in VS Code, but not those in a terminal.");
-        assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Follow-ups reach it. No session is open.".into(), "".into()));
-        assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Follow-ups reach all 2 open sessions.".into(), "".into()));
+        assert_eq!(line(Agent::Copilot), "Ready");
+        assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
+        assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free, stuck]), ("Restart needed", "Follow-ups reach 1 of 2 open sessions.".into(), "/reload-plugins".into()));
         let add_on = |follow_ups| standing(Agent::Claude, &found(follow_ups), &[]).add_on;
         assert_eq!([FollowUps::ModMissing, FollowUps::ModOff, FollowUps::Ready, FollowUps::UpdateNeeded].map(add_on), [Some(AddOn::Add), Some(AddOn::SwitchOn), Some(AddOn::Remove), None]);

@@ -7,16 +7,17 @@ use agentmind::models::{Choice, Model};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
+use agentmind::steps::{Output, Step, record, stretch};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, block_in_place};
 use tokio::time::timeout;
 
@@ -187,6 +188,18 @@ impl Others {
         self.with(ask)
     }
 
+    /// Has a computer tell what one of its agents does. `id` is the one it has there. None while team sync does not run.
+    pub(crate) fn follow(&self, computer: &str, id: &str) -> Option<Theirs> {
+        let (runtime, team) = held(&self.running).clone()?;
+        let (tell, told) = watch::channel(None);
+        let (computer, id) = (computer.to_string(), id.to_string());
+        let task = runtime.spawn(async move {
+            let ended = team.follow_page(&computer, &id, |live| drop(tell.send_replace(Some(Ok(live))))).await;
+            tell.send_replace(ended.err().map(|e| Err(text(e))));
+        });
+        Some(Theirs { told, task })
+    }
+
     /// Asks for something that must not happen twice.
     pub fn send(&self, to: [&str; 3], ask: impl AsyncFnOnce(&Team, &str) -> sync::Res<String>) -> Reply<String> {
         let key = to.map(String::from);
@@ -196,6 +209,25 @@ impl Others {
             held(&self.unsure).insert(key, id);
         }
         done
+    }
+}
+
+/// What another computer tells about a page of its own. Dropping it hangs up.
+pub(crate) struct Theirs {
+    /// The latest picture, or why there are no more.
+    pub told: watch::Receiver<Option<Reply<agentmind::live::Live>>>,
+    task: JoinHandle<()>,
+}
+
+impl Theirs {
+    pub fn ended(&self) -> bool {
+        self.task.is_finished()
+    }
+}
+
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
@@ -349,6 +381,49 @@ impl Handler for Here {
         Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
+    fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
+        row(&held(&self.store), id, ["session", "subagent"])?;
+        Ok(crate::live::follow_here(self.agents.clone(), self.folders.clone(), self.store.clone(), id))
+    }
+
+    fn steps(&self, message: &str) -> Reply<Option<Vec<Step>>> {
+        let stretch = {
+            let store = held(&self.store);
+            stretch(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
+        };
+        stretch.map_or(Ok(None), |stretch| stretch.steps().map_err(text))
+    }
+
+    fn output(&self, id: &str, step: &str) -> Reply<Option<Output>> {
+        let record = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            record(&store.conn, id).map_err(text)?
+        };
+        record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {
+        let from = {
+            let store = held(&self.store);
+            row(&store, id, ["session", "subagent"])?;
+            row(&store, from, ["message", "submessage"])?
+        };
+        app::note_old_work(&self.store, id).map_err(text)?;
+        let store = held(&self.store);
+        let page = graph::messages(&store.conn, id, graph::Place::From(from)).map_err(text)?;
+        let work = |message: graph::Message| {
+            Ok(Work {
+                message: graph::node_id(&store.conn, message.key).map_err(text)?,
+                worked: message.worked,
+                thought: message.thought.map(|thought| (thought.title, thought.ms, thought.text)),
+                ended: message.ended.is_some(),
+                seconds: message.ended.and_then(|ended| ended.seconds),
+            })
+        };
+        page.messages.into_iter().map(work).collect()
+    }
+
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {
         let status = queued.parse().ok().map(|id| messaging::status_for(&held(&self.store), id, &sender.id));
         match status {
@@ -407,6 +482,12 @@ pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Mode
 /// computer's own have a transcript here.
 fn own(session: &str) -> String {
     format!("session:{session}")
+}
+
+/// The row of something that a teammate named. What this computer got from others is never found.
+fn row(store: &Store, id: &str, kinds: [&str; 2]) -> Reply<i64> {
+    let found = store.conn.query_row("SELECT rowid FROM node WHERE id = ?1 AND kind IN (?2, ?3)", [id, kinds[0], kinds[1]], |r| r.get(0));
+    found.ok().filter(|_| !id.contains(":@")).ok_or_else(|| "that is not on this computer".into())
 }
 
 #[cfg(test)]

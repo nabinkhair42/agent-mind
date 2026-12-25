@@ -11,4 +11,5 @@ pub mod store;
 pub mod subagents;
 pub mod team;
 pub mod turns;
+pub mod usage;
 pub mod worktree;

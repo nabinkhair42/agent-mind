@@ -183,6 +183,18 @@ _Avoid_: Scan, discover, pair
 The six digits that one computer shows and a person types on the other one, to connect the two.
 _Avoid_: PIN, password, passkey
 
+**Tokens**:
+What a model reads and writes, as the agent counted it: new input, input read from or written to the cache, and output, which includes the thinking.
+_Avoid_: Cost, credits, words
+
+**Context window**:
+How much a model can have in front of it at once. A session shows how full it is after its last answer.
+_Avoid_: Memory, limit
+
+**Usage**:
+The tokens that sessions used in a time, by agent and by model.
+_Avoid_: Cost, spending, consumption
+
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.
 _Avoid_: Memory, database, index

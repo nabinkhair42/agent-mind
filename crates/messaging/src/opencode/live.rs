@@ -338,7 +338,7 @@ mod tests {
             (event("session.text.delta", part("delta", "There are three")), Some(Doing::Works), "There are"),
             (event("session.reasoning.ended", part("text", "**Counting apples**")), Some(Doing::Works), "There are"),
             (event("session.text.ended", part("text", "There are three.")), Some(Doing::Works), "There are three."),
-            (event("session.tool.input.started", json!({ "id": "c", "name": "bash" })), Some(Doing::Uses(Kind::Used, "bash".into())), "There are three."),
+            (event("session.tool.input.started", json!({ "id": "c", "name": "bash" })), Some(Doing::Uses(Kind::Ran, String::new())), "There are three."),
             (event("session.tool.called", json!({ "id": "c", "input": { "command": "ls" } })), Some(Doing::Uses(Kind::Ran, "ls".into())), "There are three."),
             (event("permission.asked", json!({ "id": "p" })), Some(Doing::Asks), "There are three."),
             (event("permission.replied", json!({ "requestID": "p" })), Some(Doing::Uses(Kind::Ran, "ls".into())), "There are three."),

@@ -33,6 +33,7 @@ If row 1 finds nothing: wait 20 seconds, then send `finding.log` from both compu
 
 - [x] A running Claude Code session shows what it does as it happens. The owner saw only "Working · 1 min"
 - [x] While the agent thinks, an animated mark and the changing words stand at the top of the steps, as in Claude
+- [x] A session on another computer of the team shows its steps too, live and later, and so do its sub-agents
 - [x] The steps learn from the traces of Tallwatch and from Claude, which the owner likes better than those of Codex
 
 Tried with made-up transcripts and stand-in agents on macOS only. That the mark moves was read in the code and not seen on a screen.
@@ -92,16 +93,15 @@ Tried with made-up transcripts and stand-in agents on macOS only. That the mark 
 ## Second test, with 0.2.0
 
 - [x] The tabs Commits and Agents did not open on the PC. On Windows every button in a title bar was affected, because a press there moved the window
-- [ ] A running session of another computer shows its steps and its agents (`remote-steps`)
-- [ ] Tokens that a session used, and a page with totals (`usage`). The owner likes how T3 shows them
+- [x] Tokens that a session used, and a page with totals (issue 40)
 - [x] The menu of this computer says less: its name, the version and three commands
 - [x] General always has "Check for updates". Until there is a public release it says that there is none
-- [ ] A session whose folder is gone shows its commits instead of an error
+- [x] A session whose folder is gone shows its commits instead of an error
 - [x] Finished sessions stand in the sidebar too, the row of the other projects moves to the end when opened, and the add-on's button stands at the right
 - [x] Files and sessions are chips in the prompt box and in the sent message, formats have their look, and pasted code becomes a block
 - [x] Buttons have the sizes of Tallwatch
 - [ ] Pictures and files can be put into the prompt box (`attachments`)
 - [ ] The model and its strength can be changed in an open session, with a second level in the menu (`models`)
-- [ ] Steps have plain names and open to their command and result (`remote-steps`)
+- [x] Steps have plain names and open to their command and result
 
 Linux is not tested for now. It must still build.

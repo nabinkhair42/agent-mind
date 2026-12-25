@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-const PAGE: usize = 60;
+pub(crate) const PAGE: usize = 60;
 
 /// Two connections, so a slow search never holds up opening a session.
 pub struct Graph {
@@ -693,6 +693,11 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
 pub fn owner(conn: &Connection, message: i64) -> Result<String> {
     let sql = "SELECT e.dst FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'";
     Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
+}
+
+/// The id of the node in a row.
+pub fn node_id(conn: &Connection, row: i64) -> Result<String> {
+    conn.prepare_cached("SELECT id FROM node WHERE rowid = ?1")?.query_row([row], |r| r.get(0))
 }
 
 /// The files and commits that the graph has between a message and the one before it.

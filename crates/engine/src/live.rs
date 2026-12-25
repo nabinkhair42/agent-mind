@@ -1,25 +1,28 @@
 //! The live part of the page on screen: what a session or a sub-agent does at this moment. It is in memory only, for as
 //! long as the page is open. The conversation itself still comes from the graph.
 
-use crate::app::App;
+use crate::agents::{Agents, Folders};
+use crate::app::{App, no_steps};
 use crate::graph::{SILENT, SubAgentState, agent_state};
+use crate::team::Theirs;
 use agentmind::ingest::Agent;
 use agentmind::live::{Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::steps::{Kind, inside, transcript};
-use agentmind::team::from_computer;
+use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::Value;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::spawn;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 /// Between two looks at a transcript, and at what an agent's own stream told: ten pictures a second are enough.
 const LOOK: Duration = Duration::from_millis(250);
@@ -47,8 +50,8 @@ pub struct Following {
 }
 
 impl App {
-    /// Follows a session or a sub-agent and tells each new picture, from a thread of its own. Returns at once. Of a
-    /// teammate's session it is only known that it works, and since when.
+    /// Follows a session or a sub-agent and tells each new picture, from a thread of its own. Returns at once. A teammate's
+    /// is read on the computer where the agent runs, which tells what is new.
     pub fn follow(self: &Arc<Self>, id: &str, tell: impl Fn(Live) + Send + 'static) -> Following {
         let (stop, stopped) = channel();
         let (app, mut page) = (Arc::downgrade(self), Page::new(id));
@@ -73,6 +76,24 @@ impl App {
         });
         Following { _stop: stop }
     }
+}
+
+/// The same for a teammate who looks at something of this computer. Dropping the receiver ends it.
+pub(crate) fn follow_here(agents: Arc<Agents>, folders: Folders, store: Arc<Mutex<Store>>, id: &str) -> watch::Receiver<Live> {
+    let (tell, told) = watch::channel(Live::default());
+    let mut page = Page::new(id);
+    spawn(move || {
+        let mut shown = None;
+        while !tell.is_closed() {
+            let (live, pause) = page.own(&agents, &folders, &store);
+            if shown.as_ref() != Some(&live) {
+                tell.send_replace(live.clone());
+                shown = Some(live);
+            }
+            std::thread::sleep(pause);
+        }
+    });
+    told
 }
 
 type Stream = (Receiver<(Did, i64)>, Arc<()>);
@@ -104,14 +125,24 @@ struct Page {
     /// It waits for the person, as the list of sessions has it.
     asks: bool,
     said: u32,
+    /// What the computer tells where the agent runs, when that is another one.
+    theirs: Option<Theirs>,
+    /// The picture until it does, and with a sentence when it cannot.
+    without: Live,
+    /// It worked when it was last heard of.
+    ran: bool,
+}
+
+/// The session that a session or a sub-agent belongs to.
+pub(crate) fn lead(id: &str) -> String {
+    id.strip_prefix("subagent:").and_then(|id| id.split_once('/')).map_or(id.into(), |(session, _)| format!("session:{session}"))
 }
 
 impl Page {
     fn new(id: &str) -> Self {
-        let lead = id.strip_prefix("subagent:").and_then(|id| id.split_once('/')).map_or(id.into(), |(session, _)| format!("session:{session}"));
         let now = Instant::now();
         let (file, source) = (Turn::default(), None);
-        Self { id: id.into(), lead, source, look_again: now, began: None, file, stream: None, streamed: None, ask_again: now, asks: false, said: 0 }
+        Self { id: id.into(), lead: lead(id), source, look_again: now, began: None, file, stream: None, streamed: None, ask_again: now, asks: false, said: 0, theirs: None, without: Live::default(), ran: false }
     }
 
     fn helper(&self) -> bool {
@@ -121,12 +152,17 @@ impl Page {
     /// The picture now, and how long it is good for. None when AgentMind has ended.
     fn look(&mut self, app: &Weak<App>) -> Option<(Live, Duration)> {
         let app = app.upgrade()?;
-        if from_computer(&self.lead).is_some() || self.id.starts_with("subagent:@") {
-            return Some((self.theirs(&app), REST));
+        if self.id.contains(":@") {
+            return Some((self.theirs(&app), STREAM));
         }
-        let open = app.agents.open(&self.lead);
-        self.read(&app);
-        self.listen(&app, open.is_some());
+        Some(app.graph().map_or_else(|_| (Live::default(), REST), |graph| self.own(&app.agents, &app.folders, &graph.main)))
+    }
+
+    /// The same for one of this computer.
+    fn own(&mut self, agents: &Agents, folders: &Folders, store: &Mutex<Store>) -> (Live, Duration) {
+        let open = agents.open(&self.lead);
+        self.read(store);
+        self.listen(folders, open.is_some());
         let now = now();
         let asks = self.id == self.lead && open.as_ref().is_some_and(|open| open.needs_you.is_some());
         for turn in [Some(&mut self.file), self.streamed.as_mut()].into_iter().flatten() {
@@ -143,12 +179,15 @@ impl Page {
         // What it said is in its transcript now, so the conversation need not wait for the next round.
         let said = self.said();
         if std::mem::replace(&mut self.said, said) < said {
-            app.agents.read_now();
+            agents.read_now();
         }
         let mut live = stream.unwrap_or(&self.file).live(now);
         // Codex says all of a running turn again to a page that opens, and nobody else does.
         if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
             live.steps = stream.steps(Some(&self.file));
+        }
+        if matches!(self.source, Some(Source { agent: Agent::OpenCode, .. })) {
+            live.steps.iter_mut().for_each(|now| now.step.id.clear()); // `Record::output` does not read its database.
         }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
@@ -161,20 +200,52 @@ impl Page {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
             let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
-            return Some((live, pause));
+            return (live, pause);
         }
-        Some((Live { words: live.words, ..Live::default() }, pause))
+        (Live { words: live.words, ..Live::default() }, pause)
     }
 
     fn theirs(&mut self, app: &App) -> Live {
-        let busy = !self.helper() && app.live().is_ok_and(|(live, _)| live.get(&self.id).is_some_and(|open| open.busy == Some(true)));
-        if !busy {
-            return Live::default();
-        }
         if self.look_again <= Instant::now() {
-            (self.began, self.look_again) = (asked(app, &self.id), Instant::now() + LOST);
+            self.look_again = Instant::now() + REST;
+            self.without = self.look_there(app).unwrap_or_default();
         }
-        Live { doing: Some(Doing::Works), since: self.began, ..Live::default() }
+        // The picture is taken out of its lock before anything else happens.
+        let told = self.theirs.as_ref().and_then(|theirs| theirs.told.borrow().clone());
+        match told {
+            Some(Ok(live)) => {
+                self.ran = live.doing.is_some();
+                live
+            }
+            // Why it ended can be a refusal, which nothing else would tell.
+            Some(Err(why)) if self.without.doing.is_some() && self.without.note.is_empty() => Live { note: why, ..self.without.clone() },
+            _ => self.without.clone(),
+        }
+    }
+
+    /// Whether the other computer can be asked, and what is known without it.
+    fn look_there(&mut self, app: &App) -> Option<Live> {
+        let (computer, there) = app.graph().ok()?.store().origin(&self.id).ok()??;
+        let near = app.team.near().into_iter().find(|near| near.peer.id == computer);
+        let Some(near) = near.filter(|near| near.link.online() || near.link.problem("").is_some()) else {
+            self.theirs = None;
+            return None; // It is still connecting, or no longer in the team.
+        };
+        if let Some(why) = near.link.problem(&near.peer.name) {
+            self.theirs = None;
+            return self.ran.then(|| Live { note: why, ..Live::default() });
+        }
+        let old = no_steps(&near);
+        if old.is_some() {
+            self.theirs = None;
+        } else if self.theirs.as_ref().is_none_or(Theirs::ended) && self.ask_again <= Instant::now() {
+            (self.theirs, self.ask_again) = (app.team.follow(&computer, &there), Instant::now() + LOST);
+        }
+        let lead = lead(&there);
+        let open = near.live.sessions.iter().find(|open| lead.strip_prefix("session:") == Some(&open.session));
+        let store = app.graph().ok()?.store();
+        self.ran = if self.helper() { helper_works(&store.conn, &self.id, open) } else { open.is_some_and(|open| open.busy == Some(true)) };
+        self.ran.then(|| Live { doing: Some(Doing::Works), since: asked(&store.conn, &self.id), note: old.unwrap_or_default(), ..Live::default() })
     }
 
     fn said(&self) -> u32 {
@@ -183,11 +254,12 @@ impl Page {
 
     /// What is new in the transcript. A new session has none until its agent writes and the reader found it, and one that
     /// goes on can go on in another file.
-    fn read(&mut self, app: &App) {
+    fn read(&mut self, store: &Mutex<Store>) {
         if self.look_again <= Instant::now() && (self.source.is_none() || now() - self.file.last > BEHIND) {
             self.look_again = Instant::now() + if self.source.is_none() { REST } else { LOST };
-            self.began = asked(app, &self.id);
-            if let Some(found) = app.graph().ok().and_then(|graph| Source::find(&graph.store().conn, &self.id))
+            let store = held(store);
+            self.began = asked(&store.conn, &self.id);
+            if let Some(found) = Source::find(&store.conn, &self.id)
                 && self.source.as_ref().is_none_or(|source| source.path != found.path)
             {
                 (self.file, self.source) = (Turn::since(self.began), Some(found));
@@ -208,7 +280,7 @@ impl Page {
     }
 
     /// The agent's own stream, only while its session is open.
-    fn listen(&mut self, app: &App, open: bool) {
+    fn listen(&mut self, folders: &Folders, open: bool) {
         if let Some((stream, _)) = &self.stream {
             loop {
                 match stream.try_recv() {
@@ -223,7 +295,7 @@ impl Page {
         }
         let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
         let (tell, stream) = channel();
-        let (agent, homes) = (*agent, app.folders.homes());
+        let (agent, homes) = (*agent, folders.homes());
         let own = self.id.rsplit(['/', ':']).next().unwrap_or_default().to_string();
         let wanted = Arc::new(());
         let still = Arc::downgrade(&wanted);
@@ -248,16 +320,19 @@ impl Source {
 }
 
 /// When the person last said something in a session, or somebody gave a sub-agent its task.
-fn asked(app: &App, id: &str) -> Option<i64> {
-    let ask = |conn: &Connection| {
-        conn.prepare_cached(
-            "SELECT unixepoch(e.at) FROM edge e JOIN node n ON n.id = e.src
-             WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at DESC LIMIT 1",
-        )?
-        .query_row([id], |row| row.get(0))
-        .optional()
-    };
-    ask(&app.graph().ok()?.store().conn).ok()??
+fn asked(conn: &Connection, id: &str) -> Option<i64> {
+    conn.prepare_cached(
+        "SELECT unixepoch(e.at) FROM edge e JOIN node n ON n.id = e.src
+         WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at DESC LIMIT 1",
+    )
+    .and_then(|mut ask| ask.query_row([id], |row| row.get(0)))
+    .ok()?
+}
+
+/// Whether a sub-agent works, as far as the graph knows.
+fn helper_works(conn: &Connection, id: &str, open: Option<&LiveSession>) -> bool {
+    let known = conn.query_row("SELECT body, coalesce(unixepoch(at), 0) FROM node WHERE id = ?1", [id], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)));
+    known.is_ok_and(|(body, at)| agent_state(&body, at, now(), open) == SubAgentState::Working)
 }
 
 fn time(row: &Value) -> Option<i64> {

@@ -12,6 +12,7 @@ use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
 use agentmind::turns;
+use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use std::collections::{HashMap, HashSet};
@@ -361,14 +362,7 @@ impl Agents {
         Ok(())
     }
 
-    /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, folders: &Folders, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
-        let id = messaging::start(store, &folders.data, agent, folder, task, choice)?;
-        self.wake();
-        Ok(format!("session:{id}"))
-    }
-
-    /// The same in a folder that the person at this computer chose, or that was made for the task.
+    /// Starts a task in a folder that the person at this computer chose, or that was made for it, and returns its session's id.
     pub fn start_in(&self, folders: &Folders, agent: Agent, folder: &Path, task: &str, choice: &Choice) -> Res<String> {
         let id = messaging::start_in(&folders.data, agent, folder, task, choice)?;
         self.wake();
@@ -451,6 +445,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
         ingester = Ingester::new();
     }
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
+    let mut uncounted = true;
     loop {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&agents.reading).asked {
@@ -578,7 +573,14 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
         if !updated.is_empty() || first {
             worked(if first { &messaging::ASKED } else { &updated });
         }
-        if !more && !wait(woken, LOOK) {
+        // After all else, and a little each time, so that what happens now is still read at once.
+        if !more && uncounted {
+            uncounted = safely(|| usage::fill(&mut store, Duration::from_secs(1))).unwrap_or_else(|e| {
+                eprintln!("agentmind: could not count the tokens of old sessions: {e}");
+                false
+            });
+        }
+        if !more && !wait(woken, if uncounted { Duration::from_millis(110) } else { LOOK }) {
             return Ok(());
         }
     }

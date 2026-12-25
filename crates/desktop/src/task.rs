@@ -15,6 +15,13 @@ pub fn recall<'a>(folders: &'a [Folder], last: Option<&(String, String)>) -> Opt
     same.or_else(|| only(folders.iter()))
 }
 
+/// The projects, and the folders that the person opened for a task, until an agent has worked in them.
+pub fn with_opened(mut folders: Vec<Folder>, opened: &[Folder]) -> Vec<Folder> {
+    let new: Vec<_> = opened.iter().filter(|new| folders.iter().all(|known| known.path != new.path)).cloned().collect();
+    folders.extend(new);
+    folders
+}
+
 fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
     all.next().filter(|_| all.next().is_none())
 }
@@ -68,7 +75,7 @@ pub fn obstacle(computer: &Computer, folders: &Reply<Vec<Folder>>, chosen: bool,
     Some(match folders {
         Err(why) if here => format!("The projects cannot be read. {why}"),
         Err(why) => why.clone(),
-        Ok(folders) if folders.is_empty() && here => "No project yet. A folder appears here once an agent has worked in it.".into(),
+        Ok(folders) if folders.is_empty() && here => "Choose a folder to start in.".into(),
         Ok(folders) if folders.is_empty() => format!("No project on {} yet. A folder appears here once an agent has worked in it there.", computer.name),
         _ if too_long(task).is_some() => return too_long(task),
         _ if !chosen && !task.trim().is_empty() => "Choose a project first.".into(),
@@ -181,6 +188,8 @@ mod tests {
         let (main, more) = main_models(&all);
         assert_eq!((names(main), names(more)), (["GPT 6.3 Astra", "GPT 6 Sol", "One", "Two", "Three", "Four"].map(String::from).into(), ["Five", "GPT 6.2 Astra"].map(String::from).into()));
         assert_eq!(main_models(&all[..6]).0.len(), 6);
+        let all = ["Claude Opus 5.5", "Opus 5.4", "1", "2", "3", "4", "5"].map(model);
+        assert!(names(main_models(&all).1).contains(&"Opus 5.4".into()), "with or without the company's name");
         let with = |efforts: &[&str]| strengths(&Model { efforts: efforts.iter().map(|e| e.to_string()).collect(), ..Model::default() });
         assert_eq!(with(&["xhigh", "low", "max", "high"]), ["low", "high", "xhigh", "max"]);
         assert_eq!(with(&["thinking", "low"]), ["thinking", "low"], "one that nobody knows stays where its agent has it");
@@ -209,6 +218,14 @@ mod tests {
         assert_eq!(recall(&all, "gone", "/a/gone"), None);
         assert_eq!(super::recall(&all, None), None);
         assert_eq!(super::recall(&all[..1], None), Some(&all[0]));
+    }
+
+    #[test]
+    fn an_opened_folder_stands_once_and_can_be_recalled() {
+        let (all, opened) = (vec![folder("shop", "/a/shop")], [folder("shop", "/a/shop"), folder("new", "/a/new")]);
+        let both = with_opened(all, &opened);
+        assert_eq!(both, [folder("shop", "/a/shop"), folder("new", "/a/new")]);
+        assert_eq!(recall(&both, Some(&("new".into(), "/a/new".into()))), Some(&both[1]));
     }
 
     #[test]
@@ -251,7 +268,7 @@ mod tests {
         assert_eq!(obstacle(&here, &some, false, " "), None);
         assert_eq!(obstacle(&here, &some, false, "Fix it").unwrap(), "Choose a project first.");
         assert!(obstacle(&here, &some, true, &"x".repeat(MAX_BYTES + 1)).unwrap().contains("too long"));
-        assert!(obstacle(&here, &Ok(vec![]), false, "").unwrap().starts_with("No project yet"));
+        assert!(obstacle(&here, &Ok(vec![]), false, "").unwrap().starts_with("Choose a folder"));
         assert!(obstacle(&there, &Ok(vec![]), false, "").unwrap().contains("on Studio"));
         assert_eq!(obstacle(&there, &Err("Studio is offline.".into()), false, "").unwrap(), "Studio is offline.");
     }
