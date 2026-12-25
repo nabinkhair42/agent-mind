@@ -344,7 +344,8 @@ fn codex_thread(session: Option<&str>, folder: &Path, text: &str, choice: &Choic
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Codex did not start in time.".into());
+            // What npm installs is a script, and the program behind it can live on.
+            return Err("Codex did not start in time, so this may have arrived. Check before you try again.".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }

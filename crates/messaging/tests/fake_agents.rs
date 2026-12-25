@@ -4,7 +4,7 @@ use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, send_now, start};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, send_now, start, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -83,6 +83,9 @@ fn agent(name: &str, args: &[String]) {
         ("codex", "exec") => {
             let mut text = String::new();
             std::io::stdin().read_to_string(&mut text).unwrap();
+            if text == "stuck" {
+                std::thread::sleep(Duration::from_secs(60));
+            }
             fs::write(file("codex-start"), format!("{here}|{got}{text}")).unwrap();
             if file("broken").exists() {
                 eprintln!("not a git repository");
@@ -207,6 +210,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
+
+    // Meanwhile, one that says nothing for 30 seconds.
+    let (graph, folder) = (root.join("graph.db"), cwd.to_string());
+    let stuck = std::thread::spawn(move || {
+        start(&Store::open(&graph).unwrap(), Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
+    });
 
     assert_eq!(start(&store, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
@@ -342,6 +351,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(state_of(Agent::Claude, false), AgentState::NotFound);
     assert!(!root.join("planted").exists(), "a program in the project ran");
+    let late = stuck.join().unwrap();
+    assert!(unsure(&late), "a program behind the one that was stopped can still do the work: {late}");
     drop((store, lock)); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
 }
