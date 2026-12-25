@@ -10,6 +10,7 @@ use crate::store::{Source, Store, clip, index_later, index_now, load_source, loc
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use crate::turns::{Rights, Turn, Why};
+use crate::worktree;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -200,6 +201,8 @@ pub(crate) struct Pass {
     key: Option<String>,
     /// It is noted that the agent used a tool since the last message.
     worked: bool,
+    /// Where Claude Code was at the last row that says it.
+    now_in: Option<String>,
     /// Set for Kiro, whose rows do not say everything.
     beside: Option<kiro::Beside>,
 }
@@ -363,7 +366,9 @@ impl Ingester {
             // shortcut: only the part that is compared anyway, read the whole transcript if the models of long turns matter.
             let mut used = Choice::default();
             for line in tail.split(|b| *b == b'\n').filter(|line| wanted(agent, line)) {
-                last_used(agent, &serde_json::from_slice(line).unwrap_or_default(), &mut used);
+                let row = serde_json::from_slice(line).unwrap_or_default();
+                last_used(agent, &row, &mut used);
+                pass.moved(agent, &row);
             }
             used
         });
@@ -398,6 +403,7 @@ impl Ingester {
                 live::told(Agent::Claude, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
             }
             last_used(agent, &row, &mut used);
+            pass.moved(agent, &row);
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
                 Agent::Codex => codex_events(&row, &mut pass),
@@ -477,6 +483,9 @@ impl Ingester {
                 }
                 last_at = last_at.max(at.clone());
             }
+        }
+        if let Some(now) = pass.now_in.take() {
+            pass.src.worktree = self.moved_into(&pass.src.cwd, &now).unwrap_or_default();
         }
         let writes = tx.total_changes();
         if let Some(beside) = pass.beside.as_ref().filter(|_| !pass.subagent) {
@@ -635,12 +644,35 @@ impl Ingester {
         Err("git did not answer in time in this session's project".into())
     }
 
+    /// The worktree of the same repository that a session is in now, when it did not begin there.
+    fn moved_into(&mut self, cwd: &str, now: &str) -> Option<String> {
+        let (from, to) = (self.root(&tidy(cwd))?, self.root(&tidy(now))?);
+        // Git writes the real path of the main checkout, and the session can have come through a link.
+        let real = |root: &str| Path::new(&main_folder(root)).canonicalize().ok();
+        (from != to && to != main_folder(&to) && real(&from) == real(&to)).then_some(to)
+    }
+
     /// The git remote names a project the same way on every computer.
     /// Without one the id belongs to this computer, so unrelated folders with one name stay apart.
     pub(crate) fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
         let folder = tidy(folder);
-        let root = self.root(&folder);
-        let place = root.as_deref().map_or(folder.clone(), main_folder);
+        let (root, place) = match self.root(&folder) {
+            Some(root) => {
+                let main = main_folder(&root);
+                if main != root {
+                    let note = "INSERT INTO meta VALUES ('worktree:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
+                    tx.prepare_cached(note)?.execute([&root, &main])?;
+                }
+                (Some(root), main)
+            }
+            // A worktree that was removed still belongs to its repository.
+            None => {
+                let mut known = tx.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
+                let mut above = Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
+                let main: Option<String> = above.next();
+                (main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder))
+            }
+        };
         if let Some(project) = self.projects.get(&place) {
             return Ok(project.clone());
         }
@@ -661,7 +693,8 @@ impl Ingester {
 
     /// The nearest folder with a `.git`, starting at `folder`, which may itself be gone.
     fn root(&mut self, folder: &str) -> Option<String> {
-        if let Some(root) = self.roots.get(folder) {
+        // A worktree goes when its work is done.
+        if let Some(root) = self.roots.get(folder).filter(|root| root.as_ref().is_none_or(|root| Path::new(root).join(".git").exists())) {
             return root.clone();
         }
         let absolute = Path::new(folder).is_absolute();
@@ -673,9 +706,15 @@ impl Ingester {
 }
 
 impl Pass {
+    fn moved(&mut self, agent: Agent, row: &Value) {
+        if agent == Agent::Claude && !self.subagent && row["isSidechain"] != true && let Some(now) = row["cwd"].as_str() {
+            self.now_in = Some(now.into());
+        }
+    }
+
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
     }
 }
 
@@ -752,11 +791,9 @@ fn git(folder: &str, args: &[&str], limit: Duration) -> Option<Option<String>> {
     }
 }
 
-/// A worktree's `.git` is a file that points into the repository it belongs to.
+/// The main checkout of the repository that `root` is a worktree of, or else `root`.
 fn main_folder(root: &str) -> String {
-    let link = std::fs::read_to_string(Path::new(root).join(".git")).unwrap_or_default();
-    let target = link.strip_prefix("gitdir:").map(|t| tidy(t.trim())).unwrap_or_default();
-    target.split_once("/.git/worktrees/").map_or(root, |(main, _)| main).to_string()
+    worktree::home(Path::new(root)).map_or(root.into(), |main| tidy(&main.to_string_lossy()))
 }
 
 /// One spelling for a path: `C:\app\.\src` and `c:/app/src` are the same place.
@@ -2167,6 +2204,59 @@ mod tests {
         assert_ne!(local.split(':').nth(1), other.split(':').nth(1));
         assert_eq!(ingester.project(&tx, "").unwrap().label, "local/unknown", "an empty folder is not our own repository");
         drop(tx);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_in_a_worktree_belongs_to_the_repository() {
+        let (dir, mut store) = setup("in worktrees");
+        let dir = if cfg!(unix) { dir.canonicalize().unwrap() } else { dir };
+        let (shop, own, inner) = (dir.join("shop"), dir.join("far/shop"), dir.join("shop/.claude/worktrees/cart"));
+        run_git(&shop, &["init", "-q", "-b", "main"]);
+        run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let at = now(&store);
+        let said = |folder: &Path| {
+            let mut row = user(&at, "Go on");
+            row["cwd"] = json!(folder);
+            row
+        };
+        let (moves, starts) = (dir.join(format!("{A}.jsonl")), dir.join("33333333-3333-3333-3333-333333333333.jsonl"));
+        write(&moves, &[said(&shop)]);
+        let mut ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Claude, &moves).unwrap();
+        run_git(&shop, &["worktree", "add", "-q", "-b", "cart", ".claude/worktrees/cart"]);
+        run_git(&shop, &["worktree", "add", "-q", "-b", "own", "../far/shop"]);
+        write(&moves, &[said(&shop), said(&inner.join("src"))]);
+        write(&starts, &[said(&own)]);
+        let places = |store: &Store| -> Vec<(String, String)> {
+            let mut stmt = store.conn.prepare("SELECT cwd, worktree FROM source ORDER BY session").unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        let text = |path: &Path| tidy(&path.to_string_lossy());
+        let count = |store: &Store, sql: &str| store.conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        for path in [&moves, &starts] {
+            ingester.file(&mut store, Agent::Claude, path).unwrap();
+        }
+        let found = places(&store);
+        assert_eq!((tidy(&found[0].0), tidy(&found[0].1)), (text(&shop), text(&inner)), "it moved, and is resumed where it began");
+        assert_eq!((tidy(&found[1].0), found[1].1.as_str()), (text(&own), ""));
+
+        // A graph from before this looks at the end of the transcript once more.
+        store.conn.execute("UPDATE source SET worktree = '', used = NULL", []).unwrap();
+        ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Claude, &moves).unwrap();
+        assert_eq!(tidy(&places(&store)[0].1), text(&inner));
+
+        // Removed, and the session is read once more.
+        run_git(&shop, &["worktree", "remove", "../far/shop"]);
+        for mut ingester in [ingester, Ingester::new()] {
+            write(&starts, &[said(&own), said(&own), said(&own)]);
+            store.conn.execute("DELETE FROM source WHERE cwd LIKE '%far%'", []).unwrap();
+            ingester.file(&mut store, Agent::Claude, &starts).unwrap();
+            assert_eq!(count(&store, "SELECT count(DISTINCT dst) FROM edge WHERE rel = 'in'"), 1);
+            assert_eq!(count(&store, "SELECT count(*) FROM node WHERE kind = 'project' AND label = 'local/shop'"), 1);
+        }
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

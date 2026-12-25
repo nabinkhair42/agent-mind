@@ -816,12 +816,16 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
 pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
+    start_in(data, agent, &known_project(store, cwd)?, text, choice)
+}
+
+/// Starts a new session in any folder. Never with one that another device names.
+pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
     choice.check()?;
-    let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(data, &folder, None, text, choice),
-        Agent::Codex => agents::start_codex(&folder, None, text, choice),
+        Agent::Claude => agents::start_claude(data, folder, None, text, choice),
+        Agent::Codex => agents::start_codex(folder, None, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }

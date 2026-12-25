@@ -12,6 +12,7 @@ use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 use agentmind::turns;
+use agentmind::worktree;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
@@ -220,6 +221,9 @@ impl App {
         let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
+            if let Some(tree) = &mut session.worktree {
+                tree.ours = self.made(&tree.root);
+            }
             let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
             let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
             session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
@@ -412,7 +416,14 @@ impl App {
     /// Where a new task can run on a computer.
     pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
         if computer == HERE {
-            return graph::folders(&self.graph()?.store().conn).map_err(text);
+            let mut folders = graph::folders(&self.graph()?.store().conn).map_err(text)?;
+            for folder in &mut folders {
+                // Agents worked only in worktrees of it, which are there for one piece of work.
+                if let Some(main) = worktree::of(Path::new(&folder.path)).and_then(|tree| tree.main) {
+                    folder.path = main.to_string_lossy().into_owned();
+                }
+            }
+            return Ok(folders);
         }
         let live = self.team.ask(computer, async |team| team.live(computer).await)?;
         Ok(their_folders(live))
@@ -665,6 +676,9 @@ impl App {
             let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
+        }
+        if self.folders(HERE)?.iter().any(|known| known.path == folder) {
+            return self.agents.start_in(&self.folders, agent, Path::new(folder), task, choice).map_err(|e| hide(&text(e)));
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;

@@ -48,6 +48,14 @@ pub fn computer(session: &Session) -> Option<&str> {
     session.computer.as_deref()
 }
 
+/// That a session works in a worktree, and on which branch.
+pub fn worktree(session: &Session) -> Option<String> {
+    Some(match &session.worktree.as_ref()?.branch {
+        Some(branch) => format!("Worktree on {branch}"),
+        None => "Worktree without a branch".into(),
+    })
+}
+
 /// Who worked on it and where, as far as that is known and worth saying.
 pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")

@@ -366,6 +366,13 @@ impl Agents {
         Ok(format!("session:{id}"))
     }
 
+    /// The same in a folder that the person at this computer chose, or that was made for the task.
+    pub fn start_in(&self, folders: &Folders, agent: Agent, folder: &Path, task: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::start_in(&folders.data, agent, folder, task, choice)?;
+        self.wake();
+        Ok(format!("session:{id}"))
+    }
+
     /// Goes on from a session of this computer in a new one, and returns its id.
     pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, task: &str) -> Res<String> {
         let id = messaging::fork(store, &folders.homes(), agent, bare(session), task)?;

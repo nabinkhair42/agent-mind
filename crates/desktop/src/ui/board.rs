@@ -1,6 +1,6 @@
 //! The first screen: every session as a panel, in one column for each state.
 
-use super::icons::mark;
+use super::icons::{self, mark};
 use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
@@ -350,6 +350,7 @@ impl Board {
                                 .min_w_0()
                                 .gap(px(6.))
                                 .child(name_of(self.place_name(session), session))
+                                .children(icons::worktree(session, cx))
                                 .children(computer(session, cx)),
                         )
                         .children(unread.then(|| new(cx)))
@@ -389,6 +390,8 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
     let mut label = vec![session.title.as_str(), words::project(&session.project), &ago];
     label.extend(words::agent(session.agent));
     label.extend(words::computer(session));
+    let worktree = words::worktree(session);
+    label.extend(worktree.as_deref());
     label.extend(more);
     label.retain(|part| !part.is_empty());
     div()
@@ -458,7 +461,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
                         // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
-                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(computer(session, cx)))
+                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(icons::worktree(session, cx)).children(computer(session, cx)))
                         .child(quiet(commits, cx)),
                 ),
         )

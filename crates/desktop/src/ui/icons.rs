@@ -1,7 +1,7 @@
 //! The kit's icons, and the marks of the agents.
 
 use crate::theme;
-use agentmind_desktop::graph::Agent;
+use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::words;
 use gpui_kit::assets::Assets;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip};
@@ -16,7 +16,7 @@ struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
 gpui_kit::assets::icon_assets!(More, [
-    Archive, ArchiveRestore, ArrowUpRight, Bot, Brain, CircleDashed, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileCode, Gauge, GripVertical, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, Pin, PinOff, Split, SquareArrowRight, SquareDot, SquareKanban,
+    Archive, ArchiveRestore, ArrowUpRight, Bot, Brain, CircleDashed, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileCode, FolderDown, FolderGit2, Gauge, GitBranch, GripVertical, MessageSquare, FoldVertical, GitCommitHorizontal, Laptop, ListEnd, ListTree, Monitor, Pencil, Pin, PinOff, Split, SquareArrowRight, SquareDot, SquareKanban,
     SquareMinus, SquarePlus, SquareSlash, TextWrap, Trash, UnfoldVertical, Wrench,
 ]);
 
@@ -60,6 +60,14 @@ pub fn agent(agent: Option<Agent>) -> Icon {
 /// An agent's mark in quiet grey, with its name.
 pub fn mark(of: Option<Agent>, cx: &App) -> impl IntoElement + use<> {
     named(of, agent(of).with_size(theme::MARK).text_color(cx.theme().muted_foreground))
+}
+
+/// The small mark of a session that works in a worktree, which names the branch when the pointer rests on it.
+pub fn worktree(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
+    let words = SharedString::from(words::worktree(session)?);
+    let icon = Icon::new(assets::IconName::FolderGit2).with_size(theme::MARK).text_color(cx.theme().muted_foreground);
+    let mark = div().id("worktree").flex_none().role(Role::Image).aria_label(words.clone());
+    Some(mark.tooltip(move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)).child(icon))
 }
 
 /// The icon of an agent, which says the agent's name when the pointer rests on it.
