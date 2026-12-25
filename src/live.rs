@@ -3,6 +3,7 @@
 //! [`Turn`] makes one picture of them ([`Live`]).
 
 use crate::ingest::{Agent, Event, claude_running, said, texts};
+use crate::pictures;
 use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, thought, thought_id, titled, tool};
 use crate::store::{BODY, clean_body, clip};
@@ -392,7 +393,7 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
                         let failed = part["is_error"] == true;
                         ends(&part["tool_use_id"], failed, if failed { steps::texts(&part["content"]) } else { String::new() })
                     }));
-                    if texts(content).any(|text| said("user", text, true).is_some()) {
+                    if texts(content).any(|text| said("user", text, true).is_some()) || pictures::count(agent, row) > 0 {
                         out.push(Did::Began);
                     }
                 }

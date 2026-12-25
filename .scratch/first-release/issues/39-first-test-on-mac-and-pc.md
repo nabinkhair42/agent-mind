@@ -41,6 +41,7 @@ Tried with made-up transcripts and stand-in agents on macOS only. That the mark 
 - [x] A card for a link: for a pull request its title, repository and number, author, age, lines, files and state
 - [x] Files and links in the text are easy to see and can be opened
 - [x] Tables and pictures look clean
+- [x] Pictures that a person sent with a message are shown, also when the message is only a picture (`message-pictures`)
 
 ## Parts of the window (`parts`)
 

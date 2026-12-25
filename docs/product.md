@@ -57,6 +57,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
+| Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot. They stay on the computer of the session | Built. Seen in the window with a made-up Claude Code session, the others only in tests |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |

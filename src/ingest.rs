@@ -4,6 +4,7 @@
 use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::models::Choice;
+use crate::pictures;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
@@ -459,7 +460,9 @@ impl Ingester {
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
                         pass.worked = false;
-                        said_in(&tx, &mut pass, who, if self.only_notes { "" } else { &text }, &at, &key)?
+                        // Of an old message only its pictures are looked for.
+                        let text = if self.only_notes && who == "user" { pictures::signed(pictures::split(&text).0, "") } else { text };
+                        said_in(&tx, &mut pass, who, if self.only_notes && who != "user" { "" } else { &text }, &at, &key)?
                     }
                     Event::Worked => {
                         if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
@@ -850,6 +853,7 @@ pub(crate) enum Event {
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
     // A teammate's task is named by its own words, and a follow-up names no session.
     if pass.src.title.is_empty() && who == "user" && sent_by("Follow-up", text).is_none() {
+        let text = pictures::words(text);
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
         pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
     }
@@ -997,6 +1001,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
             if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
                 out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", unframed(text), true)));
+                with_pictures(&mut out, Agent::Claude, row);
             }
         }
         Some(who @ ("user" | "assistant")) => {
@@ -1026,6 +1031,9 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             if human(row) || pass.subagent {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
                 out.extend(texts(content).filter_map(|text| said(who, unframed(text), typed)));
+                if who == "user" {
+                    with_pictures(&mut out, Agent::Claude, row);
+                }
             }
             out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
@@ -1128,6 +1136,9 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 // The original of an imported message is read from Claude Code's own transcript.
                 if pass.imported != Some(true) || !p["id"].is_null() {
                     out.extend(texts(&p["content"]).filter_map(|text| said(who, text, false)));
+                    if who == "user" {
+                        with_pictures(&mut out, Agent::Codex, row);
+                    }
                 }
             }
             Some("custom_tool_call" | "function_call") => {
@@ -1179,6 +1190,7 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let typed = matches!(d["source"].as_str(), None | Some("user")) && d["agentAuthored"] != true && d["isAutopilotContinuation"] != true;
             if typed {
                 out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
+                with_pictures(&mut out, Agent::Copilot, row);
             }
         }
         Some("session.error") if !helper => {
@@ -1277,6 +1289,16 @@ fn imported(path: &Path, thread: &str) -> Option<bool> {
 fn unframed(text: &str) -> &str {
     let Some(text) = text.strip_prefix("The agentmind plugin sent a message:\n") else { return text };
     text.rsplit_once("\n\nThis is how Claude Code surfaces ").map_or(text, |(text, _)| text)
+}
+
+/// Notes the pictures of a person's row at its first text. Without one they are a message too.
+fn with_pictures(out: &mut Vec<Event>, agent: Agent, row: &Value) {
+    let count = pictures::count(agent, row);
+    match out.first_mut() {
+        _ if count == 0 => {}
+        Some(Event::Said(_, text)) => *text = pictures::signed(count, text),
+        _ => out.push(Event::Said("user", pictures::signed(count, ""))),
+    }
 }
 
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.

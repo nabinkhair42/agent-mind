@@ -3,6 +3,7 @@
 pub use agentmind::live::Doing;
 use agentmind::live::LONGEST_TOOL;
 use agentmind::models::{self, Choice};
+use agentmind::pictures;
 use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
@@ -502,7 +503,7 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     let (files, file, edited): (usize, String, String) = newest("edited")?;
     let (commits, _, _): (usize, String, String) = newest("committed")?;
     Ok(Latest {
-        line: clip(&lines(&start).next().unwrap_or_default(), 200),
+        line: clip(&lines(if who == "user" { pictures::words(&start) } else { &start }).next().unwrap_or_default(), 200),
         ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
         file: (files > 0 && edited >= said).then_some(file),
         files,
@@ -737,10 +738,11 @@ pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<
     asked
         .map(|(ix, &(key, _))| {
             let ask = body(key)?;
+            let ask = pictures::words(&ask);
             let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
             Ok(Question {
                 key,
-                ask: clip(&lines(&ask).next().unwrap_or_else(|| ask.trim().into()), 200),
+                ask: clip(&lines(ask).next().unwrap_or_else(|| ask.trim().into()), 200),
                 answer: clip(&lines(&answer).collect::<Vec<_>>().join(" "), 300),
             })
         })
@@ -888,7 +890,9 @@ fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Fo
         )?
         .query_map([&terms, &keys], |r| {
             let key = r.get(0)?;
-            Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text: r.get(3)? }))
+            // Between the marks when somebody looks for this word.
+            let text = r.get::<_, String>(3)?.replace("[\u{2}Picture\u{3}]", "\u{2}Picture\u{3}").replace("[Picture]", "Picture");
+            Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text }))
         })?
         .collect::<Result<HashMap<i64, Hit>>>()?;
     let mut messages: HashMap<String, Vec<Hit>> = HashMap::new();

@@ -7,6 +7,7 @@ use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Pl
 pub use agentmind::secrets::clean as hide;
 use crate::start::{VERSION, newer};
 use crate::team::{Others, last_open_on};
+use agentmind::pictures;
 use agentmind::steps;
 pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
@@ -428,6 +429,13 @@ impl App {
             None => (Vec::new(), Some("Thoughts and steps are only on the computer where the agent ran.".into())),
         };
         Ok(Steps { steps: steps::merge(read, known, &files), note })
+    }
+
+    /// The pictures that a person sent with a message, read from the agent's transcript now. None when that is not on this
+    /// computer.
+    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<pictures::Picture>>> {
+        let place = pictures::place(&self.graph()?.store().conn, message).map_err(text)?;
+        place.map(|place| place.read()).transpose().map_err(text)
     }
 
     /// What the person asked in a session, or only from one question on.

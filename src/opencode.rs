@@ -4,6 +4,7 @@
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::live::{self, uses};
 use crate::models::Choice;
+use crate::pictures;
 use crate::secrets::clean;
 use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
@@ -24,6 +25,7 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 struct Tables {
     sessions: &'static str,
     messages: &'static str,
+    message: &'static str,
     parts: &'static str,
 }
 
@@ -35,6 +37,7 @@ const V2: Tables = Tables {
                    max(m.time_updated, coalesce((SELECT max(p.time_updated) FROM session_part p WHERE p.message_id = m.id), 0)) AS changed
                  FROM session_message m WHERE m.session_id = ?1)
                WHERE changed > ?2 AND max(time_created, changed) < 253402300800000 ORDER BY seq",
+    message: "SELECT data FROM session_message WHERE id = ?1",
     parts: "SELECT type, data FROM session_part WHERE message_id = ?1 ORDER BY ordinal",
 };
 
@@ -47,6 +50,7 @@ const V1: Tables = Tables {
                    max(m.time_updated, coalesce((SELECT max(p.time_updated) FROM part p WHERE p.message_id = m.id), 0)) AS changed
                  FROM message m WHERE m.session_id = ?1)
                WHERE changed > ?2 AND max(time_created, changed) < 253402300800000 ORDER BY seq, id",
+    message: "SELECT data FROM message WHERE id = ?1",
     parts: "SELECT iif(json_valid(data), json_extract(data, '$.type'), ''), data FROM part WHERE message_id = ?1 ORDER BY id",
 };
 
@@ -191,12 +195,15 @@ impl Database {
             match kind.as_str() {
                 "user" => {
                     let mut text = data["text"].as_str().unwrap_or_default().to_string();
-                    if text.is_empty() {
+                    let mut files = data["files"].clone();
+                    if text.is_empty() && files.is_null() {
                         // Version 1. OpenCode adds parts of its own, which it marks.
                         let parts = parts(theirs, tables, &id)?;
                         let typed = parts.iter().filter(|p| p["type"] == "text" && p["synthetic"] != true && p["ignored"] != true);
                         text = typed.filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n\n");
+                        files = Value::from(parts);
                     }
+                    text = pictures::signed(pictures::count(Agent::OpenCode, &files), &text);
                     if !text.trim().is_empty() {
                         said_in(&tx, &mut pass, "user", text.trim(), &at, &id)?;
                     }
@@ -314,6 +321,14 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
         }
     }
     Ok(None)
+}
+
+/// The files that a person sent with one message.
+pub(crate) fn files(db: &Path, message: &str) -> Res<Value> {
+    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(Value::Null) };
+    let data: String = theirs.query_row(tables.message, [message], |r| r.get(0))?;
+    let files = serde_json::from_str::<Value>(&data)?["files"].take();
+    Ok(if files.is_null() { Value::from(parts(&theirs, &tables, message)?) } else { files })
 }
 
 /// Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
@@ -567,6 +582,46 @@ mod tests {
         read(&mut Ingester::new(), &mut store, &db).unwrap();
         assert!(column(&store, "SELECT src FROM edge WHERE rel = 'edited'").contains(&"session:top".to_string()));
         drop((store, theirs));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pictures_of_both_versions_are_found_again() {
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-sent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("1")).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        theirs.execute_batch(
+            r#"INSERT INTO session_v2 VALUES ('s', 'p', NULL, '/work/shop', 'Coupons', 1798091000000, 1798091000000);
+               INSERT INTO session_message VALUES
+                 ('a', 's', 'user', 1, 1798091000000, 1798091000000, '{"text":"","files":[{"data":"b25l","mime":"image/png","source":{"type":"inline"}},{"data":"eA==","mime":"text/plain"}]}'),
+                 ('b', 's', 'user', 2, 1798091001000, 1798091001000, '{"text":"Why?","files":[{"uri":"media:00","mime":"image/png"}]}');"#,
+        ).unwrap();
+        let old = dir.join("1").join("opencode.db");
+        let theirs_1 = Connection::open(&old).unwrap();
+        theirs_1.execute_batch(
+            r#"CREATE TABLE session(id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+               CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+               CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+               INSERT INTO session VALUES ('t', NULL, '/work/shop', 'Coupons', 1798091000000, 1798091000000);
+               INSERT INTO message VALUES ('c', 't', 1798091002000, 1798091002000, '{"role":"user"}');
+               INSERT INTO part VALUES ('p1', 'c', 't', 1, 1, '{"type":"text","text":"And this?"}'),
+                                       ('p2', 'c', 't', 1, 1, '{"type":"file","mime":"image/png","url":"data:image/png;base64,dHdv"}');"#,
+        ).unwrap();
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        for db in [&db, &old] {
+            read(&mut Ingester::new(), &mut store, db).unwrap();
+        }
+        let mut said = store.conn.prepare("SELECT rowid, body FROM node WHERE kind = 'message' ORDER BY at").unwrap();
+        let said: Vec<(i64, String)> = said.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let found = said.into_iter().map(|(key, body)| {
+            let read = pictures::place(&store.conn, key).unwrap().unwrap().read().unwrap();
+            (body, read.into_iter().map(|one| if let pictures::Picture::Bytes(bytes) = one { bytes } else { Vec::new() }).collect::<Vec<_>>())
+        });
+        let expected = [("[Picture]", vec![b"one".to_vec()]), ("[Picture]\nWhy?", vec![Vec::new()]), ("[Picture]\nAnd this?", vec![b"two".to_vec()])];
+        assert_eq!(found.collect::<Vec<_>>(), expected.map(|(body, bytes)| (body.to_string(), bytes)));
+        drop((theirs, theirs_1));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
