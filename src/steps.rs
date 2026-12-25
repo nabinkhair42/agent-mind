@@ -144,18 +144,18 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
     let ms = match ms {
         Some(ms) => {
             // The answers of this turn, which were its end until now.
-            tx.prepare_cached("DELETE FROM turn WHERE owner = ?1 AND ended <= ?2 AND ended >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, (-?3 / 1000.0) || ' seconds')")?
+            tx.prepare_cached("DELETE FROM turn_time WHERE owner = ?1 AND ended <= ?2 AND ended >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, (-?3 / 1000.0) || ' seconds')")?
                 .execute(params![owner, at, ms])?;
             Some(ms)
         }
         None => {
             tx.prepare_cached(&format!(
-                "DELETE FROM turn WHERE owner = ?1 AND NOT exact AND ended < ?2
+                "DELETE FROM turn_time WHERE owner = ?1 AND NOT exact AND ended < ?2
                    AND ended >= coalesce((SELECT e.at {said} AND e.at <= ?2 ORDER BY e.at DESC LIMIT 1), '')"
             ))?
             .execute([owner, at])?;
             let before: Option<String> =
-                tx.prepare_cached("SELECT max(ended) FROM turn WHERE owner = ?1 AND ended < ?2")?.query_row([owner, at], |r| r.get(0))?;
+                tx.prepare_cached("SELECT max(ended) FROM turn_time WHERE owner = ?1 AND ended < ?2")?.query_row([owner, at], |r| r.get(0))?;
             let asked: Vec<i64> = tx
                 .prepare_cached(&format!(
                     "SELECT CAST(round((julianday(?2) - julianday(e.at)) * 86400000) AS INTEGER) {said}
@@ -168,7 +168,7 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
         }
     };
     let ms = ms.filter(|ms| (0..LONGEST).contains(ms));
-    tx.prepare_cached("INSERT OR REPLACE INTO turn(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?.execute(params![owner, at, ms, exact])?;
+    tx.prepare_cached("INSERT OR REPLACE INTO turn_time(owner, ended, ms, exact) VALUES (?1, ?2, ?3, ?4)")?.execute(params![owner, at, ms, exact])?;
     Ok(())
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn put_worked(tx: &Transaction, owner: &str, at: &str) -> Result<()> 
 
 /// Before a transcript that was rewritten is read again.
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
-    for table in ["thought", "turn", "worked"] {
+    for table in ["thought", "turn_time", "worked"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
     }
     Ok(())

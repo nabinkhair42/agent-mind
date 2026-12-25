@@ -575,7 +575,7 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     }
     // Until something else was said, which may be on the next page.
     let mut stmt = conn.prepare_cached(
-        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn WHERE owner = ?1 AND ended >= ?2
+        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
            AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
     )?;
     let turns: Vec<(String, Ended)> =
