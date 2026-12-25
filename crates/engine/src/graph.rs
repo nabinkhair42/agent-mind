@@ -140,6 +140,8 @@ pub struct Message {
     // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
     pub files: Vec<String>,
     pub commits: Vec<Commit>,
+    /// The agent did more since the message before it, which `App::steps` can read.
+    pub worked: bool,
     /// That the agent thought since the message before it. What it thought is read with `App::steps`.
     pub thought: Option<Thought>,
     /// Set for the last thing an agent said in a turn.
@@ -562,6 +564,15 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
             },
         });
     }
+    let mut stmt = conn.prepare_cached("SELECT at FROM worked WHERE owner = ?1 AND at > ?2 AND at <= ?3")?;
+    for at in stmt.query_map([session, &from, &to], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()? {
+        let next = read.partition_point(|(_, said, _)| *said < at);
+        read[next].0.worked = true;
+    }
+    // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
+    for (message, ..) in read.iter_mut().filter(|_| !session.contains(":@")) {
+        message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
+    }
     // Until something else was said, which may be on the next page.
     let mut stmt = conn.prepare_cached(
         "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn WHERE owner = ?1 AND ended >= ?2
@@ -580,23 +591,28 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
 }
 
-/// The files and commits that the graph has between a message and the one before it, with their times.
-pub fn changed(conn: &Connection, message: i64) -> Result<Vec<(String, Step)>> {
+/// The session or sub-agent a message belongs to, or nothing when the message is gone.
+pub fn owner(conn: &Connection, message: i64) -> Result<String> {
+    let sql = "SELECT e.dst FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'";
+    Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
+}
+
+/// The files and commits that the graph has between a message and the one before it.
+pub fn changed(conn: &Connection, message: i64) -> Result<Vec<Step>> {
     conn.prepare_cached(
         "WITH here AS (SELECT e.dst AS owner, e.at AS at FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'),
            before AS (SELECT coalesce(max(e.at), '') AS at FROM edge e, here WHERE e.dst = here.owner AND e.rel = 'said_in' AND e.at < here.at)
-         SELECT e.at, e.rel, n.label FROM here, before, edge e JOIN node n ON n.id = e.dst
+         SELECT e.rel, n.label FROM here, before, edge e JOIN node n ON n.id = e.dst
          WHERE e.src = here.owner AND e.rel IN ('edited', 'committed') AND e.at > before.at AND e.at <= here.at ORDER BY e.at, n.label",
     )?
     .query_map([message], |r| {
-        let (rel, label): (String, String) = (r.get(1)?, r.get(2)?);
-        let step = if rel == "edited" {
-            Step { kind: Kind::Changed, text: label, more: String::new(), ms: None }
+        let (rel, label): (String, String) = (r.get(0)?, r.get(1)?);
+        Ok(if rel == "edited" {
+            Step::new(Kind::Changed, &label)
         } else {
             let Commit { hash, message, .. } = commit(&label, String::new());
-            Step { kind: Kind::Committed, text: message, more: hash, ms: None }
-        };
-        Ok((r.get(0)?, step))
+            Step { more: hash, ..Step::new(Kind::Committed, &message) }
+        })
     })?
     .collect()
 }
@@ -656,8 +672,8 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     ))?;
     let mut messages = stmt
         .query_map(params![session, key], |r| {
-            let (files, commits, thought, ended) = (Vec::new(), Vec::new(), None, None);
-            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, thought, ended };
+            let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended };
             Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;

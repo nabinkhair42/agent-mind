@@ -4,7 +4,7 @@
 use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::models::Choice;
 use crate::secrets::clean;
-use crate::steps::{end_turn, put_thought, thought};
+use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -203,6 +203,9 @@ impl Database {
                                 let runs = part["state"]["status"] == "running";
                                 if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
                                     *tools += 1;
+                                }
+                                if let Some(owner) = pass.owner() {
+                                    put_worked(&tx, &owner, &at)?;
                                 }
                                 tool(ingester, &tx, &mut pass, part, &at)?
                             }

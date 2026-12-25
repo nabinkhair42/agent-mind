@@ -323,22 +323,22 @@ impl App {
         graph::messages(&self.graph()?.store().conn, session, place).map_err(text)
     }
 
-    /// What the agent did before a message, in its order. Its thoughts are read from its transcript now, because the graph
-    /// does not keep them, so this belongs in the background.
+    /// What the agent did before a message, in its order. Most of it is read from the agent's transcript now, because the
+    /// graph does not keep it. For a teammate's session there are only the files and commits.
     pub fn steps(&self, message: i64) -> Reply<Steps> {
-        let (stretch, changed) = {
+        let (stretch, known, files) = {
             let store = self.graph()?.store();
-            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?)
+            let files = graph::owner(&store.conn, message).and_then(|owner| graph::files(&store.conn, &owner)).map_err(text)?;
+            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?, files)
         };
-        let read = stretch.as_ref().map(|stretch| stretch.steps().map_err(text)).transpose();
-        let (mut steps, note) = match read {
-            Ok(Some(Some(steps))) => (steps, None),
-            Ok(Some(None)) => (Vec::new(), Some("What the agent thought can no longer be read, because its transcript is gone or was rewritten.".into())),
-            Ok(None) => (Vec::new(), Some("What the agent thought is only on the computer where it ran.".into())),
-            Err(e) => (Vec::new(), Some(format!("What the agent thought could not be read: {e}"))),
+        let (read, note) = match stretch.as_ref().map(|stretch| stretch.steps()) {
+            Some(Ok(Some(steps))) if steps.is_empty() && known.is_empty() => (steps, Some("The transcript says nothing more about this time.".into())),
+            Some(Ok(Some(steps))) => (steps, None),
+            Some(Ok(None)) => (Vec::new(), Some("The rest can no longer be read, because the agent's transcript is gone or was rewritten.".into())),
+            Some(Err(e)) => (Vec::new(), Some(format!("The rest could not be read: {e}"))),
+            None => (Vec::new(), Some("Thoughts and steps are only on the computer where the agent ran.".into())),
         };
-        steps.extend(changed.into_iter().map(|(_, step)| step));
-        Ok(Steps { steps, note })
+        Ok(Steps { steps: steps::merge(read, known, &files), note })
     }
 
     /// What the person asked in a session, or only from one question on.

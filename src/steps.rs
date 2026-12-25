@@ -2,21 +2,34 @@
 //! conversation shows, in tables of this computer alone that no search reads. The rest stays in the agent's transcript
 //! and is read there when somebody opens the line.
 
-use crate::ingest::{Agent, open};
+use crate::ingest::{Agent, can_commit, open, patched, unescape_patch};
 use crate::opencode;
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
+use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::BufRead;
+use std::ops::Range;
 use std::path::Path;
+use std::sync::LazyLock;
 
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Thought,
+    Ran,
+    Read,
+    Searched,
+    /// Several files read and searches in a row, as one step. Only the window makes these.
+    Looked,
     Changed,
+    /// Started an agent.
+    Asked,
+    /// Any other tool.
+    Used,
     Committed,
 }
 
@@ -24,17 +37,24 @@ pub enum Kind {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Step {
     pub kind: Kind,
-    /// The title of a thought, which can be empty, a file as the graph names it, or what a commit says.
+    /// The title of a thought, which can be empty, or what `tool` says, or what a commit says.
     pub text: String,
-    /// What a thought says, as Markdown, or the short hash of a commit.
+    /// What a thought says, as Markdown, the last lines of a failed step, or the short hash of a commit.
     pub more: String,
     /// How long it took, in milliseconds, when that is known.
     pub ms: Option<i64>,
+    pub failed: bool,
+}
+
+impl Step {
+    pub fn new(kind: Kind, text: &str) -> Self {
+        Self { kind, text: text.into(), more: String::new(), ms: None, failed: false }
+    }
 }
 
 /// What an agent thought in one row of its transcript, or in one part of an OpenCode message, and for how many
 /// milliseconds. The text is empty when the agent keeps it to itself. None where it did not think.
-pub(crate) fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
+pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
     fn parts(list: &Value) -> impl Iterator<Item = &Value> {
         list.as_array().into_iter().flatten()
     }
@@ -85,7 +105,7 @@ pub(crate) fn thought_id(row: &Value) -> Option<&str> {
 }
 
 /// Splits off the title that some agents put before a thought, as `**Title**` on a line of its own.
-fn titled(text: &str) -> (&str, &str) {
+pub fn titled(text: &str) -> (&str, &str) {
     match text.trim_start().strip_prefix("**").and_then(|text| text.split_once("**")) {
         Some((title, rest)) if !title.trim().is_empty() && !title.contains(['*', '\n']) && (rest.is_empty() || rest.starts_with(['\n', '\r'])) => {
             (title.trim(), rest.trim_start())
@@ -152,9 +172,14 @@ pub(crate) fn end_turn(tx: &Transaction, owner: &str, at: &str, ms: Option<i64>)
     Ok(())
 }
 
+/// Notes that `owner` used a tool, so that the closed line can be there. What it did stays in the transcript.
+pub(crate) fn put_worked(tx: &Transaction, owner: &str, at: &str) -> Result<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO worked(owner, at) VALUES (?1, ?2)")?.execute([owner, at]).map(drop)
+}
+
 /// Before a transcript that was rewritten is read again.
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
-    for table in ["thought", "turn"] {
+    for table in ["thought", "turn", "worked"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
     }
     Ok(())
@@ -168,6 +193,7 @@ pub struct Stretch {
     /// Empty before the first message.
     from: String,
     to: String,
+    helper: bool,
 }
 
 /// The part that belongs to the message with this row number. None when it was not read on this computer.
@@ -197,13 +223,13 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .query_map([own, short], |r| r.get(0))?
         .collect::<Result<_>>()?;
     let path = paths.into_iter().find(|path| path.contains(lead) || path.ends_with(&format!("#{own}")));
-    Ok(path.map(|path| Stretch { agent: Agent::of_source(&path), path, from: before.as_deref().map(key).unwrap_or_default(), to: key(&id) }))
+    Ok(path.map(|path| Stretch { agent: Agent::of_source(&path), path, from: before.as_deref().map(key).unwrap_or_default(), to: key(&id), helper: !lead.is_empty() }))
 }
 
 impl Stretch {
     /// Reads it, which can take a while. None when the transcript is gone or was rewritten.
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
-        let mut found = Found::default();
+        let mut found = Found { helper: self.helper, ..Found::default() };
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
         Ok(there.then(|| found.steps()))
     }
@@ -237,7 +263,7 @@ impl Stretch {
             let row: Value = serde_json::from_str(&String::from_utf8_lossy(&line)).unwrap_or_default();
             let number = row["step_index"].as_i64().filter(|_| to.is_none()).map(|n| format!("s{n}"));
             if number.as_ref() == Some(&self.from) {
-                *found = Found::default();
+                *found = Found { helper: self.helper, ..Found::default() };
                 continue;
             }
             if from != Some(place) {
@@ -250,43 +276,281 @@ impl Stretch {
     }
 }
 
+/// What an agent does with one of its tools, and with what: a command on one line, a file as the agent names it, the words
+/// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Nothing is cleaned yet.
+/// Codex writes the input as a text with JSON in it.
+pub fn tool(name: &str, input: &Value) -> (Kind, String) {
+    let parsed = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let fields = parsed.as_ref().unwrap_or(input);
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).map(one_line).unwrap_or_default();
+    let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" => {
+            // As a list it is a program and its arguments, mostly a shell and what it runs.
+            let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let text = match list[..] {
+                [_, flag, command] if flag.starts_with('-') && flag.to_ascii_lowercase().contains('c') => one_line(command),
+                [] => field(&["command", "cmd", "CommandLine"]),
+                _ => one_line(&list.join(" ")),
+            };
+            (Kind::Ran, text)
+        }
+        "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
+            (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
+        }
+        "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => (Kind::Searched, field(&["pattern", "query", "Query"])),
+        "applypatch" | "patch" => {
+            let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
+            (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
+        }
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path"]))
+        }
+        "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
+        _ => (Kind::Used, String::new()),
+    };
+    // `mcp__<server>__<tool>` is a tool of another program.
+    if text.is_empty() { (Kind::Used, name.trim_start_matches("mcp__").replace("__", " ")) } else { (kind, text) }
+}
+
 /// The steps while they are read.
 #[derive(Default)]
 struct Found {
     steps: Vec<Step>,
-    /// The last thought that has an id, and its place in the list.
-    thought: Option<(String, usize)>,
+    /// Where the steps of a tool call or a thought stand, and when it began, by its id.
+    known: HashMap<String, (Range<usize>, String)>,
+    /// The transcript is that of a sub-agent of Claude Code, whose rows are all marked as such.
+    helper: bool,
+    /// Codex named the commands that one script ran, so the script itself is no step.
+    unpacked: bool,
 }
 
 impl Found {
     fn take(&mut self, agent: Agent, row: &Value) {
+        let at = row["timestamp"].as_str().unwrap_or_default();
+        let helper = if agent == Agent::Copilot { row["agentId"].is_string() } else { row["isSidechain"] == true };
+        if helper && !self.helper {
+            return;
+        }
         if let Some((more, ms)) = thought(agent, row) {
-            let id = thought_id(row).map(String::from);
-            match self.thought.take().filter(|(known, _)| Some(known) == id.as_ref()) {
-                Some((_, ix)) => {
-                    let step = &mut self.steps[ix];
-                    (step.more, step.ms) = (more, step.ms.or(ms));
-                }
-                None => {
-                    self.thought = id.map(|id| (id, self.steps.len()));
-                    self.steps.push(Step { kind: Kind::Thought, text: String::new(), more, ms });
+            self.think(thought_id(row).filter(|_| agent == Agent::Codex), more, ms);
+        }
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        match agent {
+            Agent::Claude => {
+                for part in list(&row["message"]["content"]) {
+                    match part["type"].as_str() {
+                        Some("tool_use") => drop(self.begin(&part["id"], at, part["name"].as_str(), &part["input"])),
+                        Some("tool_result") => self.end(&part["tool_use_id"], at, part["is_error"] == true, texts(&part["content"])),
+                        _ => {}
+                    }
                 }
             }
+            Agent::Codex => self.codex(row, at),
+            Agent::Copilot => {
+                let d = &row["data"];
+                match row["type"].as_str() {
+                    Some("tool.execution_start") => drop(self.begin(&d["toolCallId"], at, d["toolName"].as_str(), &d["arguments"])),
+                    Some("tool.execution_complete") => {
+                        let failed = d["success"] == false || d["shellExecution"]["exitCode"].as_i64().is_some_and(|code| code != 0);
+                        let output = d["result"]["content"].as_str().or(d["error"]["message"].as_str()).unwrap_or_default();
+                        self.end(&d["toolCallId"], at, failed, output.into());
+                    }
+                    _ => {}
+                }
+            }
+            // Its rows do not say how a tool ended.
+            Agent::Antigravity => {
+                for call in list(&row["tool_calls"]) {
+                    let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
+                    self.begin(&Value::Null, at, call["name"].as_str(), input.unwrap_or(&Value::Null));
+                }
+            }
+            Agent::OpenCode if row["type"] == "tool" => {
+                let (state, time) = (&row["state"], &row["time"]);
+                let range = self.begin(&Value::Null, at, row["name"].as_str().or(row["tool"].as_str()), &state["input"]);
+                let code = [&state["metadata"]["exit"], &state["metadata"]["exitCode"]].into_iter().find_map(Value::as_i64);
+                let failed = state["status"] == "error" || code.is_some_and(|code| code != 0);
+                let output = [&state["error"]["message"], &state["error"], &state["output"]].into_iter().find_map(Value::as_str);
+                let began = [&time["ran"], &time["created"], &state["time"]["start"]].into_iter().find_map(Value::as_f64);
+                let ended = [&time["completed"], &state["time"]["end"]].into_iter().find_map(Value::as_f64);
+                let ms = began.zip(ended).map(|(began, ended)| (ended - began) as i64);
+                self.finish(range, failed, output.map_or_else(|| texts(&state["content"]), String::from), ms);
+            }
+            Agent::OpenCode => {}
+        }
+    }
+
+    fn codex(&mut self, row: &Value, at: &str) {
+        let (p, item) = (&row["payload"], &row["payload"]["item"]);
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        match (row["type"].as_str(), p["type"].as_str()) {
+            // It only waits for a command that is there already.
+            (Some("response_item"), Some("function_call")) if p["name"] == "write_stdin" => {}
+            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                let input = if p["input"].is_null() { &p["arguments"] } else { &p["input"] };
+                self.begin(&p["call_id"], at, p["name"].as_str(), input);
+            }
+            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").unwrap());
+                let output = texts(&p["output"]);
+                let failed = CODE.captures(&output).is_some_and(|code| &code[1] != "0");
+                self.end(&p["call_id"], at, failed, output);
+            }
+            (Some("event_msg"), Some("web_search_end")) => drop(self.begin(&Value::Null, at, Some("search"), p)),
+            // Newer sessions have a row for each finished step, with its times.
+            (Some("event_msg"), Some("item_completed")) => {
+                let id = &item["id"];
+                let (kind, text, output) = match item["type"].as_str() {
+                    Some("CommandExecution") => {
+                        self.unpacked = true;
+                        let parsed = list(&item["parsed_cmd"]);
+                        // What Codex itself takes a command for.
+                        let (kind, text) = match &parsed[..] {
+                            [one] if one["type"] == "read" => tool("read", one),
+                            [one] if one["type"] == "search" => tool("search", one),
+                            _ => tool("shell", item),
+                        };
+                        let command = if kind == Kind::Used { tool("shell", item) } else { (kind, text) };
+                        (command.0, command.1, item["aggregated_output"].as_str().unwrap_or_default())
+                    }
+                    Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
+                    Some("McpToolCall") => {
+                        let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
+                        (Kind::Used, name, item["error"]["message"].as_str().unwrap_or_default())
+                    }
+                    Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
+                    Some("FileChange") => {
+                        let files = item["changes"].as_object().into_iter().flat_map(|files| files.keys().cloned()).collect::<Vec<_>>();
+                        (Kind::Changed, files.join(", "), item["stderr"].as_str().unwrap_or_default())
+                    }
+                    _ => return,
+                };
+                let range = match id.as_str().and_then(|id| self.known.get(id)) {
+                    Some((range, _)) => range.clone(),
+                    None => self.push(id, at, kind, &text),
+                };
+                if let [step] = &mut self.steps[range.clone()] {
+                    (step.kind, step.text) = (kind, text);
+                }
+                let ms = p["completed_at_ms"].as_i64().zip(p["started_at_ms"].as_i64()).map(|(to, from)| to - from);
+                self.finish(range, matches!(item["status"].as_str(), Some("failed" | "declined")), output.into(), ms);
+            }
+            _ => {}
+        }
+    }
+
+    fn think(&mut self, id: Option<&str>, more: String, ms: Option<i64>) {
+        if let Some((range, _)) = id.and_then(|id| self.known.get(id)) {
+            let step = &mut self.steps[range.start];
+            (step.more, step.ms) = (more, step.ms.or(ms));
+        } else {
+            let range = self.push(&Value::from(id), "", Kind::Thought, "");
+            let step = &mut self.steps[range.start];
+            (step.more, step.ms) = (more, ms);
+        }
+    }
+
+    fn begin(&mut self, id: &Value, at: &str, name: Option<&str>, input: &Value) -> Range<usize> {
+        let (kind, text) = tool(name.unwrap_or("a tool"), input);
+        self.push(id, at, kind, &text)
+    }
+
+    /// Every file of a patch is a step of its own.
+    fn push(&mut self, id: &Value, at: &str, kind: Kind, text: &str) -> Range<usize> {
+        let start = self.steps.len();
+        let texts = text.split(if kind == Kind::Changed { ", " } else { "\0" });
+        self.steps.extend(texts.map(|text| Step::new(kind, text)));
+        let range = start..self.steps.len();
+        if let Some(id) = id.as_str() {
+            self.known.insert(id.into(), (range.clone(), at.into()));
+        }
+        range
+    }
+
+    fn end(&mut self, id: &Value, at: &str, failed: bool, output: String) {
+        if let Some((range, began)) = id.as_str().and_then(|id| self.known.get(id)).cloned()
+            // Else its own row said it better.
+            && self.steps[range.clone()].iter().all(|step| step.ms.is_none())
+        {
+            self.finish(range, failed, output, time_between(&began, at));
+        }
+    }
+
+    fn finish(&mut self, range: Range<usize>, failed: bool, output: String, ms: Option<i64>) {
+        for step in &mut self.steps[range] {
+            (step.ms, step.failed) = (ms, failed);
+            step.more = if failed { output.clone() } else { String::new() };
         }
     }
 
     fn steps(self) -> Vec<Step> {
         let shown = |mut step: Step| {
-            // As a whole, because half a secret is not recognized.
-            let more = clean_body(&step.more);
             if step.kind == Kind::Thought {
+                // As a whole, because half a secret is not recognized.
+                let more = clean_body(&step.more);
                 let (title, rest) = titled(&more);
                 (step.text, step.more) = (clip(title, 80), rest.into());
+            } else {
+                (step.text, step.more) = (clip(&clean(&step.text), 300), last_lines(&step.more));
             }
             step.ms = step.ms.filter(|ms| (0..LONGEST).contains(ms));
             step
         };
-        let steps = self.steps.into_iter().map(shown);
-        steps.filter(|step| step.kind != Kind::Thought || step.ms.is_some() || !step.text.is_empty() || !step.more.is_empty()).collect()
+        let script = |step: &Step| self.unpacked && step.kind == Kind::Used && step.text == "exec";
+        let nothing = |step: &Step| step.kind == Kind::Thought && step.ms.is_none() && step.text.is_empty() && step.more.is_empty();
+        self.steps.iter().filter(|step| !script(step)).cloned().map(shown).filter(|step| !nothing(step)).collect()
     }
+}
+
+/// The text of a tool's output, which is either a string or a list of parts.
+fn texts(content: &Value) -> String {
+    let parts = content.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+    content.as_str().into_iter().chain(parts).collect::<Vec<_>>().join("\n")
+}
+
+/// The milliseconds between two times such as `2026-01-31T14:05:06.789Z`.
+// shortcut: a step that takes longer than a day shows too little, read the dates too if that ever happens.
+fn time_between(from: &str, to: &str) -> Option<i64> {
+    let in_day = |at: &str| {
+        let mut parts = at.split_once('T')?.1.trim_end_matches('Z').split(':');
+        let (hours, minutes, seconds) = (parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
+        Some(((hours * 3600. + minutes * 60. + seconds) * 1000.).round() as i64)
+    };
+    Some((in_day(to)? - in_day(from)?).rem_euclid(86_400_000))
+}
+
+/// The end of what a failed step printed, without the codes that color it in a terminal.
+fn last_lines(output: &str) -> String {
+    static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").unwrap());
+    if output.is_empty() || output.len() > 1 << 20 {
+        return String::new(); // Cleaning only its end could miss a secret that begins before it.
+    }
+    let output = clean(&CODES.replace_all(output, ""));
+    let mut lines: Vec<String> = output.lines().rev().map(str::trim_end).filter(|line| !line.is_empty()).take(8).map(|line| clip(line, 300)).collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
+/// Puts the files and commits that the graph knows into the steps of a transcript. `files` are all files of the session as
+/// the graph names them. What the transcript does not say, such as what a sub-agent changed, comes last.
+pub fn merge(mut steps: Vec<Step>, known: Vec<Step>, files: &[String]) -> Vec<Step> {
+    for step in steps.iter_mut().filter(|step| step.kind == Kind::Changed) {
+        let path = step.text.replace('\\', "/");
+        let same = |file: &&String| path.strip_suffix(file.as_str()).is_some_and(|folder| folder.is_empty() || folder.ends_with('/'));
+        if let Some(file) = files.iter().filter(same).max_by_key(|file| file.len()) {
+            step.text = file.clone();
+        }
+    }
+    // One file is often edited many times in a row.
+    steps.dedup_by(|next, step| step.kind == Kind::Changed && !next.failed && !step.failed && (next.kind, &next.text) == (step.kind, &step.text));
+    for step in known {
+        if step.kind == Kind::Changed && steps.iter().any(|read| read.kind == Kind::Changed && read.text == step.text) {
+            continue;
+        }
+        let made = |ix: &usize| steps[*ix].kind == Kind::Ran && can_commit(&steps[*ix].text) && steps.get(ix + 1).is_none_or(|next| next.kind != Kind::Committed);
+        let place = (0..steps.len()).find(made).filter(|_| step.kind == Kind::Committed);
+        steps.insert(place.map_or(steps.len(), |ix| ix + 1), step);
+    }
+    steps
 }
