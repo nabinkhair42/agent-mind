@@ -391,6 +391,7 @@ Not possible, and the window says so:
 - **A Claude Code session that ran in the background before**, so also one that AgentMind continued once: any option beside `--resume` [makes a copy of it](https://code.claude.com/docs/en/agent-view) instead of going on.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
 - **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
+- **Cursor.** AgentMind only reads its sessions.
 
 What surprised:
 

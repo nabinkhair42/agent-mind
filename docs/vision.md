@@ -14,7 +14,7 @@ AgentMind makes these agents a team. Think of colleagues in a company: a junior 
 |---|---|---|
 | 1 | **One screen with every running session**, of every agent, on every computer, grouped by project | Built for Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity and Kiro. Cursor is in progress, more agents are being looked up |
 | 2 | **It does not matter where a session began**: any terminal, an editor or its extension, or AgentMind | Built |
-| 3 | **The same session in both places.** What is typed in the terminal shows in AgentMind, and what is sent from AgentMind arrives in the terminal | Built where the agent has a supported way in. Antigravity, Kiro and Copilot in a terminal can only be read |
+| 3 | **The same session in both places.** What is typed in the terminal shows in AgentMind, and what is sent from AgentMind arrives in the terminal | Built where the agent has a supported way in. Antigravity, Kiro, Cursor and Copilot in a terminal can only be read |
 | 4 | **A follow-up runs on the computer of its session**, and waits in a queue while the session is busy | Built |
 | 5 | **One agent asks another**, only when it needs to know something. Nothing is sent around unasked, and work is never interrupted | In progress |
 | 6 | **One agent gives another a task**, and that one starts, or does it after its present work | In progress |
