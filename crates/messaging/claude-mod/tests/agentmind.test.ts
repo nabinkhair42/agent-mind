@@ -4,7 +4,7 @@ type Child = { say: (text: string) => void, pieces: string[], heard?: (text: str
 
 // Stands in for Claude Code and for the agentmind program.
 function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
-  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, opened: [] as string[][], id: 's1' }
+  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1' }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
   on('session.id', () => ({ value: world.id }))
@@ -20,6 +20,11 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
     return { value: { stream: 'stdout', text } }
   })
   on('process.close', () => ({ value: undefined }))
+  on('process.send', ($, e) => {
+    world.told += e.text
+    return { value: undefined }
+  })
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
@@ -221,4 +226,38 @@ test('after /clear the new session gets a child of its own', async ($, on) => {
   said.say('beat\n')
   await world.clock.advance(4000)
   expect(world.opened.map((argv) => argv[2])).toEqual(['s1', 's2'])
+})
+
+test('a page hears the turn from the beginning of the present answer, and nothing after it is closed', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  let go = () => {}
+  on('turn.step', async function* ($, e) {
+    yield { kind: 'thinking', index: 0, text: 'made ' }
+    await new Promise<void>((resolve) => { go = resolve })
+    yield { kind: 'thinking', index: 0, text: 'up' }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 't', text: 'x' })
+  const step = { turnId: 't', index: 0, model: 'm', messageCount: 1 }
+  const answer = (async () => { const pieces = []; for await (const piece of $.turn.step(step)) pieces.push(piece); return pieces })()
+  await world.clock.advance(1)
+  expect(told()).toEqual([])
+  said.say('live\n')
+  await world.clock.advance(1)
+  expect(told().map(({ kind, text }) => text ?? kind)).toEqual(['rested', 'began', 'step', 'made '])
+  go()
+  expect((await answer).length).toBe(3)
+  await world.clock.advance(1)
+  expect(told().slice(4).map(({ kind, text }) => text ?? kind)).toEqual(['up', 'stop'])
+  said.say('quiet\n')
+  await world.clock.advance(1)
+  await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  await world.clock.advance(1)
+  expect(told()).toHaveLength(6)
 })

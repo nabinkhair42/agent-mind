@@ -4,6 +4,10 @@
 //! gives the words to the copy. So its answer is not believed: the id it prints has to be the session's own, and the
 //! follow-up counts as arrived only when the session's transcript shows it.
 
+mod live;
+
+pub use live::listen;
+
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
 use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, Res, UNSURE, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
@@ -225,21 +229,27 @@ fn keeps(transcript: &Path, row: &Value, modes: &[Mode], mode: &str) -> bool {
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
 /// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
+/// `live` and `quiet` say whether a page follows the session, see [`listen`].
 // shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
 // that felt.
 pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
-    std::thread::spawn(|| {
-        // The mod says nothing here. The end means that Claude Code is gone, also when it was killed.
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    let page = live::Page::new(signal(data, session, "live"));
+    let to = page.clone();
+    std::thread::spawn(move || {
+        for told in std::io::stdin().lock().split(b'\n').map_while(Result::ok) {
+            to.pass(&told);
+        }
+        // Claude Code is gone, also when it was killed.
         std::process::exit(0);
     });
     says(&signal(data, session, "waiting"), out, |pause| {
         std::thread::sleep(pause);
-        true
+        Some(page.look())
     })
 }
 
-fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> bool) -> Res<()> {
+/// `rest` waits, and gives what there is to say besides. None ends it.
+fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
     let (mut turn, mut last) = (0, None);
     loop {
         if turn % 50 == 0 {
@@ -254,8 +264,10 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> b
         }
         out.flush()?;
         (turn, last) = (turn + 1, now);
-        if !rest(Duration::from_millis(200)) {
-            return Ok(());
+        match rest(Duration::from_millis(200)) {
+            None => return Ok(()),
+            Some(None) => {}
+            Some(Some(more)) => writeln!(out, "{more}")?,
         }
     }
 }
@@ -331,10 +343,10 @@ mod tests {
                 12 => std::fs::remove_file(&file).unwrap(),
                 _ => {}
             }
-            turn < 51
+            (turn < 51).then_some((turn == 1).then_some("live"))
         })
         .unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlook\nlook\nagain\nbeat\n");
+        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nagain\nbeat\n");
     }
 
     #[test]

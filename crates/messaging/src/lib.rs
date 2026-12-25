@@ -251,6 +251,7 @@ END;
 /// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
 pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
     match agent {
+        Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
         Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
         _ => Ok(false),
