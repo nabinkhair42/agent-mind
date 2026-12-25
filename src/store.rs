@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS thought(
   title TEXT NOT NULL, ms INTEGER, text INTEGER NOT NULL, UNIQUE(owner, key));
 CREATE TABLE IF NOT EXISTS turn(
   owner TEXT NOT NULL, ended TEXT NOT NULL, ms INTEGER, exact INTEGER NOT NULL, PRIMARY KEY(owner, ended)) WITHOUT ROWID;
+-- That it used a tool, once between two messages is enough.
+CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";

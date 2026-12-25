@@ -3,7 +3,7 @@
 
 use crate::models::Choice;
 use crate::secrets::clean;
-use crate::steps::{self, end_turn, put_thought, thought, thought_id};
+use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
@@ -186,6 +186,8 @@ pub(crate) struct Pass {
     stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
     key: Option<String>,
+    /// It is noted that the agent used a tool since the last message.
+    worked: bool,
 }
 
 impl Pass {
@@ -399,7 +401,14 @@ impl Ingester {
                     Event::Said(..) if pass.subagent && pass.agent.is_none() => {}
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
+                        pass.worked = false;
                         said_in(&tx, &mut pass, who, &text, &at, &key)?
+                    }
+                    Event::Worked => {
+                        if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
+                            put_worked(&tx, &owner, &at)?;
+                        }
+                        continue;
                     }
                     Event::Thought(text, ms) => {
                         let key = pass.key.clone().unwrap_or_else(|| row_start.to_string());
@@ -597,7 +606,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, worked: false, src }
     }
 }
 
@@ -726,6 +735,8 @@ enum Event {
     Ran(String, String, String),
     /// What the agent thought, and for how many milliseconds, see `steps::thought`.
     Thought(String, Option<i64>),
+    /// The agent used a tool.
+    Worked,
     /// A turn ended, after so many milliseconds when the agent says it.
     Ended(Option<i64>),
 }
@@ -887,6 +898,9 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
             out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
+                if part["type"] == "tool_use" {
+                    out.push(Event::Worked);
+                }
                 match part["type"].as_str() {
                     Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
                         let input = &part["input"];
@@ -958,6 +972,7 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             Some("custom_tool_call" | "function_call") => {
+                out.push(Event::Worked);
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
                 out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
@@ -994,7 +1009,10 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
         }
         Some("abort") if !helper => out.push(Event::Ended(None)),
-        Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
+        Some("tool.execution_start") => {
+            out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            out.extend((!helper).then_some(Event::Worked));
+        }
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
             if !pass.src.calls.is_empty() {
@@ -1020,6 +1038,7 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         out.extend(thought(Agent::Antigravity, row).map(|(text, ms)| Event::Thought(text, ms)));
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
+        out.push(Event::Worked);
         let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
         if let Some(path) = args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file"))) {
             out.push(Event::Edited(path.to_string()));
@@ -1037,7 +1056,7 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 /// Inside JSON or a script, a patch has its line ends and backslashes escaped, sometimes more than once.
-fn unescape_patch(input: &str) -> String {
+pub(crate) fn unescape_patch(input: &str) -> String {
     const START: &str = "*** Begin Patch";
     let mut text = input.to_string();
     for _ in 0..3 {
