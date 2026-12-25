@@ -65,7 +65,7 @@ pub struct Followup {
     pub id: i64,
     /// As it may be shown. The agent gets it as it was written.
     pub text: String,
-    /// The teammate who sent it.
+    /// The teammate or the other agent session that sent it.
     pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,

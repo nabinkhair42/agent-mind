@@ -279,10 +279,11 @@ impl Store {
         if id.trim_start_matches("session:").chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
             mention += &format!(
                 "\nOnly if you need more than that, ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
-                 It answers within two minutes. It needs the network, so run it outside of your sandbox if you have one."
+                 It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
+                 Run either of them outside of your sandbox if you have one."
             );
             if cfg!(windows) && program.starts_with('\'') {
-                mention += " In PowerShell, put & before it.";
+                mention += " In PowerShell, put & before them.";
             }
         }
         Ok(Some(mention))
@@ -522,6 +523,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if !lacks("follow_up", "id")? && lacks("follow_up", "choice")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN choice TEXT")?;
+    }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "told")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN told TEXT")?;
     }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
@@ -835,7 +839,7 @@ mod tests {
         let ours = |line: &str| line.starts_with("> ") || line.starts_with("Another agent session, ") || line.starts_with("For more, ") || line.starts_with("Only if you need more ");
         assert!(mention.split(is_line_end).all(ours) && mention.len() < 1500, "{mention}");
         assert!(mention.contains("\n> session: session:s\n> title: coupon") && mention.contains("\n> its last answer: coupon"), "{mention}");
-        assert!(mention.contains("`agentmind ask session:s \"<your question>\"`"), "{mention}");
+        assert!(mention.contains("`agentmind ask session:s \"<your question>\"`") && mention.contains("`agentmind tell session:s \"<the work>\"`"), "{mention}");
         assert_eq!(store.mention("session:gone", "agentmind").unwrap(), None);
 
         // It is read on any computer of the team, so it names the session as its own computer does.

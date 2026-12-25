@@ -7,11 +7,13 @@ mod codex;
 pub mod github;
 mod local;
 mod opencode;
+mod tell;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 pub use claude::{follow as claude_follow, in_shell};
+pub use tell::{UNKNOWN, tell};
 
 use agentmind::ingest::Ingester;
 use agentmind::live::Did;
@@ -188,7 +190,7 @@ pub struct Queued {
     pub sending: bool,
     /// Its agent has it, and nothing shows yet that it started on it. `sending` is true as well.
     pub given: Option<Given>,
-    /// A teammate's, so its text begins with who sent it.
+    /// A teammate's or that of another agent session, so its text begins with who sent it.
     pub theirs: bool,
     /// The id of the teammate's computer it is for. None for a session here.
     pub computer: Option<String>,
@@ -238,7 +240,7 @@ pub enum Outcome {
 }
 
 impl Queued {
-    /// The teammate who sent it, and what they wrote. None for a follow-up of this computer's user.
+    /// The teammate or the agent session that sent it, and what they wrote. None for a follow-up of this computer's user.
     pub fn from(&self) -> Option<(&str, &str)> {
         sent_by("Follow-up", &self.text).filter(|_| self.theirs)
     }
@@ -272,7 +274,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   held INTEGER, -- until when it stays, with those behind it, because somebody edits it
   now INTEGER, -- set when the person wants it in the running turn
   again INTEGER, -- id of the failed one that was sent again with it
-  choice TEXT); -- the model and the effort chosen for it, as in `Choice::body`, NULL leaves the session as it is
+  choice TEXT, -- the model and the effort chosen for it, as in `Choice::body`, NULL leaves the session as it is
+  told TEXT); -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -362,27 +365,31 @@ pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
 /// The same, and from this one on the session works with the `choice`. It fails when the session cannot take that.
 pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check(text)?;
-    insert(store, session, text, None, choice)
+    insert(store, session, text, None, None, choice)
 }
 
 /// Saves a follow-up from another computer in the team. The agent is told who sent it, and it never counts as
 /// the words of this computer's user. It fails if that computer is removed before it is delivered.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
-    insert(store, session, &signed("Follow-up", sender, text)?, Some(&sender.id), choice)
+    insert(store, session, &signed("Follow-up", &sender.name, text)?, Some(&sender.id), None, choice)
 }
 
 /// Saves a follow-up for a session on another computer of the team. It goes out when that computer can be reached.
 /// `session` is the graph's id without `session:`, as in `@2/<id>`.
 pub fn enqueue_to(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
+    insert_to(store, session, text, choice, None)
+}
+
+fn insert_to(store: &Store, session: &str, text: &str, choice: &Choice, told: Option<&str>) -> Res<i64> {
     check(text)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
     let (computer, name, _) = store.owner(&format!("session:{session}"))?.ok_or("That session is not on another computer.")?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the computer can be removed at this very moment.
-        let sql = "INSERT INTO follow_up(session, text, computer, choice, request, at) SELECT ?1, ?2, ?3, ?4, lower(hex(randomblob(32))), unixepoch()
+        let sql = "INSERT INTO follow_up(session, text, computer, choice, told, request, at) SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch()
                    WHERE EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
-        db.query_row(sql, params![session, text, computer, choice], |r| r.get(0)).optional()
+        db.query_row(sql, params![session, text, computer, choice, told], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| format!("{name} is no longer in the team.").into())
 }
@@ -450,10 +457,10 @@ pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
-/// Changes when a follow-up from a teammate arrives, ends or is removed: the last one, how many, and how many ended.
+/// Changes when a follow-up from a teammate or another agent session arrives, ends or is removed: the last one, how many, and how many ended.
 pub fn from_teammates(store: &Store) -> Res<(i64, i64, i64)> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%') FROM follow_up WHERE sender IS NOT NULL";
+    let sql = "SELECT coalesce(max(id), 0), count(*), count(*) FILTER (WHERE status = 'sent' OR status LIKE 'failed%') FROM follow_up WHERE sender IS NOT NULL OR told IS NOT NULL";
     Ok(store.conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
 }
 
@@ -478,8 +485,8 @@ pub fn fail_old(store: &Store) -> Res<usize> {
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, request, at, again)
-                   SELECT session, text, sender, key, computer, choice, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, request, at, again)
+                   SELECT session, text, sender, key, computer, choice, told, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
@@ -493,7 +500,7 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
 /// `commands` names: it can read any other as plain text. For OpenCode and VS Code `deliver` looks.
 pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check_command(text)?;
-    insert(store, session, text.trim(), None, choice)
+    insert(store, session, text.trim(), None, None, choice)
 }
 
 /// The commands that an open session on this computer runs when a follow-up begins with one, as its agent names them
@@ -584,7 +591,7 @@ fn order(db: &Connection, session: &str, id: i64, before: Option<i64>, sender: O
 }
 
 /// Gives a waiting follow-up new words, and it keeps its place. `was` is the text the person saw: when that is not
-/// what is stored, as with a hidden secret, nothing changes. A teammate's words are theirs alone.
+/// what is stored, as with a hidden secret, nothing changes. The words of a teammate or another agent are theirs alone.
 /// `command` says that the new words are one that `commands` names.
 pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
     if command { check_command(text)? } else { check(text)? }
@@ -593,7 +600,7 @@ pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, comm
     let changed = change(store, session, |db| {
         // With its old key, OpenCode would answer new words with the old message.
         let sql = "UPDATE follow_up SET text = ?4, key = iif(text = ?4, key, NULL)
-                   WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL RETURNING again";
+                   WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL AND told IS NULL RETURNING again";
         let changed = db.query_row(sql, params![id, session, was, text], |r| r.get::<_, Option<i64>>(0)).optional()?;
         db.execute(EARLIER_TRIES, [changed.flatten()])?;
         Ok(changed)
@@ -616,7 +623,7 @@ const TOO_LATE: &str = "It is being sent or was sent already.";
 /// it is delivered, it goes as a normal one. One that has left already is fine too: it never goes twice.
 pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT text, status, sender IS NULL AND computer IS NULL, choice IS NOT NULL FROM follow_up WHERE id = ?1 AND session = ?2";
+    let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice IS NOT NULL FROM follow_up WHERE id = ?1 AND session = ?2";
     let row = store.conn.query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
     let (text, status, mine, chosen): (String, String, bool, bool) = row.ok_or("It was removed.")?;
     if !mine {
@@ -651,9 +658,9 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
 const EARLIER_TRIES: &str = "WITH RECURSIVE tries(id) AS (SELECT ?1 UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
   DELETE FROM follow_up WHERE id IN tries AND status LIKE 'failed%'";
 
-fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
-    // Room for a name and the id behind it, when another computer has the same name.
-    let name: String = sender.name.chars().filter(|c| !c.is_control()).take(100).collect();
+fn signed(what: &str, name: &str, text: &str) -> Res<String> {
+    // Room for the title of a session, its id and the name of its computer.
+    let name: String = name.chars().filter(|c| !c.is_control()).take(300).collect();
     let name = name.replace(['"', '“', '”', '„', '‟', '«', '»', '＂', '〝', '〞'], "'");
     if name.trim().is_empty() {
         return Err("This does not say who sent it.".into());
@@ -662,18 +669,18 @@ fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
     Ok(format!("{NOT_TYPED}{what} from \"{}{BELOW}{text}", name.trim()))
 }
 
-fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>, choice: &Choice) -> Res<i64> {
+fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>, told: Option<&str>, choice: &Choice) -> Res<i64> {
     check_session(session)?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
-        let sql = "INSERT INTO follow_up(session, text, sender, choice, at) SELECT ?1, ?2, ?3, ?4, unixepoch()
+        let sql = "INSERT INTO follow_up(session, text, sender, choice, told, at) SELECT ?1, ?2, ?3, ?4, ?5, unixepoch()
                    WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
-        if sender.is_none() {
+        if sender.is_none() && told.is_none() {
             turns::speaks(db, session)?;
         }
-        db.query_row(sql, params![session, text, sender, choice], |r| r.get(0)).optional()
+        db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
 }
@@ -707,7 +714,7 @@ pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
-        "SELECT id, session, text, status, sender IS NOT NULL, computer, at,
+        "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
            iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now
          FROM follow_up {rest}"
     ))?;
@@ -888,7 +895,7 @@ pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &C
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
-    start(store, data, agent, cwd, &signed("Task", sender, text)?, choice)
+    start(store, data, agent, cwd, &signed("Task", &sender.name, text)?, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
@@ -1014,7 +1021,7 @@ fn caught_up(store: &Store, session: &str) -> bool {
 /// New words end a pause also when the stop before them was read only after them. Like `turns::speaks`.
 fn spoke(store: &Store, session: &str) -> Res<()> {
     let sql = "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
-                 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (sender IS NULL OR again IS NOT NULL)) AS said
+                 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (sender IS NULL AND told IS NULL OR again IS NOT NULL)) AS said
                WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))";
     store.conn.prepare_cached(sql)?.execute([session])?;
     Ok(())
@@ -1153,7 +1160,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     };
     Ok(next.map(|c| {
         let (command, args) = command(&c.text).filter(|_| c.sender.is_none()).unzip();
-        serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none(), "now": c.now, "command": command, "args": args }).to_string()
+        serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() && !c.told, "now": c.now, "command": command, "args": args }).to_string()
     }))
 }
 
@@ -1292,6 +1299,9 @@ struct Claimed {
     id: i64,
     text: String,
     sender: Option<String>,
+    /// Another agent session of this computer wrote it. It goes by the rules for what the person writes, and does not count
+    /// as their words.
+    told: bool,
     /// Tells an agent that it already has this message.
     key: String,
     /// It goes into the running turn, and not behind it.
@@ -1317,9 +1327,9 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, sender, key, choice"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, sender, key, choice, told IS NOT NULL"
     );
-    let row = |r: &rusqlite::Row| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)?, now: true, choice: chosen(r.get(4)?) });
+    let row = |r: &rusqlite::Row| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)?, now: true, choice: chosen(r.get(4)?), told: r.get(5)? });
     Ok(store.conn.query_row(&sql, [session], row).optional()?)
 }
 

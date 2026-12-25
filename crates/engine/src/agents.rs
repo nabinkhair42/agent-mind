@@ -10,7 +10,7 @@ use agentmind::live::Doing;
 use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
 use agentmind::{pictures, secrets};
-use agentmind::store::{Store, held};
+use agentmind::store::{Store, clip, held};
 use agentmind::turns;
 use agentmind::usage;
 use agentmind_messaging as messaging;
@@ -391,6 +391,8 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
+    // The id of an agent session tells a person nothing, and there is little room.
+    let from = from.map(|name| name.split_once(" (session:").map_or(name.clone(), |(title, _)| format!("{} (session)", clip(title, 40))));
     // The lines of its pictures stay for the person who edits it, and the window shows none of them.
     let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
@@ -693,6 +695,8 @@ mod tests {
         let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
         assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable, theirs.hidden), (Some("Sam"), "hi", false, false));
+        let told = followup(messaging::Queued { theirs: true, ..queued("waiting", &text.replace("Sam", "Fix the cart (session:1b2c) on ana")) }).unwrap();
+        assert_eq!((told.from.as_deref(), told.editable), (Some("Fix the cart (session)"), false));
         let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
         let to = |way| Some(("Ben".to_string(), way));
         assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [

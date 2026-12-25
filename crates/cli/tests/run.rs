@@ -83,8 +83,9 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     tx.commit().unwrap();
     let (done, told) = says(&["ask", "theirs", "What", "was", "wrong?"]);
     assert!(done && told.contains("The session itself did not answer. It is on another computer, and AgentMind does not run here") && told.contains("Fix the coupon"), "{told}");
+    assert!(!says(&["tell", "theirs", "Look", "again"]).0, "that computer left the team");
     for id in ["gone", "--help", ""] {
-        assert!(!says(&["ask", id, "What?"]).0, "{id}");
+        assert!(!says(&["ask", id, "What?"]).0 && !says(&["tell", id, "Go on"]).0, "{id}");
     }
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(home).unwrap();
