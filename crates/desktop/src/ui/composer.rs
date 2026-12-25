@@ -6,6 +6,7 @@ pub mod chooser;
 mod queue;
 
 use super::icons::mark;
+use super::parts::{self, Tone};
 use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
 use chooser::{Chooser, Target};
 use queue::Lift;
@@ -63,6 +64,8 @@ pub struct Composer {
     lift: Option<Lift>,
     /// The sessions with a follow-up that is being changed, moved or removed.
     busy: Vec<String>,
+    /// The follow-up whose button began that. 0 is Continue, which is for all, and -1 is none.
+    pressed: i64,
     checking: Task<()>,
     /// Holds the follow-up that is being edited, and those behind it.
     holding: Task<()>,
@@ -114,6 +117,7 @@ impl Composer {
             chooser,
             lift: None,
             busy: Vec::new(),
+            pressed: -1,
             checking: Task::ready(()),
             holding: Task::ready(()),
             ringed: false,
@@ -381,12 +385,14 @@ impl Composer {
         let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
         self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {}, |_| {});
+        self.pressed = followup;
     }
 
     fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
         self.hand_over("It waits, because it could not be sent now.", window, cx, move || backend.send_now(&id, followup), |_, _, _| {}, |_| {});
+        self.pressed = followup;
     }
 
     /// Lets a queue go on that stopped with its agent.
@@ -394,6 +400,7 @@ impl Composer {
         let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
         self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
+        self.pressed = 0;
     }
 
     fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -414,6 +421,11 @@ impl Composer {
         self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&to, followup), gone, |_| {});
     }
 
+    /// The button that was pressed for this follow-up, or for all of them, is at work.
+    fn runs(&self, followup: i64) -> bool {
+        self.is_busy() && self.pressed == followup
+    }
+
     fn is_busy(&self) -> bool {
         self.session.as_ref().is_some_and(|s| self.busy.contains(&s.id))
     }
@@ -431,6 +443,7 @@ impl Composer {
     ) {
         let Some(id) = self.id() else { return };
         self.busy.push(id.clone());
+        self.pressed = -1;
         self.shared.drafts().forgive(&id);
         cx.notify();
         let shared = self.shared.clone();
@@ -483,10 +496,9 @@ impl Composer {
     fn step_button(&self, step: Step, session: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
         let path = session.folder.clone().filter(|_| session.computer.is_none());
         Some(match step {
-            Step::Continue => small_button("go-on", "Continue", cx).disabled(self.is_busy()).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))).into_any_element(),
+            Step::Continue => parts::starts(small_button("go-on", "Continue", cx), IconName::Play, self.runs(0)).disabled(self.is_busy() && !self.runs(0)).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))).into_any_element(),
             Step::AddOn(change) => {
-                let label = if self.adding { change.doing() } else { change.name() };
-                small_button("add-on", label, cx).disabled(self.adding).on_click(cx.listener(move |this, _, _, cx| this.add(change, cx))).into_any_element()
+                parts::starts(small_button("add-on", change.name(), cx), if change == AddOn::Remove { IconName::Close } else { IconName::Plus }, self.adding).on_click(cx.listener(move |this, _, _, cx| this.add(change, cx))).into_any_element()
             }
             Step::OpenIn => {
                 let path = path?;
@@ -562,8 +574,8 @@ fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
-fn small_button(id: &'static str, label: &'static str, cx: &App) -> Button {
-    Button::new(id).secondary().small().label(label).bg(theme::idle(cx.theme()))
+fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
+    parts::small(parts::normal(id, label))
 }
 
 /// The round button at the end of the box. Grey while there is nothing to send, but always a button.
@@ -620,11 +632,11 @@ impl Render for Composer {
             chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
         let asks = takes && !editing && session.needs_you.is_some();
-        let dot = |color| div().flex_none().size(theme::DOT).rounded_full().bg(color);
+        let dot = |tone| div().flex_none().child(parts::sign(tone, cx));
         let line = line.map(|(short, whole)| match self.narrow {
             // Cut words would say less than none.
-            true => dot(if asks { theme.link } else { theme.muted_foreground }).id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element(),
-            false => chip().children(asks.then(|| dot(theme.link))).child(known(short, whole)).into_any_element(),
+            true => dot(if asks { Tone::You } else { Tone::Calm }).id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element(),
+            false => chip().children(asks.then(|| dot(Tone::You))).child(known(short, whole)).into_any_element(),
         });
         let above = above.map(|(short, whole)| {
             let words = div().id("known").role(Role::Status).flex_1().min_w_0().child(short.clone()).when(whole != short, |d| d.tooltip(hint(whole.into())));
@@ -680,6 +692,7 @@ impl Render for Composer {
             .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send(true, window, cx))))
             .w_full()
             .max_w(theme::MEASURE)
+            .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))
             .children(tray)
             .child(chooser::with_list(&self.chooser, field));
         div()

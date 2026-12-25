@@ -1,14 +1,14 @@
 //! Connecting to a computer on the same network: look for it, then compare six digits on both.
 
 use super::super::super::Shared;
+use super::super::super::parts::{self, Tone};
 use super::super::{Note, line, quiet_button, row, say};
 use super::{computer, drawing};
 use crate::theme;
 use agentmind_desktop::app::{Found, HERE, Looking, Nearby, Over, Step};
 use agentmind_desktop::settings::{digits, outcome, over, searching, sharing};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::{Duration, Instant};
@@ -155,11 +155,8 @@ impl Finder {
     /// Before looking, and once it has ended.
     fn before(&self, note: Note, cx: &mut Context<Self>) -> AnyElement {
         let starting = matches!(self.look, Look::Starting { .. });
-        let button = Button::new("look")
+        let button = parts::starts(parts::main("look", "Look for computers"), IconName::Search, starting)
             .track_focus(&self.button)
-            .primary()
-            .label("Look for computers")
-            .loading(starting)
             .disabled(!matches!(self.name, Some(Ok(_))))
             .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)));
         // Connecting is what the page is for while there is no team. Once looking has ended, what it says matters more.
@@ -185,8 +182,7 @@ impl Finder {
                 }
             }
             None => {
-                let quiet = cx.theme().muted_foreground;
-                let looking = h_flex().gap(theme::CLOSE).text_color(quiet).child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet)).child("Looking");
+                let looking = parts::badge(Tone::Busy, "Looking", cx);
                 let stop = quiet_button("look", "Stop", cx).track_focus(&self.button).accessibility_label("Stop looking for computers").on_click(cx.listener(|this, _, window, cx| {
                     this.stop(cx);
                     this.button.focus(window, cx);
@@ -223,7 +219,7 @@ impl Finder {
         let button = if called {
             self.cancel("act", cx)
         } else if one.calls {
-            let button = Button::new("act").primary().label("Compare").accessibility_label(format!("Compare with {}", one.name));
+            let button = parts::main("act", "Compare").accessibility_label(format!("Compare with {}", one.name));
             button.on_click(cx.listener(move |this, _, window, cx| this.act(|looking| looking.compare(&id), window, cx)))
         } else {
             let button = quiet_button("act", "Connect", cx).accessibility_label(format!("Connect {}", one.name));
@@ -265,7 +261,7 @@ impl Finder {
             }
         };
         let connecting = self.now.step == Step::Connecting;
-        let wait = connecting.then(|| Spinner::new().icon(IconName::LoaderCircle).with_size(theme::ICON).color(cx.theme().muted_foreground));
+        let wait = connecting.then(|| parts::spinner(theme::ICON, cx.theme().muted_foreground));
         let title = (!connecting).then(|| div().font_weight(FontWeight::MEDIUM).child(QUESTION));
         let label = if connecting { "Connecting".into() } else { format!("{QUESTION} {read}") };
         v_flex()

@@ -1,7 +1,7 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
-use super::{Shared, secret};
+use super::{Shared, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::{Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
@@ -980,8 +980,16 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
         .into_any_element()
 }
 
+/// A question and its answer, where the end of the conversation is going to be.
+fn shape(cx: &App) -> AnyElement {
+    let bars = [0.9, 0.95, 0.6].map(|width| h_flex().h(theme::CODE_LINE).child(parts::bar(relative(width), cx)));
+    let question = h_flex().justify_end().pb(theme::AFTER_YOU).child(parts::block(theme::SETTING_ROW, theme::BUBBLE_RADIUS, cx).w(relative(0.5)));
+    let turn = v_flex().w_full().max_w(theme::MEASURE).pb(theme::OVERLAP + theme::BEFORE_YOU).child(question).children(bars);
+    v_flex().size_full().overflow_hidden().justify_end().items_center().px(theme::BESIDE).child(turn).into_any_element()
+}
+
 impl Render for Transcript {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let note = |text: String| {
             div()
                 .size_full()
@@ -996,7 +1004,7 @@ impl Render for Transcript {
         };
         let empty = self.rows.is_empty() && !self.lives;
         match &self.answer {
-            None => return div().into_any_element(),
+            None => return div().id("opening").role(Role::Status).aria_label("Opening the conversation").size_full().child(parts::shape("conversation", window, cx, shape)).into_any_element(),
             Some(Err(e)) if empty => return note(format!("The conversation could not be read: {e}")),
             Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}

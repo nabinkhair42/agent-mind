@@ -180,8 +180,6 @@ pub const FIELD: Pixels = px(240.);
 /// The button that makes an invite and then copies it, wide enough for each of its labels.
 pub const INVITE: Pixels = px(124.);
 pub const JOIN: Pixels = px(92.);
-/// A dot and the longest word for a computer's state, so that all dots stand below each other.
-pub const STATE: Pixels = px(88.);
 /// The two computers that are drawn while there is no team.
 pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes.

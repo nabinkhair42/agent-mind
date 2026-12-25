@@ -2,16 +2,16 @@
 
 mod nearby;
 
+use super::super::parts::{self, Tone};
 use super::super::{Back, Shared, now, session_menu::roomy};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use nearby::Finder;
 use std::time::{Duration, SystemTime};
@@ -314,6 +314,7 @@ impl Computers {
                 .description("This is for good, on every computer of the team. It keeps what it already has, and needs a new invite to come back.")
                 .confirm()
                 .ok_text("Remove")
+                .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.remove(id.clone(), window, cx));
                     true
@@ -343,8 +344,8 @@ impl Computers {
             let note = self.name_problem.clone().map_or(Ok("Your team sees this name.".into()), |why| Err(why.into()));
             let done = h_flex()
                 .gap(theme::CLOSE)
-                .child(quiet_button("cancel", "Cancel", cx).small().on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
-                .child(Button::new("save").primary().small().label("Save").on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
+                .child(parts::small(quiet_button("cancel", "Cancel", cx)).on_click(cx.listener(|this, _, window, cx| this.stop_renaming(window, cx))))
+                .child(parts::small(parts::main("save", "Save")).on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx))));
             // Escape gives up the new name first, and leaves Settings the next time.
             return computer(row("here", field, note, done, cx), assets::IconName::Laptop, true, cx).on_action(cx.listener(|this, _: &Back, window, cx| this.stop_renaming(window, cx)));
         }
@@ -362,7 +363,7 @@ impl Computers {
                 (name.as_str(), Ok(note.into()), Some(rename.into_any_element()))
             }
             Some(Err(why)) => {
-                let again = quiet_button("again", "Try again", cx).small().on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
+                let again = parts::small(quiet_button("again", "Try again", cx)).on_click(cx.listener(|this, _, _, cx| this.read_name(cx)));
                 (THIS_COMPUTER, Err(format!("Its name cannot be read. {why}").into()), Some(again.into_any_element()))
             }
         };
@@ -397,9 +398,9 @@ impl Computers {
         }
         let button = match self.connecting {
             true => quiet_button("connect", "Done", cx),
-            false => Button::new("connect").primary().label("Connect a computer"),
+            false => parts::main("connect", "Connect a computer"),
         };
-        let button = button.small().on_click(cx.listener(|this, _, window, cx| {
+        let button = parts::small(button).on_click(cx.listener(|this, _, window, cx| {
             this.connecting ^= true;
             (this.invite_note, this.join_note) = (None, None);
             // Nobody sees this computer once the card is gone.
@@ -416,16 +417,14 @@ impl Computers {
     fn connect(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (label, icon) = match &self.invite {
-            Invite::None => ("Make invite", None),
-            Invite::Making => ("Making invite", None),
-            Invite::Waiting { copied: true, .. } => ("Copied", Some(IconName::Check)),
-            Invite::Waiting { .. } => ("Copy invite", Some(IconName::Copy)),
+            Invite::None => ("Make invite", IconName::Plus),
+            Invite::Making => ("Making invite", IconName::Plus),
+            Invite::Waiting { copied: true, .. } => ("Copied", IconName::Check),
+            Invite::Waiting { .. } => ("Copy invite", IconName::Copy),
         };
-        let button = quiet_button("invite", label, cx)
+        let button = parts::starts(quiet_button("invite", label, cx), icon, matches!(self.invite, Invite::Making))
             .track_focus(&self.inviting)
             .w(theme::INVITE)
-            .when_some(icon, |button, icon| button.icon(icon))
-            .loading(matches!(self.invite, Invite::Making))
             .on_click(cx.listener(|this, _, window, cx| this.press_invite(window, cx)));
         let cancel = matches!(self.invite, Invite::Waiting { .. })
             .then(|| quiet_button("cancel-invite", "Cancel", cx).accessibility_label("Cancel the invite").on_click(cx.listener(|this, _, window, cx| this.cancel_invite(window, cx))));
@@ -454,9 +453,8 @@ impl Computers {
             .gap(theme::CLOSE)
             .child(div().w(theme::FIELD).flex_shrink_1().child(Input::new(&self.code).id("code").aria_label("Invite").disabled(self.joining)))
             .child(
-                quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx)
+                parts::starts(quiet_button("join", if self.joining { "Joining" } else { "Join" }, cx), assets::IconName::LogIn, self.joining)
                     .w(theme::JOIN)
-                    .loading(self.joining)
                     .disabled(empty)
                     .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
             );
@@ -478,22 +476,21 @@ fn computer(row: Div, icon: assets::IconName, online: bool, cx: &App) -> Div {
     h_flex().gap(theme::NEAR).child(icon).child(row.flex_1().min_w_0())
 }
 
-/// A colored dot always has its word beside it.
 fn state(word: &'static str, link: &Link, cx: &App) -> Div {
-    let theme = cx.theme();
-    let color = match link {
-        _ if link.online() => theme::added(theme),
+    let tone = match link {
+        _ if matches!(word, "Connecting" | "Removing") => Tone::Busy,
+        _ if link.online() => Tone::Good,
         // Only a new invite helps.
-        Link::Removed => theme.link,
-        _ => theme.muted_foreground,
+        Link::Removed => Tone::You,
+        _ => Tone::Calm,
     };
-    h_flex().w(theme::STATE).gap(theme::CLOSE).child(div().flex_none().size(theme::DOT).rounded_full().bg(color)).child(word)
+    parts::badge(tone, word, cx)
 }
 
 /// The button for what is seldom done with a computer.
 fn more(id: impl Into<ElementId>, name: &str, cx: &App) -> Button {
     let icon = Icon::new(IconName::Ellipsis).text_color(cx.theme().muted_foreground);
-    Button::new(id).ghost().small().icon(icon).accessibility_label(format!("More for {name}")).tooltip("More")
+    parts::icon(id, icon, "More").accessibility_label(format!("More for {name}"))
 }
 
 /// Two computers that are not connected yet.
