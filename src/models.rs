@@ -48,8 +48,8 @@ impl Choice {
 
     /// The other way round. A teammate can have written it.
     pub fn from_body(body: &str) -> Self {
-        let (model, effort) = body.split_once('\n').unwrap_or((body, ""));
-        Self::new(Some(model), Some(effort))
+        let mut lines = body.split('\n');
+        Self::new(lines.next(), lines.next())
     }
 }
 

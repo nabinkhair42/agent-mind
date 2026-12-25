@@ -1,34 +1,113 @@
-//! What `@` and `/` in a text ask for, and which files of a project fit.
+//! What `@`, `#` and `/` in a text ask for, and which files of a project and which sessions fit.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::graph::Session;
+use crate::words;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// More rows than anybody reads. Typing on is faster than scrolling.
 pub const MOST: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Asks {
-    /// A file, a folder or another session.
+    /// A file or a folder.
     File,
+    Session,
     Command,
 }
 
-/// What the word before the caret asks for, and where it stands. An `@` counts where a word can begin, so not in a mail
-/// address. A `/` counts only as the very first letter, because agents read a command only there.
+/// What the text before the caret asks for, and where that stands. An `@` or a `#` counts where a word can begin, so not in
+/// a mail address or in `C#`. A name can have spaces, so it goes on to the end of the line as long as something fits, which
+/// the list decides. A `/` counts only as the very first letter, because agents read a command only there.
 pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     let before = text.get(..caret)?;
-    let word = before.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(ix, c)| ix + c.len_utf8());
-    if word == 0 && before.starts_with('/') {
+    if before.starts_with('/') && !before.contains(char::is_whitespace) {
         return (!before[1..].contains('/')).then_some((Asks::Command, 0..caret));
     }
+    let line = before.rfind('\n').map_or(0, |ix| ix + 1);
     // Only the letters of a mail address, because some languages have no spaces between their words.
-    let begins = |at: usize| !before[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"".contains(c));
-    // A quote lets the name have spaces, until the next one.
-    if let Some(at) = before.rfind("@\"").filter(|at| begins(*at) && !before[at + 2..].contains(['"', '\n'])) {
-        return Some((Asks::File, at..caret));
+    let begins = |at: usize| !before[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"#".contains(c));
+    // The nearest one, but the first of its word: a path can have an `@` in it too.
+    let (mut at, mut end) = (None, before.len());
+    while at.is_none() && end > line {
+        let word = before[line..end].char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(line, |(ix, c)| line + ix + c.len_utf8());
+        at = before[word..end].match_indices(['@', '#']).map(|(ix, _)| word + ix).find(|at| begins(*at));
+        end = before[..word].trim_end_matches(|c: char| c != '\n' && c.is_whitespace()).len();
     }
-    let at = before[word..].match_indices('@').map(|(ix, _)| word + ix).find(|at| begins(*at))?;
-    Some((Asks::File, at..caret))
+    let at = at?;
+    let typed = &before[at + 1..];
+    // The second quote ends a name in quotes.
+    if typed.starts_with(char::is_whitespace) || typed.strip_prefix('"').is_some_and(|typed| typed.contains('"')) {
+        return None;
+    }
+    let what = if before[at..].starts_with('@') { Asks::File } else { Asks::Session };
+    (what == Asks::File || !ordinary(typed)).then_some((what, at..caret))
+}
+
+/// Whether a `#` before these letters is no name of a session: a heading, a number such as `#123`, a color or code.
+fn ordinary(typed: &str) -> bool {
+    let word = typed.trim_start_matches('"').split(char::is_whitespace).next().unwrap_or_default();
+    let Some(first) = word.chars().next() else { return false };
+    let color = matches!(word.len(), 3 | 4 | 6 | 8) && word.bytes().all(|b| b.is_ascii_hexdigit());
+    !first.is_alphanumeric() || !word.contains(char::is_alphabetic) || (color && (word.contains(|c: char| c.is_ascii_digit()) || !word.to_ascii_lowercase().contains(['a', 'e'])))
+}
+
+/// The words of a query, in small letters.
+fn wanted(query: &str) -> Vec<String> {
+    query.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+/// The sessions with every word of the query in their title, project, computer or agent, each once. The best title comes
+/// first, then those where other words fit too. Of equal ones the order stays: the latest first.
+pub fn sessions(query: &str, all: &[Arc<Session>]) -> Vec<Arc<Session>> {
+    let (words, mut seen) = (wanted(query), HashSet::new());
+    let whole = words.join(" ");
+    let fits = |session: &Session| {
+        let title = session.title.to_lowercase();
+        let starts = |word: &String| title.match_indices(word.as_str()).any(|(ix, _)| !title[..ix].ends_with(char::is_alphanumeric));
+        Some(match () {
+            _ if title.starts_with(&whole) => 0,
+            _ if words.iter().all(starts) => 1,
+            _ if words.iter().all(|word| title.contains(word)) => 2,
+            _ => {
+                let about = format!("{title} {} {}", session.project, words::facts(session)).to_lowercase();
+                words.iter().all(|word| about.contains(word)).then_some(3)?
+            }
+        })
+    };
+    // A session can be in two projects.
+    let mut found: Vec<_> = all.iter().filter_map(|session| Some((fits(session)?, session))).filter(|(_, session)| seen.insert(&session.id)).collect();
+    found.sort_by_key(|(fit, _)| *fit);
+    found.into_iter().map(|(_, session)| session.clone()).collect()
+}
+
+/// Which letters of a name the query found: each word where it stands, at best where a word begins, or else its letters in
+/// their order.
+pub fn marks(name: &str, query: &str) -> Vec<Range<usize>> {
+    let (words, letters) = (wanted(query), name.char_indices().map(|(ix, c)| (ix, ix + c.len_utf8(), c.to_lowercase().next().unwrap_or(c))).collect::<Vec<_>>());
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for word in &words {
+        let word: Vec<char> = word.chars().collect();
+        let at = |ix: &usize| letters[*ix..].iter().map(|(.., c)| c).take(word.len()).eq(&word);
+        let mut places = (0..letters.len()).filter(at);
+        let first = places.next();
+        let begins = first.into_iter().chain(places).find(|ix| *ix == 0 || !letters[ix - 1].2.is_alphanumeric());
+        found.extend(begins.or(first).map(|ix| letters[ix].0..letters[ix + word.len() - 1].1));
+    }
+    if let ([], [word]) = (&found[..], &words[..]) {
+        let mut left = letters.iter();
+        found = word.chars().map_while(|wanted| left.find(|(.., c)| *c == wanted)).map(|(from, to, _)| *from..*to).collect();
+        found.truncate(if found.len() == word.chars().count() { found.len() } else { 0 });
+    }
+    found.sort_by_key(|range| range.start);
+    found.into_iter().fold(Vec::new(), |mut all, next| {
+        match all.last_mut() {
+            Some(last) if next.start <= last.end => last.end = last.end.max(next.end),
+            _ => all.push(next),
+        }
+        all
+    })
 }
 
 /// How the path of a file or the title of a session stands in the text that the agent gets. With quotes a space does not
@@ -138,22 +217,63 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::Agent;
 
     #[test]
-    fn a_file_is_asked_for_where_a_word_begins_and_a_command_only_at_the_start() {
+    fn a_file_or_a_session_is_asked_for_where_a_word_begins_and_a_command_only_at_the_start() {
         let at = |text: &str| asks(text, text.len()).map(|(what, range)| (what, text[range].to_string()));
         let file = |typed: &str| Some((Asks::File, typed.to_string()));
         assert_eq!([at("The total in @car"), at("@"), at("Größe (@src/ca")], [file("@car"), file("@"), file("@src/ca")]);
         assert_eq!(at("@node_modules/@types/no"), file("@node_modules/@types/no"));
-        assert_eq!([at("ana@example.com"), at("@car is wrong"), at("no")], [None, None, None]);
+        assert_eq!([at("ana@example.com"), at("@car\nis wrong"), at("no"), at("@ car")], [None, None, None, None]);
         assert_eq!(at("/comp"), Some((Asks::Command, "/comp".into())));
         assert_eq!([at("Then /comp"), at("/etc/hosts"), at("/review now")], [None, None, None]);
-        // In quotes a name can have spaces, and some languages have none between their words.
+        // A name can have spaces, with and without quotes, and some languages have none between their words.
+        assert_eq!(at("See @src/a and @my no"), file("@my no"));
         assert_eq!(at("As in @\"fix the lo"), file("@\"fix the lo"));
         assert_eq!([at("As in @\"fix the login\" now"), at("a\"@\"b c")], [None, None]);
         assert_eq!([at("これは@ca"), at("यह@ca")], [file("@ca"), file("@ca")]);
         // Only what stands before the caret counts.
         assert_eq!(asks("@cart and more", 4), Some((Asks::File, 0..4)));
+    }
+
+    #[test]
+    fn a_number_sign_asks_for_a_session_but_not_in_ordinary_writing() {
+        fn at(text: &str) -> Option<(Asks, &str)> {
+            asks(text, text.len()).map(|(what, range)| (what, &text[range]))
+        }
+        for asking in ["#", "#cart", "#fix the lo", "#\"fix the lo", "#add", "#これ", "#v2 of"] {
+            assert_eq!(at(&format!("As in {asking}")), Some((Asks::Session, asking)));
+            assert_eq!(at(asking), Some((Asks::Session, asking)));
+        }
+        for plain in ["# Title", "## Title", "##", "#123", "#123 is open", "C#", "F# code", "#fff", "#1a2b3c", "#ccc", "a/#top", "x.html#top", "#[derive", "#!/bin/sh", "#-", "#fix\nthe", "#\"a b\" c"] {
+            assert_eq!(at(plain), None, "{plain}");
+        }
+        // The nearest one counts.
+        assert_eq!([at("#cart and @src"), at("@src and #cart")], [Some((Asks::File, "@src")), Some((Asks::Session, "#cart"))]);
+    }
+
+    #[test]
+    fn the_session_with_the_best_title_comes_first() {
+        let session = |id: &str, title: &str, project: &str, agent, computer: Option<&str>| {
+            let new = crate::kept::tests::session(id, 0, crate::graph::State::Finished);
+            Arc::new(Session { title: title.into(), project: project.into(), agent, computer: computer.map(String::from), ..new })
+        };
+        let all = [
+            session("a", "Smart cards", "acme/shop", Some(Agent::Codex), None),
+            session("b", "Fix the login", "acme/cart", Some(Agent::Claude), Some("Studio")),
+            session("c", "Empty cart", "acme/shop", None, None),
+            session("d", "Cart total", "acme/shop", None, None),
+            session("a", "Smart cards", "acme/other", Some(Agent::Codex), None),
+        ];
+        let find = |query: &str| sessions(query, &all).iter().map(|s| s.id.clone()).collect::<Vec<_>>().join("");
+        assert_eq!([find("car"), find("cart"), find("ART")], ["dacb", "dcb", "acdb"]);
+        assert_eq!([find(""), find("studio login"), find("codex"), find("shop card")], ["abcd", "b", "a", "a"]);
+        assert_eq!(find("cart xyz"), "");
+        assert_eq!(marks("Smart Cart total", "cart to"), [6..10, 11..13]);
+        assert_eq!(marks("cart_total.rs", "ctot"), [0..1, 3..4, 6..8]);
+        assert_eq!(marks("Größe", "GRÖ").first(), Some(&(0..4)));
+        assert!(marks("abc", "abx").is_empty() && marks("abc", "").is_empty());
     }
 
     #[test]

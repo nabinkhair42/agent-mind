@@ -5,7 +5,6 @@
 pub mod chooser;
 mod queue;
 
-use super::icons::mark;
 use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
 use chooser::{Chooser, Target};
 use queue::Lift;
@@ -564,12 +563,42 @@ pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> 
     // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
     let more = whole != words || whole.chars().count() > 70;
     let line = div().id("known").role(Role::Status).min_w_0().truncate().child(words);
-    line.when(more, |d| d.tooltip(hint(whole)))
+    line.when(more, |d| d.tooltip(outside(whole)))
 }
 
 /// Whole sentences on hover, on more than one line when they are long.
 fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
+}
+
+/// The box with its text and its buttons, where it was drawn last.
+struct Field(Bounds<Pixels>);
+impl Global for Field {}
+
+/// The same for what belongs to the box. It stands above the whole box: at the pointer it would lie over the text.
+fn outside(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| {
+        let pointer = window.mouse_position();
+        let top = cx.try_global::<Field>().map_or(pointer.y, |field| field.0.top().min(pointer.y));
+        let tip = Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).m(px(0.)).build(window, cx);
+        cx.new(|_| Outside { tip, at: point(pointer.x, top - theme::CLOSE) }).into()
+    }
+}
+
+struct Outside {
+    tip: AnyView,
+    at: Point<Pixels>,
+}
+
+impl Render for Outside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(anchored().anchor(Anchor::BottomLeft).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
+    }
+}
+
+/// A button of the box that is only an icon, with its words above the box.
+pub fn tipped(words: &'static str, button: impl IntoElement) -> impl IntoElement {
+    div().id(words).flex_none().tooltip(outside(words.into())).child(button)
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
@@ -586,7 +615,6 @@ pub fn send_button(words: &'static str, ready: bool, cx: &App) -> Button {
         .size(theme::SEND)
         .rounded(theme::SEND / 2.)
         .accessibility_label(words)
-        .tooltip(words)
         .disabled(!ready)
         .when(!ready, |b| b.bg(theme::idle(theme)).text_color(theme.muted_foreground))
 }
@@ -624,7 +652,7 @@ impl Render for Composer {
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
         let named = |id: &'static str, whole: SharedString, long: usize| {
-            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| d.tooltip(hint(whole)))
+            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| d.tooltip(outside(whole)))
         };
         let computer = words::computer(&session).map(|name| {
             // The line after it matters more than the end of a long name.
@@ -636,7 +664,7 @@ impl Render for Composer {
                 // Cut words would say less than none.
                 true => {
                     let dot = div().flex_none().size(theme::DOT).rounded_full().bg(theme.muted_foreground);
-                    dot.id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element()
+                    dot.id("known").role(Role::Status).aria_label(whole.clone()).tooltip(outside(whole.into())).into_any_element()
                 }
                 false => known(short, whole).into_any_element(),
             };
@@ -650,7 +678,7 @@ impl Render for Composer {
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
             // Nobody knows the agent of some sessions of a teammate.
-            .children(Some(words::doer(&session)).filter(|doer| !doer.is_empty()).map(|doer| chip().child(mark(session.agent, cx)).child(named("doer", doer.into(), 30))))
+            .children(Some(words::doer(&session)).filter(|doer| !doer.is_empty()).map(|doer| chip().child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(named("doer", doer.into(), 30))))
             .children(computer)
             .children(line);
         // Whoever comes here with a screen reader hears at once what the line below says.
@@ -666,13 +694,14 @@ impl Render for Composer {
             let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
             why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
         };
-        let send = send_button(if editing { "Save the follow-up" } else { "Send the follow-up" }, open && !empty, cx)
+        let sends = if editing { "Save the follow-up" } else { "Send the follow-up" };
+        let send = send_button(sends, open && !empty, cx)
             .when(editing, |b| b.icon(IconName::Check))
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(self.ringed, cx)
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(send));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;

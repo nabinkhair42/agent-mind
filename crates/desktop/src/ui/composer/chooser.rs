@@ -1,13 +1,12 @@
-//! The list that floats above the box: the files of the project and the other sessions after `@`, the agent's commands
-//! after `/`, and what `+` offers. The cursor stays in the text all the time, so one can go on typing.
+//! The list that floats above the box: the files of the project after `@`, the sessions after `#`, the agent's commands after
+//! `/`, and what `+` offers. The cursor stays in the text all the time, so one can go on typing.
 
-use super::hint;
+use super::{Field, outside, tipped};
 use crate::theme;
-use crate::ui::picker::{floating, menu_row};
-use crate::ui::{Shared, icons, now, secret};
+use crate::ui::{Shared, command, icons};
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
 use agentmind_desktop::drafts::{Named, Sessions};
-use agentmind_desktop::graph::Session;
+use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
@@ -19,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where the text goes, and so which files and commands there are.
 #[derive(Clone, PartialEq)]
@@ -63,24 +63,42 @@ impl Target {
     }
 }
 
-/// So many of the files and of the sessions stand in the list while it has both. More letters find the others.
-const BOTH: [usize; 2] = [6, 5];
+/// Typing goes on without searching the messages for every letter.
+const PAUSE: Duration = Duration::from_millis(120);
+/// An answer that takes longer than this has a place kept for it until it comes.
+const SLOW: Duration = Duration::from_millis(150);
+/// More words than this are a sentence and no search, so then only names keep the list open.
+const SEARCHED: usize = 3;
 
 /// What the list shows.
 #[derive(Clone, PartialEq)]
 enum Open {
     /// What `+` offers.
     Menu,
-    /// The files or commands that fit what stands in this part of the text.
-    Fitting(Asks, Range<usize>),
+    /// What fits these words, which stand in this part of the text behind their sign.
+    Fitting(Asks, Range<usize>, String),
 }
 
 #[derive(Clone)]
 enum Row {
     Add(Add, Option<SharedString>),
     File(File),
-    Session(Arc<Session>),
+    /// With what was said in it, when only that has the words.
+    Session(Arc<Session>, Option<Hit>),
     Command(Command),
+}
+
+/// The lines of the list have one height, so that it always ends with a whole one.
+#[derive(Clone)]
+enum Line {
+    Heading(SharedString),
+    Row(usize),
+    /// What was said in the session of this row, below it.
+    Said(usize),
+    /// In place of the rows, and whether it is an error.
+    Note(SharedString, bool),
+    /// The place of a row that is still being looked for.
+    Soon(usize),
 }
 
 /// The rows of `+`.
@@ -112,7 +130,7 @@ impl Row {
         match (self, other) {
             (Self::Add(a, _), Self::Add(b, _)) => a == b,
             (Self::File(a), Self::File(b)) => a.path == b.path,
-            (Self::Session(a), Self::Session(b)) => a.id == b.id,
+            (Self::Session(a, _), Self::Session(b, _)) => a.id == b.id,
             (Self::Command(a), Self::Command(b)) => a.name == b.name,
             _ => false,
         }
@@ -127,14 +145,23 @@ pub struct Chooser {
     files: Option<Reply<Arc<Files>>>,
     commands: Option<Reply<Vec<Command>>>,
     reading: [Task<()>; 2],
+    /// The sessions in which the words were said. The last answer stays until the next one is there.
+    said: Reply<Vec<Found>>,
+    /// Looks through the messages. A new search drops the one before, so an old answer never comes after it.
+    search: Task<()>,
+    searching: bool,
+    /// Counts to `SLOW`.
+    patience: Task<()>,
+    slow: bool,
     open: Option<Open>,
-    /// `+` asked for only the files or only the sessions.
-    only: Option<Add>,
     rows: Vec<Row>,
+    lines: Vec<Line>,
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     /// Escape closed the list for the word that begins here.
     closed: Option<usize>,
+    /// Where the `#` stands that was typed just now. Another one, such as in a pasted text, opens nothing.
+    typed: Option<usize>,
     /// The computer and the folder of a task that the files in its text are from.
     from: Option<(String, String)>,
     /// The box and its buttons, where a click does not close the list.
@@ -160,12 +187,18 @@ impl Chooser {
             files: None,
             commands: None,
             reading: [Task::ready(()), Task::ready(())],
+            said: Ok(Vec::new()),
+            search: Task::ready(()),
+            searching: false,
+            patience: Task::ready(()),
+            slow: false,
             open: None,
-            only: None,
             rows: Vec::new(),
+            lines: Vec::new(),
             selected: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             closed: None,
+            typed: None,
             from: None,
             around: Bounds::default(),
             _watch: watch,
@@ -259,20 +292,28 @@ impl Chooser {
 
     fn close(&mut self, cx: &mut Context<Self>) -> bool {
         let was = self.open.take().is_some();
-        self.only = None;
+        (self.search, self.searching, self.said) = (Task::ready(()), false, Ok(Vec::new()));
+        (self.rows, self.lines) = (Vec::new(), Vec::new());
         if was {
             cx.notify();
         }
         was
     }
 
-    /// Looks at the word before the cursor. Only typing opens the list; moving the cursor can close it.
+    /// Looks at the words before the cursor. Only typing opens the list; moving the cursor can close it.
     fn follow(&mut self, typed: bool, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
-        let caret = text.selected_range();
-        let asks = if caret.is_empty() { mention::asks(&text.value(), caret.start) } else { None };
+        let (caret, value) = (text.selected_range(), text.value());
+        let asks = if caret.is_empty() { mention::asks(&value, caret.start) } else { None };
         // A chosen file is finished, also when the cursor stands right behind it.
         let asks = asks.filter(|(_, range)| !text.tokens().iter().any(|token| token.range().contains(&range.start)));
+        if let Some((Asks::Session, range)) = &asks
+            && typed
+            && range.len() == 1
+        {
+            self.typed = Some(range.start);
+        }
+        let asks = asks.filter(|(what, range)| *what != Asks::Session || self.typed == Some(range.start));
         let Some((what, range)) = asks else {
             self.closed = None;
             if typed || self.open != Some(Open::Menu) {
@@ -280,29 +321,71 @@ impl Chooser {
             }
             return;
         };
-        let now = Open::Fitting(what, range.clone());
+        let words = value[range.start + 1..range.end].trim_matches('"').to_string();
+        let now = Open::Fitting(what, range.clone(), words);
         if self.closed == Some(range.start) || self.open.as_ref() == Some(&now) || (!typed && !matches!(self.open, Some(Open::Fitting(..)))) {
             return;
         }
-        if !matches!(&self.open, Some(Open::Fitting(before, _)) if *before == what) {
+        let new = !matches!(&self.open, Some(Open::Fitting(before, ..)) if *before == what);
+        self.open = Some(now);
+        if what == Asks::Session {
+            self.look(cx);
+        } else if new {
             self.read(what, cx);
         }
-        self.open = Some(now);
         self.fill(cx);
+        self.selected = 0;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    /// Keeps the place of an answer that does not come soon.
+    fn wait(&mut self, pause: Duration, cx: &mut Context<Self>) {
+        self.slow = false;
+        self.patience = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(pause + SLOW).await;
+            let _ = this.update(cx, |this, cx| {
+                this.slow = true;
+                if this.waits() {
+                    this.fill(cx);
+                }
+            });
+        });
+    }
+
+    /// Looks for the words in what was said. The names of the sessions are found at once, in `fill`.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let Some(Open::Fitting(_, _, words)) = self.open.clone() else { return };
+        // The search passes over single letters.
+        self.searching = words.split_whitespace().count() <= SEARCHED && words.split(|c: char| !c.is_alphanumeric()).any(|word| word.chars().nth(1).is_some());
+        if !self.searching {
+            (self.search, self.said) = (Task::ready(()), Ok(Vec::new()));
+            return;
+        }
+        self.wait(PAUSE, cx);
+        let backend = self.shared.backend.clone();
+        self.search = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let said = cx.background_spawn(async move { backend.search(&words) }).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.said, this.searching) = (said, false);
+                this.fill(cx);
+            });
+        });
     }
 
     /// Reads the files or the commands again, each time the list opens. What was read before is there at once.
     fn read(&mut self, what: Asks, cx: &mut Context<Self>) {
         let Some(target) = self.target.clone() else { return };
+        self.wait(Duration::ZERO, cx);
         let backend = self.shared.backend.clone();
-        self.reading[what as usize] = cx.spawn(async move |this, cx| {
+        self.reading[usize::from(what == Asks::Command)] = cx.spawn(async move |this, cx| {
             let asked = target.clone();
             let (files, commands) = cx
                 .background_spawn(async move {
                     match (what, &asked) {
                         (Asks::File, _) => (Some(asked.files(&backend).map(Arc::new)), None),
                         (Asks::Command, Target::Session { id, .. }) => (None, Some(backend.commands(id))),
-                        (Asks::Command, Target::Task { .. }) => (None, Some(Ok(Vec::new()))),
+                        _ => (None, Some(Ok(Vec::new()))),
                     }
                 })
                 .await;
@@ -315,68 +398,98 @@ impl Chooser {
                 }
                 this.files = files.or_else(|| this.files.take());
                 this.commands = commands.or_else(|| this.commands.take());
-                // The lit row stays lit, or Enter would take another one than a moment before.
-                let lit = this.rows.get(this.selected).cloned();
                 this.fill(cx);
-                if let Some(ix) = lit.and_then(|lit| this.rows.iter().position(|row| row.same(&lit))) {
-                    this.selected = ix;
-                    this.show_lit();
-                }
             });
         });
     }
 
-    fn typed(&self, cx: &App) -> String {
-        let Some(Open::Fitting(_, range)) = &self.open else { return String::new() };
-        self.text.read(cx).value().get(range.start + 1..range.end).unwrap_or_default().into()
-    }
-
+    /// The rows and lines as they are now. The lit row stays lit, or Enter would take another one than a moment before.
     fn fill(&mut self, cx: &mut Context<Self>) {
-        let typed = self.typed(cx);
+        let lit = self.rows.get(self.selected).cloned();
         self.rows = match &self.open {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
                 vec![Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
             }
-            // Both come at once, so that Enter never takes a row that just moved.
-            Some(Open::Fitting(Asks::File, _)) if self.waits() => Vec::new(),
-            Some(Open::Fitting(Asks::File, _)) => {
-                let mut files = match &self.files {
-                    Some(Ok(files)) if self.only != Some(Add::Session) => files.find(&typed),
-                    _ => Vec::new(),
-                };
-                let mut sessions = if self.only == Some(Add::File) { Vec::new() } else { self.sessions(&typed) };
-                if !files.is_empty() && !sessions.is_empty() {
-                    files.truncate(BOTH[0]);
-                    sessions.truncate(BOTH[1]);
-                }
-                files.into_iter().cloned().map(Row::File).chain(sessions.into_iter().map(Row::Session)).collect()
+            Some(Open::Fitting(Asks::File, _, words)) => {
+                let files = self.files.iter().flatten().next();
+                files.map(|files| files.find(words)).unwrap_or_default().into_iter().cloned().map(Row::File).collect()
             }
-            Some(Open::Fitting(Asks::Command, _)) => {
+            Some(Open::Fitting(Asks::Session, _, words)) => self.fitting(words),
+            Some(Open::Fitting(Asks::Command, _, words)) => {
                 let all = self.commands.as_ref().and_then(|all| all.as_ref().ok()).into_iter().flatten();
-                let typed = typed.to_lowercase();
-                let (begin, hold): (Vec<_>, Vec<_>) = all.filter(|c| c.name.to_lowercase().contains(&typed)).cloned().partition(|c| c.name.to_lowercase().starts_with(&typed));
+                let words = words.to_lowercase();
+                let (begin, hold): (Vec<_>, Vec<_>) = all.filter(|c| c.name.to_lowercase().contains(&words)).cloned().partition(|c| c.name.to_lowercase().starts_with(&words));
                 begin.into_iter().chain(hold).map(Row::Command).collect()
             }
         };
-        self.selected = 0;
-        self.scroll.scroll_to_item(0);
+        self.selected = lit.and_then(|lit| self.rows.iter().position(|row| row.same(&lit))).unwrap_or(0);
+        self.arrange();
+        self.show_lit();
         cx.notify();
     }
 
-    /// The other sessions whose title or project has these letters, the latest first.
-    fn sessions(&self, typed: &str) -> Vec<Arc<Session>> {
+    /// Everything that can be named except the session on the page.
+    fn sessions(&self, words: &str) -> Vec<Arc<Session>> {
         let here = if let Some(Target::Session { id, .. }) = &self.target { id.as_str() } else { "" };
-        let fits = words::matches(typed.trim_matches('"'));
-        self.shared.sessions.borrow().iter().filter(|session| session.id != here && fits(session)).take(mention::MOST).cloned().collect()
+        let mut found = mention::sessions(words, &self.shared.sessions.borrow());
+        found.retain(|session| session.id != here);
+        found
     }
 
-    /// What was asked for is still being read.
+    /// The sessions with the words in their name, and below them those in which the words were said.
+    fn fitting(&self, words: &str) -> Vec<Row> {
+        let mut rows: Vec<Row> = self.sessions(words).into_iter().take(mention::MOST).map(|session| Row::Session(session, None)).collect();
+        let (named, all) = (rows.len(), self.shared.sessions.borrow());
+        let here = if let Some(Target::Session { id, .. }) = &self.target { id.as_str() } else { "" };
+        for Found { session: id, hits, .. } in self.said.iter().flatten().filter(|found| found.session != here) {
+            let known = rows[..named].iter().any(|row| matches!(row, Row::Session(session, _) if session.id == *id));
+            if let Some(session) = all.iter().find(|session| session.id == *id && !known) {
+                let hit = hits.iter().find(|hit| hit.message.is_some()).or(hits.first());
+                rows.push(Row::Session(session.clone(), hit.cloned()));
+            }
+        }
+        rows
+    }
+
+    fn arrange(&mut self) {
+        let (mut lines, mut group) = (Vec::new(), None);
+        for (ix, row) in self.rows.iter().enumerate() {
+            let heading: Option<SharedString> = match (row, &self.open, &self.target) {
+                (Row::File(_), _, Some(target)) => Some(format!("Files in {}", target.project()).into()),
+                (Row::Command(_), _, Some(Target::Session { agent, .. })) => Some(format!("Commands of {agent}").into()),
+                (Row::Session(_, Some(_)), ..) => Some("More sessions".into()),
+                (Row::Session(..), Some(Open::Fitting(_, _, words)), _) => Some(if words.is_empty() { "Latest sessions" } else { "Sessions" }.into()),
+                _ => None,
+            };
+            if heading != group {
+                lines.extend(heading.clone().map(Line::Heading));
+                group = heading;
+            }
+            lines.push(Line::Row(ix));
+            if matches!(row, Row::Session(_, Some(_))) {
+                lines.push(Line::Said(ix));
+            }
+        }
+        if lines.is_empty() {
+            match self.nothing() {
+                Some((words, error)) => lines.push(Line::Note(words, error)),
+                None if self.waits() && self.slow => lines.extend((0..3).map(Line::Soon)),
+                None => {}
+            }
+        }
+        self.lines = lines;
+    }
+
+    /// What was asked for is still being looked for.
     fn waits(&self) -> bool {
-        match self.open {
-            Some(Open::Fitting(Asks::Command, _)) => self.commands.is_none() && matches!(self.target, Some(Target::Session { .. })),
-            _ => self.files.is_none() && self.target.is_some() && self.only != Some(Add::Session),
+        match &self.open {
+            Some(Open::Fitting(Asks::Command, ..)) => self.commands.is_none() && matches!(self.target, Some(Target::Session { .. })),
+            // With a space it is only a name when a file has it.
+            Some(Open::Fitting(Asks::File, _, words)) => self.files.is_none() && self.target.is_some() && !words.contains(char::is_whitespace),
+            Some(Open::Fitting(Asks::Session, ..)) => self.searching,
+            Some(Open::Menu) | None => false,
         }
     }
 
@@ -390,27 +503,23 @@ impl Chooser {
         }
     }
 
-    /// What stands in the list in place of the files, and whether that is an error.
+    /// What stands in the list in place of rows, and whether that is an error. A `#` that fits nothing is only a letter, and
+    /// so is a `/`, so then there is no list.
     fn nothing(&self) -> Option<(SharedString, bool)> {
-        match self.open {
-            Some(Open::Fitting(Asks::File, _)) => {}
-            Some(Open::Fitting(Asks::Command, _)) if self.waits() => return Some(("Looking for commands".into(), false)),
-            _ => return None,
-        }
-        let empty = self.rows.is_empty();
-        match &self.files {
-            _ if self.only == Some(Add::Session) => empty.then(|| ("No session has this title".into(), false)),
-            None if self.target.is_none() => Some(("Choose a project to see its files".into(), false)),
-            None => Some(("Looking for files".into(), false)),
-            Some(Err(why)) => Some((format!("The files cannot be listed. {why}").into(), true)),
-            Some(Ok(_)) if self.only == Some(Add::File) => empty.then(|| ("No file has this name".into(), false)),
-            Some(Ok(_)) => empty.then(|| ("No file or session has this name".into(), false)),
+        match (&self.open, &self.files) {
+            (Some(Open::Fitting(Asks::Session, ..)), _) => self.said.as_ref().err().map(|_| ("The messages could not be searched".into(), true)),
+            (Some(Open::Fitting(Asks::File, _, words)), files) if !words.contains(char::is_whitespace) => match files {
+                None => self.target.is_none().then(|| ("Choose a project to see its files".into(), false)),
+                Some(Err(why)) => Some((format!("The files cannot be listed. {why}").into(), true)),
+                Some(Ok(_)) => Some(("No file or folder has this name".into(), false)),
+            },
+            _ => None,
         }
     }
 
-    /// Whether the list is on the screen. Without a command that fits there is none, because `/` can also be just text.
+    /// Whether the list is on the screen.
     fn shown(&self) -> bool {
-        self.open.is_some() && (!self.rows.is_empty() || self.nothing().is_some())
+        self.open.is_some() && !self.lines.is_empty()
     }
 
     /// One step up or down, around the ends. The keys do this only while there is something to choose.
@@ -431,15 +540,23 @@ impl Chooser {
     }
 
     fn show_lit(&self) {
-        // The headings stand between the rows.
-        let line = self.selected + self.heads(self.selected);
-        self.scroll.scroll_to_item(if self.selected == 0 { 0 } else { line });
+        let place = |wanted: usize| self.lines.iter().position(|line| matches!(line, Line::Row(ix) if *ix == wanted));
+        let Some(line) = place(self.selected) else { return };
+        // With the heading above the first row, and the line below a session.
+        if matches!(self.lines.get(line + 1), Some(Line::Said(_))) {
+            self.scroll.scroll_to_item(line + 1, ScrollStrategy::Nearest);
+        }
+        self.scroll.scroll_to_item(if self.selected == 0 { 0 } else { line }, ScrollStrategy::Nearest);
     }
 
-    /// Takes the lit row. True also while the files are still being read: Enter must not send half a name.
+    /// Takes the lit row. True also while that is still being looked for: Enter must not send half a name.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(open) = self.open.clone().filter(|_| self.shown()) else { return false };
+        let Some(open) = self.open.clone() else { return false };
         let Some(row) = self.rows.get(self.selected).cloned() else { return self.waits() };
+        // Its words can be those from a letter ago.
+        if matches!(row, Row::Session(_, Some(_))) && self.searching {
+            return true;
+        }
         if row.off() {
             return true;
         }
@@ -451,32 +568,28 @@ impl Chooser {
                 self.shared.drafts().named.insert(name, what);
                 Some(token)
             }
-            Row::Session(session) => Some(token(&self.name_session(session, cx), None)),
+            Row::Session(session, _) => Some(token(&self.name_session(session, cx), None)),
             _ => None,
         };
-        if let Row::Add(what, _) = row {
-            self.only = Some(what);
-        }
         // Later, because the text tells this list about every change.
-        let (this, text) = (cx.entity(), self.text.clone());
+        let text = self.text.clone();
         window.defer(cx, move |window, cx| {
             text.update(cx, |text, cx| {
                 match (row, open) {
-                    (Row::File(_) | Row::Session(_), Open::Fitting(_, range)) => {
+                    (Row::File(_) | Row::Session(..), Open::Fitting(_, range, _)) => {
                         let spaced = text.value().get(range.end..).is_some_and(|rest| rest.starts_with(char::is_whitespace));
                         let done = token.is_some_and(|token| text.replace_range_with_token(range, token, window, cx).is_ok());
                         if done && !spaced {
                             text.replace(" ", window, cx);
                         }
                     }
-                    (Row::Command(command), Open::Fitting(_, range)) => {
+                    (Row::Command(command), Open::Fitting(_, range, _)) => {
                         text.set_selected_range(range, cx);
                         text.replace(format!("/{} ", command.name), window, cx);
                     }
                     (Row::Add(what @ (Add::File | Add::Session), _), _) => {
                         let glued = text.value()[..text.selected_range().start].ends_with(|c: char| !c.is_whitespace());
-                        // In quotes, so that more than one word of a title can be typed.
-                        let begin = if what == Add::Session { "@\"" } else { "@" };
+                        let begin = if what == Add::Session { "#" } else { "@" };
                         text.replace(format!("{}{begin}", if glued { " " } else { "" }), window, cx);
                     }
                     (Row::Add(Add::Command, _), _) => {
@@ -489,8 +602,6 @@ impl Chooser {
                 }
                 text.focus(window, cx);
             });
-            // The text tells every change later, so this also comes after that.
-            window.defer(cx, move |_, cx| this.update(cx, |this, _| if this.open.is_none() { this.only = None }));
         });
         true
     }
@@ -499,146 +610,156 @@ impl Chooser {
         if !self.shown() {
             return false;
         }
-        if let Some(Open::Fitting(_, range)) = &self.open {
+        if let Some(Open::Fitting(_, range, _)) = &self.open {
             self.closed = Some(range.start);
         }
         self.close(cx)
     }
 
-    /// The words above a row that begins a group.
-    fn heading(&self, ix: usize) -> Option<String> {
-        let first = |same: fn(&Row) -> bool| same(&self.rows[ix]) && !self.rows[..ix].iter().any(same);
-        match (&self.open, &self.target) {
-            (Some(Open::Fitting(Asks::Command, _)), Some(Target::Session { agent, .. })) if ix == 0 => Some(format!("Commands of {agent}")),
-            (Some(Open::Fitting(..)), Some(target)) if first(|row| matches!(row, Row::File(_))) => Some(format!("Files in {}", target.project())),
-            (Some(Open::Fitting(..)), _) if first(|row| matches!(row, Row::Session(_))) => Some("Sessions".into()),
-            _ => None,
+    fn line(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let quiet = theme.muted_foreground;
+        let bar = |width: f32| div().h(theme::SECRET_HEIGHT).w(relative(width)).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent);
+        match self.lines.get(at) {
+            None => div().into_any_element(),
+            Some(Line::Heading(words)) => h_flex().h(theme::PALETTE_ROW).items_end().child(command::heading(words.clone(), cx)).into_any_element(),
+            Some(Line::Note(words, error)) => {
+                let color = if *error { theme::danger(theme) } else { quiet };
+                let note = h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).text_size(theme::READING).text_color(color);
+                note.child(div().min_w_0().truncate().child(words.clone())).into_any_element()
+            }
+            Some(Line::Soon(ix)) => {
+                let row = h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).gap(theme::PALETTE_ICON_GAP);
+                row.child(div().flex_none().size(theme::ICON).rounded(theme::SMALL_RADIUS).bg(theme.sidebar_accent)).child(bar([0.45, 0.3, 0.38][ix % 3])).into_any_element()
+            }
+            Some(Line::Row(ix)) => self.row(*ix, cx),
+            Some(Line::Said(ix)) => {
+                let Some(Row::Session(session, Some(hit))) = self.rows.get(*ix) else { return div().into_any_element() };
+                let from = command::from(hit, session).to_string();
+                let line = command::row(("said", *ix), *ix == self.selected, command::icon(Icon::empty(), cx).into_any_element(), command::found(&hit.text, cx), Some((from.into_any_element(), String::new())), cx);
+                // The session above says it all to a screen reader.
+                self.choosable(line.text_color(quiet).rounded_t(px(0.)), *ix, cx).into_any_element()
+            }
         }
     }
 
-    /// How many lines that are not rows stand above this row.
-    fn heads(&self, ix: usize) -> usize {
-        (0..=ix).filter(|ix| self.heading(*ix).is_some()).count() + usize::from(self.nothing().is_some())
+    /// There is one lit row for the pointer and the arrow keys together.
+    fn choosable(&self, row: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        row.on_mouse_move(cx.listener(move |this, _, _, cx| {
+            if this.selected != ix {
+                this.selected = ix;
+                cx.notify();
+            }
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.selected = ix;
+            this.take(window, cx);
+        }))
     }
 
-    fn row(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let (row, quiet) = (&self.rows[ix], theme.muted_foreground);
-        let (icon, name, about): (Icon, SharedString, SharedString) = match row {
+    fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let quiet = cx.theme().muted_foreground;
+        let Some(row) = self.rows.get(ix) else { return div().into_any_element() };
+        let words = if let Some(Open::Fitting(_, _, words)) = &self.open { words.as_str() } else { "" };
+        let plain = |words: String| words.into_any_element();
+        let (icon, name, beside, label) = match row {
             Row::Add(what, why) => {
-                let icon = match what {
-                    Add::File => Lucide::File,
-                    Add::Session => Lucide::MessageSquare,
-                    Add::Command => Lucide::SquareSlash,
+                let (icon, key) = match what {
+                    Add::File => (Lucide::File, "@"),
+                    Add::Session => (Lucide::MessageSquare, "#"),
+                    Add::Command => (Lucide::SquareSlash, "/"),
                 };
-                (Icon::new(icon), what.name().into(), why.clone().unwrap_or_default())
+                let beside = why.clone().unwrap_or(key.into());
+                (Icon::new(icon), command::name(what.name(), Vec::new(), cx), Some((beside.clone().into_any_element(), String::new())), format!("{}, {beside}", what.name()))
             }
-            Row::Session(session) => {
-                let place = [words::project(&session.project).to_string(), words::computer(session).unwrap_or_default().into(), words::ago(session.at, now())];
-                (icons::agent(session.agent), session.title.clone().into(), place.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ").into())
+            Row::Session(session, _) => {
+                let (place, ago) = command::about(session, &self.shared.kept());
+                let label = [&session.title, words::agent(session.agent).unwrap_or_default(), &place, &ago].join(", ");
+                (command::agent(session, cx), command::name(&session.title, mention::marks(&session.title, words), cx), Some((plain(place), ago)), label)
             }
             Row::File(file) => {
-                let (name, folder) = file.parts();
-                (icon(&file.path), name.to_string().into(), folder.to_string().into())
+                let ((name, folder), words) = (file.parts(), words.trim_end_matches('/'));
+                // What fits in the name is marked there, and else in the folder.
+                let marks = mention::marks(name, words.rsplit('/').next().unwrap_or_default());
+                let place = if marks.is_empty() || words.contains('/') { mention::marks(folder, words.rsplit_once('/').map_or(words, |(folder, _)| folder)) } else { Vec::new() };
+                let beside = (!folder.is_empty()).then(|| (command::name(folder, place, cx), String::new()));
+                (icon(&file.path), command::name(name, marks, cx), beside, file.path.clone())
             }
-            Row::Command(command) => (Icon::new(Lucide::SquareSlash), format!("/{}", command.name).into(), command.about.split_whitespace().collect::<Vec<_>>().join(" ").into()),
+            Row::Command(command) => {
+                let (name, about) = (format!("/{}", command.name), command.about.split_whitespace().collect::<Vec<_>>().join(" "));
+                let marks = mention::marks(&name, words);
+                (Icon::new(Lucide::SquareSlash), command::name(&name, marks, cx), Some((plain(about.clone()), String::new())), format!("{name}, {about}"))
+            }
         };
-        let key = match row {
-            Row::Add(Add::File, _) => Some("@"),
-            Row::Add(Add::Command, None) => Some("/"),
-            _ => None,
-        };
-        let key = key.map(|key| h_flex().flex_none().size(theme::KEY).justify_center().rounded(theme::SMALL_RADIUS).bg(theme.list_active).text_size(theme::SMALL).text_color(quiet).child(key));
         let off = row.off();
-        menu_row(h_flex())
-            .id(("choice", ix))
+        let icon = command::icon(icon, cx).when(off, |icon| icon.text_color(quiet.opacity(0.5)));
+        let line = command::row(("choice", ix), ix == self.selected && !off, icon.into_any_element(), name, beside, cx)
             .role(Role::ListBoxOption)
-            .aria_label(format!("{name} {about}"))
-            .aria_selected(ix == self.selected)
-            .flex_none()
-            .w_full()
-            .gap(theme::PALETTE_ICON_GAP)
-            .text_size(theme::BODY)
-            .when(ix == self.selected && !off, |d| d.bg(theme.list_active))
-            .child(icon.with_size(theme::ICON).flex_none().text_color(if off { quiet.opacity(0.5) } else { quiet }))
-            .child(match row {
-                // A long title must leave room for its project.
-                Row::Session(session) => div().min_w_0().max_w(relative(0.7)).truncate().child(secret::line("title", &session.title, cx)),
-                _ => div().min_w_0().truncate().when(off, |d| d.text_color(quiet.opacity(0.7))).child(name),
-            })
-            .child(div().flex_1().min_w_0().truncate().text_size(theme::SMALL).text_color(quiet).child(about))
-            .children(key)
-            .when(!off, |d| {
-                // There is one lit row for the pointer and the arrow keys together.
-                d.on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if this.selected != ix {
-                        this.selected = ix;
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.selected = ix;
-                    this.take(window, cx);
-                }))
-            })
+            .aria_label(label)
+            .when(off, |d| d.text_color(quiet.opacity(0.7)))
+            .when(matches!(row, Row::Session(_, Some(_))), |d| d.rounded_b(px(0.)));
+        if off { line.into_any_element() } else { self.choosable(line, ix, cx).into_any_element() }
     }
 }
 
 impl Render for Chooser {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.shown() {
             return div().into_any_element();
         }
         let theme = cx.theme();
         let menu = self.open == Some(Open::Menu);
-        let label = match (&self.open, &self.target) {
-            (Some(Open::Menu), _) | (None, _) => "Add to the text".to_string(),
-            (Some(Open::Fitting(Asks::Command, _)), _) => "Commands".into(),
-            _ => "Files and sessions".into(),
+        let label = match &self.open {
+            Some(Open::Menu) | None => "Add to the text",
+            Some(Open::Fitting(Asks::File, ..)) => "Files and folders",
+            Some(Open::Fitting(Asks::Session, ..)) => "Sessions",
+            Some(Open::Fitting(Asks::Command, ..)) => "Commands",
         };
-        let (nothing, quiet, danger) = (self.nothing(), theme.muted_foreground, theme::danger(theme));
         // The cursor stays in the text, so the lit row is said here.
-        let said = match self.rows.get(self.selected) {
-            Some(Row::File(file)) => file.path.clone(),
-            Some(Row::Command(command)) => format!("/{}, {}", command.name, command.about),
-            Some(Row::Session(session)) => format!("Session {}, {}", session.title, words::project(&session.project)),
-            Some(Row::Add(what, _)) => what.name().into(),
-            None => nothing.as_ref().map(|(words, _)| words.to_string()).unwrap_or_default(),
+        let said = match (self.rows.get(self.selected), self.lines.first()) {
+            (Some(Row::File(file)), _) => file.path.clone(),
+            (Some(Row::Command(command)), _) => format!("/{}, {}", command.name, command.about),
+            (Some(Row::Session(session, _)), _) => format!("Session {}, {}", session.title, words::project(&session.project)),
+            (Some(Row::Add(what, _)), _) => what.name().into(),
+            (None, Some(Line::Note(words, _))) => words.to_string(),
+            (None, _) => String::new(),
         };
-        let heading = |name: String| h_flex().flex_none().h(theme::CHOICES_HEADING).px(theme::CLOSE).text_size(theme::SMALL).text_color(quiet).child(div().truncate().child(name));
-        let mut lines = Vec::new();
-        if let Some((words, error)) = nothing {
-            let line = div().flex_none().min_h(theme::NAV_ROW).px(theme::CLOSE).py(theme::ROW_SIDE).text_size(theme::BODY);
-            lines.push(line.text_color(if error { danger } else { quiet }).child(words).into_any_element());
-        }
-        for ix in 0..self.rows.len() {
-            lines.extend(self.heading(ix).map(|name| heading(name).into_any_element()));
-            lines.push(self.row(ix, cx).into_any_element());
-        }
-        let list = v_flex()
-            .id("choices")
-            .role(Role::ListBox)
-            .aria_label(label)
+        // As many whole lines as there is room for between the header and the box, and the keys only when some are left.
+        let around = theme::TIGHT * 4. + px(4.);
+        let room = self.around.top() - theme::HEADER - theme::CLOSE * 2. - around;
+        let rows = !matches!(self.lines[..], [Line::Note(..)]);
+        let keys = !menu && rows && room > theme::PALETTE_KEYS + theme::TIGHT + theme::PALETTE_ROW * 3.;
+        let room = if keys { room - theme::PALETTE_KEYS - theme::TIGHT } else { room };
+        let high = ((room / theme::PALETTE_ROW) as usize).clamp(1, theme::CHOICES).min(self.lines.len());
+        let list = uniform_list("choices", self.lines.len(), cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.line(at, cx)).collect()))
             .w_full()
-            .p(theme::TIGHT)
-            .max_h(theme::CHOICES.min(window.viewport_size().height * theme::CHOICES_SHARE))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(lines);
-        let floating = floating(cx)
+            .h(theme::PALETTE_ROW * high as f32)
+            .track_scroll(&self.scroll);
+        let goes_on = (self.searching && !self.rows.is_empty()).then_some("Searching…");
+        let floating = v_flex()
             .id("chooser")
+            .occlude()
             .w_full()
             .absolute()
             .left_0()
             .bottom(relative(1.))
             .mb(theme::CLOSE)
+            .p(theme::TIGHT)
+            .gap(theme::TIGHT)
+            .rounded(theme::TRAY_RADIUS)
+            .bg(theme.muted)
+            .text_color(theme.popover_foreground)
+            .border_1()
+            .border_color(theme.foreground.opacity(0.1))
+            .shadow_lg()
             .when(menu, |d| d.max_w(theme::ADD_MENU))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 if !this.around.contains(&event.position) {
                     this.close(cx);
                 }
             }))
-            .child(list)
+            .child(command::card(cx).p(theme::TIGHT).child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)))
+            .children(keys.then(|| command::keys(goes_on, cx)))
             .child(LiveRegion::new("chosen", said).absolute().size_0().overflow_hidden());
         deferred(floating).into_any_element()
     }
@@ -661,14 +782,17 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     let body = on(body, chooser, |c, enter: &Enter, window, cx| !enter.shift && !enter.secondary && c.take(window, cx));
     let body = on(body, chooser, |c, _: &Escape, _, cx| c.escape(cx));
     let place = chooser.clone();
-    body.child(field.on_prepaint(move |bounds, _, cx| place.update(cx, |chooser, _| chooser.around = bounds))).child(chooser.clone())
+    body.child(field.on_prepaint(move |bounds, _, cx| {
+        cx.set_global(Field(bounds));
+        place.update(cx, |chooser, _| chooser.around = bounds);
+    })).child(chooser.clone())
 }
 
 /// The button at the start of the line below the text.
-pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> Button {
+pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElement {
     let (open, chooser) = (chooser.read(cx).open == Some(Open::Menu), chooser.clone());
     let quiet = cx.theme().muted_foreground;
-    Button::new("add")
+    let button = Button::new("add")
         .ghost()
         .size(theme::SEND)
         .p_0()
@@ -676,7 +800,6 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> Button 
         .icon(Icon::new(IconName::Plus).with_size(theme::ICON).text_color(if enabled { quiet } else { quiet.opacity(0.4) }))
         .when(open, |b| b.bg(theme::idle(cx.theme())))
         .accessibility_label("Add a file, a session or a command")
-        .when(!open, |b| b.tooltip("Add a file, a session or a command"))
         .disabled(!enabled)
         .on_click(move |_, window, cx| {
             chooser.update(cx, |chooser, cx| {
@@ -689,7 +812,8 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> Button 
                 }
                 chooser.text.clone().update(cx, |text, cx| text.focus(window, cx));
             });
-        })
+        });
+    if open { button.into_any_element() } else { tipped("Add a file, a session or a command", button).into_any_element() }
 }
 
 /// Shows the chosen files and sessions as chips in the sentence. For the field they are one letter each, with the words that
@@ -710,7 +834,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
         };
         let chip = InputToken::new(token).icon(icon.text_color(cx.theme().muted_foreground)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let chip = if token.is_selected() { chip } else { chip.bg(theme::idle(cx.theme())) };
-        div().id("named").h(token.line_height()).flex().items_center().child(chip).tooltip(hint(whole))
+        div().id("named").h(token.line_height()).flex().items_center().child(chip).tooltip(outside(whole))
     })
 }
 

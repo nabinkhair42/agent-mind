@@ -47,9 +47,10 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## Naming a session in the prompt box (`tagging`)
 
-- [ ] `#` names a session, as `@` names a file or folder. `@` no longer lists sessions
-- [ ] The list of `#` searches all sessions, not only the latest
-- [ ] The list learns from the command list in Tallwatch's `packages/ui`. No row is cut at its end, and no tooltip lies over the box
+- [x] `#` names a session, as `@` names a file or folder. `@` no longer lists sessions
+- [x] The list of `#` searches all sessions, not only the latest
+- [x] The list learns from the command list in Tallwatch's `packages/ui`. No row is cut at its end, and no tooltip lies over the box
+- [x] The agent of a teammate's finished session is known, so its icon is not a terminal. It was never sent. Both computers need the new AgentMind
 
 ## The title of an open session (`next`)
 

@@ -1,7 +1,7 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
 use super::composer::chooser::{Chooser, Target, add_button, with_list};
-use super::composer::{field, known, problem, send_button, shelf, writing};
+use super::composer::{field, known, problem, send_button, shelf, tipped, writing};
 use super::agent_menu::AgentMenu;
 use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
@@ -395,9 +395,9 @@ impl Render for NewTask {
                     .children(known_words.map(|whole| known(words::brief(&whole), whole))),
             )
             .child(
-                send_button("Start the task", self.ready(cx), cx)
+                tipped("Start the task", send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))),
             );
         let focused = self.text.focus_handle(cx).is_focused(window);
         let field = field(focused && self.ringed, cx)
