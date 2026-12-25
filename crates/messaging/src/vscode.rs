@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 /// The largest message that is read. A chat comes in one piece and can be long.
@@ -57,12 +57,25 @@ fn endpoints(user_data: &Path) -> Vec<Endpoint> {
     found
 }
 
+/// Whether a transcript is from VS Code. The terminal's own sessions lie in the same place, and VS Code does not go on
+/// with them. Copilot names the program in a file of its own beside it.
+pub fn wrote(transcript: &Path) -> bool {
+    let about = std::fs::read_to_string(transcript.with_file_name("workspace.yaml")).unwrap_or_default();
+    about.lines().any(|line| line.strip_prefix("client_name:").is_some_and(|name| name.trim() == "vscode-agent-host"))
+}
+
+/// Whether an editor runs that can take a follow-up, also one that does not answer now.
+pub fn runs(user_data: &Path) -> bool {
+    ask(user_data, Instant::now() + LIMIT, |host| (!host.is_err_and(|e| gone(&*e))).then_some(())).next().is_some()
+}
+
 /// The Copilot sessions every running editor lists, with what they are doing. An error when none of those that run answers.
+/// Those in `finished`, with their folders, come too when the editor still has them.
 // shortcut: the sessions of one that does not answer count as finished while another one answers.
-pub fn sessions(user_data: &Path) -> Res<Vec<LiveSession>> {
-    let hosts = endpoints(user_data).len();
-    let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, |host| match host {
-        Ok(mut host) => Some(host.sessions().ok()),
+pub fn sessions(user_data: &Path, finished: &[(String, String)]) -> Res<Vec<LiveSession>> {
+    let (hosts, finished) = (endpoints(user_data).len(), finished.to_vec());
+    let answers: Vec<_> = ask(user_data, Instant::now() + LIMIT, move |host| match host {
+        Ok(mut host) => Some(host.sessions(&finished).ok()),
         Err(e) => Some(gone(&*e).then(Vec::new)),
     })
     .collect();
@@ -102,7 +115,7 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
     let wanted = session.to_string();
     let listed = ask(user_data, Instant::now() + LIMIT, move |host| {
         let mut host = host.ok()?;
-        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        let chat = host.chat(&wanted)?;
         host.call("completions", json!({ "channel": chat, "kind": "userMessage", "text": "/", "offset": 1 })).ok()
     });
     let command = |item: &Value| {
@@ -137,7 +150,7 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
     // All of it on the thread of the question: on Windows nothing else ends a host that takes a request and stays silent.
     let hand_over = move |host: Res<Host>| {
         let mut host = host.ok()?;
-        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        let chat = host.chat(&wanted)?;
         // This also proves that the chat exists: an action to an unknown channel is quietly dropped.
         let state = match host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })) {
             Ok(mut answer) => answer["snapshot"]["state"].take(),
@@ -186,7 +199,7 @@ fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
     let look = move |host: Res<Host>| {
         let mut host = host.ok()?;
-        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        let chat = host.chat(&wanted)?;
         let state = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take();
         let waits = state["queuedMessages"].as_array().is_some_and(|all| all.iter().any(|message| message["id"] == *id));
         (waits || state["activeTurn"]["message"]["text"] == *words).then_some(())
@@ -199,7 +212,7 @@ fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
     let wanted = session.to_string();
     let find = move |host: Res<Host>| {
         let mut host = host.ok()?;
-        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        let chat = host.chat(&wanted)?;
         Some((host, chat))
     };
     ask(user_data, Instant::now() + LIMIT, find).next()
@@ -225,6 +238,13 @@ fn file_path(uri: &str) -> String {
     let path = String::from_utf8_lossy(&out).into_owned();
     // `file:///c:/work` names a Windows folder.
     path.strip_prefix('/').filter(|rest| rest.as_bytes().get(1) == Some(&b':')).map_or(path.clone(), str::to_string)
+}
+
+/// Copilot's id for each chat of each host. Reading a chat to find it is slow and the id stays, so it is done once.
+static IDS: Mutex<BTreeMap<[String; 2], String>> = Mutex::new(BTreeMap::new());
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// One JSON-RPC conversation over a WebSocket, after the handshake. Codex's server speaks the same way.
@@ -283,11 +303,16 @@ impl Host {
         Ok(host)
     }
 
+    /// The chat of a session that `sessions` found, or that is open.
+    fn chat(&mut self, session: &str) -> Option<String> {
+        let known = held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
+        known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|(_, id, _)| id == session).map(|(_, _, chat)| chat))
+    }
+
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
-    /// every session it ever had, so an idle one counts as open for a day, like in OpenCode.
-    fn sessions(&mut self) -> Res<Vec<(Value, String, String)>> {
-        /// Copilot's id for each chat of each host. Reading a chat to find it is slow and the id stays, so it is done once.
-        static IDS: Mutex<BTreeMap<[String; 2], String>> = Mutex::new(BTreeMap::new());
+    /// every session it ever had, so an idle one counts as open for a day, like in OpenCode. Those in `finished` are
+    /// looked for among the older ones of the same folder.
+    fn sessions(&mut self, finished: &[(String, String)]) -> Res<Vec<(Value, String, String)>> {
         let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 }))?;
         let clock = rusqlite::Connection::open_in_memory()?;
         let mut recent = clock.prepare("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)")?;
@@ -295,13 +320,20 @@ impl Host {
         for item in listed["items"].as_array().into_iter().flatten().filter(|item| item["provider"] == "copilotcli") {
             let status = item["status"].as_u64().unwrap_or(0);
             let open = status & IN_PROGRESS != 0 || recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
+            let folder = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
+            let wanted = |id: &str| finished.iter().any(|(session, cwd)| Path::new(cwd) == Path::new(&folder) && (id.is_empty() || session == id));
             let chat = item["defaultChat"].as_str().or(item["chats"][0]["resource"].as_str());
-            let Some(chat) = chat.filter(|_| open && status & ARCHIVED == 0) else { continue };
+            let Some(chat) = chat.filter(|_| (open || wanted("")) && status & ARCHIVED == 0) else { continue };
             let key = [self.name.clone(), chat.into()];
-            let known = IDS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
-            let id = known.or_else(|| copilot_id(&self.call("subscribe", json!({ "channel": chat })).ok()?));
-            if let Some(id) = id {
-                IDS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, id.clone());
+            // Empty for an old one without an answer, which has no id.
+            let known = held(&IDS).get(&key).cloned().filter(|id| !open || !id.is_empty());
+            let id = known.or_else(|| {
+                let read = self.call("subscribe", json!({ "channel": chat })).ok()?;
+                copilot_id(&read).or_else(|| (!open).then(String::new))
+            });
+            let Some(id) = id else { continue };
+            held(&IDS).insert(key, id.clone());
+            if !id.is_empty() && (open || wanted(&id)) {
                 found.push((item.clone(), id, chat.into()));
             }
         }
@@ -551,24 +583,33 @@ mod tests {
         std::fs::write(entries.join("stale.json"), entry(1).to_string()).unwrap();
         std::fs::write(entries.join("old.json"), json!({ "schemaVersion": 1, "endpoint": { "type": "tcp", "host": "127.0.0.1", "port": port } }).to_string()).unwrap();
 
-        let mut got: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you.is_some())).collect();
+        let mut got: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you.is_some())).collect();
         got.sort();
         assert_eq!(got, [
             ("sdk-1".into(), "/Users/me/my shop".into(), Some(false), false),
             ("sdk-2".into(), "/Users/me/my shop".into(), Some(true), true),
         ]);
+        // The sixth is old, and the third was archived.
+        let finished = |cwd: &str| {
+            let wanted: Vec<_> = ["sdk-3", "sdk-6"].iter().map(|id| (id.to_string(), cwd.to_string())).collect();
+            sessions(&dir, &wanted).unwrap().into_iter().map(|s| s.session).filter(|id| !["sdk-1", "sdk-2"].contains(&id.as_str())).collect::<Vec<_>>()
+        };
+        assert_eq!([finished("/other"), finished("/Users/me/my shop")], [vec![], vec!["sdk-6".to_string()]]);
+        assert!(runs(&dir));
 
         let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
         assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
         send(&dir, "sdk-1", "k1", "hello", false, false).unwrap();
         assert!(send(&dir, "nope", "k2", "hello", false, false).unwrap_err().to_string().contains("not running"));
         send(&dir, "sdk-2", "k3", "stop there", true, false).unwrap();
+        send(&dir, "sdk-6", "k4", "go on", false, false).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
         assert!(calls.iter().all(|c| c["jsonrpc"] == "2.0"));
         let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").collect();
-        assert_eq!(actions.len(), 2, "only the known sessions get it");
+        assert_eq!(actions.len(), 3, "only the known sessions get it");
+        assert_eq!(actions[2]["params"]["channel"], "ahp-chat:/6");
         assert_eq!((&actions[1]["params"]["channel"], &actions[1]["params"]["action"]["kind"]), (&json!("ahp-chat:/2"), &json!("steering")));
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
         let action = &actions[0]["params"]["action"];
@@ -633,7 +674,7 @@ mod tests {
             let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host(name, calls.clone()) });
             std::fs::write(file.unwrap().path(), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         }
-        let mut found: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| s.session).collect();
+        let mut found: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| s.session).collect();
         found.sort();
         assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
         send(&dir, "two-1", "k", "hello", false, false).unwrap();
@@ -686,13 +727,14 @@ mod tests {
         send(&dir, "sdk-1", "k", "hello", false, false).unwrap();
         assert!(began.elapsed() < LIMIT, "the host that answers is enough");
         let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
-        assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions().ok()).flatten().count(), 2);
+        assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions(&[]).ok()).flatten().count(), 2);
         let took = began.elapsed();
         assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
         std::fs::remove_file(entries.join("4.json")).unwrap();
-        assert!(sessions(&dir).is_err(), "nobody says what the sessions do");
+        assert!(sessions(&dir, &[]).is_err(), "nobody says what the sessions do");
         drop(hanging);
-        assert_eq!(sessions(&dir).unwrap(), [], "all of them have quit");
+        assert_eq!(sessions(&dir, &[]).unwrap(), [], "all of them have quit");
+        assert!(!runs(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -60,14 +60,18 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
 | Choose the model and the effort of a new task | Written in the window, not tried yet; the engine lists no models yet |
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
+| Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
+| Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
+| Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it | Built; the window does not offer to open VS Code yet |
+| One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
+| After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again | Built in the engine, not yet in the window |
+| Say that nobody knows what a session does while its agent does not answer | Built |
 | Put a waiting follow-up into the running turn, for Claude Code, OpenCode and Copilot | Built in the engine; tried with stand-in models on macOS |
 | Follow what a Claude Code session with the mod thinks, writes and does at this moment, piece by piece | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
-| Send to an OpenCode session while its background server runs | Built |
-| Send to a GitHub Copilot session that is open in VS Code | Built |
 | Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written, by dragging or with the keyboard; not tried yet |
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Written, not tried yet |
 | Name files and folders of the project with `@`, here and on another computer | Written, not tried yet |

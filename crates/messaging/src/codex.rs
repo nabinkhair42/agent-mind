@@ -1,5 +1,9 @@
 //! Codex's sessions: which are open, which can go on, and the way in for a follow-up to each.
 
+mod server;
+
+pub use server::{join, listen, note_joins};
+
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, Res};
 use agentmind::{ingest, models::Choice, store::Store, turns};
@@ -122,16 +126,24 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: Res<()>) -> Res<()> {
     if !is_open(home, &session.session) {
         may_start?;
-        let folder = Path::new(&session.cwd);
-        if !folder.is_dir() {
-            return Err("The folder of this session does not exist any more, so Codex cannot go on in it.".into());
-        }
-        match codex_exec(Some(&session.session), folder, text, &Choice::default()) {
-            Err(e) if e.to_string().contains("already has an active writer") => {}
-            done => return done.map(drop),
-        }
+        return go_on(goes_on(), session, text);
     }
     agents::send(session, text)
+}
+
+/// `can` is what `goes_on` says. A session can also close between the listing and the sending.
+fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<()> {
+    if !can.map_err(|why| why.to_string())? {
+        return Err("Nothing was sent: AgentMind could not read the version of Codex, and an older one can forget what a session may do.".into());
+    }
+    let folder = Path::new(&session.cwd);
+    if !folder.is_dir() {
+        return Err(Blocked::FolderGone.into());
+    }
+    match codex_exec(Some(&session.session), folder, text, &Choice::default()) {
+        Err(e) if e.to_string().contains("already has an active writer") => agents::send(session, text),
+        done => done.map(drop),
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +179,16 @@ mod tests {
         drop(held);
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(got, [(id(1), "/w1".into(), true), (id(2), "/w2".into(), true)]);
+    }
+
+    #[test]
+    fn a_codex_that_would_forget_the_rights_goes_on_with_nothing() {
+        // The folder does not exist, so nothing can start here.
+        let session = session("a".into(), "/no/such/folder".into(), None);
+        let error = |can| go_on(can, &session, "hi").unwrap_err().to_string();
+        assert_eq!(error(Err(Blocked::UpdateCodex)), Blocked::UpdateCodex.to_string());
+        assert!(error(Ok(false)).contains("version"));
+        assert!(error(Ok(true)).contains("folder"));
     }
 
     #[test]

@@ -267,6 +267,13 @@ pub fn start_claude(folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+
+/// OpenCode's window starts the same server, and uses this one when it is opened later.
+pub fn start_opencode() -> Res<()> {
+    if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
+}
+
 pub(crate) fn signed_in() -> Res<()> {
     if run("claude", &["auth", "status"], None, QUICK)?.ok { Ok(()) } else { Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into()) }
 }
@@ -346,7 +353,8 @@ fn codex_thread(session: Option<&str>, folder: &Path, text: &str, choice: &Choic
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Codex did not start in time.".into());
+            // What npm installs is a script, and the program behind it can live on.
+            return Err("Codex did not start in time, so this may have arrived. Check before you try again.".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -442,7 +450,7 @@ pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Du
     Ok(Output { program: program.into(), ok: status.success(), out: collect(out), err: collect(err) })
 }
 
-fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+pub fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let Some(mut pipe) = pipe else { return };
@@ -477,9 +485,9 @@ impl std::fmt::Display for NotFound {
     }
 }
 
-type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
+pub type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
-fn launch(program: &str, setup: Setup) -> Res<Child> {
+pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     find(program, setup).map_err(|e| match e.kind() {
         ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),

@@ -42,16 +42,19 @@ fn relayed(relay: &RelayMap, handle: &Handle) -> Network {
     })
 }
 
+const STOPPED: &str = r#"{"type":"user","timestamp":"2026-01-02T03:04:06Z","cwd":"/made/up","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+"#;
+
 fn session(n: u8) -> String {
     format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-1111-1111-111111111111")
 }
 
-/// Adds a session as Claude Code would.
+/// Adds a session as Claude Code would. The person stopped it, so its agent, which is not here, is not asked to go on.
 fn work(folders: &Folders, n: u8, messages: usize) {
     let project = folders.claude.join("projects/shop");
     fs::create_dir_all(&project).unwrap();
     let row = |i| format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"/made/up","message":{{"content":"made up {i} {}"}}}}"#, "words ".repeat(40)) + "\n";
-    fs::write(project.join(format!("{}.jsonl", session(n))), (0..messages).map(row).collect::<String>()).unwrap();
+    fs::write(project.join(format!("{}.jsonl", session(n))), (0..messages).map(row).collect::<String>() + STOPPED).unwrap();
 }
 
 struct Computer {

@@ -260,6 +260,7 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
     match agent {
         Agent::Claude => claude::listen(&homes.data, session, tell),
         Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
+        Agent::Codex => codex::listen(&homes.codex, session, tell),
         Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
         _ => Ok(false),
     }
@@ -290,12 +291,27 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         Agent::Codex => {
             let mut live = codex::sessions(&homes.codex);
             codex::note_busy(store, &mut live)?;
+            codex::note_joins(&homes.codex, &mut live);
             Ok(live)
         }
-        Agent::OpenCode => opencode::sessions(&homes.opencode),
-        Agent::Copilot => vscode::sessions(&homes.vscode),
+        Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
+        Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
         Agent::Antigravity => Ok(Vec::new()),
     }
+}
+
+/// Whether a follow-up starts a finished session of OpenCode or Copilot again. Copilot's own in the terminal stay finished.
+pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
+    Ok(source(store, session)?.is_some_and(|(path, _)| match Agent::of_source(&path) {
+        Agent::OpenCode => true,
+        Agent::Copilot => vscode::wrote(Path::new(&path)),
+        _ => false,
+    }))
+}
+
+/// Whether VS Code runs. Without it a finished session of Copilot cannot go on. Can take ten seconds.
+pub fn vscode_runs(homes: &Homes) -> bool {
+    vscode::runs(&homes.vscode)
 }
 
 /// Saves a follow-up typed on this computer. It is delivered once the session is free, never as an interrupt.
@@ -688,19 +704,31 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     store.conn.execute_batch(SCHEMA)?;
     // Before the agent is asked: what was read by now is over, or its session says that it works.
     confirm(store)?;
-    let late: Vec<_> = late(store)?.into_iter().filter(|(_, session)| may_be(store, session, agent)).collect();
+    let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
-    let waits = agent != Agent::Claude && waiting(store)?.iter().any(|session| may_be(store, session, agent));
+    let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };
+    for session in late.iter().map(|(_, session)| session).chain(&waiting) {
+        // One that was not read yet can be anybody's.
+        let source = source(store, session)?;
+        any |= source.as_ref().is_none_or(|(path, _)| Agent::of_source(path) == agent);
+        wanted.extend(source.filter(|(path, _)| Agent::of_source(path) == agent).map(|(_, folder)| (session.clone(), folder)));
+    }
     let mut live = Vec::new();
-    if waits || !late.is_empty() {
+    if any {
+        let listed = match agent {
+            Agent::OpenCode => opencode::sessions(&homes.opencode, &wanted),
+            Agent::Copilot => vscode::sessions(&homes.vscode, &wanted),
+            _ => live_sessions(store, homes, agent),
+        };
         // Without an answer nothing can be sent, and nothing is late.
-        let Ok(open) = live_sessions(store, homes, agent) else { return Ok(0) };
+        let Ok(open) = listed else { return Ok(0) };
         live = open;
+        late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
         give_up(store, &live, &late)?;
     }
     match agent {
         Agent::Claude => return claude::deliver(store, homes),
-        Agent::Codex if waits => {
+        Agent::Codex if any => {
             let finished = codex::finished(store, &live)?;
             // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
             live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
@@ -709,6 +737,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         _ => {}
     }
     deliver_to(store, &live, |session, followup @ Claimed { key, text, now, .. }| match session.agent {
+        Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => codex::send(&homes.codex, session, text, may_start(store, &session.session, followup)),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
@@ -792,10 +821,10 @@ fn waiting(store: &Store) -> Res<Vec<String>> {
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-/// Whether a session is one of this agent's. One that was not read yet can be anybody's.
-fn may_be(store: &Store, session: &str, agent: Agent) -> bool {
-    let path: rusqlite::Result<String> = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1").and_then(|mut stmt| stmt.query_row([session], |r| r.get(0)));
-    path.map_or(true, |path| Agent::of_source(&path) == agent)
+/// The transcript of a session here, which names its agent, and its folder.
+fn source(store: &Store, session: &str) -> Res<Option<(String, String)>> {
+    let mut stmt = store.conn.prepare_cached("SELECT path, cwd FROM source WHERE session = ?1 LIMIT 1")?;
+    Ok(stmt.query_row([session], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
@@ -1496,6 +1525,29 @@ pub(crate) mod tests {
         set(&store, "at = unixepoch() - 7 * 86400 - 1");
         tend(&store).unwrap();
         assert_eq!(statuses(&store, "a"), ["failed: This session could not take it for 7 days."]);
+    }
+
+    #[test]
+    fn finished_sessions_go_on_where_their_agent_can() {
+        let (store, dir) = (memory(), std::env::temp_dir().join(format!("agentmind-goes-on-{}", std::process::id())));
+        let copilot = |id: &str, client: &str| {
+            std::fs::create_dir_all(dir.join(id)).unwrap();
+            std::fs::write(dir.join(id).join("workspace.yaml"), format!("id: {id}\nclient_name: {client}\nname: x\n")).unwrap();
+            dir.join(id).join("events.jsonl")
+        };
+        let read = [
+            ("editor", copilot("editor", "vscode-agent-host")),
+            ("terminal", copilot("terminal", "github/cli")),
+            ("old", dir.join("old").join("events.jsonl")),
+            ("codex", dir.join("rollout-1.jsonl")),
+        ];
+        for (session, path) in read {
+            let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+            store.conn.execute(sql, params![path.to_str(), session]).unwrap();
+        }
+        let got = ["editor", "terminal", "old", "codex", "never read"].map(|session| starts_again(&store, session).unwrap());
+        assert_eq!(got, [true, false, false, false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

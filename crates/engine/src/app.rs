@@ -240,19 +240,26 @@ impl App {
                     };
                 }
                 session.computer = Some(name.clone());
+            } else if session.state == State::Finished
+                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
+            {
+                session.state = if last.is_some() { State::Unknown } else { State::Looking };
+                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
-                match (silent.get(agent.name()), self.agents.goes_on(agent)) {
-                    (Some(last), _) => {
-                        session.state = if last.is_some() { State::Unknown } else { State::Looking };
-                        session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
+                let id = session.id.trim_start_matches("session:");
+                if matches!(agent, Agent::OpenCode | Agent::Copilot) {
+                    session.goes_on = messaging::starts_again(&store, id).map_err(text)?;
+                    session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
+                } else {
+                    match self.agents.goes_on(agent) {
+                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                            session.blocked = Some(Blocked::FolderGone.to_string());
+                        }
+                        Ok(goes_on) => session.goes_on = goes_on,
+                        Err(why) => session.blocked = Some(why.to_string()),
                     }
-                    (None, Ok(true)) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
-                        session.blocked = Some(Blocked::FolderGone.to_string());
-                    }
-                    (None, Ok(goes_on)) => session.goes_on = goes_on,
-                    (None, Err(why)) => session.blocked = Some(why.to_string()),
+                    session.rights = rights.get(id).copied().filter(|_| session.goes_on);
                 }
-                session.rights = rights.get(session.id.trim_start_matches("session:")).copied().filter(|_| session.goes_on);
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
