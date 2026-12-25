@@ -24,9 +24,9 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## What is written in a session (`rich-text`)
 
-- [ ] A card for a link: for a pull request its title, repository and number, author, age, lines, files and state
-- [ ] Files and links in the text are easy to see and can be opened
-- [ ] Tables and pictures look clean
+- [x] A card for a link: for a pull request its title, repository and number, author, age, lines, files and state
+- [x] Files and links in the text are easy to see and can be opened
+- [x] Tables and pictures look clean
 
 ## Parts of the window (`parts`)
 
@@ -52,8 +52,14 @@ The list comes from a call, so single words can be misheard. Where a point is un
 - [ ] Notices such as "The AgentMind add-on has not started in this session yet…" do not stand in the prompt box
 - [ ] Worktrees: work out from Codex what is missing, then build it
 
+## Naming a session in the prompt box (`tagging`)
+
+- [ ] `#` names a session, as `@` names a file or folder. `@` no longer lists sessions
+- [ ] The list of `#` searches all sessions, not only the latest
+- [ ] The list learns from the command list in Tallwatch's `packages/ui`. No row is cut at its end, and no tooltip lies over the box
+
 ## The title of an open session (`next`)
 
-- [ ] Its box is as wide as the title, up to a largest width. A short title left an empty space in a box of a fixed width
+- [x] Its box is as wide as the title, up to a largest width. A short title left an empty space in a box of a fixed width
 
 Linux is not tested for now. It must still build.
