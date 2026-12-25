@@ -460,7 +460,8 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
         ingester = folders.reader();
     }
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
-    let mut uncounted = true;
+    // When to count more tokens of old sessions. None when all are counted.
+    let (mut count_at, mut unread) = (Some(Instant::now()), HashSet::new());
     loop {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&agents.reading).asked {
@@ -589,13 +590,22 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
             worked(if first { &messaging::ASKED } else { &updated });
         }
         // After all else, and a little each time, so that what happens now is still read at once.
-        if !more && uncounted {
-            uncounted = safely(|| usage::fill(&mut store, Duration::from_secs(1))).unwrap_or_else(|e| {
-                eprintln!("agentmind: could not count the tokens of old sessions: {e}");
-                false
-            });
+        let due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+        if !more && due(count_at) {
+            count_at = match safely(|| usage::fill(&mut store, Duration::from_secs(1), &mut unread)) {
+                Ok(true) => count_at,
+                Ok(false) if unread.is_empty() => None,
+                Ok(false) => {
+                    unread.clear();
+                    Some(Instant::now() + RETRY)
+                }
+                Err(e) => {
+                    eprintln!("agentmind: could not count the tokens of old sessions: {e}");
+                    None
+                }
+            };
         }
-        if !more && !wait(woken, if uncounted { Duration::from_millis(110) } else { LOOK }) {
+        if !more && !wait(woken, if due(count_at) { Duration::from_millis(110) } else { LOOK }) {
             return Ok(());
         }
     }

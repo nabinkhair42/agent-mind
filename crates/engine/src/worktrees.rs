@@ -5,7 +5,7 @@ use crate::app::{App, Reply, folder, shown_path, text, there};
 use crate::graph::{self, Agent, Worktree};
 use agentmind::models::Choice;
 use agentmind::secrets::clean;
-use agentmind::store::{Store, held};
+use agentmind::store::Store;
 use agentmind::worktree;
 use agentmind_changes::worktrees::{self as git, OURS};
 use agentmind_messaging::RUNNING;
@@ -69,7 +69,7 @@ impl App {
         if !self.made(&tree.root) {
             return Err("AgentMind did not make this worktree, so it does not remove it.".into());
         }
-        let sources = graph::sources(&held(&self.graph()?.main).conn).map_err(text)?;
+        let sources = graph::sources(&self.graph()?.list().conn).map_err(text)?;
         if self.agents.live().keys().any(|open| sources.get(open).is_some_and(|(_, folder)| folder.starts_with(&tree.root))) {
             return Err("An agent still has this worktree open. Close its session first.".into());
         }
