@@ -250,7 +250,7 @@ impl Team {
         if closed_with(conn, DISCONNECTED) || closed_with(conn, REFUSED) {
             let (id, apart) = (peer.id.clone(), closed_with(conn, DISCONNECTED));
             if let Err(e) = self.db(move |s| Ok(s.note_apart(&id, apart)?)).await {
-                eprintln!("agentmind: that a teammate disconnected this computer was not saved: {e}");
+                eprintln!("agentmind: that a teammate disconnected this device was not saved: {e}");
             }
         }
         if closed_with(conn, REFUSED) {
@@ -342,7 +342,7 @@ impl Team {
             }
             if !self.db(|s| Ok(is_clean(s))).await? {
                 conn.close(NOT_READY, b"");
-                return Err("Nothing is shared until AgentMind has cleaned the history on this computer. That happens by itself.".into());
+                return Err("Nothing is shared until AgentMind has cleaned the history on this device. That happens by itself.".into());
             }
             conn.set_receive_window(VarInt::from_u32(8 * 1024 * 1024));
         }
@@ -423,7 +423,7 @@ pub(crate) fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer)
 }
 
 fn unheard(name: &str) -> Link {
-    Link::Stopped(format!("{name} has not heard of this computer yet. It connects by itself when another computer of the team is online."))
+    Link::Stopped(format!("{name} has not heard of this device yet. It connects by itself when another device of the team is online."))
 }
 
 /// The other side speaks none of the protocols, which is what an older or newer AgentMind looks like.

@@ -22,7 +22,7 @@ pub fn read(path: &Path, longest: u32) -> Option<Arc<RenderImage>> {
 /// Made smaller when it is longer than `longest`. Of one that moves, only the first picture.
 pub fn decode(bytes: &[u8], longest: u32) -> Option<Arc<RenderImage>> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
-    if !matches!(reader.format()?, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP) {
+    if !matches!(reader.format()?, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Ico) {
         return None;
     }
     let mut limits = Limits::default();

@@ -88,7 +88,7 @@ impl EventEmitter<Ended> for NewTask {}
 impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
-        let computer = cx.new(|cx| Picker::new("Computer", None, Vec::new(), None, window, cx));
+        let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
         let places = [(FOLDER, "This folder", IconName::Folder.into()), (WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2))];
         let places = places.map(|(id, name, icon)| Choice { id: id.into(), name: name.into(), note: None, icon, disabled: false });
@@ -549,24 +549,17 @@ impl Render for NewTask {
 
         let heading = div().id("heading").role(Role::Heading).text_size(theme::HEADING).text_center().child("What needs doing?");
         let mark = icons::agentmind().with_size(theme::LOGO).text_color(theme.foreground);
-        let above = v_flex().flex_none().h(window.viewport_size().height * 0.365).pb(theme::APART).justify_end().items_center().child(mark);
+        // A share of the window and not the middle of what is left, so the question stays where it is while the box grows.
+        let above = v_flex().min_h_0().h(window.viewport_size().height * 0.33).pb(theme::APART).justify_end().items_center().child(mark);
+        let task = v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|_, window, cx| parts::keep_clear(None, window, cx));
+        // What it says comes below the box, so nothing moves.
+        let task = task.child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field)).children(told);
         page(&self.chooser, !busy, v_flex())
             .id("new-task")
             .size_full()
             .child(header(div(), &self.shared, window, cx))
             .child(
-                // A share of the window and not the middle of what is left, so it stays where it is while the box grows.
-                v_flex().flex_1().min_h_0().overflow_hidden().child(above).child(heading.flex_none()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .px(theme::BESIDE)
-                    .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx)).children(told).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
+                v_flex().flex_1().min_h_0().px(theme::BESIDE).pb(theme::APART).child(above).child(heading.flex_none()).child(h_flex().flex_none().w_full().justify_center().pt(theme::BESIDE).child(task)),
             )
     }
 }

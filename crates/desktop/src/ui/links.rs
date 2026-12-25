@@ -91,13 +91,15 @@ pub struct LinkCard {
     known: HashMap<Address, Known>,
     /// The pictures of the authors. None for one without.
     faces: HashMap<String, Option<Arc<RenderImage>>>,
+    /// The icons of the sites. None for one without, and while it is asked for.
+    icons: HashMap<String, Option<Arc<RenderImage>>>,
     /// When `gh` was found to be missing, or without a login.
     refused: Option<Instant>,
 }
 
 impl Default for LinkCard {
     fn default() -> Self {
-        Self { open: None, resting: Task::ready(()), known: HashMap::new(), faces: HashMap::new(), refused: None }
+        Self { open: None, resting: Task::ready(()), known: HashMap::new(), faces: HashMap::new(), icons: HashMap::new(), refused: None }
     }
 }
 
@@ -111,6 +113,9 @@ impl LinkCard {
             let _ = this.update(cx, |this, cx| {
                 if let Some(address) = Address::parse(&url) {
                     this.ask(address, cx);
+                }
+                if url.starts_with("https://") {
+                    this.visit(files::site(&url), cx);
                 }
                 this.open = Some((url, place));
                 cx.notify();
@@ -158,6 +163,24 @@ impl LinkCard {
             let face = cx.background_spawn(async move { pictures::decode(&github::face(&of)?, 64) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.faces.insert(author, face);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // shortcut: a site that names another file for its icon keeps the globe, read its first page when many do.
+    fn visit(&mut self, site: &str, cx: &mut Context<Self>) {
+        if self.icons.contains_key(site) {
+            return;
+        }
+        let site = site.to_string();
+        self.icons.insert(site.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let of = site.clone();
+            let icon = cx.background_spawn(async move { pictures::decode(&github::icon(&of)?, 64) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.icons.insert(site, icon);
                 cx.notify();
             });
         })
@@ -216,9 +239,19 @@ impl LinkCard {
 }
 
 /// Any other link: the site and the whole address, as it is and not as the text calls it.
-fn address(url: &str, cx: &App) -> Div {
+fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
-    let site = h_flex().gap(theme::CLOSE).child(Icon::new(IconName::Globe).with_size(theme::SMALL_ICON).flex_none().text_color(quiet));
+    let site = h_flex().gap(theme::CLOSE).child(match icon {
+        // Many icons are black on nothing, so a dark card gives them a light ground.
+        Some(icon) => div()
+            .flex_none()
+            .size(theme::SITE_ICON)
+            .rounded(theme::SMALL_RADIUS)
+            .when(cx.theme().is_dark(), |d| d.p(px(1.)).bg(white().opacity(0.9)))
+            .child(img(icon).size_full().object_fit(ObjectFit::Contain))
+            .into_any_element(),
+        None => Icon::new(IconName::Globe).with_size(theme::SITE_ICON).flex_none().text_color(quiet).into_any_element(),
+    });
     v_flex()
         .gap(theme::TIGHT)
         .child(site.child(div().min_w_0().truncate().child(shown_path(files::site(url)))))
@@ -231,7 +264,7 @@ impl Render for LinkCard {
         let looked_up = Address::parse(url).and_then(|at| self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known)));
         let content = match looked_up {
             Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
-            None => address(url, cx),
+            None => address(url, self.icons.get(files::site(url)).cloned().flatten(), cx),
         };
         let theme = cx.theme();
         let card = div()
@@ -275,7 +308,9 @@ mod tests {
 
     #[gpui_kit::test]
     fn only_a_rest_on_a_link_opens_its_card_and_only_github_is_asked(cx: &mut TestAppContext) {
-        let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
+        // The icon of this site counts as asked for: a test asks nobody.
+        let icons = HashMap::from([("github.com".to_string(), None)]);
+        let card = cx.update(|cx| cx.new(|_| LinkCard { icons, ..LinkCard::default() }));
         let on = |url: &'static str| Some((SharedString::from(url), Bounds::default()));
         let pass = |on: Option<_>, ms: u64, cx: &mut TestAppContext| {
             card.update(cx, |card, cx| card.rest(on, cx));

@@ -52,7 +52,7 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 const MAX_SHORT: usize = 4 * 1024;
 /// The most characters a computer's name keeps.
 pub const MAX_NAME: usize = 60;
-const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind on both computers.";
+const OTHER_VERSION: &str = "has another version of AgentMind. Update AgentMind on both devices.";
 /// Connections that have not shown yet that they belong to the team, those of them that want to join, and connections
 /// of one teammate.
 const MAX_STRANGERS: usize = 32;
@@ -74,7 +74,7 @@ const TWO_TEAMS: VarInt = VarInt::from_u32(6);
 /// The person here broke the connection, and can connect again. An older AgentMind shows this computer as offline.
 const DISCONNECTED: VarInt = VarInt::from_u32(7);
 
-const GONE: &str = "That computer is not in the team.";
+const GONE: &str = "That device is not in the team.";
 
 /// How this computer stands with another one of the team.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -113,7 +113,7 @@ impl Link {
             Self::Offline => Some(format!("{name} is offline. Try again when AgentMind is open there.")),
             Self::Disconnected => Some(format!("{name} is not connected.")),
             Self::DisconnectedThere => Some(format!("{name} is not connected. Press Reconnect there.")),
-            Self::Removed => Some(format!("{name} no longer knows this computer. Ask for a new invite.")),
+            Self::Removed => Some(format!("{name} no longer knows this device. Ask for a new invite.")),
             Self::Stopped(why) => Some(why.clone()),
             Self::Connecting | Self::FirstSync(_) | Self::Online => None,
         }
@@ -438,7 +438,7 @@ pub fn name(store: &Store, first: &str) -> Res<String> {
 pub fn set_name(store: &Store, name: &str) -> Res<()> {
     let name = visible(name);
     if name.is_empty() {
-        return Err("Write a name that can be seen, so that your team can tell the computers apart.".into());
+        return Err("Write a name that can be seen, so that your team can tell the devices apart.".into());
     }
     Ok(store.set_my_name(&name)?)
 }
@@ -519,7 +519,7 @@ fn machine_key(path: &Path) -> Res<(SecretKey, File)> {
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     // Some network drives have no file locks; sync still works there.
     if let Err(TryLockError::WouldBlock) = lock(&file) {
-        return Err("AgentMind is already running on this computer.".into());
+        return Err("AgentMind is already running on this device.".into());
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;

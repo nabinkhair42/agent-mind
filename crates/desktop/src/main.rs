@@ -70,7 +70,7 @@ fn main() {
     });
 }
 
-const WAITING: &str = "Another AgentMind is still running on this computer. This one opens as soon as that has closed.";
+const WAITING: &str = "Another AgentMind is still running on this device. This one opens as soon as that has closed.";
 
 struct Main {
     /// Or why there is nothing to show.

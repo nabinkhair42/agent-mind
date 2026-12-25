@@ -3,6 +3,7 @@
 use super::live::{Following, Picture};
 use super::files::{PictureRead, chip, in_line, sent_pictures};
 use super::links::Rich;
+use super::preview::on_rest;
 use super::{Backend, OpenSession, Shared, icons, parts, secret};
 use crate::{changes_view, theme};
 use agentmind_desktop::app::{Output, Steps, shown_path};
@@ -1082,10 +1083,10 @@ impl MarkdownPlugin for InSession {
         let title = SharedString::from(node.as_text().to_string());
         let chip = chip("session", icons::agent(session.as_ref().and_then(|s| s.agent)), cx).font_family(cx.theme().font_family.clone()).text_size(theme::BODY);
         let chip = chip.role(Role::Link).aria_label(title.clone()).child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(title));
-        let view = self.0.clone();
+        let (view, shared) = (self.0.clone(), self.0.read(cx).shared.clone());
         in_line(at, chip.when_some(session, |d, session| {
             let open = OpenSession { id: session.id.clone(), hit: None };
-            d.cursor_pointer().hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover))).on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))
+            on_rest(d, session, shared, false).cursor_pointer().hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover))).on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))
         }))
     }
 }

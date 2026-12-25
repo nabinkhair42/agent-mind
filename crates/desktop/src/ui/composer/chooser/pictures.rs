@@ -3,6 +3,7 @@
 
 use super::{Chooser, Target, token};
 use crate::theme;
+use crate::ui::files::{LONGEST, enlarge};
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::mention;
@@ -246,6 +247,19 @@ impl Chooser {
         });
     }
 
+    /// Reads it again, because only a small one is kept.
+    fn enlarge(&self, ix: usize, name: SharedString, window: &Window, cx: &mut Context<Self>) {
+        let Some(held) = self.pictures.held.get(ix) else { return };
+        let (backend, text) = (self.shared.backend.clone(), with("", std::slice::from_ref(&held.path)));
+        let read = cx.background_spawn(async move { pictures::read(&backend.copies(&text).pop()?.1?, LONGEST) });
+        cx.spawn_in(window, async move |_, cx| {
+            if let Some(image) = read.await {
+                let _ = cx.update(|window, cx| enlarge(image, name, window, cx));
+            }
+        })
+        .detach();
+    }
+
     fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.pictures.held.len()
             && let Some(image) = self.pictures.held.remove(ix).image
@@ -321,7 +335,9 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
     let (theme, count, hidden) = (cx.theme(), held.len(), !window.last_input_was_keyboard());
     let tile = |(ix, held): (usize, &Held)| {
         let (name, group) = (if count == 1 { "picture".into() } else { format!("picture {} of {count}", ix + 1) }, SharedString::from(format!("held-{ix}")));
-        let picture = div().id("picture").role(Role::Image).aria_label(format!("P{}", &name[1..])).size_full().flex().items_center().justify_center().rounded(theme::SURFACE_RADIUS).overflow_hidden().bg(theme::idle(theme));
+        let (label, whole) = (SharedString::from(format!("P{}", &name[1..])), chooser.clone());
+        let picture = div().id("picture").role(Role::Button).aria_label(label.clone()).test_support().tab_index(0).cursor_pointer().size_full().flex().items_center().justify_center().rounded(theme::SURFACE_RADIUS).overflow_hidden().bg(theme::idle(theme));
+        let picture = picture.focus_visible(|s| s.shadow(vec![crate::ui::composer::outline(cx)])).on_click(move |_, window, cx| whole.update(cx, |chooser, cx| chooser.enlarge(ix, label.clone(), window, cx)));
         let picture = match &held.image {
             Some(image) => picture.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(theme::SURFACE_RADIUS)),
             None => picture.child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground)),
@@ -330,7 +346,7 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
             let chooser = chooser.clone();
             let button = Button::new("take-out").primary().size(theme::CROSS).p_0().rounded(theme::CROSS / 2.).icon(Icon::new(IconName::Close).with_size(theme::MARK)).accessibility_label(format!("Remove {name}"));
             let button = button.on_click(move |_, window, cx| chooser.update(cx, |chooser, cx| chooser.take_out(ix, window, cx)));
-            div().absolute().top(theme::MARKER).right(theme::MARKER).child(button).when(hidden, |d| d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)))
+            div().absolute().top(theme::MARKER).right(theme::MARKER).occlude().child(button).when(hidden, |d| d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)))
         });
         div().id(("held", ix)).group(group).relative().flex_none().size(theme::HELD).child(picture).children(out)
     };

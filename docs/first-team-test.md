@@ -65,7 +65,7 @@ The Mac keeps running in its first window. Both rows should work, because AgentM
 
 If `agentmind` is not in the list of row 8, write that down and go on with row 9. If Windows asks about the firewall again in row 8, choose **Cancel** and write that down too. At the end, set the network back to what it was.
 
-**Not in this test:** the button "Look for computers", which finds a computer on the same Wi-Fi without the long word. Only the app with a window has it, in Settings > Computers, not the command. The firewall matters most there.
+**Not in this test:** the button "Look for devices", which finds a computer on the same Wi-Fi without the long word. Only the app with a window has it, in Settings > Devices, not the command. The firewall matters most there.
 
 ## When something is different
 
