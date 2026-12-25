@@ -5,6 +5,7 @@
 //! follow-up counts as arrived only when the session's transcript shows it.
 
 use crate::agents::{NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
+use crate::codex::go_on_anew;
 use crate::{Agent, AgentState, Blocked, FollowUps, Homes, Res, UNSURE, claim, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::store::{Store, held};
@@ -19,6 +20,27 @@ use std::time::{Duration, Instant};
 const REST: Duration = Duration::from_secs(15);
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
+
+/// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.
+pub fn goes_on() -> Result<bool, Blocked> {
+    static LAST: Mutex<Option<(Instant, Result<bool, Blocked>)>> = Mutex::new(None);
+    let mut last = held(&LAST);
+    // It asks three things, and what works does not stop working soon.
+    let kept = |known: &Result<bool, Blocked>| Duration::from_secs(if *known == Ok(true) { 600 } else { 30 });
+    if let Some((at, known)) = *last
+        && at.elapsed() < kept(&known)
+    {
+        return known;
+    }
+    let now = match agent(Agent::Claude, false) {
+        AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } => Err(Blocked::UpdateClaude), // It would start a copy.
+        AgentState::NotFound => Ok(false),
+        // That it did not answer just now says nothing about the next time.
+        _ => claude_rows(&["--all"]).err().and_then(|e| e.downcast_ref().copied()).map_or(Ok(true), Err),
+    };
+    *last = Some((Instant::now(), now));
+    now
+}
 
 /// A session that has follow-ups and does not answer through the mod.
 struct Quiet {
@@ -55,6 +77,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         if rows.clone().any(|row| row["pid"].is_u64()) {
             continue;
         }
+        go_on_anew(store, &quiet.session)?;
         let Some(followup) = claim(store, &quiet.session)? else { continue };
         let result = go_on(&homes.data, &quiet, rows.next(), &followup.text);
         // The transcript has the last word, see `confirm`.
@@ -104,8 +127,8 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str) -> Res<()>
     if !quiet.folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
-    if let AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. } = agent(Agent::Claude, false) {
-        return Err(Blocked::UpdateClaude.into()); // It would start a copy.
+    if let Err(why) = goes_on() {
+        return Err(why.into());
     }
     signed_in()?;
     let modes = modes(&quiet.transcript)?;

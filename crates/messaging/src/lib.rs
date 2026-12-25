@@ -2,6 +2,7 @@
 
 mod agents;
 mod claude;
+mod codex;
 mod local;
 mod opencode;
 mod vscode;
@@ -66,6 +67,7 @@ pub enum Blocked {
     InstallPlugin,
     UpdateClaude,
     RestartSession,
+    UpdateCodex,
     /// The others are about a finished Claude Code session that cannot go on: its folder does not exist any more.
     FolderGone,
     FolderNotTrusted,
@@ -102,10 +104,11 @@ pub enum FollowUps {
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
+        Self::UpdateCodex,
         Self::FolderGone,
         Self::FolderNotTrusted,
         Self::OpenElsewhere,
@@ -125,6 +128,7 @@ impl std::fmt::Display for Blocked {
         f.write_str(match self {
             Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
             Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
+            Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
@@ -226,13 +230,25 @@ END;
 ";
 
 /// Asks the installed agents, which takes about a quarter of a second: call it off the UI thread.
-pub fn live_sessions(homes: &Homes) -> Vec<LiveSession> {
-    ask(&[
+pub fn live_sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
+    let mut live = ask(&[
         &|| agents::claude_sessions(&homes.data),
-        &|| agents::codex_sessions(&homes.codex),
+        &|| codex::sessions(&homes.codex),
         &|| opencode::sessions(&homes.opencode),
         &|| vscode::sessions(&homes.vscode),
-    ])
+    ]);
+    codex::note_busy(store, &mut live)?;
+    Ok(live)
+}
+
+/// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
+/// Can take ten seconds, and is kept for half a minute.
+pub fn goes_on(agent: Agent) -> Result<bool, Blocked> {
+    match agent {
+        Agent::Codex => codex::goes_on(),
+        Agent::Claude => claude::goes_on(),
+        _ => Ok(false),
+    }
 }
 
 /// Asks every agent at the same time. One that fails hides no other, and all of them together take as long as the
@@ -557,13 +573,15 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         eprintln!("agentmind: could not go on with a finished Claude Code session: {e}");
         0
     });
-    let live = ask(&[
-        &|| agents::codex_sessions(&homes.codex),
+    let mut live = ask(&[
+        &|| codex::sessions(&homes.codex),
         &|| opencode::sessions(&homes.opencode),
         &|| vscode::sessions(&homes.vscode),
     ]);
+    codex::note_busy(store, &mut live)?;
+    live.extend(codex::finished(store, &live)?);
     let sent = deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
-        Agent::Codex => agents::send(session, text),
+        Agent::Codex => codex::send(&homes.codex, session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
         Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),

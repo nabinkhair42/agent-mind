@@ -1,6 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
+use agentmind::turns;
 use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -59,7 +60,12 @@ fn agent(name: &str, args: &[String]) {
                 eprintln!("not a git repository");
                 exit(1);
             }
-            println!(r#"{{"type":"thread.started","thread_id":"new-thread"}}"#);
+            if args[1] == "resume" && file("opened").exists() {
+                eprintln!("Error: thread {} already has an active writer", args[3]);
+                exit(1);
+            }
+            let id = if args[1] == "resume" { &args[3] } else { "new-thread" };
+            println!(r#"{{"type":"thread.started","thread_id":"{id}"}}"#);
             std::thread::sleep(Duration::from_secs(1));
             println!(r#"{{"type":"turn.completed"}}"#);
             fs::write(file("finished"), "").unwrap();
@@ -136,7 +142,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
     // OpenCode and VS Code are not running: their folders are empty.
     let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
-    let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
+    let blocked = || live_sessions(&store, &homes).unwrap().iter().map(|s| s.blocked).collect::<Vec<_>>();
     fs::write(root.join("version"), "2.1.332").unwrap();
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
@@ -145,6 +151,26 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
+
+    // A finished session goes on by itself, also when it was stopped before the follow-up was written.
+    let finished = "00000000-0000-7000-8000-000000000002";
+    let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)";
+    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{finished}.jsonl"), finished, cwd]).unwrap();
+    store.conn.execute("INSERT INTO turn(session, paused, why) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped')", [finished]).unwrap();
+    fs::remove_file(root.join("finished")).unwrap();
+    enqueue(&store, finished, text).unwrap();
+    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{finished}|--json|-|{text}"));
+    assert!(turns::paused(&store.conn).unwrap().is_empty());
+    // The next one waits until the program has ended.
+    enqueue(&store, finished, "the next").unwrap();
+    assert_eq!(deliver(&store, &homes).unwrap(), 0);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(root.join("finished").exists(), "it runs to its end");
+    // Somebody opened it at this moment, so Codex's own queue takes it.
+    fs::write(root.join("opened"), "").unwrap();
+    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{finished}|--message=the next|")));
 
     fs::write(root.join("broken"), "").unwrap();
     assert!(error(Agent::Codex, cwd).contains("not a git repository"));
