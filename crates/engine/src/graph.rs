@@ -1,5 +1,7 @@
 //! What the window shows, read from the graph.
 
+pub use agentmind::live::Doing;
+use agentmind::live::LONGEST_TOOL;
 use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
@@ -125,6 +127,8 @@ pub struct SubAgent {
     pub parent: Option<String>,
     pub files: usize,
     pub commits: usize,
+    /// What it does at this moment, when it works and that is known.
+    pub doing: Option<Doing>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -340,15 +344,13 @@ pub fn refusal(open: &LiveSession) -> Option<String> {
     (!open.can_send).then(|| open.blocked.clone().unwrap_or_else(why))
 }
 
-/// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
-const LONGEST_TOOL: i64 = 60 * 60;
 /// How long a model may be silent between two rows of a sub-agent's transcript and still count as working.
-const SILENT: i64 = 10 * 60;
+pub(crate) const SILENT: i64 = 10 * 60;
 
 /// `open` is the session, when it is open, and `at` the sub-agent's last activity.
 // shortcut: a sub-agent that a crash cut off in the last ten minutes still counts as working when its session's agent
 // does not say when it was opened, which only Claude Code does.
-fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> SubAgentState {
+pub(crate) fn agent_state(body: &str, at: i64, now: i64, open: Option<&LiveSession>) -> SubAgentState {
     let Some(tools) = subagents::state(body).0 else { return SubAgentState::Finished };
     let Some(open) = open else { return SubAgentState::Unknown };
     match open.started_at.map(|opened| at >= opened) {
@@ -384,6 +386,7 @@ pub fn sub_agents(conn: &Connection, session: &str, open: Option<&LiveSession>) 
                 parent: r.get(6)?,
                 files: r.get::<_, i64>(7)? as usize,
                 commits: r.get::<_, i64>(8)? as usize,
+                doing: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;

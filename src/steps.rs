@@ -211,10 +211,16 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .query_row(params![owner, at, message], |r| r.get(0))
         .optional()?;
     let key = |id: &str| id.rsplit(':').next().unwrap_or_default().to_string();
+    Ok(transcript(conn, &owner)?.map(|(agent, path, helper)| Stretch { agent, path, from: before.as_deref().map(key).unwrap_or_default(), to: key(&id), helper }))
+}
+
+/// Where the transcript of a session or a sub-agent is on this computer, and whether it is that of a sub-agent. For
+/// OpenCode it is `<its database>#<the session>`.
+pub fn transcript(conn: &Connection, owner: &str) -> Result<Option<(Agent, String, bool)>> {
     // A sub-agent is `<its session>/<its own id>`.
     let (lead, own) = match owner.strip_prefix("subagent:").and_then(|id| id.split_once('/')) {
         Some(ids) => ids,
-        None => ("", owner.strip_prefix("session:").unwrap_or(&owner)),
+        None => ("", owner.strip_prefix("session:").unwrap_or(owner)),
     };
     // The reader keeps the end of a long name, see `session_id`.
     let short = own.get(own.len().saturating_sub(36)..).unwrap_or(own);
@@ -223,7 +229,7 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .query_map([own, short], |r| r.get(0))?
         .collect::<Result<_>>()?;
     let path = paths.into_iter().find(|path| path.contains(lead) || path.ends_with(&format!("#{own}")));
-    Ok(path.map(|path| Stretch { agent: Agent::of_source(&path), path, from: before.as_deref().map(key).unwrap_or_default(), to: key(&id), helper: !lead.is_empty() }))
+    Ok(path.map(|path| (Agent::of_source(&path), path, !lead.is_empty())))
 }
 
 impl Stretch {

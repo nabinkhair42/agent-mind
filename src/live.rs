@@ -60,6 +60,9 @@ pub struct Live {
     pub waited: i64,
 }
 
+/// Longer than a tool runs while the session itself waits. Without this, an agent that was cut off would work forever.
+pub const LONGEST_TOOL: i64 = 60 * 60;
+
 /// How long whole words are kept for the conversation to get them from the transcript, in seconds.
 const KEPT: i64 = 5;
 
@@ -205,12 +208,12 @@ pub fn seconds(at: &str) -> Option<i64> {
     CLOCK.with(|clock| clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?)
 }
 
-/// The first line of what a tool is about, and only the name of a file.
+/// What a tool is about on one line, and of files only the names.
 fn about(kind: Kind, text: &str) -> String {
-    let clean = clean(text);
-    let line = clean.lines().next().unwrap_or_default().trim();
-    let file = matches!(kind, Kind::Read | Kind::Changed);
-    clip(if file { line.rsplit(['/', '\\']).next().unwrap_or(line) } else { line }, 80)
+    let line = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let files = matches!(kind, Kind::Read | Kind::Changed);
+    clip(&if files { line.split(", ").map(name).collect::<Vec<_>>().join(", ") } else { line }, 80)
 }
 
 /// The use of a tool, or a question when that is what the tool is for.

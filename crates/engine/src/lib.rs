@@ -4,6 +4,7 @@ mod agents;
 pub mod app;
 pub mod graph;
 pub mod import;
+pub mod live;
 mod team;
 
 pub use agents::Folders;
