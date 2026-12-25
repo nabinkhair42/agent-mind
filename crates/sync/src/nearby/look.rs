@@ -175,7 +175,11 @@ impl Look {
 
     async fn read_names(&mut self) {
         let names = self.team.db(|s| s.peers()?.into_iter().map(|p| Ok(shown_name(&s.given_name(&p.id)?.unwrap_or(p.name)))).collect());
-        self.team_names = names.await.unwrap_or_default();
+        match names.await {
+            Ok(names) => self.team_names = names,
+            // Those from before still warn of a computer that has the name of another one.
+            Err(e) => self.log.say(format!("Could not read the names in the team: {e}")),
+        }
     }
 
     fn found(&mut self, addr: EndpointAddr, name: &str, heard: bool) {
