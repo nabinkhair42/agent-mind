@@ -97,12 +97,7 @@ pub struct Database {
 impl Database {
     /// None when this computer has no OpenCode.
     pub fn open(db: &Path) -> Res<Option<Self>> {
-        if !db.exists() {
-            return Ok(None);
-        }
-        let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        theirs.busy_timeout(Duration::from_secs(5))?;
-        let tables = if theirs.table_exists(None, "session_v2")? { V2 } else { V1 };
+        let Some((theirs, tables)) = connect(db)? else { return Ok(None) };
         let row = |r: &Row| -> rusqlite::Result<Session> {
             Ok(Session { id: r.get(0)?, parent: r.get(1)?, directory: r.get(2)?, title: r.get(3)?, updated: r.get(4)? })
         };
@@ -309,9 +304,20 @@ impl Database {
     }
 }
 
+/// Without the list of sessions, which takes version 1 a fifth of a second. None when this computer has no OpenCode.
+fn connect(db: &Path) -> Res<Option<(Connection, Tables)>> {
+    if !db.exists() {
+        return Ok(None);
+    }
+    let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    theirs.busy_timeout(Duration::from_secs(5))?;
+    let tables = if theirs.table_exists(None, "session_v2")? { V2 } else { V1 };
+    Ok(Some((theirs, tables)))
+}
+
 /// The parts of the assistant's messages after `from`, up to and with `to`, in order. None when `to` is gone.
 pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Option<Vec<Value>>> {
-    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(None) };
+    let Some((theirs, tables)) = connect(db)? else { return Ok(None) };
     let mut rows = theirs.prepare(tables.messages)?;
     let mut rows = rows.query((session, 0))?;
     let mut found = Vec::new();
@@ -331,7 +337,7 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
 
 /// The files that a person sent with one message, and the message as its rows have it.
 pub(crate) fn files(db: &Path, message: &str) -> Res<(Value, String)> {
-    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(Default::default()) };
+    let Some((theirs, tables)) = connect(db)? else { return Ok(Default::default()) };
     let data: String = theirs.query_row(tables.message, [message], |r| r.get(0))?;
     let files = serde_json::from_str::<Value>(&data)?["files"].take();
     if !files.is_null() {

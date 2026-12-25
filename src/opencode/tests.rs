@@ -247,6 +247,26 @@ fn pictures_of_both_versions_are_found_again() {
 }
 
 #[test]
+fn one_message_is_read_without_the_list_of_sessions() {
+    let dir = std::env::temp_dir().join(format!("agentmind-opencode-one-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = made_up(&dir);
+    let theirs = Connection::open(&db).unwrap();
+    theirs.execute_batch(
+        r#"INSERT INTO session_message VALUES
+             ('a', 's', 'user', 1, 1798091000000, 1798091000000, '{"text":"Why?","files":[{"uri":"media:00"}]}'),
+             ('b', 's', 'assistant', 2, 1798091001000, 1798091001000, '{"content":[{"type":"text","text":"So"}]}');
+           ALTER TABLE session_v2 DROP COLUMN title;"#,
+    ).unwrap();
+    assert!(Database::open(&db).is_err(), "the sessions cannot be listed");
+    assert_eq!(between(&db, "s", "a", "b").unwrap().unwrap(), [json!({"type":"text","text":"So"})]);
+    assert_eq!(files(&db, "a").unwrap().0, json!([{"uri":"media:00"}]));
+    drop(theirs);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn version_1_is_read_from_its_own_tables() {
     let dir = std::env::temp_dir().join(format!("agentmind-opencode1-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
