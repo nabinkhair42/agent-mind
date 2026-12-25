@@ -138,6 +138,11 @@ impl Picker {
         self.list.read(cx).delegate().chosen.as_ref()
     }
 
+    pub fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, _| list.delegate_mut().chosen = Some(id.into()));
+        cx.notify();
+    }
+
     /// Other rows, and which one is chosen now.
     pub fn offer(&mut self, all: Vec<Choice>, chosen: Option<String>, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| {

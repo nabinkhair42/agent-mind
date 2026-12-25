@@ -29,6 +29,17 @@ pub enum Named {
     },
 }
 
+/// The session that the next task goes on with, by its words in the text. The agent gets more about it than about one that
+/// is only named, because it never saw that session.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Handed {
+    pub name: String,
+    pub id: String,
+    /// As in `Named::Session`.
+    #[serde(skip)]
+    pub about: Option<String>,
+}
+
 /// The sessions that a text names: the words in the sentence, the id, and what is sent about it when that is known.
 pub type Sessions = Vec<(String, String, Option<String>)>;
 
@@ -151,6 +162,7 @@ pub struct Drafts {
     texts: BTreeMap<String, String>,
     /// The files and sessions that were chosen, by their words in a sentence. A draft that comes back shows them as before.
     pub named: BTreeMap<String, Named>,
+    pub handed: Option<Handed>,
     /// By session.
     chosen: BTreeMap<String, Chosen>,
     /// By session. The draft waits meanwhile and comes back.
@@ -188,7 +200,8 @@ impl Drafts {
         let text = |key: &String| (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))));
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
-        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), texts, chosen: self.chosen.clone(), ..Self::default() }
+        let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
+        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), handed, texts, chosen: self.chosen.clone(), ..Self::default() }
     }
 
     /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
@@ -638,13 +651,17 @@ mod tests {
         drafts.named.insert("@src/cart.rs".into(), Named::File("src/cart.rs".into()));
         drafts.named.insert("@Fix".into(), Named::Session { id: "x".into(), about: Some("made up".into()) });
         drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, Choice::default(), 0);
+        let handed = |name: &str| Some(Handed { name: name.into(), id: "session:x".into(), about: None });
+        drafts.handed = handed("@Fix");
+        assert_eq!(drafts.kept().handed, None, "no text names it any more");
+        drafts.handed = handed("@src/cart.rs");
         drafts.write("s", "password=zebrafish1".into());
         kept::write(&folder.join(FILE), &drafts.kept()).unwrap();
         let back: Drafts = kept::read(&folder.join(FILE));
         std::fs::remove_dir_all(folder).unwrap();
         assert!(back.text("s").starts_with("in @src/cart.rs\n\n") && !back.text("s").contains("zebrafish1"));
         assert_eq!(back.named.keys().collect::<Vec<_>>(), ["@src/cart.rs"], "only what a text names");
-        assert!(back.next("s").is_none());
+        assert!(back.next("s").is_none() && back.handed == handed("@src/cart.rs"));
     }
 
     #[test]

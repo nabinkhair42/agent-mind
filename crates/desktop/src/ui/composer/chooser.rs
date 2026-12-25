@@ -8,8 +8,8 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 use super::{looks, outside, tipped};
 use crate::theme;
 use crate::ui::{Shared, command, icons, parts::Tone, preview::on_rest};
-use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
-use agentmind_desktop::drafts::{Named, Sessions};
+use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, clip, hide};
+use agentmind_desktop::drafts::{Drafts, Handed, Named, Sessions};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::words;
@@ -276,10 +276,36 @@ impl Chooser {
             if let Some(Named::Session { id, about }) = drafts.named.get(name.as_ref())
                 && !found.iter().any(|(_, known, _)| known == id)
             {
-                found.push((name.to_string(), id.clone(), about.clone()));
+                found.push((name.to_string(), id.clone(), self.told(&drafts, id, about)));
             }
         }
         found
+    }
+
+    /// What is sent about a session that the text names. The one that a task goes on with has more to say than `about`.
+    fn told(&self, drafts: &Drafts, id: &str, about: &Option<String>) -> Option<String> {
+        let handed = drafts.handed.as_ref().filter(|handed| handed.id == id && !matches!(self.target, Some(Target::Session { .. })));
+        handed.map_or(about, |handed| &handed.about).clone()
+    }
+
+    /// Remembers the session that the next task goes on with, and reads all that its agent needs. Returns how the text names it.
+    pub fn hand_over(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
+        let (name, id) = (self.name_session(session, cx), session.id.clone());
+        self.shared.drafts().handed = Some(Handed { name: name.clone(), id: id.clone(), about: None });
+        let backend = self.shared.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let asked = id.clone();
+            // Without an answer it is asked again when the task starts, and an error is told there.
+            let Ok(says) = cx.background_spawn(async move { backend.hand_over(&asked) }).await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(handed) = this.shared.drafts().handed.as_mut().filter(|handed| handed.id == id) {
+                    handed.about = Some(says);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        name
     }
 
     /// Remembers a session under its title, and reads what is sent about it, so that the person can see it before.
@@ -843,18 +869,27 @@ pub fn add_button(chooser: &Entity<Chooser>, enabled: bool, cx: &App) -> AnyElem
     if open { button.into_any_element() } else { tipped(ADDS, button).into_any_element() }
 }
 
+/// So many letters of what is sent about a session stand beside the pointer. More would not fit into the window.
+const SHOWN: usize = 1200;
+
 /// Shows the chosen files and sessions as chips in the sentence. For the field they are one letter each, with the words that
 /// the agent reads as their text.
 pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     let chooser = chooser.clone();
     text.token(move |token, _, cx| {
         let name = token.token().id().clone();
-        let shared = &chooser.read(cx).shared;
-        let (icon, whole, session) = match shared.drafts().named.get(name.as_ref()) {
+        let chooser = chooser.read(cx);
+        let (shared, drafts) = (&chooser.shared, chooser.shared.drafts());
+        let (icon, whole, session) = match drafts.named.get(name.as_ref()) {
             Some(Named::File(path)) => (icon(path), path.clone().into(), None),
             Some(Named::Session { id, .. }) => {
                 let session = shared.sessions.borrow().iter().find(|session| session.id == *id).cloned();
-                (icons::agent(session.as_ref().and_then(|session| session.agent)), name.clone(), session)
+                let icon = icons::agent(session.as_ref().and_then(|session| session.agent));
+                // The task goes on with this one, so the pointer shows what its agent gets.
+                match chooser.told(&drafts, id, &None) {
+                    Some(all) => (icon, format!("Your text ends with:\n{}", clip(&all, SHOWN)).into(), None),
+                    None => (icon, name.clone(), session),
+                }
             }
             None => (Icon::new(Lucide::File), name.clone(), None),
         };

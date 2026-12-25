@@ -41,6 +41,7 @@ People run several agents at once, on several computers. They lose track of whic
 | One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; mark as unread, fork and opening it by keyboard were not looked at yet, showing the folder and VS Code were not tried |
 | A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built, not looked at yet |
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
+| Continue in another agent: a new task in the same folder, with what the person asked, the last messages, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
@@ -96,7 +97,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to an OpenCode session, also a finished one: its background server is started when none runs | Built |
 | Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it, and the box offers to open VS Code | Built |
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
-| After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again | Built |
+| After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again. Signed in to another account with the agent's own program, the person clicks Continue and the same session goes on | Built; tested with made-up sessions, not with two real accounts |
 | Send one waiting follow-up into the running turn, for Claude Code, OpenCode and for Copilot in VS Code | Built; tried with stand-in models on macOS |
 | Say that nobody knows what a session does while its agent does not answer | Built |
 | Show each step of a running Claude Code session within half a second of the transcript having it, also without the add-on. Claude Code writes an answer down only when it is complete, so a long thought shows late | Built; tried with made-up transcripts on macOS |

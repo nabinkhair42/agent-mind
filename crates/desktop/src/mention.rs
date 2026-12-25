@@ -340,6 +340,9 @@ mod tests {
         assert_eq!(told(&sent), shown);
         let ask = |id: &str| format!("{}\nOnly if you need more than that, ask the session: `'/My Apps/agentmind' ask session:{id} \"<your question>\"`. Only when the person asks you to hand work over to it: `'/My Apps/agentmind' tell session:{id} \"<the work>\"`.", quote(id));
         assert_eq!(told(&format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", ask("x"), ask("y"))), shown);
+        // The longer one, with which another agent goes on. It can hold such a quote itself.
+        let all = format!("Continue the work of @Cart now\n\n@Cart\n{QUOTED} More:\n> session: session:x\n> folder: /shop\nThe last messages there:\n> user: See @Old\n> \n> @Old\n> {QUOTED}\n> > session: session:y\nFor more");
+        assert_eq!(told(&all), "Continue the work of [Cart](<session:session:x>) now");
     }
 
     #[test]

@@ -311,7 +311,8 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
         }
         Paused::Stopped => (format!("You stopped {who}"), go_on),
         Paused::Error => (format!("{who} stopped with an error"), go_on),
-        Paused::Credit { until: Some(at) } => (format!("Out of credit until {}", clock(at, today)), None),
+        // Another account of the agent can have credit sooner, and only the person knows.
+        Paused::Credit { until: Some(at) } => (format!("Out of credit until {}", clock(at, today)), go_on),
         Paused::Credit { until: None } => (format!("{who} is out of credit"), go_on),
     };
     Notice { whole: format!("{short}. Your follow-ups wait."), short, step }
@@ -893,7 +894,7 @@ mod tests {
         assert_eq!([state(&error), state(&Session { state: State::Working, ..error.clone() }), state(&Session { agents_working: 1, ..error.clone() })], [BROKE, "Working", "Working"]);
         assert_eq!([&Session { state: State::Finished, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
         let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
-        assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), None)));
+        assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), Some(Step::Continue))));
         assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");
         assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
         let there = Session { computer: Some("Ben".into()), ..codex };
