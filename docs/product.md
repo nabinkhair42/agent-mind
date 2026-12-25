@@ -44,6 +44,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
+| Usage in Settings: the tokens of today, 7 days and 30 days, and by agent and model, with the sessions of the team | Built. Looked at on macOS with made-up numbers |
 
 ### Session view
 
@@ -56,6 +57,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
 | While the agent works: its thought or step, the time, and its unfinished answer at the end of the conversation; also for an open sub-agent, and the step in the list of agents | Built. Seen in the window: a session with a stand-in for OpenCode, and a sub-agent of a made-up Claude Code session. Word by word only for OpenCode and for Copilot in VS Code; the others write whole blocks. For a teammate's session only "Working" and the time |
 | Copy an answer of the agent with a button below it | Built |
+| A ring in the prompt box that fills with the context window, and a card with the tokens of the session | Built for Claude Code, Codex, OpenCode and GitHub Copilot. Only Codex writes down how large the window is; for the others the ring is dashed and the card has the number alone. Tested with made-up transcripts, never with a real one |
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
@@ -164,6 +166,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
 - **New tasks start in Claude Code or Codex only.**
+- **Tokens are only what the agents write down.** Antigravity and Kiro show none, and nothing is estimated. A teammate's session tells its latest 200 days and models. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 
 ## Quality targets
@@ -194,6 +197,7 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - Storing logins or passwords for any agent.
 - A server that the team or the project has to run.
 - Editing code. The agent does that, or the person's editor.
+- Prices and costs. They differ by plan and change, and the agents do not write them down.
 
 ## Decisions
 
