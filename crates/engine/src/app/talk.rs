@@ -1,0 +1,171 @@
+//! The conversation of a session, with its steps and pictures, from this computer or another.
+
+use super::work::shown_path;
+use super::{App, Reply, Steps, text};
+use crate::graph;
+use crate::graph::{Page, Place, Question};
+use agentmind::live::MOST_STEPS;
+use agentmind::pictures::Picture;
+use agentmind::store::{Store, held};
+use agentmind::{attached, pictures, steps};
+use agentmind_sync::{Near, self as sync};
+use std::sync::Mutex;
+
+impl App {
+    pub fn messages(&self, session: &str, place: Place) -> Reply<Page> {
+        if matches!(place, Place::Latest | Place::Around(_))
+            && let Err(e) = note_old_work(&self.graph()?.main, session)
+        {
+            eprintln!("agentmind: could not look for thoughts and steps in an old transcript: {e}");
+        }
+        let mut page = graph::messages(&self.graph()?.store().conn, session, place).map_err(text)?;
+        self.add_work(&mut page);
+        Ok(page)
+    }
+
+    fn add_work(&self, page: &mut Page) {
+        let known = held(&self.work);
+        for message in &mut page.messages {
+            let Some((work, _)) = known.get(&message.key) else { continue };
+            message.worked |= work.worked;
+            let thought = |(title, ms, text): &(String, _, _)| graph::Thought { title: title.clone(), ms: *ms, text: *text };
+            message.thought = work.thought.as_ref().map(thought);
+            message.ended = work.ended.then(|| graph::Ended { at: message.at.clone(), seconds: work.seconds });
+        }
+    }
+
+    /// The same page with what only the computer of a teammate knows: which messages have steps to open. It is asked about
+    /// each message once, and about the last one again when its turn is over. None when there is nothing to add.
+    pub fn work_there(&self, session: &str, mut page: Page) -> Reply<Option<Page>> {
+        let Some((computer, there)) = self.graph()?.store().origin(session).map_err(text)? else { return Ok(None) };
+        let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.online() && no_steps(near).is_none()) else { return Ok(None) };
+        let lead = crate::live::lead(&there);
+        let busy = near.live.sessions.iter().any(|open| lead.strip_prefix("session:") == Some(&open.session) && open.busy == Some(true));
+        let last = page.messages.last().filter(|_| !page.newer).map(|message| message.key);
+        let whole = |key: i64| Some(key) != last || !busy;
+        let mut asked = false;
+        for part in page.messages.chunks(graph::PAGE) {
+            let new = |key: &i64| held(&self.work).get(key).is_none_or(|(_, all)| !all && whole(*key));
+            let keys: Vec<i64> = part.iter().map(|message| message.key).skip_while(|key| !new(key)).collect();
+            if keys.is_empty() {
+                continue;
+            }
+            let ids: Vec<String> = {
+                let store = self.graph()?.store();
+                let id = |key: &i64| graph::node_id(&store.conn, *key).and_then(|id| store.origin(&id)).map(|origin| origin.unwrap_or_default().1);
+                keys.iter().map(id).collect::<Result<_, _>>().map_err(text)?
+            };
+            let mut found = self.team.ask(&computer, async |team| team.work(&computer, &there, &ids[0]).await)?;
+            asked = true;
+            let mut known = held(&self.work);
+            if known.len() > MOST_WORK {
+                known.clear();
+            }
+            for (key, id) in keys.into_iter().zip(&ids) {
+                let work = found.iter_mut().find(|work| work.message == *id).map(std::mem::take).unwrap_or_default();
+                known.insert(key, (their_work(work), whole(key)));
+            }
+        }
+        self.add_work(&mut page);
+        Ok(asked.then_some(page))
+    }
+
+    fn tells_steps(&self, computer: &str) -> Reply<()> {
+        self.team.near().iter().find(|near| near.peer.id == computer).and_then(no_steps).map_or(Ok(()), Err)
+    }
+
+    /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,
+    /// on the computer where the agent ran, and nothing keeps it. None when it is no longer there.
+    pub fn output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
+        let (origin, record) = {
+            let store = self.graph()?.store();
+            (store.origin(owner).map_err(text)?, steps::record(&store.conn, owner).map_err(text)?)
+        };
+        if let Some((computer, there)) = origin {
+            self.tells_steps(&computer)?;
+            return self.team.ask(&computer, async |team| team.output(&computer, &there, step).await);
+        }
+        record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn steps_there(&self, computer: &str, message: &str) -> Reply<Option<Vec<graph::Step>>> {
+        self.tells_steps(computer)?;
+        let steps = self.team.ask(computer, async |team| team.steps(computer, message).await)?;
+        Ok(steps.map(|steps| steps.into_iter().take(MOST_STEPS).map(steps::checked).collect()))
+    }
+
+    /// What the agent did before a message, in its order. Most of it is read from the agent's transcript now, because the
+    /// graph does not keep it. The computer where the agent ran does that.
+    pub fn steps(&self, message: i64) -> Reply<Steps> {
+        let (stretch, known, files, origin) = {
+            let store = self.graph()?.store();
+            let origin = graph::node_id(&store.conn, message).ok().map(|id| store.origin(&id)).transpose().map_err(text)?.flatten();
+            let files = graph::owner(&store.conn, message).and_then(|owner| graph::files(&store.conn, &owner)).map_err(text)?;
+            (steps::stretch(&store.conn, message).map_err(text)?, graph::changed(&store.conn, message).map_err(text)?, files, origin)
+        };
+        let theirs = origin.map(|(computer, there)| self.steps_there(&computer, &there));
+        let (read, note) = match theirs.or(stretch.map(|stretch| stretch.steps().map_err(|e| format!("The rest could not be read: {e}")))) {
+            Some(Ok(Some(steps))) if steps.is_empty() && known.is_empty() => (steps, Some("The transcript says nothing more about this time.".into())),
+            Some(Ok(Some(steps))) => (steps, None),
+            Some(Ok(None)) | None => (Vec::new(), Some("The rest can no longer be read, because the agent's transcript is gone or was rewritten.".into())),
+            Some(Err(why)) => (Vec::new(), Some(why)),
+        };
+        Ok(Steps { steps: steps::merge(read, known, &files), note })
+    }
+
+    /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent
+    /// ran. None when that is gone.
+    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<Picture>>> {
+        let (place, origin) = {
+            let store = self.graph()?.store();
+            let id = graph::node_id(&store.conn, message).map_err(text)?;
+            (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?)
+        };
+        let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
+        if let Some((_, known)) = held(&self.shown).iter().find(|(key, _)| *key == message) {
+            return Ok(Some(known.clone()));
+        }
+        self.takes_files(&computer)?;
+        let found = attached::received(self.team.ask(&computer, async |team| team.pictures(&computer, &there).await)?);
+        let mut shown = held(&self.shown);
+        shown.push((message, found.clone()));
+        let size = |shown: &[(i64, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
+        while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
+            shown.remove(0);
+        }
+        Ok(Some(found))
+    }
+
+    /// What the person asked in a session, or only from one question on.
+    pub fn questions(&self, session: &str, from: Option<i64>) -> Reply<Vec<Question>> {
+        graph::questions(&self.graph()?.store().conn, session, from).map_err(text)
+    }
+}
+
+/// Why a computer that is online cannot tell what its agents do and did.
+pub(crate) fn no_steps(near: &Near) -> Option<String> {
+    let old = near.link.online() && !near.live.tells_steps;
+    old.then(|| format!("{} has an older AgentMind that cannot show the steps here. Update it there.", near.peer.name))
+}
+
+/// A session from before the graph noted thoughts, steps and turns gets them once, when somebody opens it. The graph is
+/// free for others while its transcript is read.
+pub(crate) fn note_old_work(store: &Mutex<Store>, session: &str) -> crate::agents::Res<()> {
+    let old = steps::unnoted(&held(store).conn, session)?;
+    if let Some(notes) = old.map(|old| old.read()).transpose()?.flatten() {
+        notes.save(&mut held(store))?;
+    }
+    Ok(())
+}
+
+/// What is told of messages comes from the other computer, so it is short and believable.
+fn their_work(mut work: sync::Work) -> sync::Work {
+    let believed = |time: &i64, unit: i64| (0..=7 * 86_400 * unit).contains(time);
+    work.message.clear();
+    work.seconds = work.seconds.filter(|seconds| believed(seconds, 1));
+    work.thought = work.thought.map(|(title, ms, text)| (shown_path(&title).chars().take(80).collect(), ms.filter(|ms| believed(ms, 1000)), text));
+    work
+}
+
+/// The most messages of teammates that `App::work` remembers.
+const MOST_WORK: usize = 20_000;

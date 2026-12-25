@@ -1,0 +1,206 @@
+use super::queue::held_back;
+use super::*;
+use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Blocked, Followup, REFUSED, Way};
+use crate::graph::{Ended, Rights};
+
+#[test]
+fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
+    let short = [0, 950, 999, 1000, 1234, 9949, 9950, 84_210, 999_499, 999_500, 1_234_567, 12_000_000, 999_600_000, 3_000_000_000].map(tokens);
+    assert_eq!(short, ["0", "950", "999", "1k", "1.23k", "9.95k", "9.95k", "84.2k", "999k", "1M", "1.23M", "12M", "1B", "3B"]);
+    assert_eq!([99_960, 100_000, 1_640_000_000, 1_864_947_947, 5_000_000_000_000].map(tokens), ["100k", "100k", "1.64B", "1.86B", "5000B"]);
+    assert_eq!([share(1, 1), share(556, 1000), share(1, 9000), share(0, 0)], ["100.0%", "55.6%", "<0.1%", "0.0%"]);
+    assert_eq!(full(&Window { used: 84_210, size: Some(200_000) }), Some(42));
+    assert_eq!(window(&Window { used: 84_210, size: Some(200_000) }), "Context window: 42% · 84.2k of 200k");
+    assert_eq!([time("2026-01-02 14:00", "2026-01-02"), time("2026-01-01 14:00", "2026-01-02"), time("2026-01-02", "2026-01-02"), time_short("2026-01-01 14:00")], ["14:00", "1 Jan, 14:00", "2 Jan", "14:00"]);
+    assert_eq!([full(&Window { used: 5, size: None }), full(&Window { used: 9, size: Some(3) })], [None, Some(100)]);
+}
+
+#[test]
+fn nobody_loses_work_with_a_worktree_unasked() {
+    let words = |files, commits, branch: Option<&str>| removing(&Left { files, commits, branch: branch.map(String::from) });
+    let after = "This deletes its folder, with the files that git ignores. The session stays.";
+    assert_eq!(words(0, 0, Some("me/a")), format!("All work in it is committed and on another branch. {after}"));
+    assert_eq!(words(1, 2, Some("me/a")), format!("1 file in it is not committed, and it will be lost. 2 commits are on no other branch. They will stay on me/a. {after}"));
+    assert_eq!(words(0, 1, None), format!("1 commit is on no branch, and will be lost. {after}"));
+}
+
+#[test]
+fn a_refusal_reads_as_sentences() {
+    assert_eq!(refusal("codex refused: it was closed"), "Not delivered. Codex refused: it was closed.");
+    assert_eq!([refusal("Try later."), refusal("")], ["Not delivered. Try later.", "Not delivered."]);
+    // It would contradict the reason.
+    assert_eq!(refusal("It waited there for 6 days, and can still arrive."), "It waited there for 6 days, and can still arrive.");
+}
+
+#[test]
+fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
+    let away = |way| Followup {
+        id: 1,
+        text: "hi".into(),
+        from: None,
+        failed: None,
+        sending: way == Way::Leaving,
+        given: None,
+        unsure: false,
+        hidden: false,
+        editable: way == Way::Here,
+        to: Some(("Ben".into(), way)),
+        at: None,
+        until: (way == Way::Here).then(|| "2026-01-31 14:05".into()),
+    };
+    let session = |state| Session { state, agent: Some(Agent::Claude), ..crate::kept::tests::session("a", 0, State::Ready) };
+    let says = |way, state| waits(&away(way), &session(state), "2026-01-30");
+    let (off, on) = (State::Elsewhere, State::Working);
+    assert_eq!(says(Way::Here, off), "Waits until Ben is online, but not longer than 31 Jan, 14:05");
+    assert_eq!([says(Way::Here, on), says(Way::Leaving, on), says(Way::There, on)], ["On its way to Ben", "On its way to Ben", "Waits until Claude is done"]);
+    assert!(says(Way::Leaving, off).starts_with("May have reached Ben") && says(Way::There, off).starts_with("Ben has it. "));
+    assert_eq!(says(Way::There, State::Finished), "Waits until the session is open again");
+    let hidden = Followup { hidden: true, ..away(Way::Leaving) };
+    assert_eq!(waits(&hidden, &session(on), ""), "On its way to Ben. The secret in it is left out for Claude");
+    // The engine refuses to remove the last two.
+    assert_eq!([Way::Here, Way::Leaving, Way::There].map(|way| fixed(&away(way)).map(|(_, remove)| remove)), [None, Some(false), Some(false)]);
+    let secret = Followup { editable: false, ..away(Way::Here) };
+    assert!(fixed(&secret).is_some_and(|(why, remove)| why.contains("secret") && remove));
+
+    let line = |state, queue: &[Followup]| held_back(&session(state), queue, "2026-01-31");
+    let (one, whole) = line(State::Elsewhere, &[away(Way::There), away(Way::Here)]).unwrap();
+    assert_eq!(one, "Waits until it is online");
+    assert!(whole.starts_with("Waits for Ben to come online, until 14:05. "));
+    assert!(line(State::Elsewhere, &[away(Way::Here), away(Way::Here)]).unwrap().1.starts_with("2 wait for Ben to come online, the first until 14:05. "));
+    assert_eq!([line(State::Ready, &[away(Way::Here)]), line(State::Elsewhere, &[away(Way::There)])], [None, None]);
+    let (_, closed) = line(State::Finished, &[away(Way::There), away(Way::There)]).unwrap();
+    assert!(closed.starts_with("2 follow-ups wait until the session is open again. "));
+    let failed = Followup { failed: Some("no".into()), ..away(Way::Here) };
+    assert_eq!(held(&session(State::Elsewhere), &[failed], ""), None, "its row says it");
+}
+
+fn waiting() -> Followup {
+    Followup { id: 1, text: "hi".into(), from: None, failed: None, unsure: false, sending: false, given: None, hidden: false, editable: true, to: None, at: None, until: None }
+}
+
+#[test]
+fn a_reason_is_a_few_words_long() {
+    let short = |why: Blocked| brief(&why.to_string());
+    assert_eq!([short(Blocked::UpdateClaude), short(Blocked::FolderGone)], ["Update Claude Code first", "Its folder is gone"]);
+    assert_eq!([brief(KIRO_ONLY_READ), brief("Ben is offline."), brief(REFUSED)], ["Kiro takes no follow-ups yet", "Ben is offline", "Only possible at that device"]);
+}
+
+#[test]
+fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
+    let session = |why: &str| Session { agent: Some(Agent::Claude), blocked: Some(why.into()), ..crate::kept::tests::session("a", 0, State::Working) };
+    let step = |session: &Session| notice(session).and_then(|notice| notice.step);
+    let missing = session(ADD_ON_MISSING);
+    assert_eq!([step(&missing), step(&session(ADD_ON_OFF)), step(&session(ADD_ON_STARTING))], [Some(Step::AddOn(AddOn::Add)), Some(Step::AddOn(AddOn::SwitchOn)), None]);
+    assert!(sending(&missing).unwrap().unwrap().ends_with("Your follow-up waits until the add-on is there or the session is closed."));
+    // Only its own computer can add it, and a finished session needs none.
+    for (other, says) in [(Session { computer: Some("Ben".into()), ..missing.clone() }, "on Ben"), (Session { state: State::Finished, ..missing.clone() }, "")] {
+        assert!(sending(&other).unwrap_err().contains(says) && step(&other).is_none());
+    }
+    assert!(sending(&Session { goes_on: true, state: State::Finished, ..missing }).unwrap().unwrap().starts_with("Closed. "));
+    assert_eq!(sending(&session("Update it.")), Err("Update it.".into()));
+    // One that starts by itself is no business of the person, until something waits for it. Then it also goes in when a
+    // session is closed, on a teammate's computer too.
+    let starting = session(ADD_ON_STARTING);
+    for session in [Session { computer: Some("Ben".into()), ..starting.clone() }, starting] {
+        assert!(sending(&session).unwrap().unwrap().ends_with("or the session is closed.") && notice(&session).is_none());
+        assert_eq!(held(&session, &[waiting()], "").unwrap().short, "Waits for the add-on");
+    }
+}
+
+#[test]
+fn the_box_says_only_what_changes_what_happens_to_a_message() {
+    let session = |state| Session { state, agent: Some(Agent::Claude), folder: Some("/work/shop".into()), ..crate::kept::tests::session("a", 0, State::Ready) };
+    let waiting = waiting();
+    let short = |session: &Session| notice(session).map(|notice| notice.short);
+    for state in [State::Ready, State::Open, State::Finished, State::Working, State::Looking, State::Unknown] {
+        assert_eq!(short(&session(state)), None, "the page says it above");
+    }
+    assert_eq!([state(&session(State::Open)), state(&session(State::Ready))], ["Open", "Ready"]);
+
+    let on = Session { goes_on: true, rights: Some(Rights::Read), ..session(State::Finished) };
+    assert_eq!(short(&on).unwrap(), "Goes on in shop · Read only");
+    assert_eq!(sending(&on).unwrap().unwrap(), "Closed. Your follow-up starts it again in shop. It can only read files, as before. What needs more is refused.");
+    assert_eq!(waits(&waiting, &on, ""), "Waits until Claude takes it");
+    let app = Session { needs_app: true, ..on.clone() };
+    assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
+    let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
+    assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
+    assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
+
+    let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit { hash: hash.into(), message: "Add the coupon".into(), at: String::new() });
+    assert_eq!(["9f8e7d6 Add the coupon", "0000000 Gone", ""].map(|name| commit_of(&commits, name)), [Some(1), None, None]);
+
+    let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
+    assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
+    let away = Session { computer: Some("Ben".into()), ..asked };
+    assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
+
+    let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
+    let says = |session: &Session, waiting: &[Followup]| held(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
+    let (claude, codex) = (paused(Agent::Claude, Paused::Stopped), Session { goes_on: true, state: State::Finished, ..paused(Agent::Codex, Paused::Stopped) });
+    let one = std::slice::from_ref(&waiting);
+    assert_eq!(says(&paused(Agent::Codex, Paused::Stopped), one), Some(("Write in the session once".into(), Some(Step::OpenIn))));
+    assert_eq!(says(&Session { goes_on: false, ..codex.clone() }, one).unwrap().0, "Waits until it is open");
+    assert_eq!(held(&claude, one, "").unwrap().whole, "You stopped Claude Code. Write in the session once, then this is sent.");
+    assert_eq!(says(&codex, one), Some(("You stopped Codex".into(), Some(Step::Continue))));
+    assert_eq!((says(&codex, &[]), short(&codex)), (None, Some("Goes on in shop".into())), "nothing waits");
+    let error = paused(Agent::Claude, Paused::Error);
+    assert_eq!([state(&error), state(&Session { state: State::Working, ..error.clone() }), state(&Session { agents_working: 1, ..error.clone() })], [BROKE, "Working", "Working"]);
+    assert_eq!([&Session { state: State::Finished, ..error.clone() }, &codex].map(state), [BROKE, "Finished"]);
+    let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
+    assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), Some(Step::Continue))));
+    assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");
+    assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
+    let there = Session { computer: Some("Ben".into()), ..codex };
+    assert_eq!(says(&there, one), Some(("Codex was stopped there".into(), None)));
+}
+
+#[test]
+fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
+    let offline = Session { computer: Some("Ben".into()), ..crate::kept::tests::session("a", 0, State::Elsewhere) };
+    assert!(sending(&offline).unwrap().unwrap().starts_with("Ben is offline."));
+    assert_eq!([notice(&offline).unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
+    let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
+    assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
+    for (agent, why) in [(Agent::Kiro, KIRO_ONLY_READ), (Agent::Cursor, CURSOR_ONLY_READ)] {
+        let takes = |state| sending(&Session { agent: Some(agent), ..crate::kept::tests::session("a", 0, state) });
+        assert_eq!([takes(State::Finished), takes(State::Elsewhere)], [Err(why.into()), Err(why.into())]);
+    }
+    let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
+    assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
+}
+
+#[test]
+fn a_card_says_what_is_asked_before_the_last_message_and_nothing_when_there_is_neither() {
+    let mut session = crate::kept::tests::session("a", 0, State::Ready);
+    session.latest.line = " \n".into();
+    assert_eq!(gist(&session), None);
+    session.latest.line = "Done. ".into();
+    assert_eq!(gist(&session), Some(("Done.", false)));
+    session.needs_you = Some("It asked you a question.".into());
+    assert_eq!(gist(&session), Some(("Asks a question", true)));
+}
+
+#[test]
+fn times_and_projects_read_naturally() {
+    let now = 1_000_000_000;
+    assert_eq!(["Now", "59 min", "23 h", "3 d", "2 mo"], [59, 3599, 86_399, 260_000, 5_300_000].map(|s| ago(now - s, now)));
+    assert_eq!(clock("2026-01-31 14:05", "2026-01-31"), "14:05");
+    assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
+    assert_eq!(["2026-12-25 13:23", "2024-02-29 09:00", ""].map(moment), ["Friday, 25 December 2026 at 13:23", "Thursday, 29 February 2024 at 09:00", ""]);
+    assert_eq!([0, 999, 1_204, 25_638, 1_000_000].map(number), ["0", "999", "1,204", "25,638", "1,000,000"]);
+    assert_eq!([count(1, "file"), count(1_204, "file")], ["1 file", "1,204 files"]);
+    let worked = |seconds, files, commits, steps| worked(seconds, files, commits, steps).unwrap_or_default();
+    assert_eq!([worked(Some(40), 0, 0, false), worked(None, 0, 0, false), worked(None, 0, 0, true)], ["", "", "Worked"]);
+    assert_eq!([worked(Some(40), 0, 0, true), worked(Some(250), 3, 1, true)], ["Worked for 40 s", "Worked for 4 min · 3 files · 1 commit"]);
+    assert_eq!([worked(Some(7230), 0, 0, false), worked(Some(3700), 0, 0, false)], ["Worked for 2 h", "Worked for 1 h 1 min"]);
+    assert_eq!([worked(None, 2, 1, true), worked(Some(0), 1, 0, false)], ["2 files · 1 commit", "1 file"]);
+    assert_eq!([None, Some(900), Some(22_400), Some(80_000), Some(3_900_000)].map(took), ["", "", "22 s", "1 min 20 s", "1 h 5 min"]);
+    let looked = |files, searches| { let (verb, what, rest) = looked(files, searches, false); format!("{verb} {what} {rest}") };
+    assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Read 6 files and searched twice", "Read 1 file ", "Searched 7 times "]);
+    assert_eq!([thinking(true, None), thinking(true, Some(9)), thinking(false, None)], ["Thinking", "Thinking", "Thought"]);
+    assert_eq!([0, 2_810, 65_000].map(|ms| thinking(false, Some(ms))), ["Thought for 1 s", "Thought for 3 s", "Thought for 1 min"]);
+    let end = |at: &str, seconds| ended(&Ended { at: at.into(), seconds }, "2026-01-31");
+    assert_eq!([end("2026-01-31 14:05", Some(250)), end("2026-01-30 14:05", None), end("", Some(6))], ["14:05 · 4 min", "30 Jan, 14:05", "6 s"]);
+    assert_eq!(["shop", "me/shop", "me/shop"], ["local/shop", "github.com/me/shop", "me/shop"].map(project));
+}

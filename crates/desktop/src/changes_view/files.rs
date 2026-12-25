@@ -1,7 +1,8 @@
 //! The list of changed files with a field to search in it: beside the lines, or in a menu to jump to one.
 
 use super::read::Shown;
-use super::{about, counts, folder};
+use super::drawn::about;
+use super::{counts, folder};
 use crate::theme;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath, h_flex, tooltip::Tooltip};

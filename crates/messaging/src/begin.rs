@@ -1,0 +1,112 @@
+//! Tasks that start, and sessions that go on in a copy.
+
+use super::queue::{check, enqueue, may_choose, named};
+use super::{Agent, Blocked, Homes, Res, agents, is_id, opencode};
+use agentmind::models::Choice;
+use agentmind::store::Store;
+use agentmind::team::Peer;
+use agentmind::turns;
+use agentmind::turns::Rights;
+use rusqlite::OptionalExtension;
+use std::path::{Path, PathBuf};
+
+/// What a teammate gets for a finished session that only its person may start again.
+pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
+
+/// Whether a teammate's follow-up may start a finished session again: only where it is known that the session then has no
+/// full access, because nobody is beside it. An open session takes what teammates write.
+pub(super) fn may_start(store: &Store, agent: Agent, session: &str) -> Res<bool> {
+    Ok(match agent {
+        // It goes on in a mode that AgentMind chose or knows, see `claude::go_on`.
+        Agent::Claude => true,
+        Agent::Codex => held_back(turns::rights(&store.conn)?.get(session)),
+        _ => false,
+    })
+}
+
+fn held_back(rights: Option<&Rights>) -> bool {
+    rights.is_some_and(|rights| *rights != Rights::Full)
+}
+
+/// The sessions of Codex that no teammate starts again, the newest first, so that nobody writes to one in vain.
+// shortcut: only 200, because every teammate asks every few seconds. An older one refuses after the sending.
+pub fn refuses(store: &Store) -> Res<Vec<String>> {
+    let rights = turns::rights(&store.conn)?;
+    let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
+    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let refused = all.into_iter().filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
+    Ok(refused.map(|(session, _)| session).take(200).collect())
+}
+
+/// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
+/// knows, because another device can ask for this. It can also make up the `choice`.
+pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
+    start_for(data, agent, &known_project(store, cwd)?, None, text, choice)
+}
+
+/// Starts a new session in any folder. Never with one that another device names.
+pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+    start_for(data, agent, folder, None, text, choice)
+}
+
+fn start_for(data: &Path, agent: Agent, folder: &Path, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+    check(text)?;
+    choice.check()?;
+    agentmind::modes::check(agent, choice.mode.as_deref())?;
+    match agent {
+        Agent::Claude => agents::start_claude(data, folder, None, sender, text, choice),
+        Agent::Codex => agents::start_codex(folder, None, text, choice),
+        _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
+    }
+}
+
+/// Like `start`, for another computer in the team. The agent is told who sent the task.
+pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+    may_choose(store, sender, choice)?;
+    let (text, told) = named(store, "Task", sender, text)?;
+    // What the person sent from another computer of theirs may read what one typed here may.
+    let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
+    start_for(data, agent, &known_project(store, cwd)?, sender, &text, choice)
+}
+
+/// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
+pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
+    check(text)?;
+    let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // The task would begin without it.
+    if agent == Agent::Claude && !has_transcript(store, session)? {
+        return Err(Blocked::TranscriptGone.into());
+    }
+    match agent {
+        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &Choice::default()),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::OpenCode => {
+            let copy = opencode::fork(&homes.opencode, session, None)?;
+            // Through the queue, so an answer that gets lost makes no second copy.
+            enqueue(store, &copy, text)?;
+            Ok(copy)
+        }
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot fork a session of this agent.".into()),
+    }
+}
+
+/// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.
+pub fn has_transcript(store: &Store, session: &str) -> Res<bool> {
+    let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+    let paths = stmt.query_map([session], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(paths.iter().map(Path::new).any(|path| path.file_stem().is_some_and(|name| name == session) && path.exists()))
+}
+
+pub(super) fn known_project(store: &Store, cwd: &str) -> Res<PathBuf> {
+    let folder = Path::new(cwd);
+    let real = folder.canonicalize().ok().filter(|p| p.is_dir()).ok_or("That folder does not exist on this computer.")?;
+    let mut stmt = store.conn.prepare("SELECT DISTINCT cwd FROM source")?;
+    for known in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        if Path::new(&known?).canonicalize().is_ok_and(|p| p == real) {
+            return Ok(folder.to_path_buf());
+        }
+    }
+    Err("No agent has worked in that folder yet, so AgentMind will not start one there.".into())
+}

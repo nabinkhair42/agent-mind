@@ -2,37 +2,37 @@
 //! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
 //! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
 
+mod choice;
 pub mod chooser;
 mod looks;
+mod pieces;
 mod queue;
+mod send;
+
+use choice::{mode_rows, rows};
+use chooser::{Chooser, Target};
+pub use pieces::{field, known, problem, send_button, shelf, tipped, writing};
+use pieces::{hint, outline, outside, ring, small_button};
+use queue::Lift;
 
 use super::model_menu;
-use super::popup::{Opener, Opens, Row};
+use super::popup::{Opener, Opens};
 use super::parts::{self, Tone};
 use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_menu};
-use chooser::{Chooser, Target};
-use queue::Lift;
 use crate::theme;
-use agentmind_desktop::app::{Choice, Followup, Mode, Model, Modes, Reply, Usage, from_computer};
-use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
+use agentmind_desktop::app::{Followup, Model, Modes, Reply, Usage};
+use agentmind_desktop::drafts::{Look, Pending};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::settings::change_add_on;
-use agentmind_desktop::task::{Picked, works_with};
+use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Step};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::progress::ProgressCircle;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
-const HOLD: Duration = Duration::from_secs(10);
 
 /// How long a turn has to end after a stop. One that still runs then can be stopped again.
 const STOPS: Duration = Duration::from_secs(10);
@@ -184,37 +184,6 @@ impl Composer {
         cx.notify();
     }
 
-    fn ask_models(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let backend = self.shared.backend.clone();
-        self.asking = cx.spawn(async move |this, cx| {
-            let models = cx.background_spawn(async move { backend.session_models(&id) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.models = Some(models);
-                cx.notify();
-            });
-        });
-    }
-
-    fn ask_modes(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let (backend, asked) = (self.shared.backend.clone(), id.clone());
-        self.asking_modes = cx.spawn(async move |this, cx| {
-            // Without an answer nothing is known, and then nothing stands there.
-            let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                this.shared.drafts().is_in(&id, modes.now.as_ref());
-                this.modes = Some(modes);
-                cx.notify();
-            });
-        });
-    }
-
-    /// The mode that the person chose and that the session is not in yet.
-    fn mode(&self) -> Option<Mode> {
-        self.shared.drafts().mode(&self.session.as_ref()?.id, self.modes.as_ref())
-    }
-
     /// Which turn runs, as the live line has it.
     pub fn works(&mut self, turn: Option<String>, cx: &mut Context<Self>) {
         if self.turn != turn {
@@ -242,11 +211,6 @@ impl Composer {
             });
         })
         .detach();
-    }
-
-    /// The model that the person chose and that the session does not show yet.
-    fn picked(&self) -> Option<Picked> {
-        self.shared.drafts().chosen(&self.session.as_ref()?.id, self.models.as_ref())
     }
 
     fn id(&self) -> Option<String> {
@@ -342,263 +306,6 @@ impl Composer {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// The follow-up whose text is in the box.
-    fn edited(&self) -> Option<i64> {
-        self.shared.drafts().edits.get(&self.session.as_ref()?.id).map(|edit| edit.followup)
-    }
-
-    /// Nobody may take the follow-up that is being edited, nor one behind it.
-    fn hold(&mut self, cx: &mut Context<Self>) {
-        let Some((id, followup)) = self.id().zip(self.edited()) else {
-            self.holding = Task::ready(());
-            return;
-        };
-        let backend = self.shared.backend.clone();
-        self.holding = cx.spawn(async move |_, cx| {
-            loop {
-                let (backend, id) = (backend.clone(), id.clone());
-                // When it cannot be held it can go out meanwhile, and then the box says so.
-                let _ = cx.background_spawn(async move { backend.hold_followup(&id, followup, true) }).await;
-                cx.background_executor().timer(HOLD).await;
-            }
-        });
-    }
-
-    fn start_editing(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        if self.edited() == Some(followup) {
-            return self.focus(window, cx);
-        }
-        let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
-        {
-            let mut drafts = self.shared.drafts();
-            if drafts.edits.get(&id).is_some_and(|edit| edit.changed()) {
-                drafts.trouble(&id, "Save or cancel your change first.".into());
-                return cx.notify();
-            }
-            let was = drafts.sentence(&text);
-            drafts.edits.insert(id.clone(), Edit { followup, whole: text, now: was.clone(), was });
-            drafts.forgive(&id);
-        }
-        self.hold(cx);
-        self.fill(window, cx);
-        self.focus(window, cx);
-        cx.notify();
-    }
-
-    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let edit = {
-            let mut drafts = self.shared.drafts();
-            drafts.forgive(&id);
-            drafts.edits.remove(&id)
-        };
-        if let Some(edit) = edit {
-            let backend = self.shared.backend.clone();
-            cx.background_spawn(async move { backend.hold_followup(&id, edit.followup, false) }).detach();
-        }
-        self.hold(cx);
-        self.fill(window, cx);
-        self.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. With `at_once` the text
-    /// goes into the running turn.
-    fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.chooser.read(cx).whole(cx);
-        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding()) else { return };
-        let named = self.chooser.read(cx).named(cx);
-        let edit = self.shared.drafts().edits.get(&id).cloned();
-        if let Some(edit) = edit {
-            if text == edit.was {
-                return self.stop_editing(window, cx);
-            }
-            return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
-        }
-        let choice = Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() };
-        let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
-        self.fill(window, cx);
-        self.shared.save_drafts(cx);
-        cx.emit(Did::Left);
-        cx.notify();
-        if first {
-            self.bring(id, window, cx);
-        }
-    }
-
-    /// Brings the texts that left the box to the queue, one after the other. It goes on when this page or the window closes.
-    fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let shared = self.shared.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let Some((text, named, at_once, choice)) = shared.drafts().next(&id) else { return };
-                let (backend, to) = (shared.backend.clone(), id.clone());
-                let answer = cx
-                    .background_spawn(async move {
-                        let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
-                        let queued = backend.send(&to, &whole, &choice)?;
-                        // It is safe in the queue now. What cannot go at once waits like any other.
-                        let late = if at_once { backend.send_now(&to, queued).err() } else { None };
-                        Ok::<_, String>((queued, whole, late))
-                    })
-                    .await;
-                let refused = answer.is_err();
-                {
-                    let mut drafts = shared.drafts();
-                    match answer {
-                        Ok((queued, whole, late)) => {
-                            drafts.queued(&id, queued, &whole);
-                            if let Some(why) = late {
-                                drafts.trouble(&id, format!("It waits, because it could not be sent now. {}", words::plainly(&why)));
-                            }
-                        }
-                        Err(why) => drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why))),
-                    }
-                }
-                let _ = cx.update(|_, cx| shared.save_drafts(cx));
-                let _ = this.update_in(cx, |this, window, cx| {
-                    if refused && this.id().as_ref() == Some(&id) {
-                        this.refill(window, cx);
-                    }
-                    cx.emit(Did::Sent);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
-    fn reword(&mut self, id: String, edit: Edit, named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
-        self.shared.drafts().edits.remove(&id);
-        self.hold(cx);
-        self.fill(window, cx);
-        if let Some(shown) = self.all.iter_mut().find(|f| f.id == edit.followup) {
-            shown.text = edit.now.clone();
-        }
-        cx.emit(Did::Read);
-        let (backend, to, new, back) = (self.shared.backend.clone(), id.clone(), edit.now.clone(), edit.clone());
-        let ask = move || {
-            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?)?;
-            // Without this answer it ends a little later.
-            let _ = backend.hold_followup(&to, edit.followup, false);
-            Ok(())
-        };
-        let refused = move |shared: &Shared| {
-            let mut drafts = shared.drafts();
-            let another = drafts.edits.contains_key(&id);
-            if another {
-                drafts.give_back(&id, &back.now);
-            } else {
-                drafts.edits.insert(id, back);
-            }
-        };
-        self.hand_over("Your change was not saved.", window, cx, ask, |_, _, _| {}, refused);
-    }
-
-    fn send_again(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let backend = self.shared.backend.clone();
-        self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {}, |_| {});
-        self.pressed = followup;
-    }
-
-    fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let backend = self.shared.backend.clone();
-        self.hand_over("It waits, because it could not be sent now.", window, cx, move || backend.send_now(&id, followup), |_, _, _| {}, |_| {});
-        self.pressed = followup;
-    }
-
-    /// Lets a queue go on that stopped with its agent.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let backend = self.shared.backend.clone();
-        self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
-        self.pressed = 0;
-    }
-
-    fn ask_to_remove(&self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let this = this.clone();
-            parts::asking_to_lose(alert, "Remove this follow-up?", "Its text and pictures are gone for good.", "Remove", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.remove(followup, window, cx));
-                true
-            })
-        });
-    }
-
-    fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
-        let (backend, to) = (self.shared.backend.clone(), id.clone());
-        let gone = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.shared.drafts().forget(&id, followup);
-            if this.id().as_ref() != Some(&id) {
-                return;
-            }
-            this.all.retain(|f| f.id != followup);
-            cx.emit(Did::Read);
-            // Its button is gone too, so the keyboard goes on from the box.
-            if this.open() {
-                this.focus(window, cx);
-            }
-        };
-        self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&to, followup), gone, |_| {});
-    }
-
-    /// The button that was pressed for this follow-up, or for all of them, is at work.
-    fn runs(&self, followup: i64) -> bool {
-        self.is_busy() && self.pressed == followup
-    }
-
-    fn is_busy(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| self.busy.contains(&s.id))
-    }
-
-    /// Asks the engine in the background. `failed` begins the sentence for the person when it refuses, and `refused` puts back
-    /// what must not be lost, also without a window.
-    fn hand_over(
-        &mut self,
-        failed: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        ask: impl FnOnce() -> Result<(), String> + Send + 'static,
-        done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        refused: impl FnOnce(&Shared) + 'static,
-    ) {
-        let Some(id) = self.id() else { return };
-        self.busy.push(id.clone());
-        self.pressed = -1;
-        self.shared.drafts().forgive(&id);
-        cx.notify();
-        let shared = self.shared.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_spawn(async move { ask() }).await;
-            let good = answer.is_ok();
-            if let Err(why) = answer {
-                refused(&shared);
-                shared.drafts().trouble(&id, format!("{failed} {}", words::plainly(&why)));
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(ix) = this.busy.iter().position(|busy| *busy == id) {
-                    this.busy.swap_remove(ix);
-                }
-                if good {
-                    done(this, window, cx);
-                } else if this.id().as_ref() == Some(&id) {
-                    this.refill(window, cx);
-                    this.hold(cx);
-                }
-                // Also after a refusal: the queue on the screen can be out of date.
-                cx.emit(Did::Sent);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Adds the add-on to Claude Code, or switches it on.
     fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().map(|session| add_on(session.as_ref())) else { return };
@@ -639,195 +346,9 @@ impl Composer {
     }
 }
 
-fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
-    let composer = this.read(cx);
-    let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
-    let now = composer.mode().or(modes.now.clone());
-    let this = this.clone();
-    let pick = move |mode: Option<Mode>, cx: &mut App| {
-        this.update(cx, |this, cx| {
-            if let Some(mode) = mode {
-                this.shared.drafts().choose_mode(&id, mode, modes.now.as_ref());
-            }
-            this.shared.save_drafts(cx);
-            cx.notify();
-        });
-    };
-    model_menu::modes(&modes.all, now.as_ref().map(|mode| mode.id.as_str()), None, Rc::new(pick))
-}
-
-fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
-    let composer = this.read(cx);
-    let (Some(session), Some(Ok(models))) = (composer.session.clone(), composer.models.clone()) else { return Vec::new() };
-    let now = composer.picked().unwrap_or_else(|| works_with(&session, &models));
-    let this = this.clone();
-    let pick = move |picked: Picked, cx: &mut App| {
-        this.update(cx, |this, cx| {
-            this.shared.drafts().choose(&session, picked);
-            this.shared.save_drafts(cx);
-            cx.notify();
-        });
-    };
-    model_menu::models(&models, &now, Rc::new(pick))
-}
-
 /// Where the drafts keep why the add-on could not be added. It is old once something else is missing, or nothing.
 fn add_on(session: &Session) -> String {
     format!("{} {}", session.id, session.blocked.as_deref().unwrap_or_default())
-}
-
-/// The tray behind the top edge of the box.
-pub fn shelf(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .occlude()
-        .mx(theme::TRAY_INSET)
-        .pb(theme::OVERLAP)
-        .mb(-theme::OVERLAP)
-        .rounded_t(theme::BUBBLE_RADIUS)
-        .border_1()
-        .border_b_0()
-        .border_color(theme.border)
-        .bg(theme::tray(theme))
-}
-
-/// Around the box when the keyboard is in it, or files are held over it.
-fn outline(cx: &App) -> BoxShadow {
-    BoxShadow { color: cx.theme().ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false }
-}
-
-/// The box that a follow-up or a task is written in.
-pub fn field(ringed: bool, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .w_full()
-        .max_w(theme::MEASURE)
-        // Nothing of the conversation behind it can be clicked through it.
-        .occlude()
-        .p(theme::CLOSE)
-        .rounded(theme::COMPOSER_RADIUS)
-        .bg(theme::composer(theme))
-        .when(ringed, |d| d.shadow(vec![outline(cx)]))
-}
-
-/// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
-/// `open`.
-pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
-    let (field, to, into) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone(), text.clone());
-    let field = field.on_paste(move |item, window, cx| {
-        let sources = if open { chooser::pasted(item) } else { Vec::new() };
-        if sources.is_empty() {
-            return looks::paste(&into, item, window, cx);
-        }
-        // Later, because the text is busy with this key.
-        let to = to.clone();
-        window.defer(cx, move |window, cx| to.update(cx, |chooser, cx| chooser.add(sources, window, cx)));
-        true
-    });
-    field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
-}
-
-/// Why something was not sent, in one line on the tray or above it. All of it comes with the pointer.
-pub fn problem(why: String, cx: &App) -> impl IntoElement {
-    let color = theme::danger(cx.theme());
-    h_flex()
-        .id("send-error")
-        .role(Role::Alert)
-        .h(theme::QUEUE_ROW)
-        .px(theme::NEAR)
-        .gap(theme::CLOSE)
-        .text_size(theme::SMALL)
-        .text_color(color)
-        .child(Icon::new(IconName::CircleAlert).with_size(theme::SMALL_ICON).flex_none())
-        .child(div().flex_1().min_w_0().truncate().child(why.clone()))
-        .tooltip(hint(why.into()))
-}
-
-/// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
-/// complete sentence, for the pointer, when it says more.
-pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> impl IntoElement {
-    let (words, whole) = (words.into(), whole.into());
-    // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
-    let more = whole != words || whole.chars().count() > 70;
-    let line = div().id("known").role(Role::Status).min_w_0().truncate().child(words);
-    line.when(more, |d| outside(d, whole))
-}
-
-/// Whole sentences on hover, on more than one line when they are long.
-fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
-}
-
-/// The same for a part of the box. It stands right above that part, in the middle: at the pointer it would lie over the text.
-fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div> {
-    above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
-}
-
-fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
-    let place = Rc::new(Cell::new(Bounds::default()));
-    let now = place.clone();
-    part.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
-        let (tip, at) = (tip().m(px(0.)).build(window, cx), place.get().top_center() - point(px(0.), theme::TIGHT));
-        cx.new(|_| Outside { tip, at }).into()
-    })
-}
-
-/// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
-/// size of the window, because an empty ring would say that there is room.
-fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
-    let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
-    let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.muted_foreground };
-    let ring = match full {
-        Some(full) => ProgressCircle::new("context").with_size(theme::RING).color(color).value(full as f32).into_any_element(),
-        None => Icon::new(assets::IconName::CircleDashed).with_size(theme::RING).text_color(color).into_any_element(),
-    };
-    let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
-    let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
-    let label = says.iter().map(|says| says.to_string()).chain(used).collect::<Vec<_>>().join(". ");
-    above(div().id("usage").role(Role::Image).aria_label(label).flex_none().child(ring), move || {
-        let says = says.clone();
-        Tooltip::element(move |_, cx| {
-            let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));
-            let window = says.clone().map(|says| v_flex().gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says)).children(full.map(track)));
-            let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
-            v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used)
-        })
-    })
-    .test_support()
-}
-
-struct Outside {
-    tip: AnyView,
-    at: Point<Pixels>,
-}
-
-impl Render for Outside {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(anchored().anchor(Anchor::BottomCenter).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
-    }
-}
-
-/// A button of the box that is only an icon, with its words above it.
-pub fn tipped(words: &'static str, button: impl IntoElement) -> impl IntoElement {
-    outside(div().id(words).flex_none().child(button), words.into())
-}
-
-/// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
-fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
-    parts::small(parts::normal(id, label))
-}
-
-/// The round button at the end of the box. Grey while there is nothing to send, but always a button.
-pub fn send_button(words: &'static str, ready: bool, cx: &App) -> Button {
-    let theme = cx.theme();
-    Button::new("send")
-        .primary()
-        .icon(IconName::ArrowUp)
-        .size(theme::SEND)
-        .rounded(theme::SEND / 2.)
-        .accessibility_label(words)
-        .disabled(!ready)
-        .when(!ready, |b| b.bg(theme::idle(theme)).text_color(theme.muted_foreground))
 }
 
 impl Render for Composer {
@@ -1002,43 +523,4 @@ impl Render for Composer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::updates::Updates;
-    use agentmind_desktop::app::App as Backend;
-    use agentmind_desktop::graph::Latest;
-    use gpui_kit::test::TestWindowExt as _;
-    // The kit has a `test` of its own.
-    use core::prelude::v1::test;
-
-    #[gpui_kit::test]
-    fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
-        let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
-        std::fs::create_dir_all(&data).unwrap();
-        let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
-        // `saving` keeps the drafts of this test out of the person's own folder.
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
-        cx.update(gpui_kit::init);
-        let session = Session {
-            id: "session:a".into(), title: "Count".into(), project: "shop".into(), at: 0, agent: None, computer: None, state: State::Working, needs_you: None,
-            blocked: None, folder: None, worktree: None, latest: Latest::default(), agents_working: 0, queued: 0, failed: None, followup: None, model: None,
-            effort: None, was_open: false, goes_on: false, needs_app: false, joinable: false, paused: None, rights: None,
-        };
-        let (composer, cx) = cx.add_window_view(|window, cx| {
-            let mut composer = Composer::new(shared, window, cx);
-            composer.show(Arc::new(session), window, cx);
-            composer
-        });
-        let mut button = |turn: Option<&str>, text: &str| {
-            composer.update_in(cx, |composer, window, cx| {
-                composer.works(turn.map(String::from), cx);
-                composer.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
-            });
-            cx.run_until_parked();
-            cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
-        };
-        assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Send the follow-up", "Stop the agent", "Send the follow-up"]);
-        assert!(icons::Icons.load("stop.svg").unwrap().is_some());
-        std::fs::remove_dir_all(data).unwrap();
-    }
-}
+mod tests;

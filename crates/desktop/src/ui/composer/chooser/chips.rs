@@ -1,0 +1,65 @@
+//! Files and sessions in the text, as chips.
+
+use super::Chooser;
+use crate::theme;
+use crate::ui::composer::outside;
+use crate::ui::icons;
+use crate::ui::parts::Tone;
+use crate::ui::preview::on_rest;
+use agentmind_desktop::app::clip;
+use agentmind_desktop::drafts::Named;
+use agentmind_desktop::pictures::shown;
+use gpui_kit::*;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::input::{InlineToken, InputToken, Textarea};
+use gpui_kit::component::{ActiveTheme as _, Icon};
+
+/// So many letters of what is sent about a session stand beside the pointer. More would not fit into the window.
+const SHOWN: usize = 1200;
+
+/// Shows the chosen files and sessions as chips in the sentence. For the field they are one letter each, with the words that
+/// the agent reads as their text.
+pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
+    let chooser = chooser.clone();
+    text.token(move |token, _, cx| {
+        let name = token.token().id().clone();
+        let chooser = chooser.read(cx);
+        let (shared, drafts) = (&chooser.shared, chooser.shared.drafts());
+        let (icon, whole, session) = match drafts.named.get(name.as_ref()) {
+            Some(Named::File(path)) => (icon(path), shown(path).unwrap_or(path).to_string().into(), None),
+            Some(Named::Session { id, .. }) => {
+                let session = shared.sessions.borrow().iter().find(|session| session.id == *id).cloned();
+                let icon = icons::agent(session.as_ref().and_then(|session| session.agent));
+                // The task goes on with this one, so the pointer shows what its agent gets.
+                match chooser.told(&drafts, id, &None) {
+                    Some(all) => (icon, format!("Your text ends with:\n{}", clip(&all, SHOWN)).into(), None),
+                    None => (icon, name.clone(), session),
+                }
+            }
+            None => (Icon::new(Lucide::File), name.clone(), None),
+        };
+        let blue = Tone::You.color(cx.theme());
+        let words = theme::on_tint(blue, cx.theme());
+        let chip = InputToken::new(token).icon(icon.text_color(words)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY).text_color(words);
+        let chip = if token.is_selected() { chip } else { chip.bg(theme::tint(blue)) };
+        let chip = div().id("named").h(token.line_height()).flex().items_center().child(chip);
+        match session {
+            Some(session) => on_rest(chip, session, shared.clone(), true),
+            None => outside(chip, whole),
+        }
+    })
+}
+
+/// A chip for these words of the sentence.
+pub(super) fn token(name: &str, what: Option<&Named>) -> InlineToken {
+    let label = match what {
+        Some(Named::File(path)) => shown(path).or(path.trim_end_matches('/').rsplit('/').next()).unwrap_or(path),
+        _ => name.trim_start_matches('@').trim_matches('"'),
+    };
+    InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())
+}
+
+pub(super) fn icon(path: &str) -> Icon {
+    let code = path.rsplit_once('.').is_some_and(|(_, end)| !matches!(end, "md" | "txt" | "pdf" | "csv" | "png" | "jpg" | "svg") && !end.contains('/'));
+    Icon::new(if path.ends_with('/') { Lucide::Folder } else if code { Lucide::FileCode } else { Lucide::File })
+}

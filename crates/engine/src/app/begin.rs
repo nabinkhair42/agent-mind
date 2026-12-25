@@ -1,0 +1,121 @@
+//! What a new task or a follow-up can choose, and how a task, a fork or an edit starts.
+
+use super::work::shown_path;
+use super::{App, Choice, HERE, Mode, Model, Modes, Reply, hide, text, there};
+use crate::graph::Agent;
+use crate::team::give;
+use agentmind::models::is_id;
+use agentmind::store::Store;
+use agentmind::{modes, steps};
+use agentmind_sync::{Delivery, self as sync};
+
+impl App {
+    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
+    /// the first time, and 10 at most here.
+    pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
+        if computer == HERE {
+            return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
+        }
+        Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+    }
+
+    /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
+    /// memory, so the window's thread can call it.
+    pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
+        let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
+        if takes { modes::offered(agent) } else { Vec::new() }
+    }
+
+    /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.
+    pub fn session_modes(&self, session: &str) -> Reply<Modes> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
+            return Ok(modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect()));
+        }
+        crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
+    }
+
+    /// The models that a session can go on with, or a sentence that says why it keeps its own. Can take ten seconds.
+    pub fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return Ok(their_models(self.team.ask(&computer, async |team| team.session_models(&computer, &there).await)?));
+        }
+        crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
+    }
+
+    /// Can take half a minute: the agent has to start before it says which session it is.
+    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
+        if computer != HERE {
+            self.can_go(computer, task)?;
+            let start = async |team: &sync::Team, id: &str| {
+                let given = give(team, &self.folders.data, computer, task).await;
+                let task = given.map_err(|not_given| match not_given {
+                    Delivery::Refused(why) => why,
+                    // An earlier try may have started it, so the next one has to be the same request.
+                    _ => format!("The files of this task did not arrive. {}", sync::RETRY),
+                })?;
+                team.new_task(computer, id, agent.name(), folder, &task, choice).await
+            };
+            let session = self.team.send([computer, folder, task], start)?;
+            return self.graph()?.store().theirs(computer, &session).map_err(text);
+        }
+        // Any folder, because the person at this computer chose it.
+        let folder = there(folder)?;
+        // The reason can repeat what the agent printed.
+        self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
+    }
+
+    /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
+    /// session. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        self.agents.fork(&self.folders, &store, agent, session, at, task).map_err(|e| hide(&text(e)))
+    }
+
+    /// Sends `text` in place of the person's message `at`: that message, its answer and all later ones are gone from the
+    /// session. Returns the id of the session in which it goes on, which may be a new one.
+    pub fn edit(&self, session: &str, at: &str, text: &str, choice: &Choice) -> Reply<String> {
+        if let Some(why) = self.keeps_messages(session) {
+            return Err(format!("This message cannot be changed. {why}."));
+        }
+        let store = Store::open(&self.folders.graph()).map_err(self::text)?;
+        self.agents.edit(&self.folders, &store, session, at, text, choice).map_err(|e| hide(&self::text(e)))
+    }
+
+    /// Why the messages of this session cannot be edited now, for a tooltip. None: they can.
+    pub fn keeps_messages(&self, session: &str) -> Option<&'static str> {
+        const UNKNOWN: Option<&str> = Some("Its transcript is not on this computer");
+        let Ok(graph) = self.graph() else { return UNKNOWN };
+        let path = {
+            let store = graph.store();
+            match (store.owner(session), steps::transcript(&store.conn, session)) {
+                (Ok(Some(_)), _) => return Some("On another device"),
+                (Ok(None), Ok((Some(path), false))) => path,
+                _ => return UNKNOWN,
+            }
+        };
+        match Agent::of_source(&path) {
+            Agent::Copilot => Some("Not in Copilot"),
+            Agent::Antigravity => Some("Not in Antigravity"),
+            Agent::Kiro => Some("Not in Kiro"),
+            Agent::Cursor => Some("Not in Cursor"),
+            Agent::Claude | Agent::Codex | Agent::OpenCode => {
+                self.agents.open(session).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some()).then_some("While it works")
+            }
+        }
+    }
+}
+
+/// The names come from the other computer, like those of `their_folders`, and so do the ids.
+pub(super) fn their_models(models: Vec<Model>) -> Vec<Model> {
+    let short = |name: &str| shown_path(name.trim()).chars().take(100).collect::<String>();
+    let models = models.into_iter().filter(|model| is_id(&model.id)).take(200);
+    let model = |mut model: Model| {
+        model.name = Some(short(&model.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| model.id.clone());
+        model.efforts.retain(|effort| is_id(effort));
+        model.efforts.truncate(20);
+        model.effort = model.effort.filter(|effort| model.efforts.contains(effort));
+        model
+    };
+    models.map(model).collect()
+}

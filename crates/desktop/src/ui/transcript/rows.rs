@@ -1,0 +1,315 @@
+//! What stands in a conversation, row by row.
+
+use super::Transcript;
+use super::drawn::message;
+use crate::theme;
+use crate::ui::live::Following;
+use crate::ui::{Backend, secret};
+use agentmind_desktop::app::{Output, Steps, sender, sent_by, shown_path};
+use agentmind_desktop::drafts::plain;
+use agentmind_desktop::graph::{Kind, Page, Step};
+use agentmind_desktop::live::Now;
+use agentmind_desktop::pictures::split;
+use agentmind_desktop::{BODY, mention, words};
+use gpui_kit::*;
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// A message, or something the agent did before it, which has the key of that message.
+#[derive(Clone, PartialEq, Default)]
+pub struct Row {
+    pub key: i64,
+    pub(super) you: bool,
+    /// The teammate or the agent session that wrote it, when that was not the person here.
+    pub(super) from: Option<SharedString>,
+    pub(super) time: String,
+    pub body: SharedString,
+    /// How many pictures the person sent with it.
+    pub(super) pictures: usize,
+    /// The time below it in full, for the pointer.
+    pub(super) moment: SharedString,
+    /// The message as it was read, so after the secret filter. This is what Copy gives.
+    pub(super) copy: Option<SharedString>,
+    /// The agent's own id of the message, by which a session is cut or copied there.
+    pub(super) at: Option<String>,
+    /// All that the person sent, with the quotes below it. None when the graph has only the beginning.
+    pub(super) asked: Option<SharedString>,
+    /// The words that the person sent, to know them again.
+    pub(super) plain: Option<Arc<str>>,
+    /// The time and length of the turn that ended with this message.
+    pub(super) ended: Option<SharedString>,
+    /// None for the message itself.
+    pub done: Option<Done>,
+}
+
+impl Row {
+    pub(super) fn id(&self) -> (i64, usize) {
+        (self.key, self.done.as_ref().map_or(0, |done| done.n))
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Done {
+    /// Tells the rows before one message apart. The line that opens to all others is 0.
+    pub n: usize,
+    /// How many rows it stands under, which close with it.
+    pub depth: usize,
+    pub what: What,
+    /// Whether it is open, when there is something to open.
+    pub open: Option<bool>,
+    /// What opens below it. For the line this is read when somebody opens it.
+    pub inner: Vec<Row>,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum What {
+    /// "Worked for 4 min", or only a thought. Below others it is "12 earlier steps".
+    Line { label: SharedString, thought: bool },
+    Step(Shown),
+    /// What a thought says, which is the body of its row.
+    Text,
+    /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
+    Printed { asked: SharedString, quiet: SharedString, text: SharedString },
+    Note(SharedString),
+}
+
+/// One step in the words of the window, such as "Changed", "cart.rs" and "in src".
+#[derive(Clone, PartialEq)]
+pub struct Shown {
+    pub(super) kind: Kind,
+    pub(super) runs: bool,
+    pub(super) failed: bool,
+    pub(super) verb: SharedString,
+    pub(super) text: SharedString,
+    pub(super) rest: SharedString,
+    pub(super) took: SharedString,
+    /// The last lines of a failed one.
+    pub(super) last: SharedString,
+    /// The path of the file, as the graph has it.
+    pub(super) file: Option<String>,
+    /// By which what came back is read when somebody opens the step.
+    pub opens: Option<String>,
+}
+
+/// What the agent said last, since the person did.
+pub(super) fn said(rows: &[Row]) -> Vec<&str> {
+    rows.iter().rev().filter(|row| row.done.is_none()).take_while(|row| !row.you).map(|row| row.body.as_str()).collect()
+}
+
+/// What the agent does and says now, as the messages before it look, and the free space at its end.
+pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<&'static str>), view: &Entity<Transcript>, window: &Window, cx: &App) -> (AnyElement, Pixels) {
+    let (drawn, place) = (view.read(cx).drawn.clone(), view.read(cx).drawn.clone());
+    let said = said(rows);
+    let words: Vec<Row> = live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
+    let steps = live.steps(&said);
+    let line = live.line(!steps.is_empty(), view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
+    let steps = (0..steps.len()).map(|ix| message(&steps, ix, names, view, window, cx)).collect::<Vec<_>>();
+    // The steps led to the last words, or came after all of them.
+    let before = if live.picture.told || line.is_none() { words.len().saturating_sub(1) } else { words.len() };
+    let mut texts = (0..words.len()).map(|ix| {
+        let (drawn, text) = (drawn.clone(), message(&words, ix, names, view, window, cx));
+        let text = div().w_full().when(ix < before && ix + 1 == before, |d| d.pb(theme::WIDE)).child(text);
+        text.when(ix == 0, |d| d.on_prepaint(move |bounds, _, _| drawn.borrow_mut().words = Some(bounds.top())))
+    });
+    // The room for Copy and the time is there from the start, so nothing moves when they come.
+    let space = if before == words.len() { theme::CLOSE } else { theme::COPY };
+    let above = texts.by_ref().take(before).collect::<Vec<_>>();
+    let below = v_flex().w_full().when(before < words.len(), |d| d.pb(space)).children(texts);
+    (v_flex().w_full().children(above).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
+}
+
+type Rows = (Vec<Row>, bool, bool);
+
+/// Runs in the background.
+pub(super) fn rows(page: Page) -> Rows {
+    let mut rows = Vec::with_capacity(page.messages.len());
+    for m in page.messages {
+        let you = m.who == "user";
+        let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
+        let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
+        let (pictures, words) = if you { split(body) } else { (0, body) };
+        // Not the quotes that AgentMind put below it.
+        let copy: Option<SharedString> = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
+        let plain = you.then(|| plain(words));
+        let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words))).then(|| words.to_string().into());
+        let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
+        let (files, commits) = (m.files.len(), m.commits.len());
+        let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
+        let line = worked.or_else(|| {
+            let thought = m.thought?;
+            let label = [words::thinking(false, thought.ms), shown_path(&thought.title)].into_iter().filter(|part| !part.is_empty());
+            Some((label.collect::<Vec<_>>().join(" · "), thought.text, true))
+        });
+        rows.extend(line.map(|(label, opens, thought)| {
+            let done = Done { n: 0, depth: 0, what: What::Line { label: label.into(), thought }, open: opens.then_some(false), inner: Vec::new() };
+            Row { key: m.key, done: Some(done), ..Row::default() }
+        }));
+        let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
+        let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
+        rows.push(Row { key: m.key, you, from, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
+    }
+    (rows, page.older, page.newer)
+}
+
+/// What a person wrote.
+pub(super) fn shown(text: &str) -> SharedString {
+    secret::markdown(&mention::told(text)).into()
+}
+
+/// What Copy gives below a message: a person's, or an answer, which is the last thing the agent said before the person did.
+pub(super) fn copied(rows: &[Row], ix: usize) -> Option<&SharedString> {
+    let next = rows[ix + 1..].iter().find(|row| row.done.is_none());
+    rows[ix].copy.as_ref().filter(|_| rows[ix].you || next.is_none_or(|next| next.you))
+}
+
+/// The end of the rows that close with the one at `ix`.
+pub(super) fn under(rows: &[Row], ix: usize) -> usize {
+    let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
+    ix + 1 + rows[ix + 1..].iter().take_while(|row| depth(row) > depth(&rows[ix])).count()
+}
+
+/// The rows of the last message as they were read again. What is open there stays open.
+pub(super) fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
+    if let Some(Done { open: Some(true), inner, what, .. }) = old.first().and_then(|row| row.done.as_ref())
+        && let Some(done) = new.first_mut().and_then(|row| row.done.as_mut())
+        && done.open.is_some()
+    {
+        done.open = Some(true);
+        if done.what == *what {
+            done.inner = inner.clone();
+        }
+        new.splice(1..1, old[1..under(old, 0)].iter().cloned());
+    }
+    new
+}
+
+/// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
+/// Runs in the background.
+pub(super) fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
+    if let ([step], None, true) = (&read.steps[..], &read.note, thought)
+        && step.kind == Kind::Thought
+        && !step.more.is_empty()
+    {
+        return vec![text(key, 1, 1, step)];
+    }
+    let last = 3 * read.steps.len() + 1;
+    let mut rows = steps(key, &read.steps.into_iter().map(|step| Now { step, runs: false }).collect::<Vec<_>>());
+    rows.extend(read.note.map(|note| row(key, last, 1, What::Note(note.into()), Vec::new())));
+    rows
+}
+
+/// Reads what came back from a step, for the row below it. The number after the one of a step is free.
+pub(super) fn printed(key: i64, n: usize, depth: usize, step: String) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
+    move |backend, owner| vec![row(key, n + 1, depth + 1, came_back(backend.output(owner, &step)), Vec::new())]
+}
+
+pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
+    let output = match read {
+        Ok(Some(output)) => output,
+        Ok(None) => return What::Note("It can no longer be read, because the agent's transcript is gone or was rewritten.".into()),
+        Err(why) => return What::Note(why.into()),
+    };
+    let quiet = match &output.text {
+        None => "The agent's transcript does not say what came back.".into(),
+        Some(text) if text.is_empty() => "Nothing came back.".into(),
+        Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
+        Some(_) => String::new(),
+    };
+    What::Printed { asked: output.asked.into(), quiet: quiet.into(), text: output.text.unwrap_or_default().into() }
+}
+
+pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
+    Row { key, done: Some(Done { n, depth, what, open: (!inner.is_empty()).then_some(false), inner }), ..Row::default() }
+}
+
+pub(super) fn text(key: i64, n: usize, depth: usize, thought: &Step) -> Row {
+    Row { body: secret::markdown(&thought.more).into(), ..row(key, n, depth, What::Text, Vec::new()) }
+}
+
+/// A row for each step, and one for many of the same kind. Its number comes from its place, so it stays the same while more
+/// steps follow. Runs in the background.
+pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
+    let one = |depth: usize, ix: usize| {
+        let Now { step, runs } = &steps[ix];
+        let says = (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
+        let mut row = row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect());
+        if let Some(Done { what: What::Step(Shown { opens: Some(_), .. }), open, .. }) = &mut row.done {
+            *open = Some(false);
+        }
+        row
+    };
+    let looks = |now: &Now| matches!(now.step.kind, Kind::Read | Kind::Searched) && !now.step.failed;
+    let changes = |now: &Now| now.step.kind == Kind::Changed && !now.step.failed;
+    let (mut rows, mut from) = (Vec::new(), 0);
+    for run in steps.chunk_by(|a, b| (looks(a) && looks(b)) || (changes(a) && changes(b))) {
+        let all = from..from + run.len();
+        from = all.end;
+        let [Now { step: first, .. }, _, ..] = run else {
+            rows.extend(all.map(|ix| one(1, ix)));
+            continue;
+        };
+        let runs = run.iter().any(|now| now.runs);
+        let names = |kind: Kind| run.iter().filter(|now| now.step.kind == kind).map(|now| now.step.text.as_str()).collect::<HashSet<_>>().len();
+        let (kind, (verb, text, rest)) = if changes(&run[0]) {
+            let more = names(Kind::Changed) - 1;
+            let rest = if more > 0 { format!("and {}", words::count(more, "more file")) } else { String::new() };
+            (Kind::Changed, (words::step(Kind::Changed, runs), name_of(&first.text).0, rest))
+        } else {
+            let searches = run.iter().filter(|now| now.step.kind == Kind::Searched).count();
+            (Kind::Looked, words::looked(names(Kind::Read), searches, runs))
+        };
+        // Agents do these at the same time, so nobody knows how long they took together.
+        let shown = Shown { kind, verb: verb.into(), text: text.into(), rest: rest.into(), ..in_words(&Step::new(kind, ""), runs) };
+        rows.push(row(key, 3 * all.start + 1, 1, What::Step(shown), all.map(|ix| one(2, ix)).collect()));
+    }
+    rows
+}
+
+/// A step in words.
+fn in_words(step: &Step, runs: bool) -> Shown {
+    // "Failed" stands before "running a command".
+    let bare = words::bare(step.kind, &step.text, runs || step.failed);
+    let (text, rest) = match step.kind {
+        _ if bare.is_some() => (bare.filter(|_| step.failed).map(str::to_lowercase).unwrap_or_default(), String::new()),
+        Kind::Read | Kind::Changed => name_of(&step.text),
+        Kind::Committed => (shown_path(&step.text), step.more.clone()),
+        _ => (shown_path(&step.text), String::new()),
+    };
+    let thought = step.kind == Kind::Thought;
+    let verb = match step.kind {
+        Kind::Thought => words::thinking(runs, step.ms),
+        _ if step.failed => "Failed".into(),
+        kind => bare.unwrap_or_else(|| words::step(kind, runs)).into(),
+    };
+    Shown {
+        kind: step.kind,
+        runs,
+        failed: step.failed,
+        verb: verb.into(),
+        text: text.into(),
+        rest: rest.into(),
+        took: if thought { String::new() } else { words::took(step.ms) }.into(),
+        last: if step.failed { step.more.clone() } else { String::new() }.into(),
+        // An agent also "reads" pages on the web.
+        file: (matches!(step.kind, Kind::Read | Kind::Changed) && !step.failed && !runs && !step.text.is_empty() && !step.text.contains("://")).then(|| step.text.clone()),
+        opens: (step.opens() && !runs).then(|| step.id.clone()),
+    }
+}
+
+/// The name of a file, and "in" its folder. An address of a page stays whole.
+fn name_of(path: &str) -> (String, String) {
+    let path = shown_path(path);
+    let split = path.rsplit_once(['/', '\\']).filter(|(folder, name)| !folder.is_empty() && !name.is_empty() && !path.contains("://"));
+    split.map_or((path.clone(), String::new()), |(folder, name)| (name.into(), format!("in {folder}")))
+}
+
+/// Where a thin line joins the icons of the steps: above and below the icon of this row. A row without one has a line
+/// beside it as long as steps follow.
+pub(super) fn joined(rows: &[Row], ix: usize) -> (bool, bool) {
+    let depth = |row: &Row| row.done.as_ref().map_or(0, |done| done.depth);
+    let step = |row: &Row| depth(row) == 1 && !matches!(row.done, Some(Done { what: What::Note(_), .. }));
+    (ix > 0 && depth(&rows[ix - 1]) > 0, rows[ix + 1..].iter().take_while(|row| depth(row) > 0).any(step))
+}

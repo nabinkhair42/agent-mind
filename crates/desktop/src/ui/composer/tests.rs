@@ -1,0 +1,40 @@
+use super::*;
+use crate::ui::updates::Updates;
+use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::graph::Latest;
+use gpui_kit::test::TestWindowExt as _;
+use std::cell::Cell;
+use std::rc::Rc;
+// The kit has a `test` of its own.
+use core::prelude::v1::test;
+
+#[gpui_kit::test]
+fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-stop-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+    // `saving` keeps the drafts of this test out of the person's own folder.
+    let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), starters: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), gone: Rc::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+    cx.update(gpui_kit::init);
+    let session = Session {
+        id: "session:a".into(), title: "Count".into(), project: "shop".into(), at: 0, agent: None, computer: None, state: State::Working, needs_you: None,
+        blocked: None, folder: None, worktree: None, latest: Latest::default(), agents_working: 0, queued: 0, failed: None, followup: None, model: None,
+        effort: None, was_open: false, goes_on: false, needs_app: false, joinable: false, paused: None, rights: None,
+    };
+    let (composer, cx) = cx.add_window_view(|window, cx| {
+        let mut composer = Composer::new(shared, window, cx);
+        composer.show(Arc::new(session), window, cx);
+        composer
+    });
+    let mut button = |turn: Option<&str>, text: &str| {
+        composer.update_in(cx, |composer, window, cx| {
+            composer.works(turn.map(String::from), cx);
+            composer.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
+    };
+    assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Send the follow-up", "Stop the agent", "Send the follow-up"]);
+    assert!(icons::Icons.load("stop.svg").unwrap().is_some());
+    std::fs::remove_dir_all(data).unwrap();
+}

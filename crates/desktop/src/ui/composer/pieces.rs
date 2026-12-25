@@ -1,0 +1,171 @@
+//! The parts that this box shares with the one for a new task.
+
+use super::chooser::Chooser;
+use super::{chooser, looks};
+use crate::theme;
+use crate::ui::parts;
+use agentmind_desktop::app::Usage;
+use agentmind_desktop::words;
+use gpui_kit::*;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The tray behind the top edge of the box.
+pub fn shelf(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .occlude()
+        .mx(theme::TRAY_INSET)
+        .pb(theme::OVERLAP)
+        .mb(-theme::OVERLAP)
+        .rounded_t(theme::BUBBLE_RADIUS)
+        .border_1()
+        .border_b_0()
+        .border_color(theme.border)
+        .bg(theme::tray(theme))
+}
+
+/// Around the box when the keyboard is in it, or files are held over it.
+pub(super) fn outline(cx: &App) -> BoxShadow {
+    BoxShadow { color: cx.theme().ring, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: false }
+}
+
+/// The box that a follow-up or a task is written in.
+pub fn field(ringed: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .max_w(theme::MEASURE)
+        // Nothing of the conversation behind it can be clicked through it.
+        .occlude()
+        .p(theme::CLOSE)
+        .rounded(theme::COMPOSER_RADIUS)
+        .bg(theme::composer(theme))
+        .when(ringed, |d| d.shadow(vec![outline(cx)]))
+}
+
+/// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
+/// `open`.
+pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
+    let (field, to, into) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone(), text.clone());
+    let field = field.on_paste(move |item, window, cx| {
+        let sources = if open { chooser::pasted(item) } else { Vec::new() };
+        if sources.is_empty() {
+            return looks::paste(&into, item, window, cx);
+        }
+        // Later, because the text is busy with this key.
+        let to = to.clone();
+        window.defer(cx, move |window, cx| to.update(cx, |chooser, cx| chooser.add(sources, window, cx)));
+        true
+    });
+    field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
+}
+
+/// Why something was not sent, in one line on the tray or above it. All of it comes with the pointer.
+pub fn problem(why: String, cx: &App) -> impl IntoElement {
+    let color = theme::danger(cx.theme());
+    h_flex()
+        .id("send-error")
+        .role(Role::Alert)
+        .h(theme::QUEUE_ROW)
+        .px(theme::NEAR)
+        .gap(theme::CLOSE)
+        .text_size(theme::SMALL)
+        .text_color(color)
+        .child(Icon::new(IconName::CircleAlert).with_size(theme::SMALL_ICON).flex_none())
+        .child(div().flex_1().min_w_0().truncate().child(why.clone()))
+        .tooltip(hint(why.into()))
+}
+
+/// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
+/// complete sentence, for the pointer, when it says more.
+pub fn known(words: impl Into<SharedString>, whole: impl Into<SharedString>) -> impl IntoElement {
+    let (words, whole) = (words.into(), whole.into());
+    // shortcut: the length stands for the width, measure the real room if a cut sentence has no tooltip.
+    let more = whole != words || whole.chars().count() > 70;
+    let line = div().id("known").role(Role::Status).min_w_0().truncate().child(words);
+    line.when(more, |d| outside(d, whole))
+}
+
+/// Whole sentences on hover, on more than one line when they are long.
+pub(super) fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
+}
+
+/// The same for a part of the box. It stands right above that part, in the middle: at the pointer it would lie over the text.
+pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div> {
+    above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
+}
+
+fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let now = place.clone();
+    part.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
+        let (tip, at) = (tip().m(px(0.)).build(window, cx), place.get().top_center() - point(px(0.), theme::TIGHT));
+        cx.new(|_| Outside { tip, at }).into()
+    })
+}
+
+/// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
+/// size of the window, because an empty ring would say that there is room.
+pub(super) fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
+    let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
+    let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.muted_foreground };
+    let ring = match full {
+        Some(full) => ProgressCircle::new("context").with_size(theme::RING).color(color).value(full as f32).into_any_element(),
+        None => Icon::new(assets::IconName::CircleDashed).with_size(theme::RING).text_color(color).into_any_element(),
+    };
+    let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
+    let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
+    let label = says.iter().map(|says| says.to_string()).chain(used).collect::<Vec<_>>().join(". ");
+    above(div().id("usage").role(Role::Image).aria_label(label).flex_none().child(ring), move || {
+        let says = says.clone();
+        Tooltip::element(move |_, cx| {
+            let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));
+            let window = says.clone().map(|says| v_flex().gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says)).children(full.map(track)));
+            let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
+            v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used)
+        })
+    })
+    .test_support()
+}
+
+struct Outside {
+    tip: AnyView,
+    at: Point<Pixels>,
+}
+
+impl Render for Outside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(anchored().anchor(Anchor::BottomCenter).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
+    }
+}
+
+/// A button of the box that is only an icon, with its words above it.
+pub fn tipped(words: &'static str, button: impl IntoElement) -> impl IntoElement {
+    outside(div().id(words).flex_none().child(button), words.into())
+}
+
+/// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
+pub(super) fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
+    parts::small(parts::normal(id, label))
+}
+
+/// The round button at the end of the box. Grey while there is nothing to send, but always a button.
+pub fn send_button(words: &'static str, ready: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    Button::new("send")
+        .primary()
+        .icon(IconName::ArrowUp)
+        .size(theme::SEND)
+        .rounded(theme::SEND / 2.)
+        .accessibility_label(words)
+        .disabled(!ready)
+        .when(!ready, |b| b.bg(theme::idle(theme)).text_color(theme.muted_foreground))
+}

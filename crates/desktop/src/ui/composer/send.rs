@@ -1,0 +1,272 @@
+//! What happens to the words: sent, changed while they wait, or taken away.
+
+use super::{Composer, Did};
+use crate::ui::{Shared, now, parts};
+use agentmind_desktop::app::{Choice, from_computer};
+use agentmind_desktop::drafts::{Edit, Sessions, whole};
+use agentmind_desktop::words;
+use gpui_kit::*;
+use gpui_kit::component::WindowExt as _;
+use std::time::Duration;
+
+/// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
+const HOLD: Duration = Duration::from_secs(10);
+
+impl Composer {
+    /// The follow-up whose text is in the box.
+    pub(super) fn edited(&self) -> Option<i64> {
+        self.shared.drafts().edits.get(&self.session.as_ref()?.id).map(|edit| edit.followup)
+    }
+
+    /// Nobody may take the follow-up that is being edited, nor one behind it.
+    pub(super) fn hold(&mut self, cx: &mut Context<Self>) {
+        let Some((id, followup)) = self.id().zip(self.edited()) else {
+            self.holding = Task::ready(());
+            return;
+        };
+        let backend = self.shared.backend.clone();
+        self.holding = cx.spawn(async move |_, cx| {
+            loop {
+                let (backend, id) = (backend.clone(), id.clone());
+                // When it cannot be held it can go out meanwhile, and then the box says so.
+                let _ = cx.background_spawn(async move { backend.hold_followup(&id, followup, true) }).await;
+                cx.background_executor().timer(HOLD).await;
+            }
+        });
+    }
+
+    pub(super) fn start_editing(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        if self.edited() == Some(followup) {
+            return self.focus(window, cx);
+        }
+        let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
+        {
+            let mut drafts = self.shared.drafts();
+            if drafts.edits.get(&id).is_some_and(|edit| edit.changed()) {
+                drafts.trouble(&id, "Save or cancel your change first.".into());
+                return cx.notify();
+            }
+            let was = drafts.sentence(&text);
+            drafts.edits.insert(id.clone(), Edit { followup, whole: text, now: was.clone(), was });
+            drafts.forgive(&id);
+        }
+        self.hold(cx);
+        self.fill(window, cx);
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let edit = {
+            let mut drafts = self.shared.drafts();
+            drafts.forgive(&id);
+            drafts.edits.remove(&id)
+        };
+        if let Some(edit) = edit {
+            let backend = self.shared.backend.clone();
+            cx.background_spawn(async move { backend.hold_followup(&id, edit.followup, false) }).detach();
+        }
+        self.hold(cx);
+        self.fill(window, cx);
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. With `at_once` the text
+    /// goes into the running turn.
+    pub(super) fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.chooser.read(cx).whole(cx);
+        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty() && !self.chooser.read(cx).adding()) else { return };
+        let named = self.chooser.read(cx).named(cx);
+        let edit = self.shared.drafts().edits.get(&id).cloned();
+        if let Some(edit) = edit {
+            if text == edit.was {
+                return self.stop_editing(window, cx);
+            }
+            return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
+        }
+        let choice = Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() };
+        let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
+        self.fill(window, cx);
+        self.shared.save_drafts(cx);
+        cx.emit(Did::Left);
+        cx.notify();
+        if first {
+            self.bring(id, window, cx);
+        }
+    }
+
+    /// Brings the texts that left the box to the queue, one after the other. It goes on when this page or the window closes.
+    fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = self.shared.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Some((text, named, at_once, choice)) = shared.drafts().next(&id) else { return };
+                let (backend, to) = (shared.backend.clone(), id.clone());
+                let answer = cx
+                    .background_spawn(async move {
+                        let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
+                        let queued = backend.send(&to, &whole, &choice)?;
+                        // It is safe in the queue now. What cannot go at once waits like any other.
+                        let late = if at_once { backend.send_now(&to, queued).err() } else { None };
+                        Ok::<_, String>((queued, whole, late))
+                    })
+                    .await;
+                let refused = answer.is_err();
+                {
+                    let mut drafts = shared.drafts();
+                    match answer {
+                        Ok((queued, whole, late)) => {
+                            drafts.queued(&id, queued, &whole);
+                            if let Some(why) = late {
+                                drafts.trouble(&id, format!("It waits, because it could not be sent now. {}", words::plainly(&why)));
+                            }
+                        }
+                        Err(why) => drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why))),
+                    }
+                }
+                let _ = cx.update(|_, cx| shared.save_drafts(cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if refused && this.id().as_ref() == Some(&id) {
+                        this.refill(window, cx);
+                    }
+                    cx.emit(Did::Sent);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
+    fn reword(&mut self, id: String, edit: Edit, named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.shared.drafts().edits.remove(&id);
+        self.hold(cx);
+        self.fill(window, cx);
+        if let Some(shown) = self.all.iter_mut().find(|f| f.id == edit.followup) {
+            shown.text = edit.now.clone();
+        }
+        cx.emit(Did::Read);
+        let (backend, to, new, back) = (self.shared.backend.clone(), id.clone(), edit.now.clone(), edit.clone());
+        let ask = move || {
+            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?)?;
+            // Without this answer it ends a little later.
+            let _ = backend.hold_followup(&to, edit.followup, false);
+            Ok(())
+        };
+        let refused = move |shared: &Shared| {
+            let mut drafts = shared.drafts();
+            let another = drafts.edits.contains_key(&id);
+            if another {
+                drafts.give_back(&id, &back.now);
+            } else {
+                drafts.edits.insert(id, back);
+            }
+        };
+        self.hand_over("Your change was not saved.", window, cx, ask, |_, _, _| {}, refused);
+    }
+
+    pub(super) fn send_again(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {}, |_| {});
+        self.pressed = followup;
+    }
+
+    pub(super) fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("It waits, because it could not be sent now.", window, cx, move || backend.send_now(&id, followup), |_, _, _| {}, |_| {});
+        self.pressed = followup;
+    }
+
+    /// Lets a queue go on that stopped with its agent.
+    pub(super) fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
+        self.pressed = 0;
+    }
+
+    pub(super) fn ask_to_remove(&self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let this = this.clone();
+            parts::asking_to_lose(alert, "Remove this follow-up?", "Its text and pictures are gone for good.", "Remove", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.remove(followup, window, cx));
+                true
+            })
+        });
+    }
+
+    fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let (backend, to) = (self.shared.backend.clone(), id.clone());
+        let gone = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.shared.drafts().forget(&id, followup);
+            if this.id().as_ref() != Some(&id) {
+                return;
+            }
+            this.all.retain(|f| f.id != followup);
+            cx.emit(Did::Read);
+            // Its button is gone too, so the keyboard goes on from the box.
+            if this.open() {
+                this.focus(window, cx);
+            }
+        };
+        self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&to, followup), gone, |_| {});
+    }
+
+    /// The button that was pressed for this follow-up, or for all of them, is at work.
+    pub(super) fn runs(&self, followup: i64) -> bool {
+        self.is_busy() && self.pressed == followup
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| self.busy.contains(&s.id))
+    }
+
+    /// Asks the engine in the background. `failed` begins the sentence for the person when it refuses, and `refused` puts back
+    /// what must not be lost, also without a window.
+    pub(super) fn hand_over(
+        &mut self,
+        failed: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        ask: impl FnOnce() -> Result<(), String> + Send + 'static,
+        done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        refused: impl FnOnce(&Shared) + 'static,
+    ) {
+        let Some(id) = self.id() else { return };
+        self.busy.push(id.clone());
+        self.pressed = -1;
+        self.shared.drafts().forgive(&id);
+        cx.notify();
+        let shared = self.shared.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx.background_spawn(async move { ask() }).await;
+            let good = answer.is_ok();
+            if let Err(why) = answer {
+                refused(&shared);
+                shared.drafts().trouble(&id, format!("{failed} {}", words::plainly(&why)));
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(ix) = this.busy.iter().position(|busy| *busy == id) {
+                    this.busy.swap_remove(ix);
+                }
+                if good {
+                    done(this, window, cx);
+                } else if this.id().as_ref() == Some(&id) {
+                    this.refill(window, cx);
+                    this.hold(cx);
+                }
+                // Also after a refusal: the queue on the screen can be out of date.
+                cx.emit(Did::Sent);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
