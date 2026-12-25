@@ -336,7 +336,7 @@ pub fn local_id(tx: &Transaction, folder: &str) -> Result<String> {
 pub(crate) const LATEST_TIME: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')";
 
 /// Longest text kept for one node, in characters.
-const BODY: usize = 8000;
+pub(crate) const BODY: usize = 8000;
 
 /// The only way a node is written, so secrets are removed here, also from what other computers send.
 /// The id is stored as it is: callers must not build one from text that can hold a secret.

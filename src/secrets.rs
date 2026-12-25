@@ -333,9 +333,9 @@ mod tests {
             ("use ", fake("ghp_")),
             ("the header is\nAuthorization: Bearer ", long.clone()),
             ("PASSWORD=", "hunter2hunter2".into()),
-            (r#"{"a": 1, "password": ""#, "two long words".into()),
-            ("the api_key: '", "ab cdefgh ijk".into()),
-            ("Private Key:\n\"", "ab cdefgh ijk".into()),
+            (r#"{"a": 1, "password": ""#, "zebra lamp".into()),
+            ("the api_key: '", "ab1cd2ef3gh4".into()),
+            ("Private Key:\n\"", "ab1cd2ef3gh4".into()),
             ("Cookie: ", format!("a=1; b=2; sid={long}")),
             ("curl -u me:", "abc123".into()),
             ("open postgres://me:", "p@ss/w0rd".into()),
@@ -347,7 +347,7 @@ mod tests {
             let pieces: Vec<&str> = if secret.contains("-----") { vec![&long[..4]] } else { secret.split([' ', ';']).filter(|piece| !piece.is_empty()).collect() };
             for at in (0..=whole.len()).filter(|at| whole.is_char_boundary(*at)) {
                 let shown = unfinished(&whole[..at]);
-                let rest = shown.strip_prefix("First words. ").unwrap_or_default().trim_start_matches(before);
+                let rest = shown.strip_prefix(&format!("First words. {before}")).unwrap_or_default();
                 for piece in &pieces {
                     let begin = &piece[..piece.len().min(4)];
                     assert!(!rest.contains(begin), "{begin:?} of {secret:?} is in {shown:?}");

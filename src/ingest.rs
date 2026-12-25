@@ -725,7 +725,7 @@ fn squeeze(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace() && !"\"'`\\".contains(*c)).collect()
 }
 
-enum Event {
+pub(crate) enum Event {
     Said(&'static str, String),
     Edited(String),
     /// A command that can commit was started, and later ended with this output.
@@ -840,7 +840,7 @@ fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
 }
 
 /// The text of a message or a tool's output, which is either a string or a list of parts.
-fn texts(content: &Value) -> impl Iterator<Item = &str> {
+pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
     content.as_str().into_iter().chain(content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()))
 }
 
@@ -926,7 +926,7 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 /// How many tools a sub-agent waits for after this row, or None once it ended.
-fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
+pub(crate) fn claude_running(row: &Value, before: Option<u32>) -> Option<u32> {
     let content = &row["message"]["content"];
     let count = |kind: &str| content.as_array().into_iter().flatten().filter(|p| p["type"] == kind).count() as u32;
     match row["type"].as_str() {
@@ -1081,7 +1081,7 @@ fn imported(path: &Path, thread: &str) -> Option<bool> {
 }
 
 /// Drops text the tools put into the conversation. `typed` is true when the row says a person wrote it.
-fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> {
+pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> {
     const TOOLS: [&str; 13] = [
         "system-reminder", "task-notification", "browser_instruction", "ide_opened_file", "ide_selection", "command-name",
         "command-message", "command-args", "local-command-stdout", "local-command-stderr", "bash-input", "bash-stdout", "bash-stderr",
