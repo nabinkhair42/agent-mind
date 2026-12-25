@@ -123,8 +123,10 @@ impl Source {
         // Finds out now that this app must not be changed, and not after it was closed.
         let probe = app.join(".agentmind-update");
         fs::create_dir(&probe).and_then(|()| fs::remove_dir(&probe)).map_err(|_| NOT_HERE)?;
-        let _ = fs::remove_dir_all(&stage);
         let unpacked = stage.join("new");
+        for left in [&unpacked, &stage] {
+            let _ = fs::remove_dir_all(left);
+        }
         fs::create_dir_all(&unpacked).map_err(|_| NOT_HERE)?;
         let ready = Ready { version: new.version.clone(), stage, app: app.into() };
 
@@ -198,7 +200,8 @@ impl Ready {
     /// while the old one still runs, also on Windows.
     pub fn install(&self) -> Res<()> {
         let new = self.inside().ok_or("The new version is gone.")?;
-        let old = self.stage.join("old");
+        // Named by its version: on Windows, an agent that still runs the `agentmind` before it keeps that folder there.
+        let old = self.stage.join(VERSION);
         fs::create_dir_all(&old).map_err(|e| e.to_string())?;
         let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut swap = || {
@@ -224,13 +227,25 @@ impl Ready {
     }
 }
 
-/// Whether another, newer AgentMind stands where this one was started from. On a Mac a click on it only brings this one
-/// to the front.
-pub fn replaced(started: SystemTime) -> bool {
-    let changed = |program: &PathBuf| fs::metadata(program).and_then(|file| file.modified()).is_ok_and(|at| at > started);
-    let Some(program) = std::env::current_exe().ok().filter(changed) else { return false };
-    let said = finish(Command::new(program).arg("--version"), TRY_TIME, || {});
-    said.is_ok_and(|said| newer(&String::from_utf8_lossy(&said.stdout), VERSION))
+/// The file that this AgentMind was started from, as it was then.
+#[derive(Clone)]
+pub struct Program(PathBuf, SystemTime);
+
+impl Program {
+    pub fn this() -> Option<Self> {
+        let path = std::env::current_exe().ok()?;
+        let at = fs::metadata(&path).and_then(|file| file.modified()).ok()?;
+        Some(Self(path, at))
+    }
+
+    /// The version of a newer AgentMind that somebody put in its place meanwhile. On a Mac a click on that one only
+    /// brings this one to the front.
+    pub fn replaced(&self) -> Option<String> {
+        fs::metadata(&self.0).and_then(|file| file.modified()).ok().filter(|at| *at != self.1)?;
+        let said = finish(Command::new(&self.0).arg("--version"), TRY_TIME, || {}).ok()?;
+        let version = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        newer(&version, VERSION).then_some(version)
+    }
 }
 
 /// A program that comes with the system, by its full path where that is known.
@@ -390,6 +405,11 @@ mod tests {
         ready.install().unwrap();
         assert!(says(&installed).contains("0.2.0"));
         assert!(installed.join("own.txt").exists() && !ready.stage.exists());
+
+        let mut program = Program(installed.join(INSIDE).join(PROGRAM), SystemTime::UNIX_EPOCH);
+        assert_eq!(program.replaced().as_deref(), newer("0.2.0", VERSION).then_some("0.2.0"));
+        program.1 = fs::metadata(&program.0).unwrap().modified().unwrap();
+        assert_eq!(program.replaced(), None, "the same file");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -403,7 +423,7 @@ mod tests {
         }
         // The second step fails: something that is not empty stands where an old part goes.
         let name = if INSIDE.is_empty() { PROGRAM } else { "Contents" };
-        fs::create_dir_all(stage.join("old").join(name).join("in the way")).unwrap();
+        fs::create_dir_all(stage.join(VERSION).join(name).join("in the way")).unwrap();
         let ready = Ready { version: "0.2.0".into(), stage, app: installed.clone() };
         assert!(ready.install().is_err());
         assert!(says(&installed).contains("0.1.0") && installed.join("a").exists());

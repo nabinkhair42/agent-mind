@@ -27,7 +27,7 @@ Still open:
 - **Codex on Linux** does the same, by the report of one person on Fedora ([issue 63257](https://github.com/openai/codex/issues/63257)). OpenAI's own words on it were not found.
 - **A tray icon** with "Open AgentMind" and "Quit AgentMind". The crate `tray-icon` (MIT or Apache-2.0) has Windows, and Linux without GTK through its feature `ksni`. It was not tried together with GPUI.
 - **Quit or go on:** the app may go on without a window only while its icon really shows. Else nobody could open or quit it. KDE shows such icons. GNOME as it comes does not, so there closing goes on to quit.
-- **A second start** opens the window of the first in place of "already running". It needs a small signal between the two starts, and is useful without a tray too.
+- **A second start** opens the window of the first. This is built, see `docs/adr/0008-updates.md`.
 - **Words:** "Closing the window" in Settings, General, says what is true on this computer.
 
 A background service is not proposed: decision 0005 is against it, for the protocol and the installers it needs.

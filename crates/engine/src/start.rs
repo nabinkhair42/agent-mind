@@ -17,7 +17,7 @@ const WAIT: Duration = Duration::from_millis(50);
 
 /// What became of a start.
 pub enum Start {
-    Mine(App),
+    Mine(Box<App>),
     /// The one that runs is as new, and shows itself.
     Theirs,
     /// The one that runs has not closed yet.
@@ -49,13 +49,13 @@ fn start_as(version: &str, folders: &Folders, patience: Duration, open: impl Fn(
     let ask = asked(folders);
     if let Some(app) = open(folders.clone())? {
         let _ = fs::remove_file(ask); // From a start that gave up.
-        return Ok(Start::Mine(app));
+        return Ok(Start::Mine(app.into()));
     }
     fs::write(&ask, version).map_err(text)?;
     loop {
         if let Some(app) = open(folders.clone())? {
             let _ = fs::remove_file(ask);
-            return Ok(Start::Mine(app));
+            return Ok(Start::Mine(app.into()));
         }
         if !ask.exists() {
             return Ok(Start::Theirs);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes AgentMind.app and a disk image in <target folder>/macos. Signs ad hoc, for this computer only.
+# Makes AgentMind.app, a disk image and the package for updates in <target folder>/macos. Signs ad hoc, for this computer only.
 set -eu
 cd "$(dirname "$0")/../.."
 target=${CARGO_TARGET_DIR:-target}
@@ -29,6 +29,9 @@ plutil -replace LSMinimumSystemVersion -string "$minimum" "$plist"
 codesign --force --sign - --options runtime --identifier local.agentmind.command "$app/Contents/MacOS/agentmind"
 codesign --force --sign - --options runtime "$app"
 codesign --verify --strict --deep "$app"
+
+# What a running AgentMind downloads. Without COPYFILE_DISABLE, a Mac adds files of its own beside each one.
+COPYFILE_DISABLE=1 tar -czf "$out/AgentMind-$version-macos-$(uname -m | sed s/arm64/aarch64/).tar.gz" -C "$out/dmg" AgentMind.app
 
 ln -s /Applications "$out/dmg/Applications"
 dmg=$out/AgentMind-$version-$(uname -m).dmg

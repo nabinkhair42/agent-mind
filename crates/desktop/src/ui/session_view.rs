@@ -297,7 +297,7 @@ impl SessionView {
         badge.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).child(icons::agent(session.agent).with_size(theme::MARK)).into_any_element()
     }
 
-    fn changes_seen(&self, window: &Window) -> bool {
+    pub fn changes_seen(&self, window: &Window) -> bool {
         if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
     }
 

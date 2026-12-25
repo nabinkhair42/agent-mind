@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds AgentMind for Windows on a Mac, without Microsoft's build tools, and puts it into a zip for a test.
+# Builds AgentMind for Windows on a Mac, without Microsoft's build tools, and puts it into a zip for a test and a package
+# for updates.
 # The window library compiles its shaders with Microsoft's fxc.exe. A patched copy lets Windows do that when the app starts.
 # Usage: on-mac.sh <folder of llvm-mingw, from github.com/mstorsjo/llvm-mingw>
 set -eu
@@ -38,6 +39,7 @@ mkdir "$app/claude-mod"
 cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks "$app/claude-mod/"
 cp LICENSE packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
 version=$(cargo pkgid -p agentmind-desktop)
-zip=$out/AgentMind-${version##*[#@]}-x64.zip
-(cd "$out" && zip -qr -X "$zip" AgentMind)
+version=${version##*[#@]}
+zip=$out/AgentMind-$version-x64.zip
+(cd "$out" && zip -qr -X "$zip" AgentMind && COPYFILE_DISABLE=1 tar -czf "AgentMind-$version-windows-x86_64.tar.gz" AgentMind)
 echo "$zip"
