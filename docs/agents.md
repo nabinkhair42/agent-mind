@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither was Kiro: its part comes from public source code. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro and Cursor: their parts come from public source code. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -15,6 +15,8 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | Kiro's editor, and version 3 of its command line | `~/.kiro/sessions/<hash>/sess_<id>/messages.jsonl` | the folder's name |
 | Kiro's sub-agents | `sub-executions/<id>.jsonl` in the folder of the session | the name of the session's folder |
 | Kiro's command line, version 2 | `~/.kiro/sessions/cli/<id>.jsonl` | the file name |
+| Cursor's editor and command line | `~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl`, in older versions `agent-transcripts/<id>.jsonl` | the file name |
+| Cursor's sub-agents | `subagents/<id>.jsonl` in the folder of the session | the name of the session's folder |
 
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `KIRO_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
 
@@ -72,6 +74,7 @@ Thoughts, steps and turns. AgentMind keeps only that there was a thought, its ti
 | GitHub Copilot | `reasoningText` of `assistant.message`, without a length, tried | `tool.execution_start` and `tool.execution_complete`, which has `success` | An `assistant.message` that asks for no tool, or `abort` |
 | Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
 | Kiro | An `assistant` row with the `operationType` `Reasoning`, from public source code only | `tool_call`, or `toolUse` in version 2. Whether one failed and how long it took is not used, because one source only names it | Not used, for the same reason |
+| Cursor | Not in the transcript | `tool_use`. Nothing says how one ended | A `turn_ended` row, but only after some turns ([CursorDump](https://github.com/lpalbou/CursorDump/tree/492ea3686ba13220564bceb4942e8eac42252c08)), so not used |
 
 - Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
 - A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
@@ -89,6 +92,21 @@ Kiro, **not tried with a real Kiro**. Its maker documents no format. This is wha
 - Known from one source only, so not used: `denied` and `failed` as the `status` of a `tool_call` (a refused edit therefore counts as an edit), user rows that Kiro wrote itself, `pending_interaction` for a session that waits for its person, and `~/.kiro/session-leases/` for one that is open.
 - Not read: sessions of older editors in `globalStorage/kiro.kiroagent`, those of older command lines in `data.sqlite3`, and those in Kiro's cloud.
 
+Cursor, **not tried with a real Cursor**. Its maker documents no format, but says [on its forum](https://forum.cursor.com/t/accessing-the-full-agent-transcript-in-cursor/157311) that the transcripts hold messages, answers and what a tool was asked, and on purpose not what came back. This is what at least two of these readers agree on, unless it says otherwise: [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [AgentsView](https://github.com/kenn-io/agentsview/tree/756fb07af4b263adfc6da8bf140f440d4ac94e7a), [CursorDump](https://github.com/lpalbou/CursorDump/tree/492ea3686ba13220564bceb4942e8eac42252c08), [vibe-replay](https://github.com/tuo-lei/vibe-replay/tree/4bd82afb1d004dea23b2c9e9ac1abaf1447d649d), [cursor-history](https://github.com/S2thend/cursor-history/tree/603bedfca45254eba4e936cdce3170f696b9d8c9), [xurl](https://github.com/Xuanwo/xurl/tree/24eedb2ff2b141b025efa1a1658fd7f3e88cdd01) and [Harness Notes](https://harnessnotes.com/session-transcripts/format?harness=cursor-agent).
+
+- **Cursor is called Grok Build [since 30 November 2026](https://forum.cursor.com/raw/179623).** By CodeBurn alone, the renamed app keeps new chats in `~/.grok/agent-host-daemon/sessions/`, in another format. AgentMind does not read those. If new chats are missing, look there first.
+- The editor and the command line write the same rows, `{"role", "message": {"content": […]}}`, with parts of type `text` and `tool_use`. No row has an id, a time, a model or tokens, and the `id` of a tool is empty. So a message is known by its place in the file.
+- A prompt stands in `<user_query>`, after a `<timestamp>` with the time to the minute. An answer in the graph carries the time of its prompt, as with version 2 of Kiro. Without the tag, the text counts as something that Cursor added.
+- `[REDACTED]` stands for a thought and is left out.
+- The title, folder, model and times are elsewhere. For the command line: `~/.cursor/chats/<hash>/<id>/meta.json`, and the `meta` table of `store.db` beside it. For the editor: the key `composerData:<id>` in the table `cursorDiskKV` of `Cursor/User/globalStorage/state.vscdb`, in the folder where VS Code has its `Code`. Without them the project is "unknown" and the title is the first words. They are looked up when the transcript changes, so a later title shows with the next row.
+- **That database can have [97 GB](https://forum.cursor.com/t/state-vscdb-grew-from-3-1-gb-97-gb-macos/166013).** AgentMind only looks up the one row by its key, never searches it, and reads no message from it.
+- **Opening a closed SQLite database can write beside it, also when it is opened read-only:** with a write-ahead log, SQLite makes a new `-wal` and `-shm`. So without a `-shm`, AgentMind opens it as `immutable`, which makes no file and takes no lock.
+- `store.db` also holds a key for encryption. The query picks two fields, so the key is never read into AgentMind.
+- What sub-agents say is not shown. Their edits and commits count for the session.
+- Nothing says whether a step failed, so a refused edit counts as an edit.
+- Known from one source only, so not used: notices of sub-agents inside `<user_query>`, which therefore show as the person's words, and `CURSOR_DATA_DIR`, which moves the transcripts. Harness Notes alone says that Cursor writes a transcript anew after it compacts. The graph then forgets what the new one lacks.
+- Not read: chats without a transcript, such as older ones, those that are not of an agent, and those of a person who [switched transcripts off](https://docs.grok.com/build/agents-window/hooks); older transcripts in `.txt`; chats on another machine through SSH, WSL or a container; `acp-sessions/`; and those in Cursor's cloud.
+
 ## Live states
 
 | Agent | Source | Tells us |
@@ -97,7 +115,7 @@ Kiro, **not tried with a real Kiro**. Its maker documents no format. This is wha
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
-| Copilot in the terminal, Antigravity, Kiro | nothing is read | they show as Finished |
+| Copilot in the terminal, Antigravity, Kiro, Cursor | nothing is read | they show as Finished |
 
 ### The open page
 
@@ -244,6 +262,8 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 
 **Kiro:** read only. Its documentation says that a session can be active in one process at a time, and a second one is refused ([report](https://github.com/kirodotdev/Kiro/issues/12853)). So an open session cannot be reached. `kiro-cli acp` can go on with a closed one and start new tasks. Neither is built.
 
+**Cursor:** read only. For its command line there was a documented way, which was not tried: `cursor-agent -p --resume <id> "<words>"` in the session's folder. Without `--force` it refuses what would need the person's approval. `agent acp` can pass such questions on, but keeps its sessions [apart from the others](https://harnessnotes.com/session-transcripts/format?harness=cursor-agent). Those pages now lead to [Grok Build](https://docs.grok.com/build/cli/headless-scripting), where the same is `grok -p --resume <id>`, and nothing says whether it can go on with a chat of Cursor. Nothing is documented for a chat of the editor or for one that is open, and [the two do not share their chats](https://forum.cursor.com/t/cursor-cli-and-editor-should-sync/154679).
+
 **Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
 
 - **Always give the mode the first time.** It is `permissionMode` on the newest row that has one, of any type: a row `permission-mode` appears when the person chooses a mode without writing. Without it, sessions in Manual and in Accept edits ran in Auto after a stop and a second resume, which is more than the person allowed. AgentMind never passes `bypassPermissions`: such a session, and one whose mode is not known, goes on in `default`, where it asks before each change.
@@ -349,6 +369,7 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | OpenCode 1 | [`assistant`](https://github.com/sst/opencode/blob/dev/packages/schema/src/v1/session.ts) | `modelID` | `variant` |
 | Copilot | [`session.start`, `session.resume`, `session.model_change`](https://github.com/github/copilot-sdk/blob/main/go/rpc/zsession_events.go) | `selectedModel` or `newModel`; then `model` of `assistant.message` | `reasoningEffort` |
 | Antigravity | nothing known | | |
+| Cursor | none; `lastUsedModel` in `store.db`, or `modelConfig` in the row of the editor | the name | nothing known |
 
 - The name of Claude Code's `effort` field was read in the program of 2.1.352, and the others in public source. None was compared with a real transcript.
 - The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
@@ -370,6 +391,7 @@ Not possible, and the window says so:
 - **A Claude Code session that ran in the background before**, so also one that AgentMind continued once: any option beside `--resume` [makes a copy of it](https://code.claude.com/docs/en/agent-view) instead of going on.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
 - **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
+- **Cursor.** AgentMind only reads its sessions.
 
 What surprised:
 
@@ -392,6 +414,7 @@ What surprised:
 | Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The limit of the window is only sent to a running client |
 | Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows nothing |
 | Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
+| Cursor | not in the transcripts. By [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), the numbers in the database of the editor stay 0 | shows nothing |
 
 What would be counted wrongly:
 

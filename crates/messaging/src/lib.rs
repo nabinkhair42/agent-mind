@@ -334,7 +334,7 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
-        Agent::Antigravity | Agent::Kiro => Ok(Vec::new()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Vec::new()),
     }
 }
 
@@ -502,7 +502,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
-        Agent::Codex | Agent::Antigravity | Agent::Kiro => Vec::new(),
+        Agent::Codex | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
     }
 }
 
@@ -824,7 +824,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
                 _ => vscode::send(&homes.vscode, &session.session, key, &text, *now, turns::went_on(&store.conn, &session.session)?, &pictures, choice),
             }
         }
-        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
@@ -908,7 +908,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
             enqueue(store, &copy, text)?;
             Ok(copy)
         }
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot fork a session of this agent.".into()),
     }
 }
 

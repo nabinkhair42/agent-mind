@@ -14,6 +14,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
         Agent::Copilot => "GitHub Copilot",
         Agent::Antigravity => "Antigravity",
         Agent::Kiro => "Kiro",
+        Agent::Cursor => "Cursor",
     })
 }
 
@@ -26,6 +27,7 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
         Agent::Copilot => "Copilot",
         Agent::Antigravity => "Antigravity",
         Agent::Kiro => "Kiro",
+        Agent::Cursor => "Cursor",
     })
 }
 
@@ -130,6 +132,8 @@ fn folder(session: &Session) -> Option<String> {
 
 /// Why no session of Kiro takes a follow-up, open or not.
 pub const KIRO_ONLY_READ: &str = "Kiro takes no follow-ups yet. It lets only one program use a session.";
+/// The same for Cursor.
+pub const CURSOR_ONLY_READ: &str = "Cursor takes no follow-ups from here yet.";
 
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
@@ -189,6 +193,9 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);
     if session.agent == Some(Agent::Kiro) {
         return Err(KIRO_ONLY_READ.into());
+    }
+    if session.agent == Some(Agent::Cursor) {
+        return Err(CURSOR_ONLY_READ.into());
     }
     Ok(Some(match (session.state, &session.blocked) {
         (State::Finished, _) if session.needs_app => "It goes on in VS Code. Your follow-up waits until VS Code is open.".into(),
@@ -562,6 +569,7 @@ pub fn state(session: &Session) -> &str {
             Some(Agent::Copilot) => "Copilot does not answer",
             Some(Agent::Antigravity) => "Antigravity does not answer",
             Some(Agent::Kiro) => "Kiro does not answer",
+            Some(Agent::Cursor) => "Cursor does not answer",
             None => "Its agent does not answer",
         },
         // It never says whether it is busy.
@@ -886,8 +894,10 @@ mod tests {
         assert_eq!([notice(&offline).unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
         let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
         assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
-        let kiro = |state| sending(&Session { agent: Some(Agent::Kiro), ..crate::kept::tests::session("a", 0, state) });
-        assert_eq!([kiro(State::Finished), kiro(State::Elsewhere)], [Err(KIRO_ONLY_READ.into()), Err(KIRO_ONLY_READ.into())]);
+        for (agent, why) in [(Agent::Kiro, KIRO_ONLY_READ), (Agent::Cursor, CURSOR_ONLY_READ)] {
+            let takes = |state| sending(&Session { agent: Some(agent), ..crate::kept::tests::session("a", 0, state) });
+            assert_eq!([takes(State::Finished), takes(State::Elsewhere)], [Err(why.into()), Err(why.into())]);
+        }
         let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
         assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
     }
