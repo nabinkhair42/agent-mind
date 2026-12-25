@@ -63,7 +63,8 @@ impl Composer {
         let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy();
         let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
         let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
-        let (open, edited) = (self.unfolded.contains(&id), self.edited() == Some(id));
+        let (editable, edited) = (followup.editable, self.edited() == Some(id));
+        let open = !editable && self.unfolded.contains(&id);
         let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
         let waits = match &self.session {
             _ if edited => "Not sent while you edit it".to_string(),
@@ -101,7 +102,8 @@ impl Composer {
             .min_w_0()
             .py_0()
             .px(theme::TIGHT)
-            .aria_expanded(open)
+            // One that can be changed opens in the box. The others unfold.
+            .when(!editable, |button| button.aria_expanded(open))
             .accessibility_label(format!("{says}{from}, {place}: {}{said} {}", if picture.is_some() && said != "Picture" { "Picture, " } else { "" }, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
             .child(
                 v_flex()
@@ -115,7 +117,10 @@ impl Composer {
                     // The mark says it too.
                     .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{waits}.")))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if editable {
+                    return this.start_editing(id, window, cx);
+                }
                 match this.unfolded.iter().position(|open| *open == id) {
                     Some(ix) => drop(this.unfolded.remove(ix)),
                     None => this.unfolded.push(id),
@@ -150,7 +155,7 @@ impl Composer {
         };
         let removable = fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
         let (no_edit, no_remove) = (dimmed("no-edit", assets::IconName::Pencil), dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable));
-        let edit = followup.editable.then(|| {
+        let edit = editable.then(|| {
             act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });
         let remove = removable.then(|| {

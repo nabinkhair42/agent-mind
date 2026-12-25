@@ -335,6 +335,9 @@ impl Composer {
 
     fn start_editing(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
+        if self.edited() == Some(followup) {
+            return self.focus(window, cx);
+        }
         let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
         {
             let mut drafts = self.shared.drafts();
