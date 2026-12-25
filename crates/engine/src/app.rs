@@ -17,6 +17,8 @@ use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 use agentmind::turns;
+use agentmind::usage;
+pub use agentmind::usage::{Tokens, Totals, Usage, Window};
 use agentmind::worktree;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
@@ -105,6 +107,8 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+    /// None when its agent writes down no tokens, or not yet.
+    pub usage: Option<Usage>,
     /// The id of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
 }
@@ -360,8 +364,16 @@ impl App {
             commits: graph::commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
             queue: self.agents.queue(&store, session).map_err(text)?,
+            usage: usage::of(&store.conn, session).map_err(text)?,
             computer,
         })
+    }
+
+    /// The tokens of all sessions, today and on the `days` - 1 days before.
+    pub fn usage(&self, days: u32) -> Reply<Totals> {
+        let store = self.graph()?.store();
+        let apart = apart(&store.computers().map_err(text)?, &store.removed().map_err(text)?, &self.team.near());
+        usage::totals(&store.conn, days, |n| apart.contains(&n)).map_err(text)
     }
 
     /// How much a session changed. None when its folder has nothing to compare.

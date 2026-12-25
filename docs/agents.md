@@ -364,6 +364,33 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | Copilot in VS Code | Yes, for each message: a message in `chat/pendingMessageSet` [can name its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts). AgentMind names none, and that leaves the model as it is: the protocol's text speaks of the host's default, but [the host of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) changes the model only when a message names one. Read in its source, not tried. |
 | Copilot in the terminal | Its SDK has `session.model.switchTo` and `session.model.setReasoningEffort`, but whether they reach a session that a person opened was not checked. |
 
+## Tokens
+
+`src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated, and there are no prices. Everything here comes from public source and was tested with made-up rows, never with a real session.
+
+"New input" never includes the cache. "Output" always includes the thinking, which is also kept apart where the agent says it.
+
+| Agent | Where | What to know |
+|---|---|---|
+| Claude Code | `message.usage` of `assistant` rows | `input_tokens` is without the cache. The window size is not in the transcript |
+| Codex | `token_usage_record`, one row for each answer, since 0.153.0. Before that the `token_count` events | `input_tokens` includes both cache numbers, `output_tokens` the reasoning. `model_context_window` is the window size |
+| OpenCode | `tokens` in the data of a message | `input` is without the cache, `output` without the reasoning. No window size |
+| Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The limit of the window is only sent to a running client |
+| Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows nothing |
+| Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
+
+What would be counted wrongly:
+
+- **Claude Code writes one answer as several rows**, one for each part, all with the same `message.id` and with numbers that repeat or grow. The largest of each number counts. A resumed or forked session, and a side question in `subagents/`, begin with copies that keep the id; `forkedFrom.sessionId` names the session that they belong to. Other providers behind Claude Code send no `requestId` and can repeat an id, so there the session is part of the key. A resumed copy without `forkedFrom` counts for the session that was read first.
+- **An adviser of Claude Code is missing from the numbers of the answer.** It stands in `usage.iterations` as `advisor_message` with a model of its own.
+- **`token_count` of Codex repeats** when only the limits of the subscription changed. The running total tells whether it is new. A fork and a sub-agent begin with the `token_count` rows of the other thread, but a sub-agent without its records, so these events count only in transcripts from before 0.153.0 and until the first record.
+- **The sums of Copilot are for the whole session.** They count only while there is no record of an answer. A session of an older version that never ended shows nothing.
+- **OpenCode's fork copies messages under new ids** but with their times, which are the key. Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
+
+**The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Only Codex writes down the size, so only its sessions get a percentage. No agent writes down at which point it will compact.
+
+Sources, read on 25 December 2026: [Codex, protocol](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/protocol/src/protocol.rs), [Codex, session state](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/core/src/state/session.rs), [OpenCode, usage](https://github.com/anomalyco/opencode/blob/990ce89a6a615c017e76714a9612e4e5ae9bcf53/packages/core/src/session/usage.ts), [Copilot SDK](https://github.com/github/copilot-sdk/tree/51b960e490c19e8b593c9fc28f1276922f4a0407), and the readers [ccusage](https://github.com/ccusage/ccusage/tree/1e2ec0285d5f380c8960a9f03b8e8480e15494e8), [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [tokscale](https://github.com/junhoyeo/tokscale/tree/7edbf6f87e4290c82f4d1fc0bde7a54b388459cf) and [T3 Code](https://github.com/pingdotgg/t3code/tree/31e4649d991c8a4a2c5b0c465b935e95407c6de0).
+
 ## Forking a session
 
 A fork is a new session that goes on from another one, which stays as it is. AgentMind makes one only when the person sends its first message, for every agent alike, so opening the page costs nothing. Everything here comes from documentation and source, and was run with stand-ins only.

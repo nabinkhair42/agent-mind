@@ -46,12 +46,13 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 9] = [
+static COMMANDS: [Command; 10] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
     // Looking for computers shows this one to the network, so that is left to the button on the page.
     Command { name: "Settings: Computers", also: "preferences connect look for", does: Does::Settings(Page::Computers) },
     Command { name: "Settings: Agents", also: "preferences add-on", does: Does::Settings(Page::Agents) },
     Command { name: "Settings: General", also: "preferences version updates", does: Does::Settings(Page::General) },
+    Command { name: "Settings: Usage", also: "preferences tokens", does: Does::Settings(Page::Usage) },
     Command { name: "Settings: Import", also: "preferences data folder", does: Does::Settings(Page::Import) },
     Command { name: "Settings: Archived sessions", also: "preferences", does: Does::Settings(Page::Archived) },
     Command { name: "Light look", also: "theme", does: Does::Look(Look::Light) },

@@ -11,6 +11,7 @@ use crate::store::{Source, Store, clip, index_later, index_now, load_source, loc
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use crate::turns::{Rights, Turn, Why};
+use crate::usage::Meter;
 use crate::worktree;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
@@ -177,7 +178,7 @@ fn damaged(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Erro
 }
 
 /// For a subagent's transcript, `…/<session>/subagents/…/agent-x.jsonl`, the session that started it.
-fn parent_session(path: &Path) -> Option<String> {
+pub(crate) fn parent_session(path: &Path) -> Option<String> {
     let folder = path.ancestors().find(|a| a.file_name().is_some_and(|n| n == "subagents"))?.parent()?;
     Some(folder.file_name()?.to_string_lossy().into_owned())
 }
@@ -377,6 +378,10 @@ impl Ingester {
         if agent == Agent::Kiro {
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
         }
+        // One from before tokens were counted waits for `usage::fill`, which begins at its start.
+        pass.src.counted |= start == 0;
+        let lead = pass.session.trim_start_matches("session:");
+        let mut meter = if pass.src.counted { Some(Meter::new(&tx, agent, path, lead, pass.subagent)?) } else { None };
         index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
@@ -405,6 +410,9 @@ impl Ingester {
                 live::told(Agent::Claude, &row, true).into_iter().for_each(|did| turn.take(did, live::seconds(at).unwrap_or_default()));
             }
             last_used(agent, &row, &mut used);
+            if let Some(meter) = &mut meter {
+                meter.row(&row, &used);
+            }
             pass.moved(agent, &row);
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
@@ -515,6 +523,9 @@ impl Ingester {
         }
         pass.src.used = Some(used);
         pass.src.noted |= start == 0;
+        if let Some(meter) = meter {
+            meter.save(&tx)?;
+        }
         if agent == Agent::Codex && pass.last.rights.is_none() {
             if start > 0 {
                 pass.last = codex_turns(path, pass.src.offset)?;
@@ -961,11 +972,11 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)"|"subtype":"turn_duration""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)"|"type":"Reasoning""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|abort)""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort)""#).unwrap()
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -1032,7 +1043,7 @@ pub(crate) fn iso(tx: &Transaction, at: &Value) -> rusqlite::Result<String> {
 }
 
 /// The session a transcript belongs to, from its path.
-fn session_id(agent: Agent, plain: &Path) -> String {
+pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
     let folder = |n: usize| plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
     match agent {
         // `session-state/<id>/events.jsonl`
@@ -1064,7 +1075,7 @@ pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// Notes the model and the effort when a row names them.
-fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
+pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
     let d = &row["data"];
     let (model, effort) = match (agent, row["type"].as_str()) {
         (Agent::Claude, Some("assistant")) if row["isSidechain"] != true => (&row["message"]["model"], &row["effort"]),

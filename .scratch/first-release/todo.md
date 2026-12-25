@@ -14,9 +14,9 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Steps and agents of a session on another computer (issue 39) | none, merged | A running session there shows its steps as they come. Steps have plain names, and a command, search or started agent opens to its result. Both computers need the new AgentMind. Left: try it between the Mac and the PC; steps of OpenCode, Antigravity and Kiro do not open |
 | Pictures and files in the prompt box | `attachments` | In work |
 | Another model and strength in an open session | `models` | In work |
-| What the reviewers found in the window | `window-fixes` | In work |
+| What the reviewers found in the window | none, merged | Finished: commits of a session whose folder is gone; what the agent asks; the first start; Open folder for a task; errors in red; the window comes back where it was. Left, by hand: Windows, two screens, the folder dialog |
 | What the reviewers found in the engine | none, merged | Sessions follow their project when it gets a git remote; a new repository is noticed; the words of a delivered follow-up are deleted; a finished Claude Code session without its transcript says so; folders with spaces and Git Bash paths. Left: try Git Bash on Windows; a project pinned under its old name loses the pin |
-| Tokens used (issue 39) | `usage` | In work: research for each agent, then a first page |
+| Tokens used (issue 40) | none, merged | A ring in the prompt box with a card, and Settings > Usage. Left: compare one real session of each agent; the owner's picture of T3 can still change the card |
 | Finding, disconnecting and reconnecting computers (issue 39) | none, merged | Built: AgentMind looks on every network in two ways at once, and one open firewall should be enough. Not proven between the real Mac and PC. When it fails, `finding.log` from both computers says why |
 | A running session as it happens, thinking and steps (issue 39) | none, merged | Finished. Every step shows within half a second, also without the add-on. Left, by hand: real agents, the moving star, less motion. The owner decides whether a teammate's session shows its steps too |
 | Link cards, files, tables and pictures in a session (issue 39) | none, merged | Finished. Tried with a stand-in for `gh` only. Left: one real pull request, and opening a file in VS Code |

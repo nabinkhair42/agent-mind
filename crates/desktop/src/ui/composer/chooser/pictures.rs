@@ -286,7 +286,7 @@ pub fn boxed(chooser: &Entity<Chooser>, open: bool, field: Div, cx: &App) -> Div
     if !open {
         return field;
     }
-    let ring = crate::ui::composer::ring(cx);
+    let ring = crate::ui::composer::outline(cx);
     let lit = move |style: StyleRefinement| style.shadow(vec![ring.clone()]);
     dropped(chooser, field).drag_over::<ExternalPaths>({ let lit = lit.clone(); move |style, _, _, _| lit(style) }).group_drag_over::<ExternalPaths>(PAGE, lit)
 }

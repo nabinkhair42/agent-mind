@@ -1,7 +1,7 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
 use crate::models::Choice;
-use crate::{pictures, secrets, team, turns};
+use crate::{pictures, secrets, team, turns, usage};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS source(
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
   size INTEGER NOT NULL DEFAULT -1, modified INTEGER NOT NULL DEFAULT 0,
   hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT, noted INTEGER NOT NULL DEFAULT 0,
-  worktree TEXT NOT NULL DEFAULT '');
+  worktree TEXT NOT NULL DEFAULT '', counted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS source_session ON source(session, path);
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -101,6 +101,8 @@ pub struct Source {
     pub used: Option<Choice>,
     /// Its thoughts, steps and turns were noted from the start on, see `steps::unnoted`.
     pub noted: bool,
+    /// Its tokens were counted from the start on, see `usage::fill`.
+    pub counted: bool,
 }
 
 pub struct Store {
@@ -125,6 +127,7 @@ impl Store {
         conn.pragma_update(None, "secure_delete", "FAST")?; // What is taken out of a row does not stay in the file.
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
+        conn.execute_batch(usage::SCHEMA)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
         clean_again(&mut conn)?;
@@ -341,7 +344,7 @@ fn is_line_end(c: char) -> bool {
 pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
     Ok(tx
         .query_row(
-            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree FROM source WHERE path = ?1",
+            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree, counted FROM source WHERE path = ?1",
             [path],
             |r| {
                 let calls: String = r.get(8)?;
@@ -358,6 +361,7 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
                     used: r.get::<_, Option<String>>(9)?.map(|used| Choice::from_body(&used)),
                     noted: r.get(10)?,
                     worktree: r.get(11)?,
+                    counted: r.get(12)?,
                 })
             },
         )
@@ -368,9 +372,9 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
 pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     let calls: Vec<String> = s.calls.iter().map(|(id, at)| format!("{at} {id}")).collect();
     tx.execute(
-        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body), s.noted, s.worktree],
+        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree, counted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body), s.noted, s.worktree, s.counted],
     )?;
     Ok(())
 }
@@ -468,6 +472,10 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              UPDATE source SET used = NULL WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%';",
         )?;
     }
+    if lacks("source", "counted")? {
+        tx.execute_batch("ALTER TABLE source ADD COLUMN counted INTEGER NOT NULL DEFAULT 0")?;
+    }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS source_waiting ON source(modified) WHERE counted = 0")?;
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('pictures', '1')", [])? > 0 {
         // From before pictures counted: they are looked for once in each session that somebody opens, see `steps::unnoted`.
         tx.execute_batch("UPDATE source SET noted = 0")?;
@@ -598,7 +606,7 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         let new = indexes(&store);
-        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session");
+        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session source_waiting usage_at usage_session");
         store
             .conn
             .execute_batch(
