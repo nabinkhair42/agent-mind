@@ -127,6 +127,10 @@ impl Composer {
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
+        // Why the add-on could not be added is old once something else is missing, or nothing.
+        if let Some(before) = self.session.as_ref().filter(|s| !other && words::lacks(s) != words::lacks(&session)) {
+            self.shared.drafts().forgive(&before.id);
+        }
         self.session = Some(session);
         if other {
             (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
@@ -468,7 +472,7 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let backend = shared.backend.clone();
             if let Err(why) = cx.background_spawn(async move { change_add_on(&backend, change) }).await {
-                shared.drafts().trouble(&id, format!("The add-on was not added. {}", words::plainly(&why)));
+                shared.drafts().trouble(&id, words::plainly(&why));
             }
             let _ = this.update(cx, |this, cx| {
                 this.adding = false;
@@ -484,7 +488,7 @@ impl Composer {
         Some(match step {
             Step::Continue => small_button("go-on", "Continue", cx).disabled(self.is_busy()).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))).into_any_element(),
             Step::AddOn(change) => {
-                let label = if self.adding { "Adding it…" } else { change.name() };
+                let label = if self.adding { change.doing() } else { change.name() };
                 small_button("add-on", label, cx).disabled(self.adding).on_click(cx.listener(move |this, _, _, cx| this.add(change, cx))).into_any_element()
             }
             Step::OpenIn => {
@@ -628,7 +632,8 @@ impl Render for Composer {
             .gap(theme::APART)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
-            .child(chip().child(mark(session.agent, cx)).child(named("doer", words::doer(&session).into(), 30)))
+            // Nobody knows the agent of some sessions of a teammate.
+            .children(Some(words::doer(&session)).filter(|doer| !doer.is_empty()).map(|doer| chip().child(mark(session.agent, cx)).child(named("doer", doer.into(), 30))))
             .children(computer)
             .children(line);
         // Whoever comes here with a screen reader hears at once what the line below says.

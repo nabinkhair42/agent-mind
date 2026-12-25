@@ -100,7 +100,7 @@ pub enum FollowUps {
 }
 
 /// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
-pub const ADD_ON_MISSING: &str = "Claude Code has no AgentMind add-on yet, which hands over what you write here.";
+pub const ADD_ON_MISSING: &str = "Claude Code needs the AgentMind add-on to take what you write here.";
 pub const ADD_ON_OFF: &str = "The AgentMind add-on is switched off in Claude Code.";
 pub const ADD_ON_RELOAD: &str = "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
 pub const ADD_ON_STARTING: &str = "The AgentMind add-on has not started in this session yet. If that stays so, restart the session.";

@@ -116,6 +116,15 @@ impl AddOn {
             Self::Remove => "Remove the add-on",
         }
     }
+
+    /// The same button while it happens.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Add => "Adding it…",
+            Self::SwitchOn => "Switching it on…",
+            Self::Remove => "Removing it…",
+        }
+    }
 }
 
 /// An open session here that only waits for the add-on: what a follow-up waits for, and what the person can click. Text is
@@ -155,7 +164,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         }
         (State::Finished, _) => return Err(closed(session)),
         (_, Some(why)) if let Some((until, _)) = lacks(session) => {
-            let change = if why == ADD_ON_MISSING { " It changes your Claude Code settings, and you can remove it in Settings." } else { "" };
+            let change = if why == ADD_ON_MISSING { " Adding it changes your Claude Code settings, and you can remove it in Settings." } else { "" };
             format!("{why}{change} Your follow-up waits {until}.")
         }
         (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("Claude Code{} has no AgentMind add-on yet. It can be added there.", computer(session).map_or(String::new(), |name| format!(" on {name}")))),
@@ -205,6 +214,8 @@ pub fn notice(session: &Session, waiting: &[Followup], today: &str) -> Option<No
     }
     if waiting.iter().any(|f| f.failed.is_none())
         && let Some(paused) = &session.paused
+        // Nothing goes on there before the session is open again.
+        && (session.state != State::Finished || session.goes_on)
     {
         let (what, step) = stopped(session, paused, today);
         return say(what.clone(), what, step);
@@ -234,9 +245,11 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> (String, Option<S
     // Only the computer that the session is on can let it go on.
     let go_on = computer(session).is_none().then_some(Step::Continue);
     match paused {
-        // It takes nothing before the person writes there.
-        Paused::Stopped if session.agent == Some(Agent::Claude) => ("You stopped Claude Code. Write in the session once, then this is sent.".into(), session.folder.is_some().then_some(Step::OpenIn).filter(|_| go_on.is_some())),
         Paused::Stopped if go_on.is_none() => (format!("{who} was stopped there. Your follow-ups wait."), None),
+        // These two take nothing in an open session before the person writes there.
+        Paused::Stopped if session.state != State::Finished && matches!(session.agent, Some(Agent::Claude | Agent::Codex)) => {
+            (format!("You stopped {}. Write in the session once, then this is sent.", program(session)), session.folder.is_some().then_some(Step::OpenIn))
+        }
         Paused::Stopped => (format!("You stopped {who}. Your follow-ups wait."), go_on),
         Paused::Error => (format!("{who} stopped with an error. Your follow-ups wait."), go_on),
         Paused::Credit { until: Some(at) } => (format!("{who} is out of credit until {}. Your follow-ups wait.", clock(at, today)), None),
@@ -570,11 +583,13 @@ mod tests {
 
         let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
         let says = |session: &Session, waiting: &[Followup]| notice(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
-        let (claude, codex) = (paused(Agent::Claude, Paused::Stopped), paused(Agent::Codex, Paused::Stopped));
+        let (claude, codex) = (paused(Agent::Claude, Paused::Stopped), Session { goes_on: true, state: State::Finished, ..paused(Agent::Codex, Paused::Stopped) });
         let one = std::slice::from_ref(&waiting);
+        assert_eq!(says(&paused(Agent::Codex, Paused::Stopped), one), Some(("You stopped Codex. Write in the session once, then this is sent.".into(), Some(Step::OpenIn))));
+        assert_eq!(says(&Session { goes_on: false, ..codex.clone() }, one).unwrap().0, "1 follow-up waits until the session is open again");
         assert_eq!(says(&claude, one), Some(("You stopped Claude Code. Write in the session once, then this is sent.".into(), Some(Step::OpenIn))));
         assert_eq!(says(&codex, one), Some(("You stopped Codex. Your follow-ups wait.".into(), Some(Step::Continue))));
-        assert_eq!(says(&codex, &[]), None, "nothing waits");
+        assert_eq!(says(&codex, &[]), Some(("Goes on in shop".into(), None)), "nothing waits");
         let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
         assert_eq!(says(&credit, one), Some(("Codex is out of credit until 14:05. Your follow-ups wait.".into(), None)));
         let there = Session { computer: Some("Ben".into()), ..codex };

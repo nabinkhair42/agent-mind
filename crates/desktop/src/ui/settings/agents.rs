@@ -119,11 +119,7 @@ impl Agents {
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
         let step = step.map(|step| div().text_color(cx.theme().muted_foreground).child(step));
         let add_on = add_on.map(|change| {
-            let words = match (self.changing, change) {
-                (true, AddOn::Remove) => "Removing it…",
-                (true, AddOn::Add) => "Adding it…",
-                _ => change.name(),
-            };
+            let words = if self.changing { change.doing() } else { change.name() };
             let button = quiet_button("add-on", words, cx).small().disabled(self.changing);
             h_flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))))
         });
