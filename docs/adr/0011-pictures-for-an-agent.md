@@ -1,5 +1,7 @@
 # A picture for an agent is copied, and the text names the copy
 
+> Changed by [decision 0013](0013-files-between-computers.md): pictures and other files go to another computer, and a session that a teammate starts may read what that teammate sent.
+
 A person can put pictures into the prompt box. Each one, also a file that is already on the disk, is copied to `pictures/` in AgentMind's data folder, under a random name and with rights for this person only. The text for the agent ends with a line `Picture: <path>` for each. Every agent can open a file by its path, so this needs no protocol. OpenCode and Copilot in VS Code take pictures themselves, so they get the bytes in place of the lines.
 
 The lines are part of the text in the draft, in the queue and at the agent. So a restart, an edit and a refused message keep the pictures without anything else to store. The graph and the window turn such a line into `[Picture]` (decision 0010), and the secret filter leaves out the path wherever else a text has it, so it never reaches a teammate.

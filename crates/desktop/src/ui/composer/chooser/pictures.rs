@@ -21,8 +21,6 @@ use std::time::Duration;
 const SAID: Duration = Duration::from_secs(6);
 /// The longest side of a small one in memory. It fills its place also when it is not square.
 const SMALL: u32 = 240;
-/// The files of this computer are not on the others.
-const ONLY_HERE: &str = "Only works on this computer";
 
 pub enum Source {
     Path(PathBuf),
@@ -75,6 +73,7 @@ impl Chooser {
         self.pictures.held.iter().map(|held| held.path.clone()).collect()
     }
 
+    #[cfg(test)]
     pub fn has_pictures(&self) -> bool {
         !self.pictures.held.is_empty()
     }
@@ -163,11 +162,10 @@ impl Chooser {
         .detach();
     }
 
-    /// Copies pictures, and names other files where they are.
+    /// Copies pictures, and names other files where they are. For another computer it copies those too.
     pub fn add(&mut self, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
         match sources.len() {
             0 => return,
-            _ if self.away() => return self.tell(ONLY_HERE, cx),
             // Before anything is copied.
             count if count > MOST => return self.tell(format!("{MOST} files at once at most"), cx),
             _ => {}
@@ -178,9 +176,16 @@ impl Chooser {
             None => None,
         };
         let (backend, to) = (self.shared.backend.clone(), self.session());
+        let away = self.target.as_ref().filter(|_| self.away()).map(|Target::Session { id: at, .. } | Target::Task { computer: at, .. }| at.clone());
         self.pictures.adding.push(to.clone());
         cx.spawn_in(window, async move |this, cx| {
-            let added = cx.background_spawn(async move { sources.into_iter().map(|source| add(&backend, source, folder.as_deref().map(Path::new))).collect::<Vec<_>>() }).await;
+            let copied = async move {
+                if let Some(Err(why)) = away.as_ref().map(|at| backend.takes_files(at)) {
+                    return vec![Err(why)];
+                }
+                sources.into_iter().map(|source| add(&backend, source, folder.as_deref().map(Path::new), away.is_some())).collect::<Vec<_>>()
+            };
+            let added = cx.background_spawn(copied).await;
             let _ = this.update_in(cx, |this, window, cx| this.added(added, to, window, cx));
         })
         .detach();
@@ -253,7 +258,7 @@ impl Chooser {
 }
 
 /// Runs in the background.
-fn add(backend: &Backend, source: Source, folder: Option<&Path>) -> Result<Added, String> {
+fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> Result<Added, String> {
     let copy = match &source {
         Source::Bytes(bytes) => backend.keep_picture(&bytes[..])?,
         // Opening anything else could wait for ever.
@@ -263,6 +268,12 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>) -> Result<Added
     match (copy, source) {
         (Some(path), _) => Ok(Added::Picture(Held { image: pictures::read(Path::new(&path), SMALL), path })),
         (None, Source::Bytes(_)) => Err("Only PNG, JPEG, GIF and WebP pictures".into()),
+        (None, Source::Path(path)) if away && path.is_dir() => Err("Only files, not folders".into()),
+        // The copy goes along, and the text names it.
+        (None, Source::Path(path)) if away && path.is_file() => {
+            let copy = backend.keep_file(&path)?;
+            mention::place(Path::new(&copy), None).map(Added::File).ok_or("The name of your home folder cannot be sent".into())
+        }
         (None, Source::Path(path)) if path.is_file() || path.is_dir() => mention::place(&path, folder).map(Added::File).ok_or("No agent can read the name of this file".into()),
         (None, Source::Path(_)) => Err("This file cannot be opened".into()),
     }
@@ -373,9 +384,12 @@ mod tests {
         let copy = &taken(&whole).1[0];
         assert!(std::fs::read(copy).unwrap() == png && Path::new(copy).starts_with(root.join("data")));
 
-        // The files of this computer are not on another one, and there can be only so many.
-        add(of("b", Some("made-up")), vec![picture()], cx);
-        assert_eq!(chooser.read_with(cx, |chooser, _| (chooser.adding(), chooser.note())), (false, Some(ONLY_HERE.into())));
+        // For another computer a file is copied as well, and a folder stays. There can be only so many.
+        add(of("b", Some("made-up")), vec![Source::Path(shop.join("plan.pdf")), Source::Path(shop.clone())], cx);
+        cx.run_until_parked();
+        let sent = chooser.read_with(cx, |chooser, cx| chooser.whole(cx));
+        assert!(sent.contains("data") && noted(&sent).contains("@plan.pdf") && !noted(&sent).contains("agentmind-"), "{sent}");
+        assert_eq!(chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(), "Only files, not folders");
         add(of("a", None), (0..=MOST).map(|_| picture()).collect(), cx);
         assert!(!chooser.read_with(cx, |chooser, _| chooser.adding()));
 

@@ -6,11 +6,13 @@
 
 mod contact;
 mod exchange;
+mod files;
 mod hello;
 mod invites;
 mod nearby;
 mod questions;
 
+pub use files::NEEDS_NEW;
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, Paused, RETRY, Work};
@@ -212,6 +214,9 @@ pub struct Team {
     /// The tasks of one computer run one at a time, and so do its follow-ups. So a retry waits for the first try to
     /// finish, and a slow agent holds up nobody else.
     requests: Mutex<HashMap<(String, bool), Turn>>,
+    /// The same for the files that one computer sends, which is true, and for the pictures that it looks at. So it can fill
+    /// only so much memory.
+    carrying: Mutex<HashMap<(String, bool), Turn>>,
     /// One for each connection that has not shown yet that it belongs to the team.
     strangers: Arc<Semaphore>,
     joining: Semaphore,
@@ -245,6 +250,7 @@ impl Team {
             open: Mutex::default(),
             pulls: Mutex::default(),
             requests: Mutex::default(),
+            carrying: Mutex::default(),
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             joining: Semaphore::new(MAX_JOINING),
             admitting: tokio::sync::Mutex::default(),

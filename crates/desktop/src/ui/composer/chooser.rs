@@ -12,6 +12,7 @@ use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
 use agentmind_desktop::drafts::{Named, Sessions};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
+use agentmind_desktop::pictures::shown;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -240,7 +241,7 @@ impl Chooser {
     }
 
     /// Another project does not have the files that were chosen, so they are only words again. Those from elsewhere on this
-    /// computer stay until it is `moved` to another one.
+    /// computer stay until it is `moved` to another one, and copies of ours go along there.
     fn forget_files(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text.read(cx);
         let (words, caret) = (text.value().to_string(), text.selected_range());
@@ -248,7 +249,7 @@ impl Chooser {
         let before = names.len();
         let files = {
             let mut drafts = self.shared.drafts();
-            names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(path)) if moved || !Path::new(path).is_absolute()) && drafts.named.remove(name).is_some()).count()
+            names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(path)) if shown(path).is_none() && (moved || !Path::new(path).is_absolute())) && drafts.named.remove(name).is_some()).count()
         };
         if before == 0 || files == 0 {
             return;
@@ -430,8 +431,7 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                let picture = Row::Add(Add::Picture, self.away().then(|| "Only this computer".into()));
-                vec![picture, Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
+                vec![Row::Add(Add::Picture, None), Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
                 let files = self.files.iter().flatten().next();
@@ -853,7 +853,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
         // The pointer shows what is sent.
         let shared = &chooser.read(cx).shared;
         let (icon, whole) = match shared.drafts().named.get(name.as_ref()) {
-            Some(Named::File(path)) => (icon(path), path.clone().into()),
+            Some(Named::File(path)) => (icon(path), shown(path).unwrap_or(path).to_string().into()),
             Some(Named::Session { id, about }) => {
                 let agent = shared.sessions.borrow().iter().find(|session| session.id == *id).and_then(|session| session.agent);
                 (icons::agent(agent), about.as_ref().map_or(name.clone(), |about| format!("Your text ends with:\n{about}").into()))
@@ -871,7 +871,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
 /// A chip for these words of the sentence.
 fn token(name: &str, what: Option<&Named>) -> InlineToken {
     let label = match what {
-        Some(Named::File(path)) => path.trim_end_matches('/').rsplit('/').next().unwrap_or(path),
+        Some(Named::File(path)) => shown(path).or(path.trim_end_matches('/').rsplit('/').next()).unwrap_or(path),
         _ => name.trim_start_matches('@').trim_matches('"'),
     };
     InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())

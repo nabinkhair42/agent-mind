@@ -67,7 +67,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
-| Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot. They stay on the computer of the session | Built. Seen in the window with a made-up Claude Code session, the others only in tests |
+| Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
@@ -104,8 +104,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
-| Send pictures and files, with a follow-up or a new task | Built for sessions on this computer. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
-| Send a picture to a session on another computer | Not built. The box says so |
+| Send pictures and files, with a follow-up or a new task | Built. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
+| Send pictures and files to a session or a new task on another computer. They wait with the message while it is offline | Built. [Tested between two made-up computers](adr/0013-files-between-computers.md), not yet between a Mac and a Windows PC |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |

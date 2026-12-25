@@ -8,7 +8,7 @@ use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
 use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer, HERE, ONLY_HERE, RUNNING, Reply};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
@@ -341,8 +341,7 @@ impl NewTask {
         if self.forks() {
             return task::too_long(&text);
         }
-        let away = self.at(cx)?.id != HERE && self.chooser.read(cx).has_pictures();
-        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text).or(away.then(|| ONLY_HERE.into()))
+        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text)
     }
 
     fn ready(&self, cx: &App) -> bool {

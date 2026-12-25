@@ -6,10 +6,11 @@ use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
 use crate::start::{VERSION, newer};
-use crate::team::{Others, last_open_on};
+use crate::team::{Others, give, last_open_on};
+use agentmind::attached;
 use agentmind::ingest::main_of_removed;
 use agentmind::live::MOST_STEPS;
-use agentmind::pictures;
+use agentmind::pictures::{self, Picture};
 use agentmind::steps;
 pub use agentmind::steps::Output;
 pub use agentmind::store::QUOTED;
@@ -28,7 +29,7 @@ use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
-use agentmind_sync::{self as sync, Changed, Near, Network};
+use agentmind_sync::{self as sync, Changed, Delivery, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
@@ -45,6 +46,8 @@ pub struct App {
     /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. It is
     /// in memory only.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
+    /// The pictures of teammates' messages that were looked at last, by the key here. Also in memory only.
+    shown: Mutex<Vec<(i64, Vec<Picture>)>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -201,7 +204,7 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), _lock: lock }
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -518,11 +521,46 @@ impl App {
         Ok(Steps { steps: steps::merge(read, known, &files), note })
     }
 
-    /// The pictures that a person sent with a message, read from the agent's transcript now. None when that is not on this
-    /// computer.
-    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<pictures::Picture>>> {
-        let place = pictures::place(&self.graph()?.store().conn, message).map_err(text)?;
-        place.map(|place| place.read()).transpose().map_err(text)
+    /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent
+    /// ran. None when that is gone.
+    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<Picture>>> {
+        let (place, origin) = {
+            let store = self.graph()?.store();
+            let id = graph::node_id(&store.conn, message).map_err(text)?;
+            (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?)
+        };
+        let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
+        if let Some((_, known)) = held(&self.shown).iter().find(|(key, _)| *key == message) {
+            return Ok(Some(known.clone()));
+        }
+        self.takes_files(&computer)?;
+        let found = attached::received(self.team.ask(&computer, async |team| team.pictures(&computer, &there).await)?);
+        let mut shown = held(&self.shown);
+        shown.push((message, found.clone()));
+        let size = |shown: &[(i64, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
+        while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
+            shown.remove(0);
+        }
+        Ok(Some(found))
+    }
+
+    /// Refuses a computer, or the one that has a session, when its AgentMind is too old for pictures and files. One that is
+    /// offline may be new when it is back.
+    pub fn takes_files(&self, at: &str) -> Reply<()> {
+        let computer = if at.starts_with("session:") { self.elsewhere(at)?.map(|(computer, _)| computer) } else { Some(at.to_string()) };
+        let old = |near: &Near| Some(&near.peer.id) == computer.as_ref() && near.link.online() && !near.live.takes_files;
+        if self.team.near().iter().any(old) { Err(sync::NEEDS_NEW.into()) } else { Ok(()) }
+    }
+
+    /// Whether the pictures and files that a text names can go to another computer.
+    fn can_go(&self, computer: &str, message: &str) -> Reply<()> {
+        let (_, files) = attached::pack(&self.folders.data, message).map_err(text)?;
+        if files.is_empty() { Ok(()) } else { self.takes_files(computer) }
+    }
+
+    /// Copies a file that is no picture, to wait for another computer, and gives the path of the copy.
+    pub fn keep_file(&self, path: &Path) -> Reply<String> {
+        attached::keep(&self.folders.data, path).map_err(text)
     }
 
     /// Copies a picture for the agents of this computer and gives the path of the copy, see `pictures::keep`.
@@ -571,7 +609,7 @@ impl App {
     /// From this one on the session works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
-            only_here(message)?;
+            self.can_go(&computer, message)?;
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
@@ -591,6 +629,9 @@ impl App {
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        if let Some((computer, _)) = self.elsewhere(session)? {
+            self.can_go(&computer, message)?;
+        }
         let command = self.is_command(session, message)?;
         self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
     }
@@ -834,8 +875,16 @@ impl App {
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {
-            only_here(task)?;
-            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
+            self.can_go(computer, task)?;
+            let start = async |team: &sync::Team, id: &str| {
+                let given = give(team, &self.folders.data, computer, task).await;
+                let task = given.map_err(|not_given| match not_given {
+                    Delivery::Refused(why) => why,
+                    // An earlier try may have started it, so the next one has to be the same request.
+                    _ => format!("The files of this task did not arrive. {}", sync::RETRY),
+                })?;
+                team.new_task(computer, id, agent.name(), folder, &task, choice).await
+            };
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
@@ -857,15 +906,6 @@ impl Drop for App {
         self.stop();
     }
 }
-
-/// Our copies of pictures are files of this computer, so an agent on another one cannot open them.
-// shortcut: they are not sent along, copy the files over the team's connection when teammates want that.
-fn only_here(message: &str) -> Reply<()> {
-    if pictures::taken(message).1.is_empty() { Ok(()) } else { Err(ONLY_HERE.into()) }
-}
-
-/// Why no picture can go with a message to another computer.
-pub const ONLY_HERE: &str = "Pictures only work on this computer";
 
 pub(crate) fn there(folder: &str) -> Reply<&Path> {
     Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())

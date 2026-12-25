@@ -3,6 +3,7 @@
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
 use crate::{ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use agentmind::attached::Attached;
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::steps::{Output, Step};
@@ -70,6 +71,9 @@ pub struct Live {
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
+    /// It takes the files that go with a message, and shows the pictures of its own ones. An older AgentMind cannot.
+    #[serde(default)]
+    pub takes_files: bool,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -173,6 +177,18 @@ pub trait Handler: Send + Sync + 'static {
     fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// Whether a file that a teammate offers still has to come, or why it is not taken.
+    fn wants(&self, _file: &Attached, _sender: &Peer) -> Result<bool, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Keeps such a file, for a message that comes after it.
+    fn take(&self, _file: &Attached, _bytes: &[u8], _sender: &Peer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The pictures that a person sent with a message, and None for one that is gone.
+    fn pictures(&self, _message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
     fn fate(&self, _queued: &str, _sender: &Peer) -> Fate {
         Fate::Waits
@@ -245,6 +261,10 @@ pub(crate) enum Ask {
     Steps { message: String },
     Work { id: String, from: String },
     Output { id: String, step: String },
+    /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
+    Give { file: Attached },
+    /// The answer has their sizes, and their bytes follow.
+    Pictures { message: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -414,6 +434,14 @@ impl Team {
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
+                Ok(()) if let Ask::Give { file } = ask => {
+                    self.take_file(conn, (&mut tx, &mut rx), file, peer).await?;
+                    continue;
+                }
+                Ok(()) if let Ask::Pictures { message } = ask => {
+                    self.show(&mut tx, message, &peer).await?;
+                    continue;
+                }
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
@@ -594,7 +622,7 @@ pub(crate) fn shorten(mut diff: Diff) -> Diff {
 }
 
 /// Every request and answer passes through here on its way out, because it does not pass through the graph.
-fn clean(message: &impl Serialize) -> Res<Value> {
+pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
     fn walk(value: &mut Value) {
         match value {
             Value::String(text) => *text = agentmind::secrets::clean(text),
@@ -608,12 +636,13 @@ fn clean(message: &impl Serialize) -> Res<Value> {
     Ok(value)
 }
 
-fn check(ask: &Ask) -> Res<()> {
+pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } => return Ok(()),
-        Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
+        Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
-        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } => return Err("The request is not valid.".into()),
+        Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
+        Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

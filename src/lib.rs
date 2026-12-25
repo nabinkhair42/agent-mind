@@ -1,4 +1,5 @@
 pub mod ingest;
+pub mod attached;
 mod cursor;
 mod kiro;
 pub mod live;

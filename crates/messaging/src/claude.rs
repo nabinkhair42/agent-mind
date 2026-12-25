@@ -12,9 +12,8 @@ use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claud
 use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::models::Choice;
-use agentmind::pictures;
+use agentmind::{attached, pictures};
 use agentmind::store::{Store, held};
-use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -92,7 +91,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
         // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
         set_status(store, &quiet.session, followup.id, "given")?;
-        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.is_some(), &followup.choice);
+        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
         match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
             Ok(()) => {}
@@ -158,8 +157,8 @@ pub fn can_choose(data: &Path, session: &str) -> Res<()> {
     }
 }
 
-/// `row` is what Claude Code keeps of a session that ran in the background before. `theirs` is a teammate's follow-up.
-fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bool, choice: &Choice) -> Res<()> {
+/// `row` is what Claude Code keeps of a session that ran in the background before. `sender` is the teammate whose follow-up it is.
+fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Option<&str>, choice: &Choice) -> Res<()> {
     // No mod says here what the session has besides.
     offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
     if !quiet.folder.is_dir() {
@@ -175,10 +174,10 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
     let modes = modes(&quiet.transcript)?;
     let mode = match mode(&modes) {
         // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
-        "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
+        "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
         mode => mode,
     };
-    let (with_mod, chosen) = (with_mod(data, text)?, claude_choice(choice));
+    let (with_mod, chosen) = (with_mod(data, sender)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
         Some(_) if !chosen.is_empty() => return Err(KEEPS_MODEL.into()),
@@ -189,7 +188,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
         Some(row) => {
             let kept = kept(&quiet.transcript, row).filter(|kept| keeps(kept, &modes, mode)).ok_or(Blocked::OtherRights)?;
             // It wakes in the person's present default mode, which can be the one without any check.
-            if theirs && !kept.iter().any(|flag| flag == MODE) {
+            if sender.is_some() && !kept.iter().any(|flag| flag == MODE) {
                 return Err(REFUSED.into());
             }
         }
@@ -320,8 +319,8 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
 }
 
 /// The options that give a new session the mod, also where it is not installed.
-pub(crate) fn with_mod(data: &Path, text: &str) -> Res<[String; 4]> {
-    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, text)])
+pub(crate) fn with_mod(data: &Path, sender: Option<&str>) -> Res<[String; 4]> {
+    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, sender)])
 }
 
 /// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given
@@ -344,14 +343,14 @@ fn mod_copy(data: &Path) -> Res<String> {
 }
 
 /// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed. The
-/// session may also read the pictures that this person sends, which are outside of its folder. A teammate's may not.
-fn settings(data: &Path, text: &str) -> String {
+/// session may also read the pictures and files that go with messages, which are outside of its folder. One that a teammate
+/// starts reads only what the same one sent.
+fn settings(data: &Path, sender: Option<&str>) -> String {
     let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
     let program = beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into());
     let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } });
-    if !text.starts_with(NOT_TYPED) {
-        settings["permissions"] = json!({ "allow": [reads(&pictures::folder(data).to_string_lossy())] });
-    }
+    let folders = [pictures::folder(data), attached::folder(data)].map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
+    settings["permissions"] = json!({ "allow": folders.map(|folder| reads(&folder.to_string_lossy())) });
     settings.to_string()
 }
 
@@ -398,11 +397,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_may_read_the_pictures_of_its_own_person() {
+    fn a_session_may_read_the_files_of_who_started_it() {
         assert_eq!([reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")], ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]);
-        let rules = |text: &str| serde_json::from_str::<Value>(&settings(Path::new("/data"), text)).unwrap()["permissions"]["allow"].take();
-        assert_eq!(rules("Why?"), json!([reads(&pictures::folder(Path::new("/data")).to_string_lossy())]));
-        assert_eq!(rules(&format!("{NOT_TYPED}Task from \"Ana")), Value::Null);
+        let rules = |sender| serde_json::from_str::<Value>(&settings(Path::new("/data"), sender)).unwrap()["permissions"]["allow"].take();
+        assert_eq!(rules(None), json!(["Read(//data/pictures/**)", "Read(//data/files/**)"]));
+        let ana = "00112233445566778899aabbccddeeff";
+        assert_eq!(rules(Some(&format!("{ana}0011"))), json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")]));
     }
 
     #[test]

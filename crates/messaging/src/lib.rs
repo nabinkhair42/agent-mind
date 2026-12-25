@@ -15,7 +15,7 @@ use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::opencode::Database;
-use agentmind::pictures;
+use agentmind::{attached, pictures};
 use agentmind::steps;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
@@ -818,7 +818,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?, choice),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
-            let (text, pictures) = if followup.sender.is_none() { with_pictures(&homes.data, text)? } else { (text.clone(), Vec::new()) };
+            let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
             match session.agent {
                 Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, &text, *now, &pictures, choice),
                 _ => vscode::send(&homes.vscode, &session.session, key, &text, *now, turns::went_on(&store.conn, &session.session)?, &pictures, choice),
@@ -832,8 +832,11 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
 type Sent = (&'static str, String);
 
 /// The words of a follow-up and its pictures. A command has no place for them, so there their paths stay in the text.
-fn with_pictures(data: &Path, text: &str) -> Res<(String, Vec<Sent>)> {
-    let (words, copies) = if command(text).is_some() { (text.into(), Vec::new()) } else { pictures::taken(text) };
+/// They also stay when a teammate names a picture that another person sent.
+fn with_pictures(data: &Path, text: &str, sender: Option<&str>) -> Res<(String, Vec<Sent>)> {
+    let foreign = |path: &String| sender.is_some_and(|sender| pictures::copy(data, path).is_some_and(|copy| !copy.starts_with(attached::theirs(&pictures::folder(data), sender))));
+    let taken = if command(text).is_some() { None } else { Some(pictures::taken(text)).filter(|(_, copies)| !copies.iter().any(foreign)) };
+    let (words, copies) = taken.unwrap_or_else(|| (text.into(), Vec::new()));
     let sent = copies.iter().map(|path| pictures::encoded(data, path)).collect::<Res<Vec<_>>>()?;
     // An agent takes no empty text. The graph leaves this out again.
     Ok((if words.trim().is_empty() && !sent.is_empty() { "[Image #1]".into() } else { words }, sent))
@@ -870,15 +873,19 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
 pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
-    start_in(data, agent, &known_project(store, cwd)?, text, choice)
+    start_for(data, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
 /// Starts a new session in any folder. Never with one that another device names.
 pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+    start_for(data, agent, folder, None, text, choice)
+}
+
+fn start_for(data: &Path, agent: Agent, folder: &Path, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
     choice.check()?;
     match agent {
-        Agent::Claude => agents::start_claude(data, folder, None, text, choice),
+        Agent::Claude => agents::start_claude(data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
@@ -886,7 +893,7 @@ pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &C
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
-    start(store, data, agent, cwd, &signed("Task", sender, text)?, choice)
+    start_for(data, agent, &known_project(store, cwd)?, Some(&sender.id), &signed("Task", sender, text)?, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
@@ -900,7 +907,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         return Err(Blocked::TranscriptGone.into());
     }
     match agent {
-        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &Choice::default()),
         Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session)?;
@@ -1646,9 +1653,17 @@ pub(crate) mod tests {
         let png = &b"\x89PNG\r\n\x1a\n"[..];
         let copy = [pictures::keep(&dir, png).unwrap().unwrap()];
         let sent = || vec![("image/png", data_encoding::BASE64.encode(png))];
-        let given = |words: &str| with_pictures(&dir, &pictures::with(words, &copy)).unwrap();
+        let given = |words: &str| with_pictures(&dir, &pictures::with(words, &copy), None).unwrap();
         assert_eq!([given("Why?"), given("")], [("Why?".into(), sent()), ("[Image #1]".into(), sent())]);
         assert_eq!(given("/review it"), (pictures::with("/review it", &copy), vec![]));
+        // A teammate's own go the same way, and nobody else's.
+        let (ana, file) = ("00112233445566778899aabbccddeeff", attached::Attached { id: "7".repeat(32), name: String::new(), size: png.len() as u64 });
+        attached::take(&dir, ana, &file, png).unwrap();
+        let text = attached::unpack(&dir, ana, &format!("Look\n\nPicture: attached:{}", file.id)).unwrap();
+        assert_eq!(with_pictures(&dir, &text, Some(ana)).unwrap(), ("Look".into(), sent()));
+        for (text, sender) in [(text, "f".repeat(32)), (pictures::with("Look", &copy), ana.into())] {
+            assert_eq!(with_pictures(&dir, &text, Some(&sender)).unwrap(), (text, vec![]));
+        }
         // It is found again by the words, whatever the agent wrote down of the picture.
         let store = memory();
         let id = enqueue(&store, "a", &pictures::with("Why?", &copy)).unwrap();
@@ -1657,7 +1672,7 @@ pub(crate) mod tests {
         confirm(&store).unwrap();
         assert_eq!((statuses(&store, "a"), id), (vec!["sent".into()], 1));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(with_pictures(&dir, &pictures::with("Why?", &copy)).unwrap_err().to_string().contains("is gone"));
+        assert!(with_pictures(&dir, &pictures::with("Why?", &copy), None).unwrap_err().to_string().contains("is gone"));
     }
 
     #[test]

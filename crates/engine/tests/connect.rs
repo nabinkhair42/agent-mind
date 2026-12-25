@@ -3,6 +3,7 @@
 
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
+use agentmind_engine::pictures::{self, Picture};
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -160,6 +161,7 @@ fn computers_connect_and_come_back_by_themselves() {
     asleep(&root.join("sleep"));
     a_broken_connection(&root.join("broken"));
     follow_ups_wait(&root.join("waiting"));
+    files_cross(&root.join("files"));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -383,6 +385,50 @@ fn follow_ups_wait(root: &Path) {
     until("they are one team again", 15, || [&ana, &ben].into_iter().all(|one| others(one).iter().any(|c| c.online)));
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!((ana.queue(2, true), ben.queue(2, false)), before);
+}
+
+fn files_cross(root: &Path) {
+    println!("Pictures and files:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    let (png, there) = (&b"\x89PNG\r\n\x1a\n"[..], format!("session:@1/{}", session(2)));
+    work(&ben.folders, 2, 1);
+    let picture = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"#;
+    let row = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:07Z","cwd":"/made/up","message":{{"content":[{{"type":"text","text":"made up look"}},{picture}]}}}}"#) + "\n";
+    let transcript = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
+    fs::write(&transcript, fs::read_to_string(&transcript).unwrap() + &row).unwrap();
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("both are online", 20, || ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0));
+
+    // The picture of a message there is read here, also once more without that computer.
+    let key = || ana.app.messages(&there, Place::Latest).ok()?.messages.iter().find(|m| m.body.contains("made up look")).map(|m| m.key);
+    until("the message with a picture is here", 10, || key().is_some());
+    let shown = || matches!(&ana.app.pictures(key().unwrap()).unwrap().unwrap()[..], [Picture::Bytes(bytes)] if bytes == png);
+    assert!(shown());
+
+    // What is sent while it is away waits, also over a restart, and goes once.
+    let folders = ben.folders.clone();
+    drop(ben);
+    until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    assert!(shown());
+    let log = root.join("run 1.log");
+    fs::write(&log, "made up lines").unwrap();
+    let (copy, file) = (ana.app.keep_picture(png).unwrap().unwrap(), ana.app.keep_file(&log).unwrap());
+    ana.app.send(&there, &pictures::with(&format!("Read @{file} please"), &[copy]), &Choice::default()).unwrap();
+    fs::remove_file(&log).unwrap();
+    drop(ana);
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    until("the follow-up is there", 20, || !ben.queue(2, false).is_empty() && ana.queue(2, true)[0].1 == Some(Way::There));
+    let texts: Vec<String> = {
+        let store = agentmind::store::Store::open(&folders.graph()).unwrap();
+        let mut stmt = store.conn.prepare("SELECT text FROM follow_up").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(texts.len(), 1);
+    let (words, copies) = pictures::taken(&texts[0]);
+    let named = words.split(['@', ' ']).find(|word| word.ends_with("-run_1.log")).unwrap();
+    assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{texts:?}");
+    assert_eq!((fs::read(named).unwrap(), fs::read(&copies[0]).unwrap()), (b"made up lines".to_vec(), png.to_vec()));
 }
 
 /// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only

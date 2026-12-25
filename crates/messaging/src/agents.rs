@@ -301,11 +301,11 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
-/// `from` is the session that the new one goes on from, as a copy.
-pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+/// `from` is the session that the new one goes on from, as a copy, and `sender` the teammate who starts it.
+pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     signed_in()?;
     // The add-on comes along, so that this session takes follow-ups whether it is installed or not.
-    let with_mod = crate::claude::with_mod(data, text)?;
+    let with_mod = crate::claude::with_mod(data, sender)?;
     let mut args = vec!["--bg"];
     args.extend(with_mod.iter().map(String::as_str));
     if let Some(session) = from {

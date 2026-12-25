@@ -24,11 +24,14 @@ const LONGEST: u32 = 1600;
 /// The same for a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
 const SMALL: u32 = 320;
 
+/// A teammate's computer that did not give its pictures is asked again after this time.
+const AGAIN: Duration = Duration::from_secs(10);
+
 /// Someone wants to see what became of a file that the session changed.
 pub struct ShowChanged(pub String);
 
-/// A picture was read, so its text has another height.
-pub struct PictureRead;
+/// A picture was read, so its text has another height: the text of an agent, or this message of a person.
+pub struct PictureRead(pub Option<i64>);
 
 /// What the texts of the open session can name.
 #[derive(Default)]
@@ -47,6 +50,10 @@ pub struct Files {
     /// cannot be shown.
     // shortcut: they stay until another session opens, about 0.3 MB each, let go of old ones if a session ever has thousands.
     sent: HashMap<i64, Option<Vec<Option<Arc<RenderImage>>>>>,
+    /// A teammate's computer is asked for those of one message at a time.
+    asking: bool,
+    /// When it did not give those of a message.
+    missed: HashMap<i64, Instant>,
     /// Reads one to show it larger.
     larger: Option<Task<()>>,
 }
@@ -143,7 +150,7 @@ impl Files {
                 let size = image.size(0).map(|side| px(side.0 as f32));
                 this.pictures.insert(url, Some(Picture { size, image: Some(image), drawn: asked }));
                 this.forget(asked, cx);
-                cx.emit(PictureRead);
+                cx.emit(PictureRead(None));
                 cx.notify();
             });
         })
@@ -163,30 +170,43 @@ impl Files {
 
     /// Reads the pictures of a person's message that will soon be on the screen.
     pub fn prepare_sent(&mut self, message: i64, backend: &Arc<Backend>, cx: &mut Context<Self>) {
-        let backend = backend.clone();
-        self.prepare_these(message, move || backend.pictures(message).ok().flatten().unwrap_or_default(), cx);
+        let (backend, there) = (backend.clone(), self.computer.is_some());
+        if there && (self.asking || self.sent.contains_key(&message) || self.missed.get(&message).is_some_and(|at| at.elapsed() < AGAIN)) {
+            return;
+        }
+        self.asking = there;
+        self.prepare_these(message, move || backend.pictures(message).map_or(if there { None } else { Some(Vec::new()) }, |found| Some(found.unwrap_or_default())), cx);
     }
 
     /// The same for one that no agent has written down yet, by the copies that its text names.
     pub fn prepare_pending(&mut self, key: i64, text: String, backend: &Arc<Backend>, cx: &mut Context<Self>) {
         let backend = backend.clone();
-        self.prepare_these(key, move || backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect(), cx);
+        self.prepare_these(key, move || Some(backend.copies(&text).into_iter().map(|(_, copy)| copy.map_or(Sent::Gone, Sent::File)).collect()), cx);
     }
 
-    fn prepare_these(&mut self, message: i64, find: impl FnOnce() -> Vec<Sent> + Send + 'static, cx: &mut Context<Self>) {
-        if self.computer.is_some() || self.sent.contains_key(&message) {
+    /// Without an answer from `find` it is as if nobody had asked.
+    fn prepare_these(&mut self, message: i64, find: impl FnOnce() -> Option<Vec<Sent>> + Send + 'static, cx: &mut Context<Self>) {
+        if self.sent.contains_key(&message) {
             return;
         }
         self.sent.insert(message, None);
         cx.spawn(async move |this, cx| {
-            let read = async move { find().iter().map(|picture| load(picture, SMALL)).collect::<Vec<_>>() };
+            let read = async move { find().map(|found| found.iter().map(|picture| load(picture, SMALL)).collect::<Vec<_>>()) };
             let read = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // Another session may be here.
-                if let Some(waits) = this.sent.get_mut(&message) {
-                    *waits = Some(read);
-                    cx.notify();
+                let Some(waits) = this.sent.get_mut(&message) else { return };
+                if message >= 0 {
+                    this.asking = false;
                 }
+                if read.is_some() {
+                    *waits = read;
+                    cx.emit(PictureRead(Some(message)));
+                } else {
+                    this.sent.remove(&message);
+                    this.missed.insert(message, Instant::now());
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -216,15 +236,16 @@ fn load(picture: &Sent, longest: u32) -> Option<Arc<RenderImage>> {
     }
 }
 
-/// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps.
+/// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps. Those on
+/// another computer are words until it gave them.
 pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64, count: usize, cx: &App) -> Div {
     let row = h_flex().max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
-    if let Some(computer) = &files.read(cx).computer {
+    let read = files.read(cx).sent.get(&message).and_then(Option::as_ref);
+    if let Some(computer) = files.read(cx).computer.as_ref().filter(|_| message >= 0 && read.is_none()) {
         let what = if count == 1 { "Picture".into() } else { format!("{count} pictures") };
         let words = format!("{what} on {}", shown_path(computer));
         return row.child(chip("sent", Icon::new(assets::IconName::Image), cx).max_w_full().font_family(cx.theme().font_family.clone()).child(div().min_w_0().truncate().child(words)));
     }
-    let read = files.read(cx).sent.get(&message).and_then(Option::as_ref);
     row.children((0..count).map(|ix| {
         let label = if count == 1 { "Picture".into() } else { format!("Picture {} of {count}", ix + 1) };
         let tile = v_flex().id(("sent", ix)).role(Role::Image).aria_label(label.clone()).test_support().flex_none().size(theme::SENT).rounded(theme::SURFACE_RADIUS).overflow_hidden();
@@ -240,7 +261,7 @@ pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64
             Some(None) => {
                 let quiet = cx.theme().muted_foreground;
                 let tile = tile.aria_label(format!("{label}, cannot be shown")).text_size(theme::SMALL).text_color(quiet);
-                let why = tip("This picture cannot be shown".into(), |_| "It is no longer on this computer, or is of a kind that AgentMind cannot read".into());
+                let why = tip("This picture cannot be shown".into(), |_| "It is no longer there, or is of a kind that AgentMind cannot read".into());
                 tile.tooltip(why).child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON)).child("Not shown")
             }
         }
