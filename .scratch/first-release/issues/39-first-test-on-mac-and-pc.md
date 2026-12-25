@@ -68,7 +68,9 @@ Tried with made-up transcripts and stand-in agents on macOS only. That the mark 
 
 ## Pictures in a person's message (`message-pictures`)
 
-- [ ] A picture that a person attached to a message is shown with it. Only the text was shown, and a message with only a picture was missing
+- [x] A picture that a person attached to a message is shown with it. Only the text was shown, and a message with only a picture was missing
+- [x] The foot of the sidebar: a menu with the name of the computer, and beside it a button for Settings and one for new versions, as in ChatGPT
+- [x] A project can be pinned in the sidebar
 
 ## Prompt box and worktrees (`worktrees`)
 

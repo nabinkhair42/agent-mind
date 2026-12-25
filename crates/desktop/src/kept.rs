@@ -1,4 +1,4 @@
-//! What the person did with single sessions: pinned, named, archived, and left unread. Kept on this computer only, never in the
+//! What the person did with single sessions: pinned, named, archived, and left unread, and the projects they pinned. Kept on this computer only, never in the
 //! files of an agent.
 
 use crate::app::hide;
@@ -19,7 +19,7 @@ const FILE: &str = "sessions.json";
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
-    /// The newest pin last.
+    /// The newest pin last. A project stands here as `project_pin` names it.
     pub pinned: Vec<String>,
     pub names: BTreeMap<String, String>,
     /// When each was archived, in seconds since 1970.
@@ -29,6 +29,11 @@ pub struct Kept {
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
     missed: Option<String>,
+}
+
+/// A project among the pins. No id of a session begins like this.
+pub fn project_pin(name: &str) -> String {
+    format!("project:{name}")
 }
 
 /// Why this session can be neither archived nor marked as unread now: it already says that it wants or will want the person.
@@ -78,7 +83,7 @@ impl Kept {
         }
     }
 
-    /// Pins a session, or takes the pin away.
+    /// Pins a session or a project, or takes the pin away.
     pub fn pin(&mut self, id: &str) {
         if self.pinned.iter().any(|pinned| pinned == id) {
             self.pinned.retain(|pinned| pinned != id);

@@ -27,6 +27,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
 | Projects without an open session behind one row at the end of the sidebar | Built |
+| Pin a project, so it stays first in the sidebar | Built; looked at on macOS |
+| A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. New versions have no public place yet, so that button only opens General |
 | A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Built |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. Not for a teammate's sessions, whose computer does not say it | Built |

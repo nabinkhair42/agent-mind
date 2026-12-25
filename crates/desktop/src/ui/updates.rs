@@ -2,7 +2,7 @@
 
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::update::{New, Program, Ready, Source};
-use agentmind_engine::start::VERSION;
+pub use agentmind_engine::start::VERSION;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;

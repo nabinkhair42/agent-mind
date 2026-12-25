@@ -272,7 +272,8 @@ mod tests {
     fn the_line_waits_for_the_message_and_its_time_stands_still() {
         let works = Live { doing: Some(Doing::Works), since: Some(now() - 100), waited: 40, ..Live::default() };
         let mut live = Following::fixed(works.clone());
-        assert!(live.seconds() == Some(60) && live.second());
+        // The clock can reach the next second meanwhile.
+        assert!(matches!(live.seconds(), Some(60 | 61)) && live.second());
         live.show(Picture::of(Live { doing: Some(Doing::Asks), ..works.clone() }));
         assert!(live.seconds().is_none() && !live.second(), "the person's time does not count");
         live.show(Picture::of(works));

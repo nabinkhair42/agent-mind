@@ -2,19 +2,21 @@
 
 use super::session_menu::{self, Asked, What};
 use super::settings::Page;
-use super::parts::{Tone, sign};
+use super::menu::{CheckForUpdates, RestartToUpdate, Shortcuts};
+use super::parts::{self, Tone, sign};
+use super::updates::{self, State};
 use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_menu, now, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::kept::stays;
+use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::sidebar::{Line, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, ShowContextMenu};
+use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, DropdownMenu as _, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Size, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -63,7 +65,7 @@ pub struct Sidebar {
     button: Option<What>,
     /// In the row that the arrow keys are on.
     chosen: FocusHandle,
-    /// The session below the pointer.
+    /// The session below the pointer, or the project as `project_pin` names it.
     hovered: Option<String>,
     /// The session whose card is open.
     card: Option<String>,
@@ -88,6 +90,7 @@ impl Focusable for Sidebar {
 
 impl Sidebar {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
+        cx.observe(&shared.updates, |_, _, cx| cx.notify()).detach();
         Self {
             shared,
             focus: cx.focus_handle().tab_stop(true),
@@ -204,7 +207,6 @@ impl Sidebar {
             rows.extend(Page::ALL.map(Go::Settings));
         } else {
             rows.extend(self.lines.iter().filter_map(target));
-            rows.push(Go::Settings(Page::Computers));
         }
         let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
         if let Some(row) = at.checked_add_signed(step).and_then(|ix| rows.get(ix)) {
@@ -230,9 +232,13 @@ impl Sidebar {
 
     /// To the next button in the row of the arrow keys, and from the first one back to the row itself.
     fn across(&mut self, step: isize, cx: &mut Context<Self>) {
-        let Some(session) = self.chosen() else { return };
+        let all = match (&self.cursor, self.chosen()) {
+            (Go::Project(_), _) => &[What::Pin],
+            (_, Some(session)) => buttons(session),
+            _ => return,
+        };
         let mut stops = vec![None];
-        stops.extend(buttons(session).iter().map(|what| Some(*what)));
+        stops.extend(all.iter().map(|what| Some(*what)));
         let at = stops.iter().position(|stop| *stop == self.button).unwrap_or(0);
         if let Some(stop) = at.checked_add_signed(step).and_then(|ix| stops.get(ix)) {
             self.button = *stop;
@@ -241,8 +247,9 @@ impl Sidebar {
     }
 
     fn enter(&mut self, cx: &mut Context<Self>) {
-        match (self.button, self.chosen()) {
-            (Some(what), Some(session)) => self.ask(session.id.clone(), what, cx),
+        let id = if let Go::Project(name) = &self.cursor { Some(project_pin(name)) } else { self.chosen().map(|session| session.id.clone()) };
+        match (self.button, id) {
+            (Some(what), Some(id)) => self.ask(id, what, cx),
             _ => self.press(self.cursor.clone(), cx),
         }
     }
@@ -322,14 +329,32 @@ impl Sidebar {
                 let short = words::project(name).to_string();
                 let shows = matches!(self.lines.get(ix + 1), Some(Line::Session(_)));
                 let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
-                let room = ROW - theme::ICON - theme::CLOSE;
-                let button = self.button(ElementId::Name(format!("project:{name}").into()), go, format!("{short}, {open} open"), window, cx);
+                let key = project_pin(name);
+                let pinned = self.shared.kept().pinned.contains(&key);
+                let lit = self.lit(&go, window);
+                let mark = if lit || self.hovered.as_ref() == Some(&key) {
+                    Some((self.buttons(&key, &[What::Pin], lit, cx), BUTTON))
+                } else {
+                    let pin = || Icon::new(assets::IconName::Pin).with_size(theme::SMALL_ICON).text_color(theme::label(cx.theme())).into_any_element();
+                    pinned.then(|| (pin(), theme::SMALL_ICON))
+                };
+                let room = ROW - theme::ICON - theme::CLOSE - mark.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
+                let label = format!("{short}, {}{open} open", if pinned { "pinned, " } else { "" });
+                let button = self.button(ElementId::Name(key.clone().into()), go, label, window, cx).on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hovered = Some(key.clone());
+                    } else if this.hovered.as_ref() == Some(&key) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }));
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
                 row.pt(theme::CLOSE)
                     .child(
                         button
                             .child(Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())))
                             .child(div().flex_1().min_w_0().child(title))
+                            .children(mark.map(|(mark, wide)| div().flex_none().w(wide).flex().justify_center().child(mark)))
                             .when(cut, |d| in_full(d, short.into()))
                             .test_support(),
                     )
@@ -349,7 +374,7 @@ impl Sidebar {
                 let label = worktree.iter().fold(label, |label, worktree| format!("{label}, {worktree}"));
                 let lit = self.lit(&go, window);
                 let state = if lit || self.hovered.as_ref() == Some(&session.id) {
-                    Some((self.buttons(session, lit, cx), BUTTON * buttons(session).len() as f32))
+                    Some((self.buttons(&session.id, buttons(session), lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
                     state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
                 };
@@ -387,12 +412,12 @@ impl Sidebar {
         }
     }
 
-    /// Pin and Archive, in place of the state mark.
-    fn buttons(&self, session: &Session, lit: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Pin and Archive, in place of the mark of a row.
+    fn buttons(&self, id: &str, all: &[What], lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (quiet, ring) = (theme::label(theme), theme.ring);
         let button = |what: &What| {
-            let (what, id, (name, icon)) = (*what, session.id.clone(), session_menu::face(*what, &session.id, &self.shared));
+            let (what, id, (name, icon)) = (*what, id.to_string(), session_menu::face(*what, id, &self.shared));
             Button::new(name)
                 .ghost()
                 .size(BUTTON)
@@ -406,7 +431,7 @@ impl Sidebar {
                 .on_click(cx.listener(move |this, _, _, cx| this.ask(id.clone(), what, cx)))
         };
         // A click here is not one on the row.
-        h_flex().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(buttons(session).iter().map(button)).into_any_element()
+        h_flex().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(all.iter().map(button)).into_any_element()
     }
 
     /// The name of this computer.
@@ -414,16 +439,56 @@ impl Sidebar {
         self.shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
     }
 
-    /// This computer, by its name: AgentMind has no accounts. It leads to Settings.
-    fn user(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let name = self.computer();
-        let quiet = theme::label(cx.theme());
-        self.button("user", Go::Settings(Page::Computers), format!("{name}, settings"), window, cx)
-            .tooltip(|window, cx| Tooltip::new("Settings").action(&OpenSettings, Some("Shell")).build(window, cx))
-            .child(Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet))
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(Icon::new(IconName::Settings).with_size(theme::ICON).flex_none().text_color(quiet))
-            .test_support()
+    /// This computer, by its name, because AgentMind has no accounts. Beside its menu stand Settings and new versions.
+    fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (name, quiet) = (self.computer(), theme::label(cx.theme()));
+        let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
+        let words = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(laptop()).child(div().flex_1().min_w_0().truncate().child(name.clone()));
+        let (this, backend, title) = (cx.entity(), self.shared.backend.clone(), name.clone());
+        let user = Button::new("user").ghost().w_full().h(theme::NAV_ROW).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
+        let user = user.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            let team: Vec<_> = backend.computers().into_iter().filter(|computer| computer.id != app::HERE).collect();
+            let (title, team) = (title.clone(), words::team(team.len(), team.iter().filter(|computer| computer.online).count()));
+            let about = PopupMenuItem::element(move |_, cx| {
+                let line = |text: String| div().truncate().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(text);
+                let name = div().truncate().font_weight(FontWeight::MEDIUM).text_color(cx.theme().foreground).child(title.clone());
+                v_flex().flex_1().min_w_0().py(theme::TIGHT).child(name).child(line(team.clone())).child(line(format!("AgentMind {}", updates::VERSION)))
+            });
+            let item = |name: &'static str, icon: Icon| PopupMenuItem::new(name).icon(session_menu::roomy(icon));
+            let (this, archived) = (this.clone(), Page::Archived);
+            menu.accessibility_label("This computer")
+                .min_w(theme::SIDEBAR - theme::CLOSE * 2. - px(1.))
+                .item(about.icon(session_menu::roomy(Icon::new(assets::IconName::Laptop))).disabled(true))
+                .separator()
+                .item(item("Settings", Icon::new(IconName::Settings)).action(Box::new(OpenSettings)))
+                .item(item(archived.name(), archived.icon()).on_click(move |_, _, cx| this.update(cx, |this, cx| this.press(Go::Settings(archived), cx))))
+                .separator()
+                .item(item("Keyboard shortcuts", Icon::new(assets::IconName::Keyboard)).action(Box::new(Shortcuts)))
+        });
+        let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").with_size(Size::Medium).tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
+        let settings = settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx));
+        h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).child(self.update_button(cx))
+    }
+
+    /// Looks for a newer version, shows how far that is, and starts it. General says the rest.
+    fn update_button(&self, cx: &App) -> impl IntoElement + use<> {
+        let (updates, quiet) = (self.shared.updates.read(cx), theme::label(cx.theme()));
+        let ready = updates.waiting().map(|version| format!("Restart to update to AgentMind {version}"));
+        let running = matches!(updates.state, State::Checking | State::Loading(..));
+        let found = ready.is_some() || matches!(updates.state, State::Found(_));
+        let words = match &ready {
+            Some(words) => words.clone(),
+            None if running || found => updates.words().unwrap_or_default(),
+            None => "Check for updates".into(),
+        };
+        let restart = ready.is_some();
+        let button = parts::icon("updates", Icon::new(assets::IconName::RefreshCw).text_color(quiet), words).with_size(Size::Medium).loading(running);
+        let button = button.when(running, |button| button.icon(parts::spinner(theme::ICON, quiet))).on_click(move |_, window, cx| {
+            let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(CheckForUpdates) };
+            window.dispatch_action(act, cx)
+        });
+        let dot = found.then(|| div().absolute().top(px(4.)).right(px(4.)).child(sign(Tone::You, cx)));
+        div().relative().flex_none().child(button).children(dot)
     }
 }
 
@@ -620,6 +685,6 @@ impl Render for Sidebar {
                     .child(edges(self.list.clone()))
                     .child(Scrollbar::vertical(&self.list)),
             )
-            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(window, cx)))
+            .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))
     }
 }

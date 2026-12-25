@@ -14,6 +14,7 @@ use crate::theme;
 use agentmind_desktop::app::{Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
+use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::layout::Look;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -253,6 +254,10 @@ impl Shell {
     }
 
     fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
+        if id.starts_with(&project_pin("")) {
+            self.shared.kept().pin(id);
+            return self.sort(true, window, cx);
+        }
         let Some(Ok(overview)) = &self.overview else { return };
         let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.id == *id).cloned() else { return };
         match what {

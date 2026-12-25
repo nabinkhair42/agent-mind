@@ -2,6 +2,7 @@
 
 use crate::board::Column;
 use crate::graph::{Session, State};
+use crate::kept::project_pin;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,7 +20,8 @@ pub enum Line {
 /// So many projects without an open session need no row to stand behind.
 const FEW: usize = 2;
 
-/// `pinned` stand first, in that order, and not again below their project. A finished session has no other row, but the
+/// Pinned sessions stand first, in the order of `pinned`, and not again below their project. Pinned projects are the first
+/// of the projects, also without an open session. A finished session has no other row, but the
 /// one on screen always has one. Projects without an open session, a pin or the page on screen (`current` is its session,
 /// `project` its project) stand at the end behind one row, and below it with `all`. When nothing is open, all are listed.
 pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>, project: Option<&str>, all: bool) -> Vec<Line> {
@@ -34,13 +36,18 @@ pub fn lines(sessions: &[Arc<Session>], pinned: &[String], current: Option<&str>
         }
         groups[place].push(session);
     }
+    let pin = |group: &[&Arc<Session>]| {
+        let key = project_pin(&group[0].project);
+        pinned.iter().position(|pin| *pin == key).unwrap_or(pinned.len())
+    };
+    groups.sort_by_cached_key(|group| pin(group));
     let mut lines: Vec<_> = pinned.iter().filter_map(|id| sessions.iter().find(|s| s.id == *id)).cloned().map(Line::Session).collect();
     if !lines.is_empty() {
         lines.insert(0, Line::Pinned);
     }
     let open = |s: &Session| Column::of(s) != Column::Finished;
     let quiet = |group: &[&Arc<Session>]| {
-        project != Some(group[0].project.as_str()) && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
+        project != Some(group[0].project.as_str()) && pin(group) == pinned.len() && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
     };
     let count = groups.iter().filter(|group| quiet(group)).count();
     let folded = count > FEW && sessions.iter().any(|s| open(s));
@@ -171,6 +178,10 @@ mod tests {
         assert_eq!(rows(&["b".into()], None, None, false), "Pinned b shop:1 busy blog:0 more:3:false");
         assert_eq!(rows(&[], Some("c"), None, false), "shop:1 busy cart:0 c more:3:false");
         assert_eq!(rows(&[], None, Some("docs"), true), "shop:1 busy docs:0 more:3:true api:0 blog:0 cart:0");
+        // Pinned projects come first in the order of their pins, and one that is gone changes nothing.
+        let pins = ["docs", "gone", "blog"].map(project_pin);
+        assert_eq!(rows(&pins, None, None, false), "docs:0 blog:0 shop:1 busy api:0 cart:0");
+        assert_eq!(rows(&pins[..1], None, None, false), "docs:0 shop:1 busy more:3:false");
         // For two it is not worth it, and with nothing open the sidebar would be empty.
         assert_eq!(rows(&["b".into()], None, Some("docs"), false), "Pinned b shop:1 busy api:0 blog:0 cart:0 docs:0");
         assert_eq!(read(lines(&sessions[1..], &[], None, None, false)), "api:0 blog:0 cart:0 docs:0");
