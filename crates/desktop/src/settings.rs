@@ -212,6 +212,12 @@ pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bo
 }
 
 /// Whether an agent is on this computer and follow-ups reach it.
+/// A program on Windows keeps the PATH that it was opened with.
+fn install(name: &str) -> String {
+    let again = if cfg!(windows) { ", and open AgentMind again" } else { "" };
+    format!("Install {name}{again}. It is ready when this command works in a terminal.")
+}
+
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
@@ -222,7 +228,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro) => ("", &FollowUps::Ready),
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this computer.");
-            return step("Not found", &line, &format!("Install {name}. It is ready when this command works in a terminal."), Some(&format!("{program} --version")))
+            return step("Not found", &line, &install(name), Some(&format!("{program} --version")))
         }
         AgentState::Failed(why) => return Standing { needs: Some("Not working"), line: why.clone(), ..Standing::default() },
         AgentState::Found { version, follow_ups } => (version.as_str(), follow_ups),
