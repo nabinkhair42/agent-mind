@@ -71,6 +71,8 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 /// The title of a session in the header, and its menu.
 pub const TITLE: Pixels = px(280.);
+/// The card beside a session in the sidebar.
+pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
 /// The search, with the sizes of Tallwatch's command palette: a field and a list on one tray, and the keys below.
@@ -89,6 +91,8 @@ pub const KEY: Pixels = px(20.);
 /// The board. The column headings stay, the cards below them scroll.
 pub const COLUMN_WIDTH: Pixels = px(232.);
 pub const COLUMN_GAP: Pixels = px(14.);
+/// The least that shows of a column which does not fit on the page, so that nobody misses it.
+pub const PEEK: Pixels = px(24.);
 /// What a card is taken to need until it has been drawn once, for the scrollbar.
 pub const CARD_GUESS: Pixels = px(150.);
 /// How far outside the view cards are kept ready.
@@ -103,6 +107,11 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// The name of another computer in the composer.
 pub const COMPUTER: Pixels = px(144.);
+/// A prompt box narrower than this shows the state of a session as a dot.
+pub const NARROW_BOX: Pixels = px(480.);
+/// The corners of a menu, and of its rows, which stand 4 px inside.
+pub const MENU_RADIUS: Pixels = px(10.);
+pub const MENU_ROW_RADIUS: Pixels = px(6.);
 /// A list that floats above the composer: at most this high with eight rows, and this part of the window. Its heading,
 /// the menu of the button beside it, and a chosen file in the text.
 pub const CHOICES: Pixels = px(260.);
@@ -139,9 +148,10 @@ pub const CARD_RADIUS: Pixels = px(14.);
 /// The space above what the person said, and below it. An answer stands closer to its question than to the next one.
 pub const BEFORE_YOU: Pixels = px(64.);
 pub const AFTER_YOU: Pixels = px(20.);
+/// Copy and the time of the turn below an answer with the space above them, and how far its icon stands inside the button.
+pub const COPY: Pixels = px(28.);
+pub const COPY_SIDE: Pixels = px(4.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
-/// The line below an answer with the time and length of its turn. It stands in the free space there.
-pub const UNDER: Pixels = px(28.);
 /// One of the steps in an opened line of work.
 pub const STEP: Pixels = px(28.);
 /// The composer's corners share their center with those of its round button: half a button and the space around it.
@@ -436,7 +446,7 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
     // The kit's controls take 0.875 of this for their text, so they get the 13 of everything around them.
     config.font_size = Some(15.);
     config.mono_font_size = Some(12.5);
-    config.radius = Some(10);
+    config.radius = Some(6);
     config.radius_lg = Some(10);
     config.shadow = Some(false);
     let to = &mut config.colors;

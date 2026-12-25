@@ -7,7 +7,7 @@ use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
-use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, Row, params, params_from_iter};
+use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, params, params_from_iter};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +51,17 @@ pub enum Paused {
     Credit { until: Option<String> },
 }
 
+/// What a finished session may do when it goes on: what it could do before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Rights {
+    /// It only reads.
+    Read,
+    /// It also writes in its folder.
+    Write,
+    /// It is not held back at all.
+    Full,
+}
+
 /// Open sessions by node id.
 pub type LiveMap = HashMap<String, LiveSession>;
 
@@ -88,6 +99,8 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
+    /// With `goes_on`, when its agent noted them.
+    pub rights: Option<Rights>,
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
@@ -224,9 +237,6 @@ pub struct Question {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hit {
-    pub session: String,
-    pub title: String,
-    pub project: String,
     /// "commit", "file", or who said the message.
     pub kind: String,
     pub at: i64,
@@ -235,6 +245,19 @@ pub struct Hit {
     /// Matches are wrapped in \u{2} and \u{3}.
     pub text: String,
 }
+
+/// What a search found in one session.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    pub session: String,
+    /// The best ones, at most `LINES`.
+    pub hits: Vec<Hit>,
+    /// How many more there are. None when there are more, but too many matches to count them.
+    pub more: Option<usize>,
+}
+
+/// How many lines of one session a search gives, so that a long session does not hide the others.
+const LINES: usize = 3;
 
 impl Graph {
     pub fn open(path: &Path) -> Result<Self> {
@@ -314,6 +337,7 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
+                    rights: None,
                     joinable: false,
                     paused: None,
                 });
@@ -323,7 +347,7 @@ impl Graph {
     }
 
     /// Stops any search still running: only the newest one matters.
-    pub fn search(&self, query: &str) -> Result<Vec<Hit>> {
+    pub fn search(&self, query: &str) -> Result<Vec<Found>> {
         let turn = self.latest_search.fetch_add(1, Ordering::SeqCst) + 1;
         self.stop_search.interrupt();
         let finder = held(&self.finder);
@@ -564,6 +588,13 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
 /// A message with its exact time and that of the message before it.
 type Timed = (Message, String, String);
 
+/// The message that comes after what the agent did at `at`. The older Kiro gives all of a turn the time of its question,
+/// so nothing with that time was done before the question.
+fn after<'a>(read: &'a mut [Timed], at: &str) -> Option<&'a mut Message> {
+    let next = read.partition_point(|(_, said, _)| said.as_str() < at);
+    read[next..].iter_mut().find(|(message, said, _)| message.who != "user" || said != at).map(|(message, ..)| message)
+}
+
 /// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
     let Some(((_, first, from), (_, to, _))) = read.first().cloned().zip(read.last().cloned()) else { return Ok(Vec::new()) };
@@ -574,16 +605,14 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     let work: Vec<(String, String, String, String)> =
         stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
     for (rel, label, at, local) in work {
-        let next = read.partition_point(|(_, said, _)| *said < at);
-        let message = &mut read[next].0;
+        let Some(message) = after(&mut read, &at) else { continue };
         if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
     }
     let mut stmt = conn.prepare_cached("SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid")?;
     let thoughts: Vec<(String, Thought)> =
         stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? })))?.collect::<Result<_>>()?;
     for (at, thought) in thoughts {
-        let next = read.partition_point(|(_, said, _)| *said < at);
-        let all = &mut read[next].0.thought;
+        let Some(Message { thought: all, .. }) = after(&mut read, &at) else { continue };
         *all = Some(match all.take() {
             None => thought,
             Some(before) => Thought {
@@ -595,8 +624,9 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     }
     let mut stmt = conn.prepare_cached("SELECT at FROM worked WHERE owner = ?1 AND at > ?2 AND at <= ?3")?;
     for at in stmt.query_map([session, &from, &to], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()? {
-        let next = read.partition_point(|(_, said, _)| *said < at);
-        read[next].0.worked = true;
+        if let Some(message) = after(&mut read, &at) {
+            message.worked = true;
+        }
     }
     // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
     for (message, ..) in read.iter_mut().filter(|_| !session.contains(":@")) {
@@ -714,56 +744,113 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     Ok((messages, more))
 }
 
-/// Matching commits and files, then messages with the best match first.
-fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
+/// Sessions with matching commits or files, newest first, then those with matching messages, best first.
+fn search(conn: &Connection, query: &str) -> Result<Vec<Found>> {
+    // shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only
+    // weaker ones, look up the session of every match if that is ever missed.
+    const NAMES: usize = 1_000;
+    const MESSAGES: usize = 20_000;
     let words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // One letter matches nearly everything and helps nobody.
     if words.iter().all(|w| w.chars().count() < 2) {
         return Ok(Vec::new());
     }
-    let hit = |r: &Row| {
-        Ok(Hit {
-            session: r.get(0)?,
-            title: r.get(1)?,
-            project: r.get(2)?,
-            kind: r.get(3)?,
-            at: r.get(4)?,
-            message: r.get(5)?,
-            text: r.get(6)?,
-        })
-    };
-    // Each kind is read from its own small index, newest first, until ten match: a common word stops early, and a
-    // rare one never reads the table. The ten newest of both together are the ten newest of all.
+    #[derive(Default)]
+    struct Matches {
+        names: Vec<Hit>,
+        messages: usize,
+        count: usize,
+    }
+    let (mut order, mut found): (Vec<String>, HashMap<String, Matches>) = Default::default();
+
+    // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
+    // rare one never reads the table.
     let newest = |kind: &str| {
         format!(
-            "SELECT s.id, s.label, p.label, '{kind}', coalesce(unixepoch(n.at), 0), NULL, n.label, n.at
+            "SELECT e.src, '{kind}', coalesce(unixepoch(n.at), 0), n.label, n.at
              FROM node n INDEXED BY node_{kind}_scan JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
-             JOIN node s ON s.id = e.src JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
-             WHERE n.kind = '{kind}' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT 10"
+             WHERE n.kind = '{kind}' AND e.src LIKE 'session:%' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT {NAMES}"
         )
     };
-    let mut hits = conn
-        .prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 8 DESC LIMIT 10", newest("commit"), newest("file")))?
-        .query_map([query.trim()], hit)?
-        .collect::<Result<Vec<_>>>()?;
+    let mut stmt = conn.prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}", newest("commit"), newest("file")))?;
+    let mut rows = stmt.query([query.trim()])?;
+    let mut read = 0;
+    while let Some(row) = rows.next()? {
+        read += 1;
+        let session: String = row.get(0)?;
+        if !found.contains_key(&session) {
+            if order.len() == 10 {
+                continue;
+            }
+            order.push(session.clone());
+        }
+        let matches = found.entry(session).or_default();
+        matches.count += 1;
+        if matches.names.len() < LINES {
+            matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: row.get(3)? });
+        }
+    }
+    let mut cut = read == NAMES;
 
     // Quoting keeps user text from being read as FTS syntax; `*` finds the word still being typed.
     // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
     // rank only the newest matches if that is too slow, which can miss a better old one.
     let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
-    hits.extend(
-        conn.prepare_cached(
-            "SELECT s.id, s.label, p.label, n.label, coalesce(unixepoch(n.at), 0), n.rowid, f.text
-             FROM (SELECT rowid AS r, rank AS score, snippet(node_fts, 1, char(2), char(3), '…', 16) AS text
-                   FROM node_fts WHERE node_fts MATCH ?1 ORDER BY rank LIMIT 50) f
-             JOIN node n ON n.rowid = f.r JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
-             JOIN node s ON s.id = e.dst JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
-             ORDER BY f.score, n.at DESC",
+    let terms = format!("body : ({terms})");
+    // The time stands on the edge too, where reading it does not touch the text of the message.
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT f.rowid, f.rank, e.dst, e.at FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
+         WHERE node_fts MATCH ?1 ORDER BY f.rank LIMIT {MESSAGES}"
+    ))?;
+    let mut rows = stmt.query([&terms])?;
+    let (mut read, mut best) = (0, Vec::new());
+    while let Some(row) = rows.next()? {
+        read += 1;
+        let session = row.get_ref(2)?.as_str()?;
+        if best.len() == 50 && !found.contains_key(session) {
+            continue;
+        }
+        let matches = found.entry(session.into()).or_default();
+        matches.count += 1;
+        if matches.messages < LINES && best.len() < 50 {
+            matches.messages += 1;
+            best.push((row.get::<_, f64>(1)?, row.get::<_, String>(3)?, row.get::<_, i64>(0)?, session.to_string()));
+        }
+    }
+    cut |= read == MESSAGES;
+    // Of equal ones the newest first.
+    best.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+    // Only now the text around the words that match, for the few messages that are shown.
+    let keys = format!("{:?}", best.iter().map(|b| b.2).collect::<Vec<_>>());
+    let mut texts = conn
+        .prepare_cached(
+            "SELECT f.rowid, n.label, coalesce(unixepoch(n.at), 0), snippet(node_fts, 1, char(2), char(3), '…', 16)
+             FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid WHERE node_fts MATCH ?1 AND +f.rowid IN (SELECT value FROM json_each(?2))",
         )?
-        .query_map([format!("body : ({terms})")], hit)?
-        .collect::<Result<Vec<_>>>()?,
-    );
-    Ok(hits)
+        .query_map([&terms, &keys], |r| {
+            let key = r.get(0)?;
+            Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text: r.get(3)? }))
+        })?
+        .collect::<Result<HashMap<i64, Hit>>>()?;
+    let mut messages: HashMap<String, Vec<Hit>> = HashMap::new();
+    for (.., key, session) in best {
+        if !order.contains(&session) {
+            order.push(session.clone());
+        }
+        messages.entry(session).or_default().extend(texts.remove(&key));
+    }
+    let gather = |session: String| {
+        let Matches { names: mut hits, count, .. } = found.remove(&session).unwrap_or_default();
+        let messages = messages.remove(&session).unwrap_or_default();
+        // Names of commits and files leave room for what was said.
+        hits.truncate(LINES - messages.len().min(LINES - 1));
+        hits.extend(messages);
+        hits.truncate(LINES);
+        let more = count - hits.len();
+        Found { session, hits, more: (more == 0 || !cut).then_some(more) }
+    };
+    Ok(order.into_iter().map(gather).collect())
 }
 
 #[cfg(test)]
@@ -888,11 +975,17 @@ mod tests {
             .unwrap()
             .collect::<Result<_>>()
             .unwrap();
-        let found = |label: &str| -> Vec<(String, String, String)> {
-            let sql = "SELECT s.id, p.label, n.label FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
-                 JOIN node s ON s.id = e.src JOIN edge ep ON ep.src = s.id AND ep.rel = 'in' JOIN node p ON p.id = ep.dst
-                 WHERE n.kind IN ('commit', 'file') AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT 10";
-            store.conn.prepare(sql).unwrap().query_map([label], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_>>().unwrap()
+        let found = |label: &str| -> Vec<(String, String)> {
+            let sql = "SELECT s.id, n.label FROM node n JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited') JOIN node s ON s.id = e.src
+                 WHERE n.kind IN ('commit', 'file') AND s.kind = 'session' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC, s.id";
+            let all: Vec<(String, String)> = store.conn.prepare(sql).unwrap().query_map([label], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_>>().unwrap();
+            let mut sessions: Vec<&String> = Vec::new();
+            for (session, _) in &all {
+                if !sessions.contains(&session) {
+                    sessions.push(session);
+                }
+            }
+            sessions.into_iter().take(10).flat_map(|s| all.iter().filter(move |(of, _)| of == s).take(LINES)).cloned().collect()
         };
         let wanted = ["cart", "CART3", "commit cart1", "file", "Cart2 7", "nowhere"].map(|q| (q, found(q)));
         drop(store);
@@ -900,8 +993,8 @@ mod tests {
         assert!(new.len() > 60);
         assert_eq!(new, old);
         for (query, want) in wanted {
-            let hits = graph.search(query).unwrap().into_iter().filter(|h| h.message.is_none());
-            assert_eq!(hits.map(|h| (h.session, h.project, h.text)).collect::<Vec<_>>(), want, "{query}");
+            let hits = graph.search(query).unwrap().into_iter().flat_map(|f| f.hits.into_iter().map(move |h| (f.session.clone(), h)));
+            assert_eq!(hits.filter(|(_, h)| h.message.is_none()).map(|(s, h)| (s, h.text)).collect::<Vec<_>>(), want, "{query}");
         }
     }
 
@@ -975,7 +1068,7 @@ mod tests {
         drop(store);
         // Many messages of sub-agents, and still only sessions here.
         assert_eq!(graph.sessions(&live).unwrap().len(), 3);
-        assert_eq!(graph.search("coupons").unwrap().len(), 51);
+        assert_eq!(graph.search("coupons").unwrap()[0].more, Some(148));
     }
 
     #[test]
@@ -1013,6 +1106,23 @@ mod tests {
         assert_eq!(middle.messages[59].body, "note 75 about coupons");
         let end = page(Place::After(all.messages[140].key));
         assert_eq!((end.messages.len(), end.newer), (9, false));
+    }
+
+    #[test]
+    fn work_with_the_time_of_its_question_stands_above_the_answer() {
+        let (graph, at) = (graph("same-time"), "2026-03-01T10:00:00.000Z");
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        for (key, who) in [("0", "user"), ("1", "assistant")] {
+            let id = format!("message:b:{key}");
+            put_node(&tx, &id, "message", who, "Text", at).unwrap();
+            put_edge(&tx, &id, "said_in", "session:b", at).unwrap();
+        }
+        put_node(&tx, "file:b", "file", "src/cart.rs", "", at).unwrap();
+        put_edge(&tx, "session:b", "edited", "file:b", at).unwrap();
+        tx.commit().unwrap();
+        let all = messages(&store.conn, "session:b", Place::Latest).unwrap().messages;
+        assert_eq!(all.iter().map(|m| m.files.len()).collect::<Vec<_>>(), [0, 1]);
     }
 
     #[test]
@@ -1105,14 +1215,40 @@ mod tests {
     #[test]
     fn search_finds_messages_commits_and_half_typed_words() {
         let graph = graph("search");
-        let hits = graph.search("coup").unwrap();
-        assert_eq!((hits[0].kind.as_str(), hits[0].message), ("commit", None));
-        assert_eq!(hits.len(), 51);
-        assert!(hits[1].text.contains("\u{2}coupons\u{3}"), "{}", hits[1].text);
-        assert_eq!(graph.search("note 7 coupons").unwrap()[0].session, "session:a");
+        let found = graph.search("coup").unwrap();
+        // The commit, and two of the 150 messages.
+        assert_eq!((found.len(), found[0].session.as_str(), found[0].more), (1, "session:a", Some(148)));
+        let hits = &found[0].hits;
+        assert_eq!((hits.len(), hits[0].kind.as_str(), hits[0].message), (3, "commit", None));
+        assert!(hits[1].message.is_some() && hits[1].text.contains("\u{2}coupons\u{3}"), "{}", hits[1].text);
+        // Number 7, and 70 to 79.
+        assert_eq!(graph.search("note 7 coupons").unwrap()[0].more, Some(8));
         for nothing in ["", "c", "\" OR *", "user", "zebra"] {
             assert!(graph.search(nothing).unwrap().is_empty(), "{nothing}");
         }
+    }
+
+    #[test]
+    fn a_long_session_does_not_hide_the_others() {
+        let graph = graph("others");
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        // Much weaker than each of the 150 in the long session.
+        for (session, at) in [("b", "2026-01-02"), ("c", "2026-01-03")] {
+            let id = format!("message:{session}:0");
+            put_node(&tx, &id, "message", "assistant", &format!("coupons {}", "and more ".repeat(200)), at).unwrap();
+            put_edge(&tx, &id, "said_in", &format!("session:{session}"), at).unwrap();
+        }
+        for i in 0..5 {
+            put_node(&tx, &format!("file:p:{i}"), "file", &format!("src/basket{i}.rs"), "", "2026-02-01").unwrap();
+            put_edge(&tx, "session:b", "edited", &format!("file:p:{i}"), "2026-02-01").unwrap();
+        }
+        tx.commit().unwrap();
+        drop(store);
+        let found = |query: &str| graph.search(query).unwrap().iter().map(|f| format!("{} {} {:?}", f.session, f.hits.len(), f.more)).collect::<Vec<_>>();
+        // Of two equal ones the newer comes first.
+        assert_eq!(found("coupons"), ["session:a 3 Some(148)", "session:c 1 Some(0)", "session:b 1 Some(0)"]);
+        assert_eq!(found("basket"), ["session:b 3 Some(2)"]);
     }
 
     #[test]

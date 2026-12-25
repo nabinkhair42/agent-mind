@@ -130,7 +130,7 @@ Then, on both: "Connected." The computer appears in the team list with its name,
 | Ten minutes are over | AgentMind stopped looking. [Look for computers] |
 | Different versions | the sentence `join` has today: update AgentMind on both computers |
 | Two different teams, on Ana's side | Both computers already have a team, and two teams cannot be connected. *Then the way out, below* |
-| Ben's computer once removed Ana's, and she still has others in her list | The other computer once removed this one. It can come back only without its present team. *Then the way out, below* |
+| Ben's computer once removed Ana's, and she still has others in her list | The other computer once removed this one, so this one needs a new key. To keep its present team, remove this computer on another one of that team, wait until every computer of that team has been online, join again with an invite from there, and then try this again. *Then the way out, below* |
 | Already connected, on Ana's side | Both computers are already in one team. *Ben's side says "Connected."* |
 | This computer cannot look | This computer cannot look for others. Use an invite. *and the reason* |
 | The join failed, on Ana's side | The computers did not connect. *and the reason from* `join` |
@@ -231,7 +231,7 @@ If both press Connect on each other at the same moment, the call from the smalle
 ### The end belongs to the engine
 
 - **Ben's screen speaks from what his own computer knows.** After sending the invite, it asks `Team::invited(invite)`. `Used` means that Ana's computer has joined. Only this, or `Member` below, shows "Connected". A late "differs" from the other side changes nothing then.
-- **Ben waits 75 seconds.** `join` tries three times with up to 20 seconds each, and pauses in between, which makes 62.
+- **Ben waits 90 seconds.** `join` tries three times with up to 23 seconds each, and pauses in between, which makes 73.
 - **However the attempt ends, Ben cancels the invite**, also after "already in one team", where `join` does not use it up. The answer of `cancel` is the last word: `Used` or `Member` shows "Connected", even if the other one joined at the last moment.
 - **Once the invite was sent or received, closing the card stops nothing.** The engine finishes `join` on one side, and the waiting and cancelling on the other. Before that point, leaving the card cancels.
 - **A computer of the same team does not use up an invite**, so `Used` never comes, for example when two that lost each other meet again. So there is a new answer, `Member`:
@@ -378,7 +378,7 @@ Not: names of teammates, projects, sessions, or the permanent key. The standard'
 | Messages that wait for no person: steps 1, 3 and 4 | 10 seconds, `HELLO_WAIT` |
 | Waiting for a person: steps 2 and 5 | 2 minutes for Compare, 2 minutes for They match: `PERSON_WAIT`, because `receive` ends after 60 seconds |
 | The invite, step 6 | 60 seconds, `MESSAGE_WAIT`: Ben's computer first opens its permanent connection |
-| Waiting for the join, on the side that invites | 75 seconds |
+| Waiting for the join, on the side that invites | 90 seconds |
 | Invite inside | works once, 10 minutes, as today |
 
 ## Who joins which team
@@ -391,6 +391,7 @@ Not: names of teammates, projects, sessions, or the permanent key. The standard'
 | Both in one team, but they lost each other | they find each other again |
 | One was removed from the team before, and has no other team | it comes back as a new computer with a new key, as today |
 | One was removed before, and has another team now | refused. It keeps its key and its present team |
+| Each one removed the other, and neither has a team now | both come back with a new key |
 | In different teams | refused, and nothing is shared |
 
 It makes no difference who presses Connect, with one exception: if this computer once removed the other one, Connect must be pressed on the other one. `join` says so.

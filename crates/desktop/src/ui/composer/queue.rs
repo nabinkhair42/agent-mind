@@ -1,8 +1,8 @@
 //! The follow-ups on the tray behind the box: what each one waits for, and changing, removing and moving them.
 
-use super::{Composer, hint, shelf, small_button};
+use super::{Composer, Did, hint, shelf, small_button};
 use crate::theme;
-use crate::ui::{MoveEarlier, MoveLater, secret};
+use crate::ui::{MoveEarlier, MoveLater, SendNow, secret};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::{queue, words};
 use gpui_kit::base::motion::{Transition, transition};
@@ -51,8 +51,8 @@ impl Render for Lifted {
 impl Composer {
     /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
     fn followup(&self, ix: usize, count: usize, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (followup, row, place) = (&self.queue[ix], &self.rows[ix], format!("{} of {count}", ix + 1));
-        let lift = self.lift.as_ref();
+        let (followup, place) = (&self.queue[ix], format!("{} of {count}", ix + 1));
+        let (row, lift) = (&self.rows[&followup.id], self.lift.as_ref());
         let lifted = lift.is_some_and(|lift| lift.id == followup.id);
         // The others make room for the lifted one. Nothing moves in its place, so the row under the pointer stays the same.
         let top = match lift {
@@ -60,13 +60,17 @@ impl Composer {
             Some(lift) => px(transition(SharedString::from(format!("room-{}", followup.id)), lift.room(ix), Transition::new(theme::MOVE), window, cx)),
             None => px(0.),
         };
-        let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.sending;
+        let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy();
         let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
-        let (open, edited) = (self.unfolded.contains(&id), self.edit().is_some_and(|edit| edit.followup == id));
+        let (open, edited) = (self.unfolded.contains(&id), self.edited() == Some(id));
         let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
-        let waits = words::waits(followup, state, &self.today);
+        let waits = match &self.session {
+            _ if edited => "Not sent while you edit it".to_string(),
+            Some(session) => words::waits(followup, session, &self.today),
+            None => String::new(),
+        };
         let (says, icon) = match &followup.failed {
-            Some(why) => (if words::unsure(why) { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
+            Some(_) => (if followup.unsure { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
             // What may have reached an offline computer can stay like that for days.
             None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
             None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
@@ -104,8 +108,8 @@ impl Composer {
                     .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
                     // A long reason would push the other rows out of the tray, so all of it comes with the text.
                     .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
-                    // Where it is matters most when it is not here. The mark says it too.
-                    .children((open && followup.failed.is_none() && followup.to.is_some()).then(|| below(quiet, format!("{waits}.")))),
+                    // The mark says it too.
+                    .children((open && followup.failed.is_none()).then(|| below(quiet, format!("{waits}.")))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 match this.unfolded.iter().position(|open| *open == id) {
@@ -118,7 +122,14 @@ impl Composer {
             Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
         };
         let again = followup.failed.is_some().then(|| {
-            small_button("again", "Send again", cx).disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+            small_button("again", "Send again", cx).disabled(self.is_busy()).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+        });
+        // Into the running turn. A teammate's always waits.
+        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && followup.from.is_none() && followup.to.is_none();
+        let join = joins.then(|| {
+            let button = small_button("send-now", "Send now", cx).disabled(self.is_busy());
+            let button = button.tooltip_with_action("The agent reads it after this step. For the text in the box:", &SendNow, Some("Prompt"));
+            button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)))
         });
         let dimmed = |id: &'static str, icon: assets::IconName| {
             let (why, _) = fixed.as_ref()?;
@@ -135,7 +146,7 @@ impl Composer {
         });
         // While it is edited the place of its buttons stays free, so its text does not move.
         let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
-        let actions = actions.when(!edited, |d| d.children(again).children(no_edit).children(edit).children(no_remove).children(remove));
+        let actions = actions.when(!edited, |d| d.children(again).children(join).children(no_edit).children(edit).children(no_remove).children(remove));
         // Everything stands on the first line, also when the row has more.
         let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
         let lifted_look = |d: Stateful<Div>| d.bg(theme::composer(theme)).when(!theme.is_dark(), |d| d.bg(theme.popover)).shadow_md();
@@ -144,6 +155,8 @@ impl Composer {
             .group(group)
             .role(Role::ListItem)
             .track_focus(row)
+            // The cursor stays in the text when somebody drags. The keyboard still comes here.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .key_context("Followup")
             .on_action(cx.listener(move |this, _: &MoveEarlier, window, cx| this.step(id, false, window, cx)))
             .on_action(cx.listener(move |this, _: &MoveLater, window, cx| this.step(id, true, window, cx)))
@@ -208,7 +221,7 @@ impl Composer {
     }
 
     fn step(&mut self, id: i64, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let from = self.queue.iter().position(|f| f.id == id).filter(|_| !self.sending);
+        let from = self.queue.iter().position(|f| f.id == id).filter(|_| !self.is_busy());
         if let Some((from, to)) = from.and_then(|from| Some((from, queue::step(&self.queue, from, down)?))) {
             self.place(from, to, window, cx);
             self.said = format!("Now {} of {}", to + 1, self.queue.len()).into();
@@ -217,25 +230,35 @@ impl Composer {
 
     fn place(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(session), Some(before)) = (self.session.as_ref().map(|s| s.id.clone()), queue::before(&self.queue, from, to)) else { return };
-        let (backend, row) = (self.shared.backend.clone(), self.queue.remove(from));
+        let backend = self.shared.backend.clone();
+        let row = self.queue.remove(from);
         let id = row.id;
-        self.queue.insert(to, row);
-        self.hand_over("The follow-up was not moved.", window, cx, move || backend.move_followup(&session, id, before), |_, _, _| {});
+        self.queue.insert(to, row.clone());
+        self.all.retain(|f| f.id != id);
+        let place = before.and_then(|before| self.all.iter().position(|f| f.id == before)).unwrap_or(self.all.len());
+        self.all.insert(place, row);
+        self.hand_over("The follow-up was not moved.", window, cx, move || backend.move_followup(&session, id, before), |_, _, _| {}, |_| {});
+        cx.emit(Did::Read);
     }
 
     pub(super) fn tray(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
         self.places.resize(count, Bounds::default());
+        self.rows.retain(|id, _| self.queue.iter().any(|f| f.id == *id));
+        for followup in &self.queue {
+            self.rows.entry(followup.id).or_insert_with(|| cx.focus_handle());
+        }
         // It ended without a drop, or its row is gone: then everything goes back.
         if self.lift.as_ref().is_some_and(|lift| !cx.has_active_drag() || self.queue.get(lift.from).is_none_or(|f| f.id != lift.id || !queue::movable(f))) {
             self.lift = None;
         }
         // The row that the keyboard comes to may be out of sight.
-        let reached = self.rows.iter().position(|row| row.contains_focused(window, cx));
-        if let Some(ix) = reached.filter(|_| reached != self.reached && window.last_input_was_keyboard()) {
+        let reached = self.queue.iter().position(|f| self.rows[&f.id].contains_focused(window, cx));
+        let id = reached.map(|ix| self.queue[ix].id);
+        if let Some(ix) = reached.filter(|_| id != self.reached && window.last_input_was_keyboard()) {
             self.scroll.scroll_to_item(ix);
         }
-        self.reached = reached;
+        self.reached = id;
         let rows: Vec<_> = (0..count).map(|ix| self.followup(ix, count, window, cx).into_any_element()).collect();
         let list = v_flex()
             .id("queue")

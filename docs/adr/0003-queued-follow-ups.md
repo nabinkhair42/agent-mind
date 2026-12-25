@@ -10,3 +10,5 @@ A follow-up waits until its session is free, then goes in through a route the ag
 ## Consequences
 
 The person has to install the Claude Code mod once on each computer. A Codex session opened in the Codex app cannot receive follow-ups.
+
+[Decision 0007](0007-send-now.md) adds one exception to the waiting.

@@ -5,7 +5,7 @@ use crate::invites::Knock;
 use iroh::endpoint::Connection;
 
 const TWO: &str = "Both computers already have a team, and two teams cannot be connected. To join the other team, first remove";
-const ONCE: &str = "The computer that made this invite once removed this one. It can come back only without its present team. To join";
+const ONCE: &str = "The computer that made this invite once removed this one, so this one needs a new key. To keep";
 
 async fn refused(team: &Team, invite: &str, why: &str) {
     let error = team.join(invite).await.unwrap_err().to_string();
@@ -13,18 +13,18 @@ async fn refused(team: &Team, invite: &str, why: &str) {
 }
 
 /// The size of its team, with itself.
-async fn size(team: &Team) -> usize {
+pub(super) async fn size(team: &Team) -> usize {
     team.db(|s| Ok(s.teammates("")? + 1)).await.unwrap()
 }
 
 /// Both have everything of the other one.
-async fn met(a: &Team, b: &Team) {
+pub(super) async fn met(a: &Team, b: &Team) {
     let has = async |team: &Team, id: String| team.peer(&id).await.unwrap().is_some_and(|peer| !peer.synced_at.is_empty());
     eventually("two computers to meet", async || has(a, b.id()).await && has(b, a.id()).await).await;
 }
 
 /// It was removed, and these told it so.
-async fn hears_of_it(gone: &Team, from: &[&Team]) {
+pub(super) async fn hears_of_it(gone: &Team, from: &[&Team]) {
     eventually("a removed computer to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
 }
 
@@ -155,7 +155,9 @@ async fn two_teams_do_not_become_one() {
     refused(&d, &open, TWO).await;
     assert_eq!(a.invited(&open).await.unwrap(), Invited::Waiting, "it can still be used");
     assert!(!knows(&d, &a.id()).await && !knows(&a, &d.id()).await);
-    net.start("eve").await.0.join(&open).await.unwrap();
+    let (eve, _) = net.start("eve").await;
+    eve.join(&open).await.unwrap();
+    met(&eve, &a).await;
     assert_eq!(size(&a).await, 3);
 }
 
@@ -220,7 +222,7 @@ async fn at_the_door(from: &Team, to: &Team) -> Connection {
 }
 
 /// The code that a computer is turned away with, or None when it is let in.
-async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
+pub(super) async fn knock(from: &Team, to: &Team, invite: &str, team: usize) -> Option<VarInt> {
     knocks(at_the_door(from, to).await, from, invite, team).await
 }
 
@@ -324,6 +326,23 @@ async fn two_of_one_team_find_each_other_although_only_one_still_knows_the_other
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn two_of_one_team_find_each_other_also_after_one_heard_that_the_other_does_not_know_it() {
+    let net = Net::new();
+    let ((ana, _), (cy, _), (ben, _)) = (net.start("ana").await, net.start("cy").await, net.start("ben").await);
+    cy.join(&invite(&ana)).await.unwrap();
+    ben.join(&invite(&ana)).await.unwrap();
+    met(&ben, &ana).await;
+    met(&ben, &cy).await;
+    // The same as above, and her refusal arrives before he joins her again.
+    let old = ben.id();
+    ana.db({ let old = old.clone(); move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?) }).await.unwrap();
+    ana.hang_up(&[old]);
+    hears_of_it(&ben, &[&ana]).await;
+    ben.join(&invite(&ana)).await.unwrap();
+    assert!(knows(&ana, &ben.id()).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn one_team_moves_into_another_one_computer_after_the_other() {
     let net = Net::new();
     let ((ben, _), (bob, _)) = (net.start("ben").await, net.start("bob").await);
@@ -370,4 +389,46 @@ async fn one_team_moves_into_another_one_computer_after_the_other() {
         })
         .await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_was_removed_during_its_first_sync_leaves_that_team_behind() {
+    let net = Net::new();
+    let ((ben, _), (ana, _), (eve, _)) = (net.start("ben").await, net.start("ana").await, net.start("eve").await);
+    ana.join(&invite(&ben)).await.unwrap();
+    eventually("online", async || link(&ana, &ben.id()).await.is_some_and(|link| link.online())).await;
+    met(&ana, &ben).await;
+    // As in the middle of a long first sync: they talk, and not everything has arrived.
+    sql(&ana, "UPDATE computer SET synced_at = ''".into()).await;
+    ben.remove(&ana.id()).await.unwrap();
+    eventually("ana to hear of it", async || link(&ana, &ben.id()).await == Some(Link::Removed)).await;
+    assert_eq!(size(&ana).await, 1);
+    eve.join(&invite(&ana)).await.unwrap();
+    met(&eve, &ana).await;
+    takes_back_alone(&ben).await;
+    write(&ana, "new", 1).await;
+    ana.tell();
+    sleep(Duration::from_secs(12)).await; // Ana would try ben again within ten seconds.
+    assert_eq!((messages(&ben, "new").await, knows(&eve, &ben.id()).await), (0, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_before_the_other_one_stored_the_answer_shuts_nobody_out() {
+    let net = Net::new();
+    let ((ben, _), (ana, running)) = (net.start("ben").await, net.start("ana").await);
+    ana.join(&invite(&ben)).await.unwrap();
+    met(&ana, &ben).await;
+    // Ana's graph is lost, and ben hears that she does not know him.
+    stop(ana, running).await;
+    let ana = net.open("ana", ()).await;
+    sql(&ana, "DELETE FROM computer".into()).await;
+    tokio::spawn(ana.clone().run());
+    net.moved(&ana);
+    eventually_in(30, "ben to hear of it", async || held(&ben.store).refused_by(&ana.id()).unwrap()).await;
+    // She joins with ben's invite, and he calls her a moment before his answer is stored.
+    ben.add_peer(ana.id(), "ana".into(), addr(&ana)).await.unwrap();
+    sleep(Duration::from_millis(500)).await;
+    ana.add_peer(ben.id(), "ben".into(), addr(&ben)).await.unwrap();
+    let online = async |one: &Team, other: String| link(one, &other).await == Some(Link::Online);
+    eventually_in(30, "both to be online", async || online(&ana, ben.id()).await && online(&ben, ana.id()).await).await;
 }

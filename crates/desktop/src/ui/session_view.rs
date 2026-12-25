@@ -2,12 +2,13 @@
 
 use super::agents::Agents;
 use super::commits::Commits;
-use super::composer::{Composer, Sent};
+use super::composer::{Composer, Did};
+use super::icons::mark;
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, secret, still};
-use crate::changes_view::{Arranged, Changes, Place, Source};
+use super::{Shared, ToggleChanges, folded, header, now, secret, still, window_buttons};
+use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
 use agentmind_desktop::graph::{Session, State};
@@ -20,6 +21,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleB
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -35,6 +37,8 @@ pub struct SessionView {
     /// The changes were not asked for, because nobody could see them.
     unread: bool,
     detail_task: Task<()>,
+    /// Counts the seconds while the agent works or takes a message.
+    clock: Option<Task<()>>,
     transcript: Entity<Transcript>,
     marks: Entity<Marks>,
     composer: Entity<Composer>,
@@ -66,9 +70,19 @@ impl SessionView {
             this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
         };
         let watch = vec![
-            cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
+            cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
+                Did::Left => {
+                    this.follow(cx);
+                    this.transcript.update(cx, |t, cx| t.to_end(cx));
+                }
+                Did::Sent => this.read(window, cx),
+                Did::Read => this.follow(cx),
+            }),
+            // The record can show a message that was on its way, in the same moment.
+            cx.observe(&transcript, |this, _, cx| this.follow(cx)),
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
+            cx.subscribe_in(&changes, window, Self::show_commits),
             cx.subscribe_in(&transcript, window, Self::show_file),
             cx.subscribe_in(&of_agent, window, Self::show_file),
             // The tab says how many there are.
@@ -87,6 +101,7 @@ impl SessionView {
             detail: None,
             unread: false,
             detail_task: Task::ready(()),
+            clock: None,
             transcript,
             marks,
             composer,
@@ -111,6 +126,12 @@ impl SessionView {
         cx.notify();
     }
 
+    fn show_commits(&mut self, _: &Entity<Changes>, _: &ShowCommits, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Commits;
+        self.commits.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
     pub fn session(&self) -> &Arc<Session> {
         &self.session
     }
@@ -124,6 +145,7 @@ impl SessionView {
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
+        self.follow(cx);
         self.read(window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -133,6 +155,31 @@ impl SessionView {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
         if composer.open() && !self.on_changes && !self.whole { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+    }
+
+    /// Puts each message of the person where it stands now: on the tray, or below the conversation.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let asked = self.transcript.read(cx).asked();
+        let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
+        let working = self.shared.busy.borrow().line(&self.session, now());
+        // The agent has it, so its record shows it soon.
+        let taken = pending.iter().any(|p| p.says.is_empty());
+        let lively = !pending.is_empty() || working.is_some();
+        self.transcript.update(cx, |t, cx| t.follow(pending, working, cx));
+        if !lively {
+            self.clock = None;
+        } else if self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.clock = None;
+                    if taken {
+                        this.transcript.update(cx, |t, cx| t.refresh(cx));
+                    }
+                    this.follow(cx);
+                });
+            }));
+        }
     }
 
     /// Something changed on this computer. Only what belongs to this session is read again.
@@ -158,17 +205,20 @@ impl SessionView {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
             }
         }
+        self.follow(cx);
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         cx.notify();
     }
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (backend, id) = (self.shared.backend.clone(), self.session.id.clone());
+        let known = self.shared.drafts().newest(&id);
         self.detail_task = cx.spawn_in(window, async move |this, cx| {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), &detail.today, window, cx));
+                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
+                    this.follow(cx);
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }
@@ -186,8 +236,12 @@ impl SessionView {
             _ => Place::Here,
         };
         let (session, list, today) = (self.session.id.clone(), detail.commits.clone(), detail.today.clone());
+        let (edited, committed) = (!detail.files.is_empty(), !list.is_empty());
         self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, cx));
-        self.changes.update(cx, |changes, cx| changes.show(Source { session, place, commit: None }, window, cx));
+        self.changes.update(cx, |changes, cx| {
+            changes.remember(edited, committed, cx);
+            changes.show(Source { session, place, commit: None }, window, cx);
+        });
     }
 
     /// Only while the conversation is on the screen.
@@ -289,7 +343,7 @@ impl SessionView {
         let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {
                 // Over the open menu it would hide the first rows.
-                if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+                if super::in_menu(window) {
                     return cx.new(|_| EmptyView).into();
                 }
                 Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
@@ -308,13 +362,15 @@ impl SessionView {
             .text_size(theme::SMALL)
             .child(self.title(window, cx))
             .child(
-                div()
+                h_flex()
                     .flex_none()
+                    .gap(theme::CLOSE)
                     .px(px(7.))
                     .py(px(2.))
                     .rounded(px(6.))
                     .bg(cx.theme().muted)
                     .text_color(cx.theme().muted_foreground)
+                    .child(mark(session.agent, cx))
                     .child(words::state(session)),
             )
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
@@ -437,8 +493,8 @@ impl Render for SessionView {
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);
-        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the system draws none.
-        let buttons = cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. });
+        // The changes reach the top of the page, unless the window's own buttons are there: always on Windows, and on Linux when the app draws them at the right.
+        let buttons = cfg!(windows) || !window_buttons(window, cx)[1].is_empty();
         let (above, inside) = if buttons { (Some(header), None) } else { (None, Some(header)) };
         let shared = self.shared.clone();
         page.children(above).child(

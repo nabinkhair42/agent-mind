@@ -104,24 +104,38 @@ impl Shell {
                 window.close_dialog(cx);
                 this.open(open.clone(), window, cx);
             }),
+            cx.subscribe_in(&results, window, |this, _, go: &Go, window, cx| {
+                window.close_dialog(cx);
+                this.go(go.clone(), window, cx);
+            }),
             cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
-            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| match event {
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.find(cx),
-                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, cx)),
+                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, window, cx)),
                 _ => {}
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 this.over &= window.viewport_size().width < theme::ROOMY;
                 this.leave_sidebar(window, cx);
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                let page = this.on_screen(cx);
+                if window.is_window_active() && this.shared.kept().back(page.as_deref()) {
+                    this.shared.save_kept(cx);
+                    this.sidebar.update(cx, |_, cx| cx.notify());
+                }
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 let look = this.shared.layout.get().look;
                 if look == Look::System {
                     theme::show(look, Some(window), cx);
                 }
+                // On Linux this also comes when the desktop begins or stops to draw the title bar. The sidebar is drawn from its last picture until then.
+                window.refresh();
             }),
+            cx.observe_button_layout_changed(window, |_, window, _| window.refresh()),
         ];
         // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
         theme::show(layout.look, Some(window), cx);
@@ -148,6 +162,14 @@ impl Shell {
         if self.stale.is_some() {
             return cx.notify();
         }
+        if let Ok(overview) = &overview {
+            self.shared.busy.borrow_mut().see(&overview.sessions, now());
+        }
+        if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
+            && self.shared.kept().notice(&before.sessions, &now.sessions, self.on_screen(cx).as_deref(), window.is_window_active())
+        {
+            self.shared.save_kept(cx);
+        }
         self.overview = Some(overview);
         self.sort(false, window, cx);
         if self.writing {
@@ -155,6 +177,11 @@ impl Shell {
         }
         self.arrive(window, cx);
         cx.notify();
+    }
+
+    /// The session on the page.
+    fn on_screen(&self, cx: &App) -> Option<String> {
+        self.session.as_ref().filter(|_| !self.writing && self.settings.is_none()).map(|open| open.read(cx).session().id.clone())
     }
 
     /// Gives every session its own name, and the sidebar and the board all but the archived ones. `now` says that the person
@@ -189,6 +216,12 @@ impl Shell {
         let Some(session) = overview.sessions.iter().find(|s| s.id == *id).cloned() else { return };
         match what {
             What::Rename => return self.rename(session, window, cx),
+            What::Fork => {
+                let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
+                self.task.update(cx, |task, _| task.go_on_from(Some(named)));
+                return self.new_task(window, cx);
+            }
+            What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
             What::Archive => self.shared.kept().archive(&session, now()),
         }
@@ -241,6 +274,7 @@ impl Shell {
         }
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         self.find(cx);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.put_away(cx));
         let (search, results, first) = (self.search.clone(), self.results.clone(), Cell::new(true));
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
@@ -271,13 +305,19 @@ impl Shell {
         self.over = false;
         self.leave_sidebar(window, cx);
         match go {
-            Go::NewTask => self.new_task(window, cx),
+            Go::NewTask => {
+                self.task.update(cx, |task, _| task.go_on_from(None));
+                self.new_task(window, cx)
+            }
+            Go::Task => self.new_task(window, cx),
             Go::Search => self.search(window, cx),
             Go::Board => self.show_board(None, window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
             Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
             Go::Settings(page) => self.open_settings(page, window, cx),
             Go::Back => self.back(window, cx),
+            // The sidebar opens it itself.
+            Go::More => {}
         }
     }
 
@@ -301,9 +341,17 @@ impl Shell {
             }
         };
         view.update(cx, |view, cx| view.open(session, open.message, window, cx));
+        self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
         (self.session, self.settings, self.writing) = (Some(view), None, false);
         cx.notify();
+    }
+
+    /// A session that comes on screen is read.
+    fn seen(&self, id: &str, cx: &App) {
+        if self.shared.kept().unread.remove(id) {
+            self.shared.save_kept(cx);
+        }
     }
 
     fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -339,7 +387,9 @@ impl Shell {
         }
         if std::mem::take(&mut self.writing) || settings {
             let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
-            let page = Go::Session(view.read(cx).session().id.clone());
+            let id = view.read(cx).session().id.clone();
+            self.seen(&id, cx);
+            let page = Go::Session(id);
             self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             view.update(cx, |view, cx| view.focus(window, cx));
             return cx.notify();
@@ -365,9 +415,16 @@ impl Shell {
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
         let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
-        self.task.update(cx, |task, cx| task.finish(None, window, cx));
+        let forks = self.task.update(cx, |task, cx| {
+            task.finish(None, window, cx);
+            task.forks()
+        });
         if self.writing && self.settings.is_none() {
-            return self.open(OpenSession { id, message: None }, window, cx);
+            if !forks {
+                return self.open(OpenSession { id, message: None }, window, cx);
+            }
+            // The person chose a fork meanwhile, and stays to write it.
+            self.task.update(cx, |task, cx| task.focus(window, cx));
         }
         self.tell(Notification::success(title).title("Task started"), "Open", Go::Session(id), window, cx);
     }
@@ -380,7 +437,7 @@ impl Shell {
             Some(Ok(good)) => Notification::info(good),
             Some(Err(why)) => Notification::error(why).title("New task"),
         };
-        self.tell(note, "Show", Go::NewTask, window, cx);
+        self.tell(note, "Show", Go::Task, window, cx);
     }
 
     fn tell(&self, note: Notification, verb: &'static str, go: Go, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,7 +524,7 @@ impl Shell {
         header(content, &self.shared, window, cx).into_any_element()
     }
 
-    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let message = |title: &str, text: String| {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
@@ -475,19 +532,76 @@ impl Shell {
             Empty::new().header(header)
         };
         match &self.overview {
-            None => super::board::loading(cx).into_any_element(),
+            None => super::board::loading(&self.shared, window, cx).into_any_element(),
             Some(Err(e)) => {
                 let retry = Button::new("retry").outline().label("Try again").on_click(cx.listener(|this, _, _, _| this.refresh()));
                 message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(retry)).into_any_element()
             }
             Some(Ok(overview)) if overview.sessions.is_empty() => message(
                 "No sessions yet",
-                "Start Claude Code or Codex in a project. Its session appears here a few seconds later.".into(),
+                "Start Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity or Kiro in a project. Its session appears here a few seconds later.".into(),
             )
             .into_any_element(),
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }
+}
+
+/// The width that the kit gives a window button at the right.
+pub const WINDOW_BUTTON: Pixels = px(34.);
+
+/// The window's buttons at the left and at the right that are in the page itself on Linux, where people choose the side. Both are empty when the desktop draws them, and on other systems.
+pub fn window_buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
+    let ours = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
+    cx.button_layout().filter(|_| ours).map(|layout| possible(layout, window.window_controls())).unwrap_or_default()
+}
+
+/// A desktop may be able to do less than its setting names.
+fn possible(layout: WindowButtonLayout, can: WindowControls) -> [Vec<WindowButton>; 2] {
+    let can = |button: &WindowButton| match button {
+        WindowButton::Minimize => can.minimize,
+        WindowButton::Maximize => can.maximize,
+        WindowButton::Close => true,
+    };
+    [layout.left, layout.right].map(|side| side.into_iter().flatten().filter(can).collect())
+}
+
+/// Looks and works as the kit's own. The kit cannot draw one side alone.
+pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let (name, icon) = match button {
+        WindowButton::Minimize => ("Minimize", IconName::WindowMinimize),
+        WindowButton::Maximize if window.is_maximized() => ("Restore", IconName::WindowRestore),
+        WindowButton::Maximize => ("Maximize", IconName::WindowMaximize),
+        WindowButton::Close => ("Close", IconName::WindowClose),
+    };
+    let theme = cx.theme();
+    let (words, hovered, pressed) = match button {
+        WindowButton::Close => (theme.danger_foreground, theme.danger, theme.danger_active),
+        _ => (theme.secondary_foreground, theme.secondary_hover, theme.secondary_active),
+    };
+    div()
+        .id(name)
+        .role(Role::Button)
+        .aria_label(name)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(WINDOW_BUTTON)
+        .h(theme::HEADER)
+        .hover(|d| d.bg(hovered).text_color(words))
+        .active(|d| d.bg(pressed).text_color(words))
+        // A press here does not move the window.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, _| match button {
+            WindowButton::Minimize => window.minimize_window(),
+            WindowButton::Maximize => window.zoom_window(),
+            WindowButton::Close => window.remove_window(),
+        })
+        .child(Icon::new(icon).small())
+        .test_support()
 }
 
 impl Render for Shell {
@@ -500,7 +614,7 @@ impl Render for Shell {
                 let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
                 // The shortcuts need a focus also while no board is drawn.
                 let focus = self.board.focus_handle(cx);
-                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(cx));
+                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));
                 v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
             }
         };
@@ -541,6 +655,8 @@ impl Render for Shell {
             .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
+        let [at_left, _] = window_buttons(window, cx);
+        let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
         div()
             .id("shell")
             .key_context("Shell")
@@ -574,6 +690,22 @@ impl Render for Shell {
                     (false, false) => d.child(page),
                 }
             })
-            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window)).occlude().child(toggle).children(dot))
+            .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
+            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::possible;
+    use gpui_kit::{WindowButton, WindowButtonLayout, WindowControls};
+
+    #[test]
+    fn window_buttons_keep_their_side_and_only_those_that_work_are_shown() {
+        let shown = |setting: &str, can| possible(WindowButtonLayout::parse(setting).unwrap(), can);
+        let all = WindowControls::default();
+        assert_eq!(shown("close,minimize:maximize", all), [vec![WindowButton::Close, WindowButton::Minimize], vec![WindowButton::Maximize]]);
+        assert_eq!(shown("appmenu:close", all), [vec![], vec![WindowButton::Close]]);
+        assert_eq!(shown("close,minimize,maximize:", WindowControls { minimize: false, maximize: false, ..all }), [vec![WindowButton::Close], vec![]]);
     }
 }

@@ -3,6 +3,7 @@
 //! and is read there when somebody opens the line.
 
 use crate::ingest::{Agent, Ingester, can_commit, open, patched, unescape_patch};
+use crate::kiro;
 use crate::opencode;
 use crate::secrets::clean;
 use crate::store::{Store, clean_body, clip};
@@ -88,6 +89,10 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
         }
         // Google does not document this field. Several programs that read real transcripts name it.
         Agent::Antigravity if row["type"] == "PLANNER_RESPONSE" => Some((row["thinking"].as_str()?.trim().into(), None)),
+        Agent::Kiro => {
+            let p = &row["payload"];
+            (p["type"] == "assistant" && p["operationType"] == "Reasoning").then(|| (self::texts(&p["content"]).trim().into(), None))
+        }
         Agent::OpenCode if row["type"] == "reasoning" => {
             let time = &row["time"];
             // The second pair is version 1.
@@ -362,7 +367,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let fields = parsed.as_ref().unwrap_or(input);
     let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
-        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" => {
+        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" | "executebash" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let text = match list[..] {
@@ -380,8 +385,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" => {
-            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path"]))
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
         _ => (Kind::Used, String::new()),
@@ -441,6 +446,12 @@ impl Found {
                 for call in list(&row["tool_calls"]) {
                     let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
                     self.begin(&Value::Null, at, call["name"].as_str(), input.unwrap_or(&Value::Null));
+                }
+            }
+            // Whether one failed is known from a single source only, see `docs/agents.md`, and its row comes when it has ended.
+            Agent::Kiro => {
+                for (name, input) in kiro::tools(row) {
+                    self.begin(&Value::Null, at, Some(name), input);
                 }
             }
             Agent::OpenCode if row["type"] == "tool" => {
@@ -520,7 +531,10 @@ impl Found {
     fn think(&mut self, id: Option<&str>, more: String, ms: Option<i64>) {
         if let Some((range, _)) = id.and_then(|id| self.known.get(id)) {
             let step = &mut self.steps[range.start];
-            (step.more, step.ms) = (more, step.ms.or(ms));
+            step.ms = step.ms.or(ms);
+            if !more.is_empty() {
+                step.more = more;
+            }
         } else {
             let range = self.push(&Value::from(id), "", Kind::Thought, "");
             let step = &mut self.steps[range.start];
@@ -833,6 +847,9 @@ mod tests {
             ]
         );
         assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting money14001"]);
+        let mut found = Found::default();
+        [3, 2].iter().for_each(|&ix| found.take(Agent::Codex, &rows[ix]));
+        assert_eq!(words(&found.steps()), ["Thought Counting money, 1400: In cents."], "in the other order too");
         assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(10))]);
         drop(store);
 
@@ -886,6 +903,37 @@ mod tests {
         let path = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs").join("transcript.jsonl");
         read(&mut store, Agent::Antigravity, &path, &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")]);
         assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kiro_steps_are_read_from_both_of_its_forms() {
+        let (dir, mut store) = setup("kiro");
+        let row = |s, payload: Value| json!({"timestamp":at(s),"payload":payload});
+        let call = |s, name: &str, args: Value| row(s, json!({"type":"tool_call","toolCallId":"a","toolName":name,"args":args}));
+        let path = dir.join("sessions").join("0a").join("sess_a").join("messages.jsonl");
+        let rows = [
+            row(1, json!({"type":"user","content":"Test it"})),
+            row(2, json!({"type":"assistant","operationType":"Reasoning","content":"The tests first."})),
+            call(4, "execute_bash", json!({"command":"cargo test"})),
+            call(5, "delete_file", json!({"targetFile":"src/old.rs"})),
+            row(6, json!({"type":"assistant","operationType":"Say","content":"It works."})),
+        ];
+        read(&mut store, Agent::Kiro, &path, &rows);
+        assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test", "Changed src/old.rs"]);
+        assert_eq!(column(&store, "SELECT owner || ' ' || at FROM worked"), [format!("session:sess_a {}", at(4))]);
+        assert_eq!(column(&store, "SELECT owner || ' ' || at FROM thought"), [format!("session:sess_a {}", at(2))]);
+
+        let row = |kind: &str, content: Value| json!({"version":"v1","kind":kind,"data":{"content":content}});
+        let path = dir.join("sessions").join("cli").join("b.jsonl");
+        let rows = [
+            row("Prompt", json!([{"kind":"text","data":"Count it"}])),
+            row("AssistantMessage", json!([{"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/a.rs"}}}])),
+            row("AssistantMessage", json!([{"kind":"text","data":"Counted."}])),
+        ];
+        read(&mut store, Agent::Kiro, &path, &rows);
+        assert_eq!(words(&before(&store, "Counted.").unwrap()), ["Changed src/a.rs"]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

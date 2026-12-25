@@ -21,7 +21,12 @@ pub fn asks(text: &str, caret: usize) -> Option<(Asks, Range<usize>)> {
     if word == 0 && before.starts_with('/') {
         return (!before[1..].contains('/')).then_some((Asks::Command, 0..caret));
     }
-    let begins = |at: usize| !before[..at].ends_with(|c: char| c.is_alphanumeric() || "/._-+\"".contains(c));
+    // Only the letters of a mail address, because some languages have no spaces between their words.
+    let begins = |at: usize| !before[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"".contains(c));
+    // A quote lets the name have spaces, until the next one.
+    if let Some(at) = before.rfind("@\"").filter(|at| begins(*at) && !before[at + 2..].contains(['"', '\n'])) {
+        return Some((Asks::File, at..caret));
+    }
     let at = before[word..].match_indices('@').map(|(ix, _)| word + ix).find(|at| begins(*at))?;
     Some((Asks::File, at..caret))
 }
@@ -143,6 +148,10 @@ mod tests {
         assert_eq!([at("ana@example.com"), at("@car is wrong"), at("no")], [None, None, None]);
         assert_eq!(at("/comp"), Some((Asks::Command, "/comp".into())));
         assert_eq!([at("Then /comp"), at("/etc/hosts"), at("/review now")], [None, None, None]);
+        // In quotes a name can have spaces, and some languages have none between their words.
+        assert_eq!(at("As in @\"fix the lo"), file("@\"fix the lo"));
+        assert_eq!([at("As in @\"fix the login\" now"), at("a\"@\"b c")], [None, None]);
+        assert_eq!([at("これは@ca"), at("यह@ca")], [file("@ca"), file("@ca")]);
         // Only what stands before the caret counts.
         assert_eq!(asks("@cart and more", 4), Some((Asks::File, 0..4)));
     }

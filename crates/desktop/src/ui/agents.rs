@@ -186,6 +186,7 @@ impl Agents {
                 .border_1()
                 .border_color(if lit && ringed { cx.theme().ring } else { transparent_black() })
                 .when(lit, |d| d.bg(cx.theme().sidebar_accent))
+                .cursor_pointer()
                 // One lit row for the pointer and the arrow keys together.
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.selected != ix || !this.pointed {

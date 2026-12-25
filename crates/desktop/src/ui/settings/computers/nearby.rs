@@ -235,7 +235,7 @@ impl Finder {
         let note: Vec<&str> = state.into_iter().chain(twice).collect();
         let name = div().truncate().child(format!("\"{}\"", one.name));
         let note = (!note.is_empty()).then(|| say("act-note", Ok(note.join(" ").into()), cx));
-        computer(line(name, div().children(note), button), true, cx).id(SharedString::from(one.id.clone()))
+        computer(false, line(name, div().children(note), button), true, cx).id(SharedString::from(one.id.clone()))
     }
 
     /// Nothing in here was written by the other side, because it could carry the digits that the person expects.

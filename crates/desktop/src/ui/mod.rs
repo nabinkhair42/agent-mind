@@ -25,21 +25,24 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
+use agentmind_desktop::working::Working;
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
+use shell::window_buttons;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, Pin, Rename, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Pin, Rename, Mark, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 23] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 27] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -50,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
         ("alt-up", Box::new(MoveEarlier), Some("Followup")),
         ("alt-down", Box::new(MoveLater), Some("Followup")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
+        ("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
         ("secondary-[", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
         ("secondary-n", Box::new(NewTask), Some("Shell")),
@@ -60,9 +64,13 @@ pub fn bind_keys(cx: &mut App) {
         ("secondary-,", Box::new(OpenSettings), Some("Shell")),
         ("alt-pageup", Box::new(PreviousQuestion), Some("Shell")),
         ("alt-pagedown", Box::new(NextQuestion), Some("Shell")),
-        // While the menu of a session is open.
+        // The menu of the chosen session. The kit has Shift+F10 for it; these are the key of a PC and what a Mac uses.
+        ("menu", Box::new(ShowContextMenu), Some("Cards")),
+        ("ctrl-enter", Box::new(ShowContextMenu), Some("Cards")),
+        // While it is open.
         ("p", Box::new(Pin), Some("PopupMenu")),
         ("r", Box::new(Rename), Some("PopupMenu")),
+        ("u", Box::new(Mark), Some("PopupMenu")),
         ("a", Box::new(Archive), Some("PopupMenu")),
         ("secondary-q", Box::new(Quit), None),
     ];
@@ -77,8 +85,12 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub struct Shared {
     pub backend: Arc<Backend>,
-    /// What was typed but not sent: follow-ups by session, and a new task by `new_task::DRAFT`.
-    pub drafts: Rc<RefCell<HashMap<String, String>>>,
+    /// What was typed: follow-ups by session, and a new task by `new_task::DRAFT`.
+    pub drafts: Arc<Mutex<Drafts>>,
+    /// They are written to the disk in a moment.
+    pub saving: Rc<Cell<bool>>,
+    /// Since when each session works.
+    pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
@@ -93,6 +105,25 @@ pub struct Shared {
 impl Shared {
     pub fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Never hold two at once: the second one would wait for ever.
+    pub fn drafts(&self) -> MutexGuard<'_, Drafts> {
+        self.drafts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes them soon, and not for every letter.
+    pub fn save_drafts(&self, cx: &App) {
+        if self.saving.replace(true) {
+            return;
+        }
+        let (drafts, saving) = (self.drafts.clone(), self.saving.clone());
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            saving.set(false);
+            cx.background_spawn(async move { Drafts::save(&drafts) }).await;
+        })
+        .detach();
     }
 
     pub fn save_kept(&self, cx: &App) {
@@ -126,9 +157,9 @@ fn folded(shared: &Shared, window: &Window) -> bool {
     window.viewport_size().width < theme::ROOMY || !shared.layout.get().sidebar_open
 }
 
-/// Where the sidebar's button starts. It never moves, whether the sidebar is open or not.
-fn toggle_at(window: &Window) -> Pixels {
-    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE }
+/// Where the sidebar's button starts, after the window's buttons when they are at the left. It is the same whether the sidebar is open or not.
+fn toggle_at(window: &Window, cx: &App) -> Pixels {
+    if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE + shell::WINDOW_BUTTON * window_buttons(window, cx)[0].len() as f32 }
 }
 
 /// Whether the Mac's three window buttons lie in the top left corner of the page.
@@ -136,17 +167,25 @@ fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
-/// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons.
+/// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
-    let left = if folded(shared, window) { toggle_at(window) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
-    let bar = TitleBar::new().h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
+    let left = if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
+    // The kit would draw the left ones here, so then the right ones are drawn here too.
+    let [at_left, at_right] = window_buttons(window, cx);
+    let ours = (!at_left.is_empty()).then(|| h_flex().flex_none().children(at_right.into_iter().map(|button| shell::window_button(button, window, cx))));
+    let bar = TitleBar::new().window_controls(at_left.is_empty()).h(theme::HEADER).pl(left).bg(cx.theme().title_bar).border_b_0();
     // The kit's bar is never narrower than what is in it, so the content stands outside its layout. Then a long title is cut.
     let content = h_flex().absolute().inset_0().pr(theme::NEAR).gap(px(10.)).child(content);
-    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)))
+    div().id("page-header").flex_none().w_full().child(bar.child(div().relative().flex_1().h_full().child(content)).children(ours))
 }
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Whether a menu has the keyboard. What only the pointer opened would lie over it.
+fn in_menu(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("PopupMenu"))
 }
 
 /// Draws a view from its last picture until the view itself changes. Screen readers need it drawn every time.
