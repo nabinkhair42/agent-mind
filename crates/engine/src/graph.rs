@@ -4,6 +4,7 @@ use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+use agentmind::turns::Why;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, params, params_from_iter};
@@ -59,6 +60,19 @@ pub enum Rights {
     Write,
     /// It is not held back at all.
     Full,
+}
+
+impl Paused {
+    pub fn new(conn: &Connection, why: Why, until: Option<i64>) -> Result<Self> {
+        Ok(match why {
+            Why::Stopped => Self::Stopped,
+            Why::Error => Self::Error,
+            Why::Credit => {
+                let sql = "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+                Self::Credit { until: conn.prepare_cached(sql)?.query_row([until], |r| r.get(0))? }
+            }
+        })
+    }
 }
 
 /// Open sessions by node id.
@@ -309,7 +323,7 @@ impl Graph {
                     goes_on: false,
                     needs_app: false,
                     rights: None,
-                    joinable: false,
+                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                 });
             }
@@ -817,11 +831,14 @@ mod tests {
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,
                 blocked: None,
+                paused: None,
+                joins: true,
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
         let used = |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
         assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
+        assert!(!sessions[0].joinable, "it waits for the person");
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
             got,

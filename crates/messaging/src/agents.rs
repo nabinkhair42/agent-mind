@@ -29,8 +29,9 @@ const LOADS_ALONE: &str = "2.1.339";
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
-    let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
+    let rows = claude_rows(&[]).or_else(|e| if e.is::<NotFound>() { Ok(Vec::new()) } else { Err(e) })?;
+    let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
@@ -38,7 +39,7 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
             false => Some(no_plugin()),
         };
     }
-    found
+    Ok(found)
 }
 
 /// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
@@ -311,13 +312,20 @@ pub fn start_claude(folder: &Path, from: Option<&str>, text: &str, choice: &Choi
     let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
-        let rows = claude_rows(&["--all"]);
+        let rows = claude_rows(&["--all"]).unwrap_or_default();
         if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
             return Ok(id.into());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
+}
+
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+
+/// OpenCode's window starts the same server, and uses this one when it is opened later.
+pub fn start_opencode() -> Res<()> {
+    if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
 }
 
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
@@ -389,9 +397,8 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Vec<Value> {
-    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK);
-    output.ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default()
+fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    Ok(serde_json::from_str(&run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?.out)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
@@ -409,6 +416,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
+        joins: false,
     })
 }
 
@@ -457,6 +465,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
+                joins: false,
                 session: id,
             }
         })
