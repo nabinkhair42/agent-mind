@@ -1003,6 +1003,10 @@ impl Render for Transcript {
             Some(Ok(())) if empty && self.tail.sent.is_empty() => return note(if self.lead.is_some() { "This agent has said nothing yet." } else { "Nothing was said in this session yet." }.into()),
             _ => {}
         }
+        // The scroller tells only when it leaves or reaches its end. After an error that is soon enough to try again.
+        if matches!(self.answer, Some(Ok(()))) {
+            self.fill(cx);
+        }
         self.prepare(cx);
         let (rows, view, agent, partial) = (self.rows.clone(), cx.entity(), self.agent, self.newer);
         // With only a part of the conversation, this is not its end.
@@ -1319,6 +1323,23 @@ mod tests {
         let live = words_at(cx).0;
         let sent = cx.update(|window, _| window.find_all("said").iter().filter(|said| said.label().is_some_and(|label| label == "You, Now")).map(|said| said.bounds().top()).collect::<Vec<_>>());
         assert!(live.len() == 1 && sent.len() == 2 && sent[0] < live[0] && live[0] < sent[1], "{sent:?} around {live:?}");
+    }
+
+    #[gpui_kit::test]
+    fn earlier_messages_are_read_when_somebody_scrolls_near_them(cx: &mut TestAppContext) {
+        let (view, cx) = window("earlier", Live::default(), cx);
+        let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, "The cart counts in cents now.");
+        view.update(cx, |view, cx| view.add(Place::Latest, page((1..=60).map(said).collect()), true, false, cx));
+        let mut older = Vec::new();
+        for _ in 0..80 {
+            words_at(cx);
+            cx.run_until_parked();
+            // The store of this test has nothing earlier, and the answer says so.
+            older.push(view.update(cx, |view, _| view.older));
+            let delta = ScrollDelta::Pixels(point(px(0.), px(100.)));
+            cx.simulate_event(ScrollEvent { position: point(px(300.), px(100.)), delta, ..Default::default() });
+        }
+        assert!(older[..10].iter().all(|older| *older) && !older[79], "{older:?}");
     }
 
     #[gpui_kit::test]
