@@ -2,9 +2,10 @@
 #![cfg(unix)]
 
 use agentmind::store::{Store, put_edge, put_node};
-use agentmind_engine::app::{AgentState, App, Compare, FollowUps, HERE, Link, Way};
+use agentmind::turns;
+use agentmind_engine::app::{AgentState, App, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Place, Session, State, SubAgentState};
+use agentmind_engine::graph::{Agent, Paused, Place, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -24,12 +25,22 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
+/// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
 const CODEX: &str = r#"#!/bin/sh
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
 login) ;;
 exec) cat > "$FAKE/codex-task"; echo '{"type":"thread.started","thread_id":"44444444-4444-4444-4444-444444444444"}' ;;
-*) printf '%s|' "$@" >> "$FAKE/codex-got" ;;
+*) printf '%s|' "$@" >> "$FAKE/codex-got"
+  text=$(printf %s "${4#--message=}" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+  at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
+  for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$3.jsonl"; do
+    {
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
+      printf '{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"text":"%s"}]}}\n' "$at" "$text"
+      printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}\n' "$at"
+    } >> "$file"
+  done ;;
 esac
 "#;
 
@@ -186,7 +197,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(10, &|find| {
         find(ASKS).is_some_and(|s| s.needs_you.as_deref() == Some("It asked you a question.") && s.agents_working == 1)
             && find(OPEN).is_some_and(|s| s.state == State::Open && s.blocked.is_none())
-            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.latest.line == "Add expiry dates")
+            && find("ses_made_up").is_some_and(|s| s.state == State::Finished && s.goes_on && s.latest.line == "Add expiry dates")
     });
     let claude = AgentState::Found { version: "2.1.352".into(), follow_ups: FollowUps::RestartNeeded };
     assert_eq!(app.agent(Agent::Claude), claude, "its open session has not loaded the mod");
@@ -262,9 +273,52 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.remove_followup(&asks, queue[0].id).unwrap();
     assert!(app.detail(&asks).unwrap().queue.is_empty() && app.remove_followup(&asks, queue[0].id).is_err());
 
+    // Asked twice without an answer, nobody can say that its session is finished.
+    until(40, &|find| find(ASKS).is_some_and(|s| s.state == State::Unknown && s.was_open) && find(OPEN).is_some_and(|s| s.state == State::Open));
     fs::remove_file(root.join("hang")).unwrap();
     assert!(!folders.data.join("machine.key").exists(), "without a team there is no network");
     let got = || fs::read_to_string(root.join("codex-got")).unwrap();
+    assert_eq!(app.files(HERE, cwd).unwrap(), ["cart.rs"]);
+    assert!(app.files(HERE, "/made/up").is_err());
+
+    // A stop holds up what waits. The person lets it go on, but not where the agent would take nothing.
+    let graph = Store::open(&folders.graph()).unwrap();
+    let paused = |app: &App, id: &str| app.overview().unwrap().sessions.iter().find(|s| s.id.ends_with(id)).unwrap().paused.clone();
+    for session in [OPEN, "ses_made_up"] {
+        turns::stops(&graph.conn, session, turns::Why::Stopped).unwrap();
+        assert_eq!(paused(&app, session), Some(Paused::Stopped));
+    }
+    assert!(app.go_on("session:ses_made_up").is_ok() && app.go_on(&open).unwrap_err().contains("write in the session itself"));
+    assert_eq!((paused(&app, "ses_made_up"), paused(&app, OPEN)), (None, Some(Paused::Stopped)));
+    let no_credit = || {
+        turns::stops(&graph.conn, OPEN, turns::Why::Credit).unwrap();
+        graph.conn.execute("UPDATE turn SET until = unixepoch('2099-01-02 03:04', 'utc') WHERE session = ?1", [OPEN]).unwrap();
+    };
+    no_credit();
+    let credit = Paused::Credit { until: Some("2099-01-02 03:04".into()) };
+    assert_eq!(paused(&app, OPEN), Some(credit.clone()));
+    app.go_on(&open).unwrap();
+    assert_eq!(paused(&app, OPEN), None);
+
+    // Commands go only to an agent that says it runs them.
+    assert_eq!(app.commands(&open).unwrap(), [], "Codex reads them as text");
+    assert!(app.send(&open, "/compact").is_err() && app.send(&asks, "/compact").is_err());
+    let mod_file = |name: &str| folders.data.join("claude").join(format!("{ASKS}.{name}"));
+    fs::create_dir_all(folders.data.join("claude")).unwrap();
+    fs::write(mod_file("commands"), r#"[{"name":"compact","description":"Shorten it","source":"builtin"}]"#).unwrap();
+    until(60, &|find| {
+        fs::write(mod_file("alive"), "").unwrap();
+        find(ASKS).is_some_and(|s| s.blocked.is_none() && s.needs_you.is_some())
+    });
+    assert_eq!(app.commands(&asks).unwrap(), [Run { name: "compact".into(), about: "Shorten it".into() }]);
+    app.send(&asks, "/compact now").unwrap();
+    assert!(app.send(&asks, "/login").is_err());
+    let queue = app.detail(&asks).unwrap().queue;
+    assert_eq!((queue.len(), queue[0].text.as_str(), queue[0].editable), (1, "/compact now", true));
+    app.remove_followup(&asks, queue[0].id).unwrap();
+    for name in ["alive", "commands"] {
+        fs::remove_file(mod_file(name)).unwrap();
+    }
 
     // A second computer with a Codex session of its own.
     let blog = root.join("blog");
@@ -341,6 +395,20 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
+    let mut names = app.files(&team[1].id, cwd).unwrap();
+    names.sort(); // Git names the new ones first.
+    assert_eq!(names, ["key.pem", "post.md"]);
+    for folder in [root.to_str().unwrap(), &format!("{cwd}/../shop"), shop.to_str().unwrap(), "/"] {
+        assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
+    }
+    // A tagged session is named as its own computer names it, whoever reads the text.
+    let mention = app.mention(&there).unwrap();
+    assert!(mention.contains(&format!("\n> session: session:{}\n", there.split_once('/').unwrap().1)) && mention.contains("\n> project: "), "{mention}");
+    assert!(app.mention(&asks).unwrap().contains(&format!("\n> session: {asks}\n")));
+    assert!(app.mention("session:gone").is_err());
+
+    assert!(app.commands(&there).unwrap().is_empty() && app.send(&there, "/compact").is_err());
+
     // Ids that are not a session of that computer.
     for id in [ASKS, &format!("@1/{OPEN}"), "../x", ""] {
         let forged = format!("session:@1/{id}");
@@ -351,11 +419,11 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
-    let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
+    let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture", &Default::default()).unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
-    assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
-    assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
+    assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture", &Default::default()).is_err_and(|e| e.contains("not available there")));
+    assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture", &Default::default()).is_err_and(|e| e.contains("not available there")));
 
     // The second computer goes away. Its session stays, and this computer goes on.
     let begun = Instant::now();
@@ -366,11 +434,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send(&there, "Are you there?").unwrap();
     let queue = app.detail(&there).unwrap().queue;
     assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
-    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now").is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
+    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default()).is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
-    fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:07:05", "While ben was away")).unwrap();
     app.send(&open, "Go on alone").unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
@@ -395,10 +462,13 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.queued == 0));
     assert!(got().ends_with("Too late?|"), "{}", got());
     let mine = format!("@1/{OPEN}");
-    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "Go on alone"));
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
+    no_credit();
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.paused == Some(credit.clone())));
+    assert!(other.go_on(&format!("session:{mine}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
     assert_eq!(agents(&other, &format!("session:{shared}")), received);
     assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);
@@ -449,7 +519,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         std::thread::sleep(Duration::from_millis(500));
         drop(copy);
     });
-    assert!(App::open(folders).is_ok());
+    let app = App::open(folders).unwrap();
     copied.join().unwrap();
+    let sessions = app.overview().unwrap().sessions;
+    assert!(sessions.iter().filter(|s| s.computer.is_none()).all(|s| s.state == State::Looking && !s.was_open), "nobody was asked yet: {sessions:#?}");
+    drop(app);
     fs::remove_dir_all(root).unwrap();
 }

@@ -17,4 +17,5 @@ description = "A shared knowledge graph for your coding agents"
 regex = "1.13"
 rusqlite.workspace = true
 ruzstd.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

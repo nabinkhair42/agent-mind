@@ -1,8 +1,9 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, fork, live_sessions, queued, start};
-use std::io::{Read, Write};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, fork, live_sessions, models, queued, remove_mod, start};
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
 use std::time::Duration;
@@ -31,10 +32,43 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
-        ("claude", "plugin") => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "plugin") if args[1] == "list" => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "plugin") => {
+            fs::File::options().append(true).create(true).open(file("changed")).unwrap().write_all(format!("{got}\n").as_bytes()).unwrap();
+            let now = match args[1].as_str() {
+                "uninstall" => "[]",
+                "marketplace" => return,
+                _ => r#"[{"id":"agentmind@agentmind","enabled":true}]"#,
+            };
+            fs::write(file("plugins"), now).unwrap();
+        }
         ("claude", "--version") => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
+        }
+        ("claude", "--safe-mode") | ("codex", "app-server") if file("no-models").exists() => exit(1),
+        ("claude", "--safe-mode") | ("codex", "app-server") => {
+            fs::write(file(&format!("{name}-models")), format!("{here}|{got}")).unwrap();
+            // Like the real ones, it says other things first, and ends when nobody can ask any more.
+            println!("{{\"type\":\"system\"}}\nnot JSON");
+            for line in std::io::stdin().lock().lines().map_while(Result::ok).filter(|_| !file("silent").exists()) {
+                let answer = match line {
+                    _ if line.contains(r#""subtype":"initialize""#) => {
+                        r#"{"type":"control_response","response":{"subtype":"success","response":{"models":[
+                        {"value":"default","displayName":"Default"},
+                        {"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus","supportedEffortLevels":["low","max"]},
+                        {"value":"opusplan","resolvedModel":"claude-opus-5-5","displayName":"Opus Plan Mode"},
+                        {"value":"--odd","displayName":"Odd"}]}}}"#
+                    }
+                    _ if line.contains("model/list") => {
+                        r#"{"id":1,"result":{"data":[
+                        {"model":"gpt-6-sol","displayName":"GPT-6-Sol","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"-c"}],"defaultReasoningEffort":"low"},
+                        {"model":"secret","displayName":"Hidden","hidden":true}]}}"#
+                    }
+                    _ => continue,
+                };
+                println!("{}", answer.replace('\n', ""));
+            }
         }
         ("codex", "--version") => println!("codex-cli 0.178.0"),
         ("claude", "agents") => println!(
@@ -113,15 +147,31 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(state_of(Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
+    // The folder can have spaces, and is one argument all the same.
+    let place = Some((Path::new("/my apps/claude-mod"), Path::new("/my apps/agentmind")));
+    add_mod(place).unwrap();
+    assert!(!root.join("changed").exists(), "it is there already");
+    remove_mod().unwrap();
+    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::ModMissing), "what was known before is forgotten");
+    assert!(add_mod(None).unwrap_err().to_string().contains("cannot find its add-on"));
+    add_mod(place).unwrap();
+    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
+    fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap();
+    add_mod(None).unwrap();
+    let changes = "plugin|uninstall|agentmind@agentmind|\nplugin|marketplace|remove|agentmind|\n\
+        plugin|install|agentmind|--marketplace|/my apps/claude-mod|--config|program=/my apps/agentmind|\nplugin|enable|agentmind@agentmind|\n";
+    assert_eq!(read("changed"), changes);
+
     let store = Store::open(&root.join("graph.db")).unwrap();
-    let error = |agent, cwd: &str| start(&store, agent, cwd, text).unwrap_err().to_string();
+    let none = Choice::default();
+    let error = |agent, cwd: &str| start(&store, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
 
-    assert_eq!(start(&store, Agent::Claude, cwd, text).unwrap(), "7c5dcf5d-full");
+    assert_eq!(start(&store, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
-    assert_eq!(start(&store, Agent::Codex, cwd, text).unwrap(), "new-thread");
+    assert_eq!(start(&store, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
 
     // OpenCode and VS Code are not running: their folders are empty.
@@ -139,6 +189,37 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
+    let chosen = Choice::new(Some("opus[1m]"), Some("high"));
+    start(&store, Agent::Claude, cwd, text, &chosen).unwrap();
+    assert_eq!(read("claude-start"), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
+    start(&store, Agent::Codex, cwd, text, &chosen).unwrap();
+    assert_eq!(read("codex-start"), format!("{here}|exec|--json|--model=opus[1m]|-c|model_reasoning_effort=\"high\"|-|{text}"));
+    for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
+        let odd = Choice { model: None, effort: Some(odd.into()) };
+        assert_eq!(start(&store, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
+    }
+    assert!(!read("codex-start").ends_with("odd"), "nothing started");
+
+    fs::write(root.join("silent"), "").unwrap();
+    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not list its models in time"));
+    fs::remove_file(root.join("silent")).unwrap();
+    fs::write(root.join("no-models"), "").unwrap();
+    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not list its models. Update it"));
+    fs::remove_file(root.join("no-models")).unwrap();
+    let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+        effort: effort.map(String::from),
+    };
+    let claude = [model("opus", "Claude Opus 5.5", &["low", "max"], None), model("opusplan", "Opus Plan Mode", &[], None)];
+    assert_eq!(models(Agent::Claude).unwrap(), claude);
+    assert_eq!(models(Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
+    assert!(!read("claude-models").starts_with(&here) && read("claude-models").contains("|--safe-mode|-p|"), "not in the project");
+    fs::write(root.join("no-models"), "").unwrap();
+    assert_eq!(models(Agent::Claude).unwrap(), claude, "asking again starts no program");
+    assert!(models(Agent::OpenCode).unwrap().is_empty());
+
     let id = "00000000-0000-7000-8000-000000000001";
     let row = r#"{"type":"session_meta","payload":{"cwd":"/w","source":"cli"}}"#;
     fs::write(codex_home.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{id}.jsonl")), format!("{row}\n")).unwrap();
@@ -147,14 +228,24 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
+    // OpenCode and VS Code are not running: their folders are empty.
+    let blocked = || ASKED.iter().flat_map(|agent| live_sessions(&homes, *agent).unwrap()).map(|s| s.blocked).collect::<Vec<_>>();
+    let deliver = || ASKED.map(|agent| deliver(&store, &homes, agent).unwrap()).iter().sum::<usize>();
     fs::write(root.join("version"), "2.1.332").unwrap();
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
-    assert_eq!(deliver(&store, &homes).unwrap(), 2);
+    let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
+    let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
+    assert_eq!([deliver(), deliver()], [1, 0]);
+    assert_eq!((read("codex-queue"), given()), (format!("queue|--thread|{id}|--message={text}|"), vec![taken.clone(), waits]));
+    // Codex wrote it down and answered it, and the reader saw that.
+    let at: String = store.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ')", [], |r| r.get(0)).unwrap();
+    store.conn.execute("INSERT INTO node(id, kind, label, body, at) VALUES ('message:1', 'message', 'user', ?1, ?2)", [text, &at]).unwrap();
+    store.conn.execute("INSERT INTO edge(src, rel, dst, at) VALUES ('message:1', 'said_in', 'session:' || ?1, ?2)", [id, &at]).unwrap();
+    assert_eq!(deliver(), 1);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
-    assert!(queued(&store, id).unwrap().iter().all(|q| q.status == "sent"));
+    assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
 
     fs::write(root.join("broken"), "").unwrap();

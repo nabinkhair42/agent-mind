@@ -2,12 +2,12 @@
 
 use super::agents::Agents;
 use super::commits::Commits;
-use super::composer::{Composer, Sent};
+use super::composer::{Composer, Did};
 use super::icons::{self, mark};
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, header_side, secret, still, window_buttons};
+use super::{Shared, ToggleChanges, folded, header, header_side, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
@@ -21,6 +21,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleB
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -36,6 +37,8 @@ pub struct SessionView {
     /// The changes were not asked for, because nobody could see them.
     unread: bool,
     detail_task: Task<()>,
+    /// Counts the seconds while the agent works or takes a message.
+    clock: Option<Task<()>>,
     transcript: Entity<Transcript>,
     marks: Entity<Marks>,
     composer: Entity<Composer>,
@@ -67,7 +70,16 @@ impl SessionView {
             this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
         };
         let watch = vec![
-            cx.subscribe_in(&composer, window, |this, _, _: &Sent, window, cx| this.read(window, cx)),
+            cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
+                Did::Left => {
+                    this.follow(cx);
+                    this.transcript.update(cx, |t, cx| t.to_end(cx));
+                }
+                Did::Sent => this.read(window, cx),
+                Did::Read => this.follow(cx),
+            }),
+            // The record can show a message that was on its way, in the same moment.
+            cx.observe(&transcript, |this, _, cx| this.follow(cx)),
             cx.subscribe(&changes, keep),
             cx.subscribe(&of_commit, keep),
             cx.subscribe_in(&changes, window, Self::show_commits),
@@ -89,6 +101,7 @@ impl SessionView {
             detail: None,
             unread: false,
             detail_task: Task::ready(()),
+            clock: None,
             transcript,
             marks,
             composer,
@@ -132,6 +145,7 @@ impl SessionView {
         self.agents.update(cx, |agents, cx| agents.show(&session, cx));
         self.marks.update(cx, |m, cx| m.open(session.id.clone(), cx));
         self.composer.update(cx, |c, cx| c.show(session, window, cx));
+        self.follow(cx);
         self.read(window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -141,6 +155,31 @@ impl SessionView {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let composer = self.composer.read(cx);
         if composer.open() && !self.on_changes && !self.whole { self.composer.clone().update(cx, |c, cx| c.focus(window, cx)) } else { self.focus.focus(window, cx) }
+    }
+
+    /// Puts each message of the person where it stands now: on the tray, or below the conversation.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let asked = self.transcript.read(cx).asked();
+        let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
+        let working = self.shared.busy.borrow().line(&self.session, now());
+        // The agent has it, so its record shows it soon.
+        let taken = pending.iter().any(|p| p.says.is_empty());
+        let lively = !pending.is_empty() || working.is_some();
+        self.transcript.update(cx, |t, cx| t.follow(pending, working, cx));
+        if !lively {
+            self.clock = None;
+        } else if self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.clock = None;
+                    if taken {
+                        this.transcript.update(cx, |t, cx| t.refresh(cx));
+                    }
+                    this.follow(cx);
+                });
+            }));
+        }
     }
 
     /// Something changed on this computer. Only what belongs to this session is read again.
@@ -162,17 +201,20 @@ impl SessionView {
         } else {
             self.composer.update(cx, |c, cx| c.check(window, cx));
         }
+        self.follow(cx);
         self.agents.update(cx, |agents, cx| agents.show(&self.session, cx));
         cx.notify();
     }
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (backend, id) = (self.shared.backend.clone(), self.session.id.clone());
+        let known = self.shared.drafts().newest(&id);
         self.detail_task = cx.spawn_in(window, async move |this, cx| {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), &detail.today, window, cx));
+                    this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
+                    this.follow(cx);
                     this.detail = Some(detail);
                     this.show_changes(window, cx);
                 }

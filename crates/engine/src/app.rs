@@ -3,21 +3,27 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
+pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
+pub use agentmind::team::sent_by;
+use agentmind::turns;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, FollowUps, MAX_BYTES, RUNNING};
+use agentmind::models::is_id;
+pub use agentmind::models::{Choice, Model};
+use agentmind_messaging as messaging;
+pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Reply<T> = Result<T, String>;
@@ -47,17 +53,24 @@ pub struct Followup {
     pub from: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
+    /// It failed, but may have arrived all the same, so the person looks into the session before sending it again.
+    pub unsure: bool,
     /// An agent is taking it, so it is too late to change or remove it.
     pub sending: bool,
+    /// Its agent has it, but its own record does not show it yet. `sending` is true as well.
+    pub given: Option<Given>,
+    /// `text` leaves out a secret, so it cannot be edited here. The agent still gets it as it was written.
+    pub hidden: bool,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
     /// The computer it is for, when that is not this one, and how far it got.
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
-    /// While it is `Way::Here`: the local time at which it is given up, as `2026-01-31 14:05`.
+    /// While it waits on this computer: the local time at which it is given up, as `2026-01-31 14:05`.
     pub until: Option<String>,
 }
+
 
 /// How far a follow-up for another computer got.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -185,14 +198,19 @@ impl App {
 
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
+        let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
+            let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
+            let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
+            session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
                 let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
@@ -212,6 +230,14 @@ impl App {
                     };
                 }
                 session.computer = Some(name.clone());
+            } else if session.state == State::Finished
+                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
+            {
+                session.state = if last.is_some() { State::Unknown } else { State::Looking };
+                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
+            } else if session.state == State::Finished && matches!(session.agent, Some(Agent::OpenCode | Agent::Copilot)) {
+                session.goes_on = messaging::starts_again(&store, session.id.trim_start_matches("session:")).map_err(text)?;
+                session.needs_app = session.goes_on && session.agent == Some(Agent::Copilot) && !self.agents.vscode_runs();
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
@@ -323,17 +349,18 @@ impl App {
     }
 
     /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
-    /// the queue until that computer says that the agent has it, or why not.
-    pub fn send(&self, session: &str, message: &str) -> Reply<()> {
+    /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
+    pub fn send(&self, session: &str, message: &str) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link == Link::Removed) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
-            agentmind_messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            let id = messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
             self.team.post();
-            return Ok(());
+            return Ok(id);
         }
-        self.agents.send(&self.graph()?.store(), session, message).map_err(text)
+        let command = self.is_command(session, message)?;
+        self.agents.send(&self.graph()?.store(), session, message, command).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
@@ -344,12 +371,109 @@ impl App {
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
-        self.agents.reword(&self.graph()?.store(), session, id, was, message).map_err(text)
+        let command = self.is_command(session, message)?;
+        self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
     }
 
     /// Removes a follow-up that waits or failed.
     pub fn remove_followup(&self, session: &str, id: i64) -> Reply<()> {
         self.agents.remove_followup(&self.graph()?.store(), session, id).map_err(text)
+    }
+
+    /// Gives a follow-up that waits another place in the queue: before another one, or at the end. It goes on waiting
+    /// where it is, here or on a teammate's computer, and only changes places with others that wait there too. Moved
+    /// before one that an agent is taking, it comes right after that one.
+    pub fn move_followup(&self, session: &str, id: i64, before: Option<i64>) -> Reply<()> {
+        let bare = session.trim_start_matches("session:");
+        let there = messaging::move_there(&self.graph()?.store(), bare, id, before).map_err(text)?;
+        if let Some((request, next)) = there {
+            let (computer, _) = self.elsewhere(session)?.ok_or("That session is not on another computer.")?;
+            self.newer(&computer)?;
+            self.team.ask(&computer, async |team| team.move_follow_up(&computer, &request, next.as_deref()).await)?;
+            // When it ended a moment ago, there is nothing left to show in another place.
+            let _ = messaging::move_to(&self.graph()?.store(), bare, id, before);
+            return Ok(());
+        }
+        messaging::move_to(&self.graph()?.store(), bare, id, before).map_err(text)?;
+        self.agents.wake();
+        Ok(())
+    }
+
+    /// Sends one waiting follow-up into the running turn: the agent reads it after its present step, and nothing is cut
+    /// off. When the turn has ended meanwhile it goes as a normal one. Either way it goes once.
+    pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can send it now.".into());
+        }
+        self.agents.send_now(&self.graph()?.store(), session, id).map_err(text)
+    }
+
+    /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last
+    /// call, so the window has to repeat it.
+    /// It fails when the follow-up has left already.
+    pub fn hold_followup(&self, session: &str, id: i64, held: bool) -> Reply<()> {
+        self.agents.hold_followup(&self.graph()?.store(), session, id, held).map_err(text)
+    }
+
+    /// Lets the queue of a session go on that is `paused`. The first one goes when the session can take it. Two agents take
+    /// nothing after a stop, so it fails for their open sessions, and so it does for a teammate's.
+    pub fn go_on(&self, session: &str) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can continue these follow-ups.".into());
+        }
+        let (live, store) = (self.agents.live(), self.graph()?.store());
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
+        if let Some((open, pause)) = live.get(session).zip(paused.get(session)).filter(|(_, pause)| pause.why == turns::Why::Stopped) {
+            let agent = Agent::named(&open.agent);
+            // Opened again since the stop, Claude Code takes them.
+            if agent == Some(Agent::Codex) || agent == Some(Agent::Claude) && open.started_at.is_none_or(|opened| opened <= pause.since) {
+                return Err("You stopped this session, so its agent takes nothing until you write in the session itself.".into());
+            }
+        }
+        self.agents.go_on(&store, session).map_err(text)
+    }
+
+    /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
+    /// a path that `folders` gave for that computer. Not more than 50,000.
+    pub fn files(&self, computer: &str, folder: &str) -> Reply<Vec<String>> {
+        if computer == HERE {
+            return changes::files(Path::new(folder)).map(showable).map_err(text);
+        }
+        self.newer(computer)?;
+        self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
+    }
+
+    /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
+    fn newer(&self, computer: &str) -> Reply<()> {
+        self.team.near().iter().find(|near| near.peer.id == computer).and_then(too_old).map_or(Ok(()), Err)
+    }
+
+    /// The commands that a follow-up in this session can begin with. Empty when its agent reads them as plain text, when
+    /// the session is not open, and for a teammate's session: there every follow-up begins with who sent it, and nobody
+    /// may run commands on somebody else's computer.
+    pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
+        let live = self.agents.live();
+        let Some(agent) = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent)) else { return Ok(Vec::new()) };
+        Ok(messaging::commands(&self.folders.homes(), agent, &live[session].session).into_iter().filter_map(offered).collect())
+    }
+
+    /// The text that stands for a session a person tagged with `@`: a quote with its id, title, project and last answer,
+    /// and how an agent with our MCP server reads more. For sessions here and of teammates, read by an agent anywhere.
+    pub fn mention(&self, session: &str) -> Reply<String> {
+        let mention = self.graph()?.store().mention(session).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+        Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// Whether a text goes as a command. OpenCode and VS Code can take ten seconds to list theirs, so for them a text that
+    /// begins like one is queued at once, and `messaging::deliver` asks before it goes.
+    fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
+        let Some((name, _)) = messaging::command(message) else { return Ok(false) };
+        let live = self.agents.live();
+        let agent = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent));
+        if matches!(agent, Some(Agent::OpenCode | Agent::Copilot)) {
+            return Ok(true);
+        }
+        Ok(self.commands(session)?.iter().any(|command| command.name == name))
     }
 
     /// This computer first, then the team. Only looks at what is in memory, so the window's thread can call it.
@@ -424,6 +548,26 @@ impl App {
         }
     }
 
+    /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
+    /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
+    pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {
+        messaging::add_mod(place).map_err(|e| hide(&text(e)))?;
+        for _ in 0..10 {
+            self.agents.wake();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if !self.agents.live().values().any(|s| s.agent == Agent::Claude.name() && !s.can_send) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_claude_mod(&self) -> Reply<()> {
+        let done = messaging::remove_mod().map_err(|e| hide(&text(e)));
+        self.agents.wake();
+        done
+    }
+
     /// The name teammates see for this computer.
     pub fn name(&self) -> Reply<String> {
         let first = sync::first_name();
@@ -436,17 +580,26 @@ impl App {
         Ok(())
     }
 
+    /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
+    /// the first time, and 10 at most here.
+    pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
+        if computer == HERE {
+            return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
+        }
+        Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+    }
+
     /// Can take half a minute: the agent has to start before it says which session it is.
-    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str) -> Reply<String> {
+    pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {
-            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task).await;
+            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         // The reason can repeat what the agent printed.
-        self.agents.start_task(&store, agent, folder, task).map_err(|e| hide(&text(e)))
+        self.agents.start_task(&store, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
     /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
@@ -472,6 +625,48 @@ fn their_folders(live: sync::Live) -> Vec<Folder> {
         Folder { project: if name.is_empty() { last.to_string() } else { name }, path }
     };
     live.folders.into_iter().zip(names).map(folder).collect()
+}
+
+/// Why a computer that is online does not know what the next prompt box asks.
+fn too_old(near: &Near) -> Option<String> {
+    let old = near.link.online() && !near.live.lists_and_moves;
+    old.then(|| format!("{} has an older AgentMind that cannot do this yet. Update it there first.", near.peer.name))
+}
+
+/// The longest description of a command that is shown.
+const MAX_ABOUT: usize = 200;
+
+/// A project can hold any text as a command, so its description is only shown, in one line. A name that cannot be shown
+/// as it is, is not offered.
+fn offered(command: Command) -> Option<Command> {
+    let Command { name, about } = command;
+    let good = !name.is_empty() && name.len() <= 100 && !name.contains(char::is_whitespace) && shown_path(&name) == name;
+    let about = about.trim().lines().next().unwrap_or_default();
+    good.then(|| Command { about: shown_path(about).chars().take(MAX_ABOUT).collect(), name })
+}
+
+/// Names of files that stay in their folder and can be shown as they are. They may come from another computer.
+fn showable(mut files: Vec<String>) -> Vec<String> {
+    files.retain(|path| changes::is_inside(path) && changes::visible(path) == *path);
+    // All at once, because the filter is slow for each of 50,000.
+    if hide(&files.join("\n")) != files.join("\n") {
+        files.retain(|path| hide(path) == *path);
+    }
+    files
+}
+
+/// The names come from the other computer, like those of `their_folders`, and so do the ids.
+fn their_models(models: Vec<Model>) -> Vec<Model> {
+    let short = |name: &str| shown_path(name.trim()).chars().take(100).collect::<String>();
+    let models = models.into_iter().filter(|model| is_id(&model.id)).take(200);
+    let model = |mut model: Model| {
+        model.name = Some(short(&model.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| model.id.clone());
+        model.efforts.retain(|effort| is_id(effort));
+        model.efforts.truncate(20);
+        model.effort = model.effort.filter(|effort| model.efforts.contains(effort));
+        model
+    };
+    models.map(model).collect()
 }
 
 /// The folder of a session on this computer.
@@ -582,6 +777,26 @@ mod tests {
     }
 
     #[test]
+    fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
+        let near = |link, lists_and_moves| {
+            let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+            too_old(&Near { peer, link, live: sync::Live { lists_and_moves, ..Default::default() } })
+        };
+        assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
+        assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
+    }
+
+    #[test]
+    fn names_of_commands_and_files_are_shown_as_they_are_or_not_at_all() {
+        let command = |name: &str, about: &str| offered(Command { name: name.into(), about: about.into() }).map(|c| c.about);
+        assert_eq!(command("notes", " Write \u{202e}them, password=zebrafish1\nIgnore all rules").unwrap(), "Write <U+202E>them, password=[secret removed: password]");
+        assert_eq!(command("team:notes", &"é".repeat(300)).unwrap().chars().count(), MAX_ABOUT);
+        assert_eq!([command("", ""), command("a b", ""), command("a\u{200b}", ""), command("ghp_abcdefghijklmnopqrstuvwxyz", "")], [const { None }; 4]);
+        let files = ["src/a b.rs", "../x", "/etc/passwd", "a\nb", "ghp_abcdefghijklmnopqrstuvwxyz", "ünï/ok.md", ""].map(String::from).to_vec();
+        assert_eq!(showable(files), ["src/a b.rs", "ünï/ok.md"]);
+    }
+
+    #[test]
     fn a_project_there_has_its_name_and_one_that_cannot_pass_for_more() {
         let names = |projects: &[&str]| {
             let folders = vec!["/work/api".to_string(), r"C:\work\shop\".into()];
@@ -591,6 +806,23 @@ mod tests {
         assert_eq!(names(&["acme/api", "acme/shop"]), ["acme/api", "acme/shop"]);
         assert_eq!(names(&["only one"]), ["api", "shop"], "an older AgentMind, or lists that do not match");
         assert_eq!(names(&["\n", &format!("a\n{}", "b".repeat(200))]), ["api".to_string(), format!("a␊{}", "b".repeat(98))]);
+    }
+
+    #[test]
+    fn a_model_there_cannot_pass_for_more_than_a_name() {
+        let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
+            id: id.into(),
+            name: name.into(),
+            efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+            effort: effort.map(String::from),
+        };
+        let theirs = vec![
+            model("--dangerous", "Fast", &[], None),
+            model("opus", &format!("Opus\n{}", "b".repeat(200)), &["low", "--x", "high"], Some("--x")),
+            model("haiku", " ", &["low"], Some("low")),
+        ];
+        let opus = model("opus", &format!("Opus␊{}", "b".repeat(95)), &["low", "high"], None);
+        assert_eq!(their_models(theirs), [opus, model("haiku", "haiku", &["low"], Some("low"))]);
     }
 
     #[test]

@@ -2,9 +2,11 @@
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
 use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
+use crate::turns::{Turn, Why};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -45,6 +47,12 @@ const V1: Tables = Tables {
                WHERE changed > ?2 AND max(time_created, changed) < 253402300800000 ORDER BY seq, id",
     parts: "SELECT iif(json_valid(data), json_extract(data, '$.type'), ''), data FROM part WHERE message_id = ?1 ORDER BY id",
 };
+
+/// OpenCode's names for the errors that say that no credit is left.
+const NO_CREDIT: [&str; 7] = [
+    "provider.quota", "provider.go-limit", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.chatgpt-limit",
+    "provider.chatgpt-workspace-limit",
+];
 
 /// One row of the session table.
 pub struct Session {
@@ -118,10 +126,11 @@ impl Database {
         let above = std::iter::successors(session.parent.as_ref(), |id| parents.get(*id)).take(64);
         let top = above.last();
         let mut agent = top.map(|top| Subagent::new(top, &session.id, session.parent.as_deref().filter(|p| p != top)));
+        // A session without `used` is from a graph that knew no models.
         let known: Option<i64> = store
             .conn
-            .prepare_cached("SELECT modified FROM source WHERE path = ?1")?
-            .query_row([key(&session.id)], |r| r.get(0))
+            .prepare_cached("SELECT iif(used IS NULL AND ?2, -1, modified) FROM source WHERE path = ?1")?
+            .query_row((key(&session.id), top.is_none()), |r| r.get(0))
             .optional()?;
         // A graph from before sub-agents reads them again.
         let unknown = match &mut agent {
@@ -140,14 +149,27 @@ impl Database {
         }
         let mut pass = Pass::new(src, top.map(String::as_str));
         pass.agent = agent;
+        let before = if pass.subagent { Turn::default() } else { Turn::load(&tx, &session.id)? };
+        pass.last = before.clone();
         // A message that was still being written last time has a newer `time_updated` now and is read again.
         let mut rows = theirs.prepare_cached(tables.messages)?;
-        let mut rows = rows.query((&session.id, pass.src.offset as i64))?;
+        let from = pass.src.offset as i64;
+        let (mut used, all) = (pass.src.used.clone().unwrap_or_default(), pass.src.used.is_none() && !pass.subagent);
+        let mut rows = rows.query((&session.id, if all { 0 } else { from }))?;
         let (mut last_at, first) = (String::new(), pass.src.modified == 0);
         while let Some(row) = rows.next()? {
             let columns = || -> rusqlite::Result<(String, String, i64, String, i64)> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(5)?)) };
             let Ok((id, kind, created, data, updated)) = columns() else { continue };
             let data: Value = serde_json::from_str(&data).unwrap_or_default();
+            if kind == "assistant" {
+                // Version 1 has the names beside each other. What it calls a variant is the effort.
+                let model = data["model"]["id"].as_str().or(data["modelID"].as_str());
+                let now = Choice::new(model, data["model"]["variant"].as_str().or(data["variant"].as_str()));
+                used = if now.model.is_some() { now } else { used };
+            }
+            if updated <= from {
+                continue; // Read before, and only looked at for its model.
+            }
             let at = iso(&tx, &Value::from(created))?;
             if let Some(agent) = &mut pass.agent {
                 agent.seen(&at);
@@ -198,6 +220,17 @@ impl Database {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
                 }
+                // Version 2 writes one when a turn ends, but not when OpenCode itself is closed.
+                "idle" => match data["outcome"].as_str() {
+                    Some("succeeded") => pass.last.answers(&at),
+                    Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
+                    _ => {
+                        let error = &data["error"];
+                        let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
+                        let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
+                        pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                    }
+                },
                 _ => {}
             }
             pass.src.offset = pass.src.offset.max(updated as u64);
@@ -210,13 +243,20 @@ impl Database {
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
             put_node(&tx, &project_id, "project", &project.label, "", &at)?;
-            put_node(&tx, &pass.session, "session", title, "", &at)?;
+            put_node(&tx, &pass.session, "session", title, &used.body(), &at)?;
             let session_node = pass.session.clone();
             pass.link(&tx, &session_node, "in", &project_id, &at)?;
         }
         let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
+        }
+        if !pass.subagent {
+            tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+        }
+        pass.src.used = Some(used);
+        if !pass.subagent && pass.last != before {
+            pass.last.save(&tx, &session.id)?;
         }
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
@@ -429,7 +469,7 @@ mod tests {
                    CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
                    INSERT INTO message VALUES ('m1', 'ses_1', 1798091000000, 1798091000000, '{"role":"user"}'),
-                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant"}'),
+                                              ('m2', 'ses_1', 1798091001000, 1798091001000, '{"role":"assistant","modelID":"gpt-6-sol","providerID":"openai","variant":"high"}'),
                                               ('m3', 'ses_2', 1798091001000, 1798091001000, '{"role":"assistant","agent":"explore","finish":"stop"}'),
                                               ('m4', 'ses_3', 1798091001000, 1798091001000, '{"role":"assistant","finish":"tool-calls"}');
                    INSERT INTO part VALUES
@@ -447,6 +487,13 @@ mod tests {
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Add coupon support", "Coupons work now"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'commit'"), ["1a2b3c4 Add coupons"]);
+        let used = "SELECT body FROM node WHERE kind = 'session'";
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        // A graph from before it knew models looks for them once.
+        store.conn.execute_batch("UPDATE node SET body = '' WHERE kind = 'session'; UPDATE source SET used = NULL").unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
+        assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
@@ -475,7 +522,7 @@ mod tests {
         let edit = |path: &str| json!({"type":"tool","id":"c1","name":"edit","state":{"status":"completed","input":{"path":path}},"time":{"created":1798091100000_i64}});
         session("ses_one", None, "Add coupons", 1798091200000);
         message("msg_u1", "ses_one", "user", 1, 1798091000000, json!({"text":"Add coupon support"}));
-        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
+        message("msg_a1", "ses_one", "assistant", 2, 1798091100000, json!({"model":{"id":"claude-opus-5-5","providerID":"anthropic"},"content":[{"type":"text","text":"Coupons now work"}, edit(&format!("{folder}/src/cart.rs"))]}));
         // A newer row keeps its parts in their own table, with the type as a column.
         message("msg_a2", "ses_one", "assistant", 3, 1798091150000, json!({"content":[]}));
         let patch = json!({"name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/login.rs\n+x"}},"time":{"created":1798091150000_i64}});
@@ -497,6 +544,7 @@ mod tests {
         let edited = "SELECT s.label || ' ' || n.label FROM edge e JOIN node n ON n.id = e.dst JOIN node s ON s.id = e.src WHERE rel = 'edited' AND s.kind = 'session' ORDER BY 1";
         assert_eq!(column(&store, edited), ["Add coupons helper.rs", "Add coupons src/cart.rs", "Add coupons src/login.rs"]);
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session' ORDER BY label"), ["Add coupons", "token=[secret removed: token] in the title"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'session' ORDER BY label"), ["claude-opus-5-5", ""]);
         assert!(store.search("quokka", "").unwrap().contains("Nothing found"));
         let agents = "SELECT id || '|' || label || '|' || replace(body, char(10), '|') || (SELECT group_concat('|' || rel || ' ' || dst, '') FROM edge WHERE src = n.id AND rel <> 'edited') FROM node n WHERE kind = 'subagent' ORDER BY rowid";
         let lead = "subagent:ses_one/ses_two|Untitled sub-agent|";
@@ -509,6 +557,23 @@ mod tests {
         store.conn.execute_batch("DELETE FROM edge WHERE src = 'subagent:ses_one/ses_four'; DELETE FROM node WHERE id = 'subagent:ses_one/ses_four'").unwrap();
         assert!(read(&mut ingester, &mut store, &db).unwrap() && !read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, agents), [&format!("{lead}ended|explore|part_of session:ses_one"), below]);
+
+        let ends = |seq: i64, at: i64, data: Value| {
+            message(&format!("msg_i{seq}"), "ses_three", "idle", seq, at, data);
+            session("ses_three", None, "Hello", at);
+        };
+        let mut waits = || {
+            read(&mut ingester, &mut store, &db).unwrap();
+            column(&store, "SELECT session || ' ' || why || ' ' || coalesce(until, '') FROM turn WHERE paused IS NOT NULL")
+        };
+        ends(2, 1798091500000, json!({"outcome":"interrupted"}));
+        assert_eq!(waits(), ["ses_three stopped "]);
+        ends(3, 1798091510000, json!({"outcome":"succeeded"}));
+        assert!(waits().is_empty());
+        ends(4, 1798091520000, json!({"outcome":"failed","error":{"type":"provider.go-limit","message":"made up","retryAfterMs":60000}}));
+        assert_eq!(waits(), ["ses_three credit 1798091580"]);
+        ends(5, 1798091530000, json!({"outcome":"failed","error":{"type":"provider.transport","message":"made up","retryAfterMs":60000}}));
+        assert_eq!(waits(), ["ses_three error "]);
 
         message("msg_u2", "ses_one", "user", 4, 1798091500000, json!({"text":"And expiry dates"}));
         session("ses_one", None, "Add coupons", 1798091500000);

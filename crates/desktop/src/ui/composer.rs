@@ -1,275 +1,424 @@
 //! The composer: the box where a person writes to an agent. The follow-ups that wait or were not delivered stand on a
 //! tray behind its top edge, so the box itself is only for writing. `shelf`, `field`, `writing`,
-//! `problem`, `known` and `send_button` are shared with the New task page.
+//! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
+
+pub mod chooser;
+mod queue;
 
 use super::icons::mark;
-use super::{Shared, StopEditing, secret};
+use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
+use chooser::{Chooser, Target};
+use queue::Lift;
 use crate::theme;
 use agentmind_desktop::app::Followup;
-use agentmind_desktop::graph::{Session, State};
-use agentmind_desktop::words;
+use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
+use agentmind_desktop::graph::Session;
+use agentmind_desktop::settings::change_add_on;
+use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-/// The queue changed, or this window knows too little about it.
-pub struct Sent;
+/// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
+const HOLD: Duration = Duration::from_secs(10);
 
-/// A waiting follow-up that is being given new words.
-struct Edit {
-    followup: i64,
-    /// Its text before.
-    was: String,
-    now: String,
-}
-
-impl Edit {
-    /// The agent took the follow-up before the change was saved: what the box holds now, and what the person has to know.
-    /// New words are not lost and not sent either. They stand before the draft that waited, and the person decides.
-    fn overtaken(self, failed: bool, draft: &str) -> (String, &'static str) {
-        let changed = !self.now.trim().is_empty() && self.now.trim() != self.was.trim();
-        let says = match (changed, failed) {
-            (true, false) => "It went out with the old words before you saved your change. Your new text is still here.",
-            (true, true) => "Sending it failed before you saved your change. Your new text is still here.",
-            (false, false) => "It went out before you changed it.",
-            (false, true) => "Sending it failed before you changed it.",
-        };
-        let texts = [changed.then_some(self.now.as_str()), Some(draft).filter(|d| !d.trim().is_empty())];
-        (texts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"), says)
-    }
+/// What the page of the session has to know.
+pub enum Did {
+    /// A text left the box, so the conversation goes to its end.
+    Left,
+    /// The queue changed, or this window knows too little about it.
+    Sent,
+    /// The queue was read again.
+    Read,
 }
 
 pub struct Composer {
     shared: Shared,
     session: Option<Arc<Session>>,
+    /// All that wait or failed, as they were last read, and what `Drafts::newest` said before.
+    all: Vec<Followup>,
+    known: i64,
+    /// Those on the tray.
     queue: Vec<Followup>,
     /// The local date, to leave it out of today's times.
     today: String,
     /// The follow-ups in the queue that show all of their text.
     unfolded: Vec<i64>,
     scroll: ScrollHandle,
-    /// One for each row, to know which one the keyboard is in.
-    rows: Vec<FocusHandle>,
-    reached: Option<usize>,
-    /// By session. The draft waits meanwhile and comes back.
-    edits: HashMap<String, Edit>,
+    /// By the id of the follow-up, to know which one the keyboard is in, also after a move.
+    rows: HashMap<i64, FocusHandle>,
+    reached: Option<i64>,
+    /// Where each row stands on the screen, for dragging, and what a screen reader hears after a move.
+    places: Vec<Bounds<Pixels>>,
+    said: SharedString,
     input: Entity<TextareaState>,
-    sending: bool,
+    chooser: Entity<Chooser>,
+    /// The follow-up that is being dragged to another place.
+    lift: Option<Lift>,
+    /// The sessions with a follow-up that is being changed, moved or removed.
+    busy: Vec<String>,
     checking: Task<()>,
-    error: Option<String>,
+    /// Holds the follow-up that is being edited, and those behind it.
+    holding: Task<()>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
     ringed: bool,
     focused: bool,
+    /// The box has no room for words beside the names.
+    narrow: bool,
+    /// The add-on of Claude Code is being added, which every open session of it waits for.
+    adding: bool,
     _watch: Subscription,
 }
 
-impl EventEmitter<Sent> for Composer {}
+impl EventEmitter<Did> for Composer {}
 
 impl Composer {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Write a follow-up").submit_on_enter(true));
+        let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
         let watch = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if let Some(session) = &this.session {
-                    let text = input.read(cx).value().to_string();
-                    match this.edits.get_mut(&session.id) {
+                    let (text, mut drafts) = (input.read(cx).value().to_string(), this.shared.drafts());
+                    match drafts.edits.get_mut(&session.id) {
                         Some(edit) => edit.now = text,
-                        None => drop(this.shared.drafts.borrow_mut().insert(session.id.clone(), text)),
+                        None => drafts.write(&session.id, text),
                     }
                 }
+                this.shared.save_drafts(cx);
                 cx.notify();
             }
-            InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+            InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
             _ => {}
         });
         Self {
             shared,
             session: None,
+            all: Vec::new(),
+            known: 0,
             queue: Vec::new(),
             today: String::new(),
             unfolded: Vec::new(),
             scroll: ScrollHandle::new(),
-            rows: Vec::new(),
+            rows: HashMap::new(),
             reached: None,
-            edits: HashMap::new(),
+            places: Vec::new(),
+            said: SharedString::default(),
             input,
-            sending: false,
+            chooser,
+            lift: None,
+            busy: Vec::new(),
             checking: Task::ready(()),
-            error: None,
+            holding: Task::ready(()),
             ringed: false,
             focused: false,
+            narrow: false,
+            adding: false,
             _watch: watch,
         }
     }
 
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
-        let hint = match session.state {
-            _ if session.needs_you.is_some() => "Write a follow-up for later".into(),
-            State::Elsewhere => format!("Write a follow-up. It waits until {} is online", words::computer(&session).unwrap_or("its computer")),
-            State::Working => format!("Write a follow-up for when {} finishes", words::speaker(session.agent)),
-            _ => "Write a follow-up".to_string(),
-        };
-        self.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {
-            (self.queue, self.unfolded, self.error) = (Vec::new(), Vec::new(), None);
+            (self.all, self.queue, self.unfolded, self.lift) = (Vec::new(), Vec::new(), Vec::new(), None);
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
+            self.hold(cx);
         }
         cx.notify();
     }
 
-    /// Reads the queue again while something is in it. A follow-up can be taken and sent without any other trace in the
-    /// session, and then its row must not stay.
+    fn id(&self) -> Option<String> {
+        self.session.as_ref().map(|s| s.id.clone())
+    }
+
+    /// Reads the queue again while something is in it or on its way. A follow-up can be taken and sent without any other
+    /// trace in the session, and then its row must not stay.
     pub fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.session.as_ref().map(|s| s.id.clone()).filter(|_| !self.queue.is_empty()) else { return };
+        let Some(id) = self.id() else { return };
+        let known = self.shared.drafts().newest(&id);
+        if self.all.is_empty() && known == 0 {
+            return;
+        }
         let (backend, asked) = (self.shared.backend.clone(), id.clone());
         self.checking = cx.spawn_in(window, async move |this, cx| {
             let Ok(detail) = cx.background_spawn(async move { backend.detail(&asked) }).await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.session.as_ref().is_some_and(|s| s.id == id) {
-                    this.show_queue(detail.queue, &detail.today, window, cx);
+                if this.id().as_ref() == Some(&id) {
+                    this.show_queue(detail.queue, known, &detail.today, window, cx);
+                    cx.emit(Did::Read);
                 }
             });
         });
     }
 
-    pub fn show_queue(&mut self, queue: Vec<Followup>, today: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
-        if !self.queue.is_empty() && queue.len() > self.queue.len() {
-            self.scroll.scroll_to_item(queue.len() - 1);
-        }
-        (self.queue, self.today) = (queue, today.into());
-        self.rows.resize_with(self.queue.len(), || cx.focus_handle());
-        let Some(session) = self.session.as_ref().map(|s| s.id.clone()) else { return };
-        if self.edits.get(&session).is_some_and(|edit| !self.queue.iter().any(|f| f.id == edit.followup && f.editable))
-            && let Some(edit) = self.edits.remove(&session)
-        {
-            let failed = self.queue.iter().any(|f| f.id == edit.followup && f.failed.is_some());
-            let mut drafts = self.shared.drafts.borrow_mut();
-            let draft = drafts.entry(session).or_default();
-            let (text, says) = edit.overtaken(failed, draft);
-            *draft = text;
-            drop(drafts);
-            self.error = Some(says.into());
+    /// `known` is what `Drafts::newest` said before the queue was read.
+    pub fn show_queue(&mut self, queue: Vec<Followup>, known: i64, today: &str, window: &mut Window, cx: &mut Context<Self>) {
+        (self.all, self.known, self.today) = (queue, known, today.into());
+        let late = self.id().is_some_and(|id| self.shared.drafts().overtaken(&id, &self.all));
+        if late {
+            self.hold(cx);
             self.fill(window, cx);
         }
         cx.notify();
     }
 
+    /// Puts each follow-up where it stands now, and returns those for the conversation. `asked` are the person's messages
+    /// there.
+    pub fn arrange(&mut self, asked: Option<&[(i64, Arc<str>)]>, cx: &mut Context<Self>) -> Vec<Pending> {
+        let Some(session) = self.session.clone() else { return Vec::new() };
+        let look = Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
+        let (tray, pending) = self.shared.drafts().look(&look);
+        if tray != self.queue {
+            // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
+            if !self.queue.is_empty() && tray.len() > self.queue.len() {
+                self.scroll.scroll_to_item(tray.len() - 1);
+            }
+            self.queue = tray;
+            cx.notify();
+        }
+        pending
+    }
+
     /// Puts the text of this session into the box: the follow-up that is being changed, or else the draft.
     fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else { return };
-        let draft = || self.shared.drafts.borrow().get(&session.id).cloned().unwrap_or_default();
-        let text = self.edits.get(&session.id).map_or_else(draft, |edit| edit.now.clone());
+        let Some(id) = self.id() else { return };
+        let text = {
+            let drafts = self.shared.drafts();
+            drafts.edits.get(&id).map_or_else(|| drafts.text(&id).to_string(), |edit| edit.now.clone())
+        };
+        let end = text.len();
+        let content = self.chooser.read(cx).content(text);
         self.input.update(cx, |input, cx| {
-            let end = text.len();
-            input.set_value(text, window, cx);
+            input.set_value(content, window, cx);
             input.set_selected_range(end..end, cx);
+        });
+    }
+
+    /// The same when a text came back before what the person writes now. The caret stays where it was in the words.
+    fn refill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (before, caret) = (self.input.read(cx).value(), self.input.read(cx).selected_range());
+        self.fill(window, cx);
+        self.input.update(cx, |input, cx| {
+            let now = input.value();
+            if now.ends_with(before.as_ref()) {
+                let more = now.len() - before.len();
+                input.set_selected_range(caret.start + more..caret.end + more, cx);
+            }
         });
     }
 
     /// Whether the box takes text, and so should have the cursor.
     pub fn open(&self) -> bool {
-        self.edit().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
+        self.edited().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn edit(&self) -> Option<&Edit> {
-        self.edits.get(&self.session.as_ref()?.id)
+    /// The follow-up whose text is in the box.
+    fn edited(&self) -> Option<i64> {
+        self.shared.drafts().edits.get(&self.session.as_ref()?.id).map(|edit| edit.followup)
+    }
+
+    /// Nobody may take the follow-up that is being edited, nor one behind it.
+    fn hold(&mut self, cx: &mut Context<Self>) {
+        let Some((id, followup)) = self.id().zip(self.edited()) else {
+            self.holding = Task::ready(());
+            return;
+        };
+        let backend = self.shared.backend.clone();
+        self.holding = cx.spawn(async move |_, cx| {
+            loop {
+                let (backend, id) = (backend.clone(), id.clone());
+                // When it cannot be held it can go out meanwhile, and then the box says so.
+                let _ = cx.background_spawn(async move { backend.hold_followup(&id, followup, true) }).await;
+                cx.background_executor().timer(HOLD).await;
+            }
+        });
     }
 
     fn start_editing(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(id) = self.id() else { return };
         let Some(text) = self.queue.iter().find(|f| f.id == followup && f.editable).map(|f| f.text.clone()) else { return };
-        self.edits.insert(session, Edit { followup, was: text.clone(), now: text });
-        self.error = None;
+        {
+            let mut drafts = self.shared.drafts();
+            if drafts.edits.get(&id).is_some_and(|edit| edit.changed()) {
+                drafts.trouble(&id, "Save or cancel your change first.".into());
+                return cx.notify();
+            }
+            let was = drafts.sentence(&text);
+            drafts.edits.insert(id.clone(), Edit { followup, whole: text, now: was.clone(), was });
+            drafts.forgive(&id);
+        }
+        self.hold(cx);
         self.fill(window, cx);
         self.focus(window, cx);
         cx.notify();
     }
 
     fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            self.edits.remove(&session.id);
+        let Some(id) = self.id() else { return };
+        let edit = {
+            let mut drafts = self.shared.drafts();
+            drafts.forgive(&id);
+            drafts.edits.remove(&id)
+        };
+        if let Some(edit) = edit {
+            let backend = self.shared.backend.clone();
+            cx.background_spawn(async move { backend.hold_followup(&id, edit.followup, false) }).detach();
         }
-        self.error = None;
+        self.hold(cx);
         self.fill(window, cx);
         self.focus(window, cx);
         cx.notify();
     }
 
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Enter. The box is empty at once, also while an earlier text is still on its way to the queue. With `at_once` the text
+    /// goes into the running turn.
+    fn send(&mut self, at_once: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        let Some(id) = self.session.as_ref().map(|s| s.id.clone()).filter(|_| self.open() && !self.sending) else { return };
-        if text.trim().is_empty() {
-            return;
-        }
-        let backend = self.shared.backend.clone();
-        if let Some(edit) = self.edit() {
+        let Some(id) = self.id().filter(|_| self.open() && !text.trim().is_empty()) else { return };
+        let named = self.chooser.read(cx).named(cx);
+        let edit = self.shared.drafts().edits.get(&id).cloned();
+        if let Some(edit) = edit {
             if text == edit.was {
                 return self.stop_editing(window, cx);
             }
-            let (followup, was, to, words) = (edit.followup, edit.was.clone(), id.clone(), text.clone());
-            let saved = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if let Some(shown) = this.queue.iter_mut().find(|f| f.id == followup) {
-                    shown.text = text;
-                }
-                this.edits.remove(&id);
-                if this.session.as_ref().is_some_and(|s| s.id == id) {
-                    this.fill(window, cx);
-                }
-            };
-            return self.hand_over("Your change was not saved.", window, cx, move || backend.reword(&to, followup, &was, &words), saved);
+            return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
         }
-        let (to, message) = (id.clone(), text.clone());
-        self.hand_over(
-            "Your follow-up was not queued.",
-            window,
-            cx,
-            move || backend.send(&to, &message),
-            move |this, window, cx| {
-                // The text goes only once it is safely in the queue, and only if nobody typed on in the meantime.
-                let same = this.shared.drafts.borrow().get(&id) == Some(&text);
-                if same {
-                    this.shared.drafts.borrow_mut().remove(&id);
+        let first = self.shared.drafts().leave(&id, text, named, at_once, now());
+        self.fill(window, cx);
+        self.shared.save_drafts(cx);
+        cx.emit(Did::Left);
+        cx.notify();
+        if first {
+            self.bring(id, window, cx);
+        }
+    }
+
+    /// Brings the texts that left the box to the queue, one after the other. It goes on when this page or the window closes.
+    fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = self.shared.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Some((text, named, at_once)) = shared.drafts().next(&id) else { return };
+                let (backend, to) = (shared.backend.clone(), id.clone());
+                let answer = cx
+                    .background_spawn(async move {
+                        let whole = whole(&text, &named, |id| backend.mention(id))?;
+                        let queued = backend.send(&to, &whole)?;
+                        // It is safe in the queue now. What cannot go at once waits like any other.
+                        let late = if at_once { backend.send_now(&to, queued).err() } else { None };
+                        Ok::<_, String>((queued, whole, late))
+                    })
+                    .await;
+                let refused = answer.is_err();
+                {
+                    let mut drafts = shared.drafts();
+                    match answer {
+                        Ok((queued, whole, late)) => {
+                            drafts.queued(&id, queued, &whole);
+                            if let Some(why) = late {
+                                drafts.trouble(&id, format!("It waits, because it could not be sent now. {}", words::plainly(&why)));
+                            }
+                        }
+                        Err(why) => drafts.came_back(&id, format!("Your follow-up was not queued. {}", words::plainly(&why))),
+                    }
                 }
-                if same && this.session.as_ref().is_some_and(|s| s.id == id) {
-                    this.fill(window, cx);
-                }
-            },
-        );
+                let _ = cx.update(|_, cx| shared.save_drafts(cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if refused && this.id().as_ref() == Some(&id) {
+                        this.refill(window, cx);
+                    }
+                    cx.emit(Did::Sent);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
+    fn reword(&mut self, id: String, edit: Edit, named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.shared.drafts().edits.remove(&id);
+        self.hold(cx);
+        self.fill(window, cx);
+        if let Some(shown) = self.all.iter_mut().find(|f| f.id == edit.followup) {
+            shown.text = edit.now.clone();
+        }
+        cx.emit(Did::Read);
+        let (backend, to, new, back) = (self.shared.backend.clone(), id.clone(), edit.now.clone(), edit.clone());
+        let ask = move || {
+            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id))?)?;
+            // Without this answer it ends a little later.
+            let _ = backend.hold_followup(&to, edit.followup, false);
+            Ok(())
+        };
+        let refused = move |shared: &Shared| {
+            let mut drafts = shared.drafts();
+            if drafts.edits.contains_key(&id) {
+                drafts.give_back(&id, &back.now);
+            } else {
+                drafts.edits.insert(id, back);
+            }
+        };
+        self.hand_over("Your change was not saved.", window, cx, ask, |_, _, _| {}, refused);
     }
 
     fn send_again(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.session.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(id) = self.id() else { return };
         let backend = self.shared.backend.clone();
-        self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {});
+        self.hand_over("Your follow-up was not queued.", window, cx, move || backend.send_again(&id, followup), |_, _, _| {}, |_| {});
+    }
+
+    fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("It waits, because it could not be sent now.", window, cx, move || backend.send_now(&id, followup), |_, _, _| {}, |_| {});
+    }
+
+    /// Lets a queue go on that stopped with its agent.
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
     }
 
     fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.session.as_ref().map(|s| s.id.clone()) else { return };
-        let backend = self.shared.backend.clone();
+        let Some(id) = self.id() else { return };
+        let (backend, to) = (self.shared.backend.clone(), id.clone());
         let gone = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.queue.retain(|f| f.id != followup);
+            this.shared.drafts().forget(&id, followup);
+            if this.id().as_ref() != Some(&id) {
+                return;
+            }
+            this.all.retain(|f| f.id != followup);
+            cx.emit(Did::Read);
             // Its button is gone too, so the keyboard goes on from the box.
             if this.open() {
                 this.focus(window, cx);
             }
         };
-        self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&id, followup), gone);
+        self.hand_over("The follow-up was not removed.", window, cx, move || backend.remove_followup(&to, followup), gone, |_| {});
     }
 
-    /// Asks the engine in the background. `failed` begins the sentence for the person when it refuses.
+    fn is_busy(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| self.busy.contains(&s.id))
+    }
+
+    /// Asks the engine in the background. `failed` begins the sentence for the person when it refuses, and `refused` puts back
+    /// what must not be lost, also without a window.
     fn hand_over(
         &mut self,
         failed: &'static str,
@@ -277,140 +426,82 @@ impl Composer {
         cx: &mut Context<Self>,
         ask: impl FnOnce() -> Result<(), String> + Send + 'static,
         done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        refused: impl FnOnce(&Shared) + 'static,
     ) {
-        (self.sending, self.error) = (true, None);
-        let session = self.session.as_ref().map(|s| s.id.clone());
+        let Some(id) = self.id() else { return };
+        self.busy.push(id.clone());
+        self.shared.drafts().forgive(&id);
         cx.notify();
+        let shared = self.shared.clone();
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_spawn(async move { ask() }).await;
+            let good = answer.is_ok();
+            if let Err(why) = answer {
+                refused(&shared);
+                shared.drafts().trouble(&id, format!("{failed} {}", words::plainly(&why)));
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.sending = false;
-                match answer {
-                    Ok(()) => done(this, window, cx),
-                    // Another session has nothing to do with it. There the text still waits as it was.
-                    Err(e) if this.session.as_ref().map(|s| &s.id) == session.as_ref() => this.error = Some(format!("{failed} {e}")),
-                    Err(_) => {}
+                if let Some(ix) = this.busy.iter().position(|busy| *busy == id) {
+                    this.busy.swap_remove(ix);
+                }
+                if good {
+                    done(this, window, cx);
+                } else if this.id().as_ref() == Some(&id) {
+                    this.refill(window, cx);
+                    this.hold(cx);
                 }
                 // Also after a refusal: the queue on the screen can be out of date.
-                cx.emit(Sent);
+                cx.emit(Did::Sent);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, followup: &Followup, row: &FocusHandle, place: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
-        let (open, edited) = (self.unfolded.contains(&id), self.edit().is_some_and(|edit| edit.followup == id));
-        let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
-        let waits = words::waits(followup, state, &self.today);
-        let (says, icon) = match &followup.failed {
-            Some(why) => (if words::unsure(why) { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
-            // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
-            None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
-        };
-        let icon = div().id("state").flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).tooltip(hint(says.clone().into()));
-        let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
-        let text = if open { secret::whole("followup", &followup.text, cx) } else { secret::line("followup", &followup.text.split_whitespace().collect::<Vec<_>>().join(" "), cx) };
-        let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
-        let fixed = words::fixed(followup);
-        let refusal = followup.failed.as_deref().map(words::refusal);
-        let below = |color, words: String| div().w_full().whitespace_normal().text_left().text_size(theme::SMALL).text_color(color).child(words);
-        let words = Button::new("text")
-            .text()
-            .h_auto()
-            .flex_1()
-            .min_w_0()
-            .py_0()
-            .px(theme::TIGHT)
-            .aria_expanded(open)
-            .accessibility_label(format!("{says}{from}, {place}: {} {}", followup.text, refusal.as_deref().or(fixed.as_ref().map(|(why, _)| why.as_str())).unwrap_or_default()))
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(theme::BODY)
-                    .line_height(theme::CODE_LINE)
-                    .child(h_flex().w_full().min_w_0().items_start().gap(theme::CLOSE).children(sender).child(div().flex_1().min_w_0().whitespace_normal().text_left().child(text)))
-                    // A long reason would push the other rows out of the tray, so all of it comes with the text.
-                    .children(refusal.map(|why| below(theme::danger(theme), why).when(!open, |d| d.line_clamp(2).text_ellipsis())))
-                    // Where it is matters most when it is not here. The mark says it too.
-                    .children((open && followup.failed.is_none() && followup.to.is_some()).then(|| below(quiet, format!("{waits}.")))),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                match this.unfolded.iter().position(|open| *open == id) {
-                    Some(ix) => drop(this.unfolded.remove(ix)),
-                    None => this.unfolded.push(id),
-                }
+    /// Adds the add-on to Claude Code, or switches it on.
+    fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {
+        let Some(id) = self.session.as_ref().map(|session| add_on(session.as_ref())) else { return };
+        self.adding = true;
+        self.shared.drafts().forgive(&id);
+        cx.notify();
+        let shared = self.shared.clone();
+        cx.spawn(async move |this, cx| {
+            let backend = shared.backend.clone();
+            if let Err(why) = cx.background_spawn(async move { change_add_on(&backend, change) }).await {
+                shared.drafts().trouble(&id, words::plainly(&why));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.adding = false;
                 cx.notify();
-            }));
-        let act = |name: &'static str, icon: assets::IconName, words: &'static str| {
-            Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
-        };
-        let again = followup.failed.is_some().then(|| {
-            small_button("again", "Send again", cx).disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
-        });
-        let dimmed = |id: &'static str, icon: assets::IconName| {
-            let (why, _) = fixed.as_ref()?;
-            let icon = Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
-            Some(div().id(id).size(theme::WIDE).flex().items_center().justify_center().child(icon).tooltip(hint(why.into())))
-        };
-        let removable = fixed.as_ref().map_or(!followup.sending, |(_, removable)| *removable);
-        let (no_edit, no_remove) = (dimmed("no-edit", assets::IconName::Pencil), dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable));
-        let edit = followup.editable.then(|| {
-            act("edit", assets::IconName::Pencil, "Edit the follow-up").on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
-        });
-        let remove = removable.then(|| {
-            act("remove", assets::IconName::Trash, "Remove the follow-up").on_click(cx.listener(move |this, _, window, cx| this.remove(id, window, cx)))
-        });
-        // While it is edited the place of its buttons stays free, so its text does not move.
-        let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
-        let actions = actions.when(!edited, |d| d.children(again).children(no_edit).children(edit).children(no_remove).children(remove));
-        // Everything stands on the first line, also when the row has more.
-        let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
-        h_flex()
-            .id(("followup", id as u64))
-            .role(Role::ListItem)
-            .track_focus(row)
-            .flex_none()
-            .w_full()
-            .min_h(theme::QUEUE_ROW)
-            .items_start()
-            .gap(theme::CLOSE)
-            .pl(theme::CLOSE)
-            .pr(theme::TIGHT)
-            .rounded(theme::NEAR)
-            .hover(|d| d.bg(theme.list_hover))
-            .when(edited, |d| d.bg(theme.list_active))
-            .child(first(div()).child(icon))
-            // The text stands in line with the others, and the ring of the keyboard around it has some air.
-            .child(div().flex_1().min_w_0().flex().mx(-theme::TIGHT).py(theme::ROW_SIDE).child(words))
-            .child(first(div()).child(actions))
+            });
+        })
+        .detach();
     }
 
-    fn tray(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let count = self.queue.len();
-        // The row that the keyboard comes to may be out of sight.
-        let reached = self.rows.iter().position(|row| row.contains_focused(window, cx));
-        if let Some(ix) = reached.filter(|_| reached != self.reached && window.last_input_was_keyboard()) {
-            self.scroll.scroll_to_item(ix);
-        }
-        self.reached = reached;
-        let rows: Vec<_> = self.queue.iter().zip(&self.rows).enumerate().map(|(ix, (f, row))| self.followup(f, row, format!("{} of {count}", ix + 1), cx).into_any_element()).collect();
-        let list = v_flex()
-            .id("queue")
-            .role(Role::List)
-            .aria_label("Follow-ups")
-            .max_h(theme::QUEUE.min(window.viewport_size().height * theme::QUEUE_SHARE))
-            .overflow_y_scroll()
-            // Inside, so that a row that is cut off goes on behind the edges.
-            .p(theme::TIGHT)
-            .track_scroll(&self.scroll)
-            .children(rows);
-        (count > 0).then(|| shelf(cx).child(list))
+    /// The button for the one thing that can be done about what the line says.
+    fn step_button(&self, step: Step, session: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let path = session.folder.clone().filter(|_| session.computer.is_none());
+        Some(match step {
+            Step::Continue => small_button("go-on", "Continue", cx).disabled(self.is_busy()).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))).into_any_element(),
+            Step::AddOn(change) => {
+                let label = if self.adding { change.doing() } else { change.name() };
+                small_button("add-on", label, cx).disabled(self.adding).on_click(cx.listener(move |this, _, _, cx| this.add(change, cx))).into_any_element()
+            }
+            Step::OpenIn => {
+                let path = path?;
+                small_button("open-in", "Open in", cx).dropdown_menu(move |menu, _, _| session_menu::places(menu, &path)).into_any_element()
+            }
+            Step::OpenCode => {
+                let path = path.filter(|_| folder::has_code())?;
+                small_button("open-code", "Open VS Code", cx).on_click(move |_, _, _| folder::open_in_code(path.clone())).into_any_element()
+            }
+        })
     }
+}
+
+/// Where the drafts keep why the add-on could not be added. It is old once something else is missing, or nothing.
+fn add_on(session: &Session) -> String {
+    format!("{} {}", session.id, session.blocked.as_deref().unwrap_or_default())
 }
 
 /// The tray behind the top edge of the box.
@@ -444,8 +535,9 @@ pub fn field(ringed: bool, cx: &App) -> Div {
 }
 
 /// The text itself, as high as the words that stand there when nobody can write.
-pub fn writing(text: &Entity<TextareaState>) -> Textarea {
-    Textarea::new(text).appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
+pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>) -> Textarea {
+    let field = chooser::with_chips(Textarea::new(text), chooser);
+    field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
 /// Why something was not sent, above the text.
@@ -494,42 +586,60 @@ impl Render for Composer {
             Ok(hint) => (hint, true),
             Err(why) => (Some(why), false),
         };
-        let (tray, editing, open) = (self.tray(window, cx), self.edit().is_some(), self.open());
+        let (editing, open) = (self.edited().is_some(), self.open());
+        let (tray, add) = (self.tray(window, cx), chooser::add_button(&self.chooser, open, cx));
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let empty = self.input.read(cx).value().trim().is_empty();
+        let trouble = {
+            let drafts = self.shared.drafts();
+            drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
+        };
+        // What stands in the line, all of it for the pointer, and what can be done about it.
+        let (line, step) = match words::notice(&session, &self.queue, &self.today) {
+            _ if editing => (Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string())), None),
+            Some(notice) => (Some((notice.short, notice.whole)), notice.step),
+            // Where the reason would stand is a text that was typed before.
+            None => (sentence.clone().filter(|_| !takes && !empty).map(|why| (why.clone(), why)), None),
+        };
+        let step = step.and_then(|step| self.step_button(step, &session, cx));
+        // A few words stand beside the names. A sentence, and what has a button, gets its own lines above the text.
+        let (above, line) = if step.is_some() { (line, None) } else { (line.clone().filter(|(short, _)| short.ends_with('.')), line.filter(|(short, _)| !short.ends_with('.'))) };
         let theme = cx.theme();
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
+        let named = |id: &'static str, whole: SharedString, long: usize| {
+            div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| d.tooltip(hint(whole)))
+        };
         let computer = words::computer(&session).map(|name| {
             // The line after it matters more than the end of a long name.
-            let whole = SharedString::from(name.to_string());
-            let name = div().id("computer").min_w_0().max_w(theme::COMPUTER).truncate().child(whole.clone()).when(whole.chars().count() > 20, |d| d.tooltip(hint(whole)));
-            chip().child(Icon::new(assets::IconName::Laptop).with_size(theme::SMALL_ICON).flex_none()).child(name)
+            let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
+            chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
-        // What stands in the line, and all of it for the pointer.
-        let (brief, whole) = match &sentence {
-            _ if editing => ("Editing a waiting follow-up".into(), "Enter saves the change. Escape leaves the follow-up as it was.".into()),
-            // Where the reason would stand is a text that was typed before.
-            Some(why) if !takes && !empty => (why.clone(), why.clone()),
-            _ => match (words::undelivered(&session, &self.queue), words::held_back(&session, &self.queue, &self.today)) {
-                (Some(what), _) => (what.clone(), format!("{what}. Send again or remove what stands above.")),
-                (_, Some(waits)) => waits,
-                _ => (words::brief(&session), sentence.clone().unwrap_or_else(|| words::brief(&session))),
-            },
-        };
-        let blue = (takes && !editing && session.needs_you.is_some()).then(|| div().flex_none().size(theme::DOT).rounded_full().bg(theme.link));
+        let asks = takes && !editing && session.needs_you.is_some();
+        let dot = |color| div().flex_none().size(theme::DOT).rounded_full().bg(color);
+        let line = line.map(|(short, whole)| match self.narrow {
+            // Cut words would say less than none.
+            true => dot(if asks { theme.link } else { theme.muted_foreground }).id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element(),
+            false => chip().children(asks.then(|| dot(theme.link))).child(known(short, whole)).into_any_element(),
+        });
+        let above = above.map(|(short, whole)| {
+            let words = div().id("known").role(Role::Status).flex_1().min_w_0().child(short.clone()).when(whole != short, |d| d.tooltip(hint(whole.into())));
+            h_flex().w_full().pl(theme::ROW_SIDE).pt(theme::TIGHT).gap(theme::CLOSE).text_size(theme::SMALL).text_color(theme.muted_foreground).child(words).children(step)
+        });
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .gap(theme::APART)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
-            .child(chip().flex_none().child(mark(session.agent, cx)).children(words::agent(session.agent)))
+            // Nobody knows the agent of some sessions of a teammate.
+            .children(Some(words::doer(&session)).filter(|doer| !doer.is_empty()).map(|doer| chip().child(mark(session.agent, cx)).child(named("doer", doer.into(), 30))))
             .children(computer)
-            .child(chip().children(blue).child(known(brief, whole)));
+            .children(line);
         // Whoever comes here with a screen reader hears at once what the line below says.
         let label = match &sentence {
             _ if editing => "Edit the waiting follow-up".to_string(),
@@ -537,7 +647,7 @@ impl Render for Composer {
             None => "Follow-up".to_string(),
         };
         let text = if open || !empty {
-            writing(&self.input).aria_label(label).readonly(!open).into_any_element()
+            writing(&self.input, &self.chooser).aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
             let why = div().id("closed").role(Role::Status).min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
@@ -545,14 +655,32 @@ impl Render for Composer {
         };
         let send = send_button(if editing { "Save the follow-up" } else { "Send the follow-up" }, open && !empty, cx)
             .when(editing, |b| b.icon(IconName::Check))
-            .loading(self.sending && !empty)
-            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(self.ringed, cx)
-            .children(self.error.clone().map(|e| problem(e, cx)))
+            .children(trouble.map(|e| problem(e, cx)))
+            .children(above)
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).pl(theme::ROW_SIDE).gap(theme::CLOSE).child(receiver).children(cancel).child(send));
-        let both = v_flex().w_full().max_w(theme::MEASURE).children(tray).child(field);
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(send));
+        let (joins, this) = (session.joinable && !editing, cx.entity());
+        let field = field.on_prepaint(move |bounds, _, cx| {
+            let narrow = bounds.size.width < theme::NARROW_BOX;
+            // Later, because a page is drawn at this moment.
+            if this.read(cx).narrow != narrow {
+                let this = this.clone();
+                cx.defer(move |cx| this.update(cx, |this, cx| {
+                    this.narrow = narrow;
+                    cx.notify();
+                }));
+            }
+        });
+        let both = v_flex()
+            .key_context("Prompt")
+            .when(joins, |d| d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send(true, window, cx))))
+            .w_full()
+            .max_w(theme::MEASURE)
+            .children(tray)
+            .child(chooser::with_list(&self.chooser, field));
         div()
             .when(editing, |d| d.key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_editing(window, cx))))
             .flex_none()
@@ -564,23 +692,5 @@ impl Render for Composer {
             .pb(theme::APART)
             .child(both)
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    // The kit has a `test` of its own.
-    use core::prelude::v1::test;
-
-    #[test]
-    fn a_change_that_comes_too_late_stays_in_the_box() {
-        let edit = |now: &str| Edit { followup: 1, was: "old".into(), now: now.into() };
-        let (text, says) = edit("new").overtaken(false, "a draft");
-        assert_eq!(text, "new\n\na draft");
-        assert!(says.contains("went out with the old words"));
-        assert_eq!(edit("new").overtaken(true, " ").0, "new");
-        // Nothing was changed, so the old words do not come back and cannot go out twice.
-        assert_eq!([edit("old ").overtaken(false, "a draft").0, edit("").overtaken(false, "").0], ["a draft", ""]);
     }
 }

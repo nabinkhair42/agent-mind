@@ -3,6 +3,7 @@
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::graph;
+use agentmind::models::{Choice, Model};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
@@ -304,19 +305,26 @@ impl Handler for Here {
         Ok(id.to_string())
     }
 
-    fn new_task(&self, agent: &str, folder: &str, text: &str, sender: &Peer) -> Reply<String> {
+    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
         let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, agent, folder, sender, text).map_err(app::text)?;
+        let id = messaging::start_from(&store, agent, folder, sender, text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
 
+    fn models(&self, agent: &str) -> Reply<Vec<Model>> {
+        messaging::models(Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
+    }
+
     fn live(&self) -> Live {
-        let mut sessions: Vec<_> = self.agents.live().into_values().collect();
-        sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let store = held(&self.store);
+        let live = self.agents.live();
+        let paused = self.agents.paused(&store, &live).unwrap_or_default();
+        let pause = |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
+        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), ..session }).collect();
+        sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
         let mut offer = held(&self.offer);
         if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
@@ -328,7 +336,7 @@ impl Handler for Here {
             *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents });
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
-        Live { sessions, folders, projects, agents }
+        Live { sessions, folders, projects, agents, chooses: true, ..Default::default() }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {
@@ -343,6 +351,15 @@ impl Handler for Here {
             Some(Err(_)) => Fate::Waits,
             _ => Fate::Gone,
         }
+    }
+
+    fn files(&self, folder: &str) -> Reply<Vec<String>> {
+        changes::files(folder.as_ref()).map_err(text)
+    }
+
+    fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {
+        let id = |queued: &str| queued.parse().map_err(|_| "it does not know this follow-up".to_string());
+        messaging::move_from(&held(&self.store), id(queued)?, before.map(id).transpose()?, &sender.id).map_err(text)
     }
 
     fn unanswered(&self, computer: &str) -> Vec<String> {

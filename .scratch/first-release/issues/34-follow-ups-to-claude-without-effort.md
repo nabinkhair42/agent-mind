@@ -10,9 +10,11 @@ The owner tried the installed app with real sessions on 25 December 2026. The bo
 
 - [x] It is looked up again, with links, whether an open session can take a prompt from outside without anything installed, also one in the VS Code extension
 - [x] It is known whether a closed session can go on without the mod: yes. AgentMind does that with [issue 37](37-write-to-a-finished-session.md)
-- [ ] Where the mod stays necessary, the box has a button instead of an instruction: it says in one sentence what changes in Claude Code, installs the mod from inside the app after the click, and can take it away again in Settings > Agents
-- [ ] After the click the box waits for the mod: open sessions load it by themselves in 5 to 9 seconds. Only Claude Code before 2.1.339 needs `/reload-plugins`, and then the box says so
+- [x] Where the mod stays necessary, the box has a button instead of an instruction: it says in one sentence what changes in Claude Code, installs the mod from inside the app after the click, and can take it away again in Settings > Agents
+- [x] After the click the box waits for the mod: open sessions load it by themselves in 5 to 9 seconds. Only Claude Code before 2.1.339 needs `/reload-plugins`, and then the box says so
 - [ ] The mod is updated together with the app
+
+The click runs `App::add_claude_mod`. It was tried with a stand-in `claude` only (`fake_agents.rs`), never with a real installation from the app.
 
 ## Facts
 

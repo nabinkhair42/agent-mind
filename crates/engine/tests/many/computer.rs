@@ -342,7 +342,7 @@ fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration
                 for i in numbers {
                     loop {
                         let told_now = match app.send(&session, &format!("{me} number {i}")) {
-                            Ok(()) => "accepted".to_string(),
+                            Ok(_) => "accepted".to_string(),
                             Err(e) => e,
                         };
                         *told.lock().unwrap().entry(told_now.clone()).or_default() += 1;

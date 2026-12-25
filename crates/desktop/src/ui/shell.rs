@@ -162,6 +162,9 @@ impl Shell {
         if self.stale.is_some() {
             return cx.notify();
         }
+        if let Ok(overview) = &overview {
+            self.shared.busy.borrow_mut().see(&overview.sessions, now());
+        }
         if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
             && self.shared.kept().notice(&before.sessions, &now.sessions, self.on_screen(cx).as_deref(), window.is_window_active())
         {
@@ -190,6 +193,7 @@ impl Shell {
             self.shared.save_kept(cx);
         }
         self.sessions = self.shared.kept().named(&overview.sessions);
+        self.shared.sessions.replace(self.sessions.clone());
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
         self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));
