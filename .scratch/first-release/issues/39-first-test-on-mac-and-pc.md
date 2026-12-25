@@ -24,9 +24,9 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## What is written in a session (`rich-text`)
 
-- [ ] A card for a link: for a pull request its title, repository and number, author, age, lines, files and state
-- [ ] Files and links in the text are easy to see and can be opened
-- [ ] Tables and pictures look clean
+- [x] A card for a link: for a pull request its title, repository and number, author, age, lines, files and state
+- [x] Files and links in the text are easy to see and can be opened
+- [x] Tables and pictures look clean
 
 ## Parts of the window (`parts`)
 

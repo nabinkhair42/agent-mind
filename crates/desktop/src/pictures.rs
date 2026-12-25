@@ -32,7 +32,7 @@ pub fn decode(bytes: &[u8], longest: u32) -> Option<Arc<RenderImage>> {
     }
     let mut pixels = picture.into_rgba8();
     // The window wants blue first.
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
 }
 

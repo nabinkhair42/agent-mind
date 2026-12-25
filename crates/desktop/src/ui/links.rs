@@ -272,4 +272,24 @@ mod tests {
         assert_eq!(of("https://a.example", "a.ex").unwrap(), "https://a.example");
         assert_eq!(start("ä", 1), None);
     }
+
+    #[gpui_kit::test]
+    fn only_a_rest_on_a_link_opens_its_card_and_only_github_is_asked(cx: &mut TestAppContext) {
+        let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
+        let on = |url: &'static str| Some((SharedString::from(url), Bounds::default()));
+        let pass = |on: Option<_>, ms: u64, cx: &mut TestAppContext| {
+            card.update(cx, |card, cx| card.rest(on, cx));
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            card.read_with(cx, |card, _| (card.open.is_some(), card.known.len()))
+        };
+        // Never as long as the wait, or the test would start the real `gh`.
+        for _ in 0..3 {
+            assert_eq!(pass(on("https://github.com/acme/shop/pull/297"), 300, cx), (false, 0));
+        }
+        assert_eq!(pass(None, 900, cx), (false, 0), "the pointer has left");
+        assert_eq!(pass(on("https://github.com@evil.example/acme/shop/pull/297"), 500, cx), (true, 0));
+        assert_eq!(pass(on("https://github.com/acme/shop/pull/297/files"), 500, cx), (true, 0));
+        assert_eq!(pass(None, 0, cx), (false, 0));
+    }
 }

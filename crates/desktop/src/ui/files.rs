@@ -242,11 +242,13 @@ impl MarkdownPlugin for InFile {
         let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
         // A long folder is cut before the name of the file.
         let folder = (label.is_none() && !folder.is_empty()).then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
-        let line = named.line.map(|line| div().flex_none().child(format!(":{line}")));
+        let line = named.line.filter(|_| label.is_none()).map(|line| div().flex_none().child(format!(":{line}")));
         let whole = named.line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
         let (look, says, go) = (self.0.clone(), self.0.clone(), self.0.clone());
         let (path, asked, named) = (named.path.clone(), named.path.clone(), named.clone());
         let chip = chip("file", icon, cx)
+            // Words are no code.
+            .when(label.is_some(), |d| d.font_family(theme.font_family.clone()).text_size(theme::BODY))
             .role(Role::Link)
             .aria_label(whole.clone())
             .child(h_flex().min_w_0().children(folder).child(name).children(line))
@@ -364,5 +366,37 @@ impl MarkdownPlugin for InPicture {
 
     fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
         in_line(at, node.data::<Vec<PictureNode>>()?.first()?.chip(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn only_pictures_below_the_folder_are_shown(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-shown-{}", std::process::id()));
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        for at in [root.join("out.png"), folder.join("in.png")] {
+            image::RgbaImage::new(40, 20).save(at).unwrap();
+        }
+        let files = cx.update(|cx| cx.new(|_| Files::default()));
+        let mut shown = |folder: Option<PathBuf>, url: &str| {
+            files.update(cx, |files, cx| {
+                files.open(folder, cx);
+                files.prepare(url, cx);
+            });
+            cx.run_until_parked();
+            files.update(cx, |files, cx| files.picture(url, cx).map(|(size, _)| size))
+        };
+        assert_eq!(shown(Some(folder.clone()), "in.png"), Some(size(px(40.), px(20.))));
+        assert_eq!(shown(None, "in.png"), None, "on another computer");
+        for url in ["../out.png", "https://a.example/in.png", "file:///in.png", "data:image/png;base64,AA==", "none.png"] {
+            assert_eq!(shown(Some(folder.clone()), url), None, "{url}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
