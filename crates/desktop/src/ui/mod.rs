@@ -1,5 +1,6 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
+mod agent_menu;
 mod agents;
 mod board;
 mod commits;
@@ -9,6 +10,7 @@ mod icons;
 mod marks;
 mod new_task;
 pub mod panel;
+mod picker;
 mod results;
 pub mod secret;
 mod session_menu;
@@ -23,22 +25,24 @@ pub use shell::Shell;
 
 use crate::theme;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::drafts::Drafts;
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
+use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 use shell::window_buttons;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, Pin, Rename, Mark, Archive, Quit]);
+actions!(agentmind, [Up, Down, Left, Right, Open, Back, Search, NewTask, ToggleSidebar, ToggleChanges, PreviousSession, NextSession, OpenSettings, PreviousQuestion, NextQuestion, StopEditing, MoveEarlier, MoveLater, SendNow, Pin, Rename, Mark, Archive, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let keys: [(&str, Box<dyn Action>, Option<&str>); 24] = [
+    let keys: [(&str, Box<dyn Action>, Option<&str>); 27] = [
         ("up", Box::new(Up), Some("Cards")),
         ("down", Box::new(Down), Some("Cards")),
         ("left", Box::new(Left), Some("Cards")),
@@ -46,7 +50,10 @@ pub fn bind_keys(cx: &mut App) {
         ("enter", Box::new(Open), Some("Cards")),
         ("escape", Box::new(Back), Some("Shell")),
         ("escape", Box::new(StopEditing), Some("Editing")),
+        ("alt-up", Box::new(MoveEarlier), Some("Followup")),
+        ("alt-down", Box::new(MoveLater), Some("Followup")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
+        ("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
         ("secondary-[", Box::new(Back), Some("Shell")),
         ("secondary-k", Box::new(Search), Some("Shell")),
         ("secondary-n", Box::new(NewTask), Some("Shell")),
@@ -78,13 +85,19 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub struct Shared {
     pub backend: Arc<Backend>,
-    /// What was typed but not sent: follow-ups by session, and a new task by `new_task::DRAFT`.
-    pub drafts: Rc<RefCell<HashMap<String, String>>>,
+    /// What was typed: follow-ups by session, and a new task by `new_task::DRAFT`.
+    pub drafts: Arc<Mutex<Drafts>>,
+    /// They are written to the disk in a moment.
+    pub saving: Rc<Cell<bool>>,
+    /// Since when each session works.
+    pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
     pub last: Rc<RefCell<LastTask>>,
+    /// All sessions with the names they have here, the latest first, to name one in a text.
+    pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// Pins, own names and the archive.
     pub kept: Arc<Mutex<Kept>>,
 }
@@ -92,6 +105,25 @@ pub struct Shared {
 impl Shared {
     pub fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Never hold two at once: the second one would wait for ever.
+    pub fn drafts(&self) -> MutexGuard<'_, Drafts> {
+        self.drafts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes them soon, and not for every letter.
+    pub fn save_drafts(&self, cx: &App) {
+        if self.saving.replace(true) {
+            return;
+        }
+        let (drafts, saving) = (self.drafts.clone(), self.saving.clone());
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            saving.set(false);
+            cx.background_spawn(async move { Drafts::save(&drafts) }).await;
+        })
+        .detach();
     }
 
     pub fn save_kept(&self, cx: &App) {

@@ -1,8 +1,10 @@
 //! What the window shows, read from the graph.
 
+use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+use agentmind::turns::Why;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, params, params_from_iter};
@@ -32,6 +34,45 @@ pub enum State {
     Finished,
     /// The computer it is on cannot be reached, so this one cannot tell.
     Elsewhere,
+    /// AgentMind has just started, and its agent was not asked yet.
+    Looking,
+    /// Its agent did not answer, so nobody can tell whether it is open. `was_open` says what was known last.
+    Unknown,
+}
+
+/// Why the queue of a session waits although the session is free. `App::go_on` ends it, and so does an answer of the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paused {
+    /// The person stopped the agent.
+    Stopped,
+    /// The last turn ended with an error.
+    Error,
+    /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
+    Credit { until: Option<String> },
+}
+
+/// What a finished session may do when it goes on: what it could do before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Rights {
+    /// It only reads.
+    Read,
+    /// It also writes in its folder.
+    Write,
+    /// It is not held back at all.
+    Full,
+}
+
+impl Paused {
+    pub fn new(conn: &Connection, why: Why, until: Option<i64>) -> Result<Self> {
+        Ok(match why {
+            Why::Stopped => Self::Stopped,
+            Why::Error => Self::Error,
+            Why::Credit => {
+                let sql = "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+                Self::Credit { until: conn.prepare_cached(sql)?.query_row([until], |r| r.get(0))? }
+            }
+        })
+    }
 }
 
 /// Open sessions by node id.
@@ -61,6 +102,21 @@ pub struct Session {
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,
+    /// The model it last used, as a person reads it. None when that is not known.
+    pub model: Option<String>,
+    /// How hard that model thinks, as its agent calls it, such as `high`.
+    pub effort: Option<String>,
+    /// With `State::Unknown`: it was open when its agent last answered.
+    pub was_open: bool,
+    /// It is finished, and a follow-up starts it again.
+    pub goes_on: bool,
+    /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
+    pub needs_app: bool,
+    /// With `goes_on`, when its agent noted them.
+    pub rights: Option<Rights>,
+    /// `App::send_now` is possible at this moment. Never for a teammate's session.
+    pub joinable: bool,
+    pub paused: Option<Paused>,
 }
 
 /// What a session did last, as far as the graph knows.
@@ -220,7 +276,7 @@ impl Graph {
             projects.entry(session).or_default().push(project);
         }
         let mut stmt = store.conn.prepare_cached(
-            "SELECT id, label, coalesce(unixepoch(at), 0) FROM node INDEXED BY node_session_scan
+            "SELECT id, label, coalesce(unixepoch(at), 0), body FROM node INDEXED BY node_session_list
              WHERE kind = 'session' ORDER BY at DESC, id",
         )?;
         let mut rows = stmt.query([])?;
@@ -228,6 +284,7 @@ impl Graph {
         while let Some(row) = rows.next()? {
             let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
+            let used = Choice::from_body(&row.get::<_, String>(3)?);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
                 Some((read, latest)) if *read == at => latest.clone(),
@@ -260,6 +317,14 @@ impl Graph {
                     queued: 0,
                     failed: None,
                     followup: None,
+                    model: used.model.as_deref().map(models::name),
+                    effort: used.effort.clone(),
+                    was_open: false,
+                    goes_on: false,
+                    needs_app: false,
+                    rights: None,
+                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
+                    paused: None,
                 });
             }
         }
@@ -729,7 +794,8 @@ mod tests {
             put_node(&tx, &format!("project:{project}"), "project", project, "", at).unwrap();
         }
         for (id, project, at) in [("a", "me/new", "2026-02-01"), ("b", "me/new", "2026-03-01"), ("c", "me/old", "2026-01-01")] {
-            put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), "", at).unwrap();
+            let used = if id == "a" { "gpt-6-sol\nhigh" } else { "" };
+            put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), used, at).unwrap();
             put_edge(&tx, &format!("session:{id}"), "in", &format!("project:{project}"), at).unwrap();
         }
         for i in 0..150 {
@@ -765,9 +831,14 @@ mod tests {
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,
                 blocked: None,
+                paused: None,
+                joins: true,
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
+        let used = |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
+        assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
+        assert!(!sessions[0].joinable, "it waits for the person");
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
             got,

@@ -5,6 +5,7 @@ use crate::app::hide;
 use crate::board::Column;
 use crate::graph::Session;
 use agentmind_engine::Folders;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -39,9 +40,31 @@ pub fn stays(session: &Session) -> Option<&'static str> {
     }
 }
 
+/// Reads a file of this computer's own. A damaged one is put aside, not written over.
+pub(crate) fn read<T: Default + DeserializeOwned>(path: &Path) -> T {
+    let read = match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return T::default(),
+        read => read.map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
+    };
+    read.unwrap_or_else(|e| {
+        eprintln!("agentmind: could not read {}: {e}", path.file_name().unwrap_or_default().display());
+        let _ = fs::rename(path, path.with_extension("damaged"));
+        T::default()
+    })
+}
+
+/// Through a second file, so that a crash leaves the old one or the new one.
+pub(crate) fn write(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
+    let next = path.with_extension("next");
+    let mut file = fs::File::create(&next)?;
+    file.write_all(&serde_json::to_vec(what)?)?;
+    file.sync_all()?;
+    fs::rename(next, path)
+}
+
 impl Kept {
     pub fn load() -> Self {
-        Folders::find().map(|folders| Self::read(&folders.data.join(FILE))).unwrap_or_default()
+        Folders::find().map(|folders| read(&folders.data.join(FILE))).unwrap_or_default()
     }
 
     /// Writes what is kept at that moment, so of two savings the last one is always the newest.
@@ -49,32 +72,10 @@ impl Kept {
         static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let now = kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let write = || Ok::<_, Box<dyn std::error::Error>>(now.write(&Folders::find()?.data.join(FILE))?);
+        let write = || Ok::<_, Box<dyn std::error::Error>>(write(&Folders::find()?.data.join(FILE), &now)?);
         if let Err(e) = write() {
             eprintln!("agentmind: could not save {FILE}: {e}");
         }
-    }
-
-    /// A damaged file is put aside, not written over.
-    fn read(path: &Path) -> Self {
-        let read = match fs::read(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Self::default(),
-            read => read.map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
-        };
-        read.unwrap_or_else(|e| {
-            eprintln!("agentmind: could not read {FILE}: {e}");
-            let _ = fs::rename(path, path.with_extension("damaged"));
-            Self::default()
-        })
-    }
-
-    /// Through a second file, so that a crash leaves the old one or the new one.
-    fn write(&self, path: &Path) -> std::io::Result<()> {
-        let next = path.with_extension("next");
-        let mut file = fs::File::create(&next)?;
-        file.write_all(&serde_json::to_vec(self)?)?;
-        file.sync_all()?;
-        fs::rename(next, path)
     }
 
     /// Pins a session, or takes the pin away.
@@ -192,6 +193,14 @@ pub(crate) mod tests {
             queued: 0,
             failed: None,
             followup: None,
+            model: None,
+            effort: None,
+            was_open: false,
+            goes_on: false,
+            needs_app: false,
+            rights: None,
+            joinable: false,
+            paused: None,
         }
     }
 
@@ -284,15 +293,15 @@ pub(crate) mod tests {
         let folder = std::env::temp_dir().join(format!("agentmind-kept-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join(FILE);
-        assert_eq!(Kept::read(&path), Kept::default());
+        assert_eq!(read::<Kept>(&path), Kept::default());
         let mut kept = Kept::default();
         kept.pin("a");
         kept.pin("b");
         kept.archive(&session("c", 1, State::Ready), 7);
-        kept.write(&path).unwrap();
-        assert_eq!(Kept::read(&path), kept);
+        write(&path, &kept).unwrap();
+        assert_eq!(read::<Kept>(&path), kept);
         fs::write(&path, "{\"pinned\":[\"a\"").unwrap();
-        assert_eq!(Kept::read(&path), Kept::default());
+        assert_eq!(read::<Kept>(&path), Kept::default());
         assert!(!path.exists() && folder.join("sessions.damaged").exists());
         fs::remove_dir_all(folder).unwrap();
     }

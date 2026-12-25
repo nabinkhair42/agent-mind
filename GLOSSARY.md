@@ -22,12 +22,35 @@ _Avoid_: Repo, workspace, folder
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
+**Model**:
+The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent.
+_Avoid_: Engine, agent, provider
+
+**Effort**:
+How long a model thinks before it answers, in the agent's own words, such as `low` or `high`.
+_Avoid_: Reasoning level, variant, thinking
+
 **Follow-up**:
 A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt
 
+**Command**:
+A follow-up that begins with `/` and a name the session's agent lists, such as `/compact`. The agent runs it instead of reading it.
+
+**Add-on**:
+The small part of AgentMind that a person adds to Claude Code with one click, so that its open sessions take follow-ups. Its code calls it a mod, as Claude Code does.
+_Avoid_: Plugin, extension, mod
+
+**Mention**:
+A file or a session that a person names with `@` in a follow-up or a task. A session goes along as a short quote about it.
+_Avoid_: Tag, reference
+
 **Queue**:
-The follow-ups that wait for one session, in the order they were written. In the window it stands on a tray behind the composer, together with those that were not delivered.
+The follow-ups that wait for one session, in the order they were written until a person gives one another place. In the window it stands on a tray behind the composer, together with those that were not delivered.
+
+**Paused**:
+Said of a queue whose follow-ups wait although the session is free: the person stopped it, its turn ended with an error, or its credit is used up. It goes on when the person says so, or by itself at the time the agent named for new credit.
+_Avoid_: Blocked, stuck
 
 **Changes**:
 The difference between a project's files now and at an earlier point, such as the last commit.
@@ -54,6 +77,9 @@ _Avoid_: Running, active
 **Ready**:
 The session is open and can take a follow-up now.
 _Avoid_: Idle, waiting
+
+**Open**:
+The session is open, but its agent does not say whether it works. It takes follow-ups.
 
 **Finished**:
 The session is no longer open.

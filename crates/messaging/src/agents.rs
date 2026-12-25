@@ -2,14 +2,15 @@
 
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::ingest;
-use serde_json::Value;
+use agentmind::models::{self, Choice, Model, is_id};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 /// In the reason for a missing session id when the task runs all the same, so nobody starts it twice.
@@ -18,11 +19,19 @@ pub const RUNNING: &str = "The task is running, so do not start it again.";
 const QUICK: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
+/// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
+const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
+/// To add the mod or take it away.
+const CHANGE: Duration = Duration::from_secs(60);
+const ADD_ON: &str = "agentmind@agentmind";
+/// The first Claude Code whose open sessions load a new add-on by themselves.
+const LOADS_ALONE: &str = "2.1.339";
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
-pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
-    let mut found = claude_rows(&[]).iter().filter_map(claude_session).collect::<Vec<_>>();
+pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
+    let rows = claude_rows(&[]).or_else(|e| if e.is::<NotFound>() { Ok(Vec::new()) } else { Err(e) })?;
+    let mut found = rows.iter().filter_map(claude_session).collect::<Vec<_>>();
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         session.blocked = match session.can_send {
@@ -30,7 +39,20 @@ pub fn claude_sessions(data: &Path) -> Vec<LiveSession> {
             false => Some(no_plugin()),
         };
     }
-    found
+    Ok(found)
+}
+
+/// Those of Claude Code's own commands that only give the agent something to do. Many others open a dialog in the terminal,
+/// or change what the agent may do.
+const BUILT_IN: [&str; 6] = ["compact", "code-review", "review", "security-review", "simplify", "init"];
+
+/// What the mod in the session wrote down from Claude Code's own list. An older mod writes none, and cannot run any.
+pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
+    let listed = std::fs::read(crate::signal(data, session, "commands")).ok().filter(|_| crate::plugin_alive(data, session));
+    let listed: Vec<Value> = listed.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let offered = |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
+    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    listed.iter().filter(offered).filter_map(command).collect()
 }
 
 /// Codex keeps its own queue per session and starts the message when the current turn ends. The process
@@ -43,13 +65,16 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
+type Last<T> = Mutex<Option<(Instant, T)>>;
+/// What each agent's program said. Its own lock for each, because one may take long to answer.
+static STATES: Mutex<BTreeMap<&str, Arc<Last<AgentState>>>> = Mutex::new(BTreeMap::new());
+/// Why Claude Code's sessions without a mod have none.
+static NO_MOD: Last<Blocked> = Mutex::new(None);
+
 /// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
 /// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
 pub fn agent(agent: Agent, restart: bool) -> AgentState {
-    type Last = Arc<Mutex<Option<(Instant, AgentState)>>>;
-    static LAST: Mutex<BTreeMap<&str, Last>> = Mutex::new(BTreeMap::new());
-    // Its own lock for each, because one may take long to answer.
-    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
+    let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
         *last = None;
@@ -92,18 +117,57 @@ fn claude_mod() -> Res<FollowUps> {
 
 fn mod_in(listed: &str) -> Res<FollowUps> {
     let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
-    Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
+    Ok(match plugins.iter().find(|p| p["id"] == ADD_ON) {
         Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
         Some(_) => FollowUps::ModOff,
         None => FollowUps::ModMissing,
     })
 }
 
+/// Whether the open sessions of this Claude Code start a new add-on by themselves. Before, a person has to say so in each.
+pub fn loads_alone(version: &str) -> bool {
+    !older(version, LOADS_ALONE)
+}
+
+/// Adds the mod to Claude Code, or switches it on. Changes the person's settings, so only after their click. `place` is the
+/// folder of the mod and the `agentmind` program, which Claude Code remembers. Doing it twice changes nothing.
+pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let done = match claude_mod()? {
+        FollowUps::ModOff => change(&["enable", ADD_ON]),
+        FollowUps::ModMissing => {
+            let paths = place.and_then(|(folder, program)| Some((folder.to_str()?, program.to_str()?)));
+            let (folder, program) = paths.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
+            change(&["install", "agentmind", "--marketplace", folder, "--config", &format!("program={program}")])
+        }
+        _ => Ok(()),
+    };
+    forget();
+    done
+}
+
+/// Takes the mod away again, with everything that `add_mod` wrote into Claude Code's settings.
+pub fn remove_mod() -> Res<()> {
+    let done = change(&["uninstall", ADD_ON]).and_then(|_| change(&["marketplace", "remove", "agentmind"]));
+    forget();
+    done
+}
+
+fn change(args: &[&str]) -> Res<()> {
+    run("claude", &[&["plugin"], args].concat(), None, CHANGE)?.checked().map(drop)
+}
+
+/// What Claude Code said about the mod before is no longer true.
+fn forget() {
+    STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(Agent::Claude.name());
+    *NO_MOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
 /// sessions every few seconds.
 fn no_plugin() -> Blocked {
-    static LAST: Mutex<Option<(Instant, Blocked)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = NO_MOD.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, why)) = *last
         && at.elapsed() < Duration::from_secs(30)
     {
@@ -111,17 +175,127 @@ fn no_plugin() -> Blocked {
     }
     let why = match ask_agent(Agent::Claude) {
         Ok(AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. }) => Blocked::UpdateClaude,
+        Ok(AgentState::Found { follow_ups: FollowUps::Ready, version }) if loads_alone(&version) => Blocked::Starting,
         Ok(AgentState::Found { follow_ups: FollowUps::Ready, .. }) => Blocked::RestartSession,
-        _ => Blocked::InstallPlugin,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModOff, .. }) => Blocked::ModOff,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModMissing, .. }) => Blocked::InstallPlugin,
+        // It may be there, so nobody is told to add it.
+        _ => Blocked::NoAnswer,
     };
     *last = Some((Instant::now(), why));
     why
 }
 
+/// The models an agent offers for a new task, in its own order. Empty when it cannot start tasks from here, or offers none.
+/// Starts the agent's program without a session or a request to a model, which takes one to three seconds.
+pub fn models(agent: Agent) -> Res<Vec<Model>> {
+    type Last = Mutex<Option<(Instant, Vec<Model>)>>;
+    static LAST: [Last; 2] = [Mutex::new(None), Mutex::new(None)];
+    let last = match agent {
+        Agent::Claude => &LAST[0],
+        Agent::Codex => &LAST[1],
+        _ => return Ok(Vec::new()),
+    };
+    // Held while the program answers, so that nobody starts a second one.
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, models)) = &*last
+        && at.elapsed() < MODELS_KEPT
+    {
+        return Ok(models.clone());
+    }
+    let models = if agent == Agent::Claude { claude_models()? } else { codex_models()? };
+    *last = Some((Instant::now(), models.clone()));
+    Ok(models)
+}
+
+/// What the Agent SDK calls `supportedModels()`. In safe mode nothing of the person's own runs: no hooks, plugins or MCP
+/// servers.
+fn claude_models() -> Res<Vec<Model>> {
+    let args = ["--safe-mode", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+    let question = json!({"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}});
+    let answer = ask("claude", &args, &[question], |row| row["type"] == "control_response")?;
+    let listed = answer["response"]["response"]["models"].as_array().ok_or("Claude Code did not list its models in a form AgentMind can read.")?;
+    let mut found: Vec<Model> = Vec::new();
+    // `default` is what it does without a choice.
+    for model in listed.iter().filter(|model| model["value"] != "default") {
+        let Some(id) = model["value"].as_str().filter(|id| is_id(id)) else { continue };
+        // An alias says which model it stands for today. Two can stand for the same one, such as `opusplan` and `opus`.
+        let name = model["resolvedModel"].as_str().filter(|id| id.starts_with("claude-") && is_id(id)).map(models::name);
+        let name = name.filter(|name| found.iter().all(|other| other.name != *name));
+        let name = name.unwrap_or_else(|| model["displayName"].as_str().unwrap_or(id).into());
+        found.push(Model { id: id.into(), name, efforts: ids(&model["supportedEffortLevels"], |effort| effort), effort: None });
+    }
+    Ok(found)
+}
+
+/// `model/list` of the app server: the models of Codex's own picker.
+fn codex_models() -> Res<Vec<Model>> {
+    let questions = [
+        json!({"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "agentmind", "version": env!("CARGO_PKG_VERSION")}}}),
+        json!({"method": "initialized"}),
+        json!({"id": 1, "method": "model/list", "params": {}}),
+    ];
+    let answer = ask("codex", &["app-server"], &questions, |row| row["id"] == 1 && row["method"].is_null())?;
+    if let Some(why) = answer["error"]["message"].as_str() {
+        return Err(format!("Codex did not list its models: {why}").into());
+    }
+    let listed = answer["result"]["data"].as_array().ok_or("Codex did not list its models in a form AgentMind can read.")?;
+    let shown = listed.iter().filter(|model| model["hidden"] != true);
+    let found = shown.filter_map(|model| {
+        let id = model["model"].as_str().filter(|id| is_id(id))?;
+        let effort = model["defaultReasoningEffort"].as_str().filter(|effort| is_id(effort)).map(String::from);
+        // Named by the same rule as the model of a session, not as `displayName`, so that both read the same.
+        Some(Model { id: id.into(), name: models::name(id), efforts: ids(&model["supportedReasoningEfforts"], |effort| &effort["reasoningEffort"]), effort })
+    });
+    Ok(found.collect())
+}
+
+fn ids(list: &Value, id: fn(&Value) -> &Value) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|item| id(item).as_str()).filter(|id| is_id(id)).map(String::from).collect()
+}
+
+/// Writes one row of JSON for each question to a program, and returns the first row it prints that is the answer.
+fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value) -> bool) -> Res<Value> {
+    let mut child = launch(program, &|command| {
+        // Not in a project, whose settings the program could read.
+        command.args(args).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        Ok(())
+    })?;
+    let deadline = Instant::now() + QUICK;
+    let mut stdin = child.stdin.take();
+    let rows: String = questions.iter().map(|question| format!("{question}\n")).collect();
+    // It can have ended already. Then it prints nothing either.
+    let _ = stdin.as_mut().map(|stdin| stdin.write_all(rows.as_bytes()));
+    let (printed, mut bytes) = (read(child.stdout.take()), Vec::new());
+    let found = loop {
+        match printed.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(chunk) if Instant::now() < deadline => bytes.extend(chunk),
+            Ok(_) | Err(RecvTimeoutError::Timeout) => break Err(format!("{program} did not list its models in time. Try again in a moment.")),
+            Err(RecvTimeoutError::Disconnected) => break Err(format!("{program} did not list its models. Update it, then try again.")),
+        }
+        let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+        let rows: Vec<u8> = bytes.drain(..whole).collect();
+        if let Some(row) = rows.split(|b| *b == b'\n').filter_map(|row| serde_json::from_slice(row).ok()).find(&answer) {
+            break Ok(row);
+        }
+    };
+    // Without input both end by themselves, also the program behind a script from npm, which a kill would not reach.
+    drop(stdin);
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + QUICK;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+    Ok(found?)
+}
+
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
 /// `from` is the session that the new one goes on from, as a copy.
-pub fn start_claude(folder: &Path, from: Option<&str>, text: &str) -> Res<String> {
+pub fn start_claude(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     if !run("claude", &["auth", "status"], None, QUICK)?.ok {
         return Err("Claude Code is not signed in on this computer. Run claude there and sign in.".into());
     }
@@ -130,12 +304,15 @@ pub fn start_claude(folder: &Path, from: Option<&str>, text: &str) -> Res<String
         args.extend(["--resume", session, "--fork-session"]);
     }
     // Everything after `--` is the prompt, even if it looks like an option.
+    let chosen = [("model", &choice.model), ("effort", &choice.effort)];
+    let chosen: Vec<String> = chosen.iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect();
+    args.extend(chosen.iter().map(String::as_str));
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
     let short = printed.split("backgrounded · ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or_default();
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
-        let rows = claude_rows(&["--all"]);
+        let rows = claude_rows(&["--all"]).unwrap_or_default();
         if let Some(id) = rows.iter().find(|row| row["id"] == short).and_then(|row| row["sessionId"].as_str()) {
             return Ok(id.into());
         }
@@ -144,10 +321,17 @@ pub fn start_claude(folder: &Path, from: Option<&str>, text: &str) -> Res<String
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+
+/// OpenCode's window starts the same server, and uses this one when it is opened later.
+pub fn start_opencode() -> Res<()> {
+    if run("opencode", &["service", "start"], None, QUICK)?.ok { Ok(()) } else { Err(OPENCODE_OFF.into()) }
+}
+
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
-pub fn start_codex(folder: &Path, from: Option<&str>, text: &str) -> Res<String> {
+pub fn start_codex(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     if !run("codex", &["login", "status"], None, QUICK)?.ok {
         return Err("Codex is not signed in on this computer. Run codex login there.".into());
     }
@@ -158,15 +342,23 @@ pub fn start_codex(folder: &Path, from: Option<&str>, text: &str) -> Res<String>
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, from, text, &log, file));
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(folder, from, text, choice, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(folder: &Path, from: Option<&str>, text: &str, log: &Path, file: File) -> Res<String> {
+fn codex_thread(folder: &Path, from: Option<&str>, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
-        command.args(["exec", "--json"]).args(from.iter().flat_map(|session| ["fork", *session])).arg("-");
+        command.args(["exec", "--json"]);
+        if let Some(model) = &choice.model {
+            command.arg(format!("--model={model}"));
+        }
+        if let Some(effort) = &choice.effort {
+            // Codex has no option for it. In quotes it stays a text, and an id has none of its own.
+            command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+        }
+        command.args(from.iter().flat_map(|session| ["fork", *session])).arg("-");
         command.current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
         Ok(())
@@ -205,9 +397,8 @@ fn thread_id(printed: &str) -> Option<String> {
 }
 
 /// `claude agents --json` is the documented way to see sessions from outside Claude Code.
-fn claude_rows(extra: &[&str]) -> Vec<Value> {
-    let output = run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK);
-    output.ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default()
+fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
+    Ok(serde_json::from_str(&run("claude", &[&["agents", "--json"], extra].concat(), None, QUICK)?.out)?)
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
@@ -225,6 +416,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
+        joins: false,
     })
 }
 
@@ -273,6 +465,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
+                joins: false,
                 session: id,
             }
         })

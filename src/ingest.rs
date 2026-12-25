@@ -2,10 +2,12 @@
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
 use crate::kiro;
+use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
+use crate::turns::{Turn, Why};
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -188,6 +190,8 @@ pub(crate) struct Pass {
     imported: Option<bool>,
     /// When the current Codex turn started, in seconds. Imported rows carry the import date instead.
     turn: Option<i64>,
+    /// How the session's last turn went. Not kept for a sub-agent.
+    pub last: Turn,
     /// What a rewritten transcript said before and has not repeated yet.
     stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
@@ -269,8 +273,10 @@ impl Ingester {
             return Ok(false);
         }
         let key = plain.to_string_lossy();
-        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3)";
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1), |r| r.get(0))? {
+        // A session without `used` is from a graph that knew no models.
+        let same = "SELECT EXISTS (SELECT 1 FROM source WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4))";
+        let helper = agent == Agent::Claude && parent_session(path).is_some();
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper), |r| r.get(0))? {
             self.seen.insert(path.into(), state);
             return Ok(false);
         }
@@ -313,6 +319,10 @@ impl Ingester {
         }
         let imported = if agent == Agent::Codex { imported(path, &src.session) } else { None };
         let mut pass = Pass { imported, agent: subagent, ..Pass::new(src, parent.as_deref()) };
+        let known = if pass.subagent { Turn::default() } else { Turn::load(&tx, &pass.src.session)? };
+        if !rewritten {
+            pass.last = known.clone();
+        }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
         let owner = if pass.subagent { pass.agent.as_ref().map(|agent| &agent.id) } else { Some(&pass.session) };
         if let Some(owner) = owner.filter(|_| rewritten) {
@@ -328,6 +338,14 @@ impl Ingester {
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
             self.seen.clear();
         }
+        let mut used = pass.src.used.take().unwrap_or_else(|| {
+            // shortcut: only the part that is compared anyway, read the whole transcript if the models of long turns matter.
+            let mut used = Choice::default();
+            for line in tail.split(|b| *b == b'\n').filter(|line| wanted(agent, line)) {
+                last_used(agent, &serde_json::from_slice(line).unwrap_or_default(), &mut used);
+            }
+            used
+        });
         if agent == Agent::Kiro {
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
         }
@@ -355,6 +373,7 @@ impl Ingester {
                 agent.running = claude_running(&row, agent.running);
                 agent.seen(row["timestamp"].as_str().unwrap_or_default());
             }
+            last_used(agent, &row, &mut used);
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
                 Agent::Codex => codex_events(&row, &mut pass),
@@ -422,7 +441,7 @@ impl Ingester {
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
-            put_node(&tx, &session, "session", title, "", &last_at)?;
+            put_node(&tx, &session, "session", title, &used.body(), &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
             if homeless && !pass.src.cwd.is_empty() {
                 // It was filed under an unknown project until it told its folder.
@@ -431,6 +450,13 @@ impl Ingester {
         }
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
+        }
+        if !pass.subagent {
+            tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+        }
+        pass.src.used = Some(used);
+        if !pass.subagent && pass.last != known {
+            pass.last.save(&tx, &pass.src.session)?;
         }
         let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
@@ -596,7 +622,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, beside: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, beside: None, src }
     }
 }
 
@@ -744,9 +770,9 @@ fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|task_started)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|abort)""#).unwrap()
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -830,6 +856,26 @@ pub(crate) fn texts(content: &Value) -> impl Iterator<Item = &str> {
     content.as_str().into_iter().chain(content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()))
 }
 
+/// Notes the model and the effort when a row names them.
+fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
+    let d = &row["data"];
+    let (model, effort) = match (agent, row["type"].as_str()) {
+        (Agent::Claude, Some("assistant")) if row["isSidechain"] != true => (&row["message"]["model"], &row["effort"]),
+        (Agent::Codex, Some("turn_context")) => (&row["payload"]["model"], &row["payload"]["effort"]),
+        (Agent::Copilot, Some("session.start" | "session.resume")) => (&d["selectedModel"], &d["reasoningEffort"]),
+        (Agent::Copilot, Some("session.model_change")) => (&d["newModel"], &d["reasoningEffort"]),
+        // It names the model that answered, also when Copilot chose it, but no effort.
+        (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => (&d["model"], &Value::Null),
+        _ => return,
+    };
+    let now = Choice::new(model.as_str(), effort.as_str());
+    // What Claude Code itself says has the model `<synthetic>`.
+    if now.model.is_some() {
+        let effort = if row["type"] == "assistant.message" { used.effort.take() } else { now.effort };
+        *used = Choice { effort, ..now };
+    }
+}
+
 fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     // Rows from before Claude Code recorded an origin have none.
@@ -857,6 +903,20 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
             let who = if who == "user" { "user" } else { "assistant" };
             let content = &row["message"]["content"];
+            let at = row["timestamp"].as_str().unwrap_or_default();
+            if who == "assistant" && row["isApiErrorMessage"] == true {
+                let limit = &row["quotaLimits"];
+                match row["error"].as_str() {
+                    // A server that is too busy for a moment has the same name.
+                    Some("rate_limit") if limit["status"] == "rejected" => pass.last.stops(at, Why::Credit, limit["resetsAt"].as_f64().map(|at| at as i64)),
+                    Some("billing_error") => pass.last.stops(at, Why::Credit, None),
+                    _ => pass.last.stops(at, Why::Error, None),
+                }
+            } else if who == "assistant" && row["message"]["model"] != "<synthetic>" {
+                pass.last.answers(at);
+            } else if who == "user" && texts(content).any(|text| text.starts_with("[Request interrupted")) {
+                pass.last.stops(at, Why::Stopped, None);
+            }
             // Nobody types to a subagent: its prompts come from the agent that leads it.
             if human(row) || pass.subagent {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
@@ -905,7 +965,30 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         Some("session_meta" | "turn_context") if pass.src.cwd.is_empty() => {
             pass.src.cwd = p["cwd"].as_str().unwrap_or_default().to_string();
         }
-        Some("event_msg") if p["type"] == "task_started" => pass.turn = p["started_at"].as_i64(),
+        Some("event_msg") => {
+            let at = row["timestamp"].as_str().unwrap_or_default();
+            match p["type"].as_str() {
+                Some("task_started" | "turn_started") => (pass.turn, pass.last.started) = (p["started_at"].as_i64(), at.into()),
+                Some("task_complete" | "turn_complete") => {
+                    pass.last.ended = at.into();
+                    if p["error"].is_null() { pass.last.answers(at) } else { codex_failed(pass, at, &p["error"]) }
+                }
+                Some("turn_aborted") => {
+                    pass.last.ended = at.into();
+                    match p["reason"].as_str() {
+                        Some("interrupted") => pass.last.stops(at, Why::Stopped, None),
+                        Some("budget_limited") => codex_failed(pass, at, &p["error"]),
+                        _ => {} // Another turn took its place.
+                    }
+                }
+                Some("token_count") if p["rate_limits"].is_object() => {
+                    let limits = ["primary", "secondary"].map(|name| &p["rate_limits"][name]);
+                    let full = limits.iter().filter(|limit| limit["used_percent"].as_f64().is_some_and(|used| used >= 100.));
+                    pass.last.full = full.filter_map(|limit| limit["resets_at"].as_i64()).max();
+                }
+                _ => {}
+            }
+        }
         Some("response_item") => match p["type"].as_str() {
             Some("message") => {
                 let who = match p["role"].as_str() {
@@ -931,9 +1014,17 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     out
 }
 
+/// A turn of Codex ended with an error. The limit that is used up was named before that.
+fn codex_failed(pass: &mut Pass, at: &str, error: &Value) {
+    let credit = error["codex_error_info"].as_str().is_some_and(|kind| kind == "usage_limit_exceeded" || kind.ends_with("_spend_limit_exceeded"));
+    let until = pass.last.full.filter(|_| credit);
+    pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until);
+}
+
 /// Copilot's log, from the terminal and from VS Code alike: `{"type", "timestamp", "data"}` rows.
 fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let (mut out, d) = (Vec::new(), &row["data"]);
+    let at = row["timestamp"].as_str().unwrap_or_default();
     let helper = row["agentId"].is_string(); // Its edits and commits belong to the session, its words do not.
     match row["type"].as_str() {
         Some("session.start" | "session.context_changed") if pass.src.cwd.is_empty() => {
@@ -946,7 +1037,17 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 out.extend(d["content"].as_str().and_then(|text| said("user", text, true)));
             }
         }
+        Some("session.error") if !helper => {
+            let kind = (d["errorType"].as_str(), d["errorCode"].as_str());
+            let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
+            pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, None);
+        }
+        Some("abort") if !helper => match d["reason"].as_str() {
+            Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
+            _ => pass.last.stops(at, Why::Error, None),
+        },
         Some("assistant.message") if !helper => {
+            pass.last.answers(at);
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
         }
         Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
@@ -1212,6 +1313,73 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
+        use crate::turns::{Why::*, paused};
+        let (dir, mut store) = setup("turns");
+        let mut ingester = Ingester::new();
+        let clock = std::cell::Cell::new(0);
+        // Each row a second later than the one before.
+        let mut read = |agent: Agent, id: &str, path: &Path, row: Value| {
+            clock.set(clock.get() + 1);
+            let mut row = row;
+            row["timestamp"] = json!(format!("2026-12-24T01:{:02}:{:02}.000Z", clock.get() / 60, clock.get() % 60));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            File::options().append(true).create(true).open(path).unwrap().write_all(format!("{row}\n").as_bytes()).unwrap();
+            ingester.file(&mut store, agent, path).unwrap();
+            paused(&store.conn).unwrap().remove(id).map(|pause| (pause.why, pause.until))
+        };
+
+        let claude = dir.join(format!("{A}.jsonl"));
+        let mut read_claude = |row| read(Agent::Claude, A, &claude, row);
+        let said = |text: &str| assistant("", json!({"type":"text","text":text}));
+        let failed = |error: &str, more: Value| {
+            let mut row = said("made up");
+            (row["isApiErrorMessage"], row["error"], row["quotaLimits"]) = (json!(true), json!(error), more);
+            row
+        };
+        assert_eq!(read_claude(user("", "Fix the cart")), None);
+        assert_eq!(read_claude(user("", "[Request interrupted by user]")), Some((Stopped, None)));
+        assert_eq!(read_claude(user("", "Go on")), Some((Stopped, None)), "nothing was answered yet");
+        assert_eq!(read_claude(said("Done")), None);
+        assert_eq!(read_claude(failed("rate_limit", json!({"status":"rejected","resetsAt":4102444800_i64}))), Some((Credit, Some(4102444800))));
+        assert_eq!(read_claude(failed("rate_limit", Value::Null)), Some((Error, None)), "only too busy for a moment");
+        assert_eq!(read_claude(failed("billing_error", Value::Null)), Some((Credit, None)));
+        let mut helper = said("words of a helper");
+        helper["isSidechain"] = json!(true);
+        assert_eq!(read_claude(helper), Some((Credit, None)));
+
+        let id = "22222222-2222-2222-2222-222222222222";
+        let codex = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
+        let mut read_codex = |payload: Value| read(Agent::Codex, id, &codex, json!({"type":"event_msg","payload":payload}));
+        let limits = |used: f64| json!({"type":"token_count","rate_limits":{"primary":{"used_percent":used,"resets_at":4102444800_i64},"secondary":{"used_percent":7.0,"resets_at":4102444900_i64}}});
+        let ends = |error: &str| json!({"type":"task_complete","error":{"message":"made up","codex_error_info":error}});
+        assert_eq!(read_codex(json!({"type":"task_started","started_at":1})), None);
+        assert_eq!(read_codex(json!({"type":"turn_aborted","reason":"interrupted"})), Some((Stopped, None)));
+        assert_eq!(read_codex(json!({"type":"task_complete"})), None);
+        assert_eq!(read_codex(json!({"type":"turn_aborted","reason":"replaced"})), None);
+        assert_eq!(read_codex(limits(100.)), None);
+        assert_eq!(read_codex(ends("usage_limit_exceeded")), Some((Credit, Some(4102444800))));
+        assert_eq!(read_codex(ends("server_overloaded")), Some((Error, None)));
+        read_codex(limits(12.));
+        assert_eq!(read_codex(ends("api_key_spend_limit_exceeded")), Some((Credit, None)));
+
+        let (id, copilot) = ("c1", dir.join("session-state/c1/events.jsonl"));
+        let mut read_copilot = |kind: &str, data: Value| read(Agent::Copilot, id, &copilot, json!({"type":kind,"data":data}));
+        assert_eq!(read_copilot("abort", json!({"reason":"user_initiated"})), Some((Stopped, None)));
+        assert_eq!(read_copilot("assistant.message", json!({"content":"Done"})), None);
+        assert_eq!(read_copilot("session.error", json!({"errorType":"quota"})), Some((Credit, None)));
+        assert_eq!(read_copilot("session.error", json!({"errorType":"query"})), Some((Error, None)));
+
+        // A transcript that is written anew says all of it again.
+        std::fs::write(&claude, format!("{}\n", user("2026-12-24T02:00:00.000Z", "Fix the cart"))).unwrap();
+        ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+        assert!(!paused(&store.conn).unwrap().contains_key(A));
+        assert_eq!(column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"), ["01:00:09 01:00:17"]);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn copilot_sessions_keep_apart_what_a_person_typed() {
         let (dir, mut store) = setup("copilot");
         let at = now(&store);
@@ -1244,6 +1412,75 @@ mod tests {
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_knows_the_model_it_last_used() {
+        let (dir, mut store) = setup("models");
+        let at = "2026-01-02T03:04:05.000Z";
+        let used = |store: &Store| column(store, "SELECT replace(body, char(10), ' ') FROM node WHERE kind = 'session'").remove(0);
+        let mut ingester = Ingester::new();
+        let answer = |model: &str, effort: Option<&str>| {
+            let mut row = assistant(at, json!({"type":"text","text":"Done."}));
+            (row["message"]["model"], row["effort"]) = (json!(model), json!(effort));
+            row
+        };
+        let claude = dir.join(format!("projects/shop/{A}.jsonl"));
+        write(&claude, &[user(at, "Fix it"), answer("claude-opus-5-5", Some("high"))]);
+        assert!(ingester.file(&mut store, Agent::Claude, &claude).unwrap());
+        assert_eq!(used(&store), "claude-opus-5-5 high");
+        // Claude Code's own words name no model, and a helper's model is not that of the session.
+        let mut helper = answer("claude-haiku-5-5", None);
+        helper["isSidechain"] = json!(true);
+        append(&claude, format!("{}\n{helper}\n", answer("<synthetic>", None)).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+        assert_eq!(used(&store), "claude-opus-5-5 high");
+        append(&claude, format!("{}\n", answer("claude-sonnet-5-5", None)).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+        assert_eq!(used(&store), "claude-sonnet-5-5");
+
+        // A graph from before it knew models looks for them once, and stores nothing else again.
+        store.conn.execute_batch("UPDATE node SET body = ''; ALTER TABLE source DROP COLUMN used;").unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        // Only now: a graph that opens with an empty list of changes shares everything for the first time.
+        store.conn.execute_batch("DELETE FROM change").unwrap();
+        assert!(Ingester::new().file(&mut store, Agent::Claude, &claude).unwrap());
+        assert_eq!(used(&store), "claude-sonnet-5-5");
+        assert_eq!(column(&store, "SELECT id FROM change"), [format!("session:{A}")], "only this goes to teammates");
+        assert!(!Ingester::new().file(&mut store, Agent::Claude, &claude).unwrap());
+        drop(store);
+
+        let (_, mut store) = setup("models");
+        let codex = dir.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{A}.jsonl"));
+        let turn = |model: &str, effort: Option<&str>| json!({"type":"turn_context","timestamp":at,"payload":{"cwd":"/none/shop","model":model,"effort":effort}});
+        let said = json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix it"}]}});
+        write(&codex, &[turn("gpt-6-sol", Some("low")), said]);
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        assert_eq!(used(&store), "gpt-6-sol low");
+        append(&codex, format!("{}\n", turn("gpt-6.3-astra", None)).as_bytes());
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        assert_eq!(used(&store), "gpt-6.3-astra", "also before anything is said in the new turn");
+        drop(store);
+
+        let (_, mut store) = setup("models");
+        let copilot = dir.join(format!("session-state/{A}/events.jsonl"));
+        let row = |kind: &str, data: Value| json!({"type":kind,"timestamp":at,"data":data});
+        write(
+            &copilot,
+            &[
+                row("session.start", json!({"context":{"cwd":"/none/shop"},"selectedModel":"auto","reasoningEffort":"medium"})),
+                row("user.message", json!({"content":"Fix it"})),
+                row("assistant.message", json!({"content":"Done.","model":"gpt-6-sol"})),
+            ],
+        );
+        ingester.file(&mut store, Agent::Copilot, &copilot).unwrap();
+        assert_eq!(used(&store), "gpt-6-sol medium");
+        append(&copilot, format!("{}\n", row("session.model_change", json!({"newModel":"claude-opus-5-5"}))).as_bytes());
+        ingester.file(&mut store, Agent::Copilot, &copilot).unwrap();
+        assert_eq!(used(&store), "claude-opus-5-5");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

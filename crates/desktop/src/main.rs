@@ -6,6 +6,7 @@ mod theme;
 mod ui;
 
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout};
 use agentmind_engine::Folders;
@@ -29,8 +30,9 @@ fn main() {
     // Outside the window, so what was typed is still there when it opens again.
     let last = Rc::new(RefCell::new(LastTask::load()));
     let kept = Arc::new(Mutex::new(Kept::load()));
+    let drafts = Arc::new(Mutex::new(Drafts::load()));
     std::thread::spawn(ui::folder::find_code);
-    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), last, name: Rc::default(), kept });
+    let shared = engine.map(|backend| ui::Shared { backend, drafts: drafts.clone(), saving: Rc::default(), busy: Rc::default(), layout: Rc::new(Cell::new(layout)), last, name: Rc::default(), sessions: Rc::default(), kept });
     let running = shared.as_ref().ok().map(|shared| shared.backend.clone());
     let show = Rc::new(move |cx: &mut App| match shared.clone() {
         Ok(shared) => {
@@ -57,6 +59,7 @@ fn main() {
         cx.set_menus([Menu::new("AgentMind").items([MenuItem::action("Settings…", ui::OpenSettings), MenuItem::separator(), MenuItem::action("Quit AgentMind", ui::Quit)])]);
         match running {
             Some(engine) => cx.on_app_quit(move |_| {
+                Drafts::save(&drafts);
                 engine.stop();
                 async {}
             })

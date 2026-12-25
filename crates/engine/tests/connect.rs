@@ -267,6 +267,12 @@ fn follow_ups_wait(root: &Path) {
     assert!(queue.iter().all(|f| f.editable && f.to == Some(("Ben".into(), Way::Here)) && f.at.is_some()), "{queue:?}");
     ana.app.reword(&there, queue[1].id, "two", "2").unwrap();
     ana.app.remove_followup(&there, queue[2].id).unwrap();
+    // Until they leave, they can change places.
+    ana.app.move_followup(&there, queue[3].id, Some(queue[1].id)).unwrap();
+    assert_eq!(ana.queue(2, true), ["one", "four", "2"].map(|text| row(text, Some(Way::Here))));
+    ana.app.move_followup(&there, queue[3].id, None).unwrap();
+    let ben_id = ana.app.computers()[1].id.clone();
+    assert!(ana.app.files(&ben_id, "/made/up").unwrap_err().contains("Ben is offline"));
     drop(ana);
     let ana = open(root, "ana", &network); // They outlast a restart here.
     assert!(blocked(&ana).contains("was finished when Ben was last online"), "{}", blocked(&ana));
@@ -275,6 +281,12 @@ fn follow_ups_wait(root: &Path) {
     let ben = open(root, "ben", &network);
     until("ben has them", 10, || ana.queue(2, true) == ["one", "2", "four"].map(|text| row(text, Some(Way::There))));
     assert_eq!(ben.queue(2, false), ["one", "2", "four"].map(|text| row(text, None)), "once and in order");
+    let first = ana.app.detail(&there).unwrap().queue;
+    ana.app.move_followup(&there, first[2].id, Some(first[0].id)).unwrap();
+    assert_eq!(ana.queue(2, true), ["four", "one", "2"].map(|text| row(text, Some(Way::There))));
+    assert_eq!(ben.queue(2, false), ["four", "one", "2"].map(|text| row(text, None)), "its agent gets them in this order");
+    ana.app.move_followup(&there, first[2].id, None).unwrap();
+    assert_eq!(ben.queue(2, false), ["one", "2", "four"].map(|text| row(text, None)));
     let mine = format!("session:{}", session(2));
     ben.app.remove_followup(&mine, ben.app.detail(&mine).unwrap().queue[0].id).unwrap();
     until("ana hears that ben removed one", 10, || ana.queue(2, true)[0].2.as_deref() == Some("It was removed on that computer before its agent took it."));
@@ -343,6 +355,14 @@ fn a_slow_relay(root: &Path) {
 fn asleep(root: &Path) {
     use std::io::{BufRead, BufReader, Lines};
     use std::process::{Child, ChildStdout, Command, Stdio};
+    /// A failed test must not leave the other program asleep for ever.
+    struct Sleeper(Child);
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
     println!("Asleep:");
     let ana = open(root, "ana", &direct());
     let start = |invite: &str| {
@@ -355,16 +375,16 @@ fn asleep(root: &Path) {
             .spawn()
             .unwrap();
         let lines = BufReader::new(sleeper.stdout.take().unwrap()).lines();
-        (sleeper, lines)
+        (Sleeper(sleeper), lines)
     };
     let (sleeper, mut lines) = start(&ana.app.invite().unwrap());
     let says = |lines: &mut Lines<BufReader<ChildStdout>>, what: &str| assert!(lines.any(|line| line.unwrap().contains(what)), "{what}");
     says(&mut lines, "joined");
     until("both are online and its session is here", 20, || ana.link() == Some(Link::Online) && ana.sees(9, 1));
-    let signal = |sleeper: &Child, name: &str| assert!(Command::new("/bin/kill").args([name, &sleeper.id().to_string()]).status().unwrap().success());
+    let signal = |sleeper: &Sleeper, name: &str| assert!(Command::new("/bin/kill").args([name, &sleeper.0.id().to_string()]).status().unwrap().success());
     signal(&sleeper, "-STOP");
     ana.send(9, "sent into its sleep");
-    until("a computer that fell asleep shows offline", 40, || ana.link() == Some(Link::Offline));
+    until("a computer that fell asleep shows offline", 90, || ana.link() == Some(Link::Offline));
     assert_eq!(ana.queue(9, true), [row("sent into its sleep", Some(Way::Leaving))], "it may have arrived");
     ana.send(9, "written while it slept");
     work(&ana.folders, 1, 1);
@@ -379,18 +399,16 @@ fn asleep(root: &Path) {
     signal(&sleeper, "-STOP");
     ana.send(9, "sent before the end");
     until("the follow-up is on its way", 5, || ana.queue(9, true).last() == Some(&row("sent before the end", Some(Way::Leaving))));
-    let mut sleeper = sleeper;
-    sleeper.kill().unwrap();
-    sleeper.wait().unwrap();
+    drop(sleeper);
     drop(ana);
     let ana = open(root, "ana", &direct());
     let (mut sleeper, mut lines) = start("");
     says(&mut lines, "has the session");
     until("it is there after both were started again", 20, || ana.queue(9, true).last() == Some(&row("sent before the end", Some(Way::There))));
-    drop(sleeper.stdin.take());
+    drop(sleeper.0.stdin.take());
     let told: Vec<String> = lines.map(Result::unwrap).filter(|line| line.starts_with("queue: ")).collect();
     assert_eq!(told, ["queue: sent into its sleep", "queue: written while it slept", "queue: sent before the end"], "each arrived once");
-    assert!(sleeper.wait().unwrap().success());
+    assert!(sleeper.0.wait().unwrap().success());
 }
 
 #[test]

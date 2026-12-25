@@ -16,7 +16,7 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured
 - [ ] A plan from it, which the owner sees before it is built
 - [ ] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
-- [ ] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
+- [x] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
 - [ ] The box is closed only when an agent can truly not take a message. An agent that did not answer once does not make its sessions "finished"
 - [ ] A session that the person stopped in Claude Code says that it waits for them
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other

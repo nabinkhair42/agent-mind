@@ -6,9 +6,11 @@ use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
+use agentmind::turns;
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use std::collections::{HashMap, HashSet};
@@ -93,7 +95,7 @@ impl Folders {
         ])
     }
 
-    fn homes(&self) -> messaging::Homes {
+    pub fn homes(&self) -> messaging::Homes {
         messaging::Homes { data: self.data.clone(), codex: self.codex.clone(), opencode: self.opencode_state.clone(), vscode: self.vscode.clone() }
     }
 
@@ -104,12 +106,37 @@ impl Folders {
 
 #[derive(Default)]
 pub struct Agents {
-    live: Arc<Mutex<LiveMap>>,
+    /// By the agent's name. One that is missing was not asked yet.
+    said: Mutex<HashMap<&'static str, Said>>,
+    /// VS Code ran when its sessions were last asked for.
+    vscode: AtomicBool,
     /// Every transcript was read once since the start.
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
-    parts: Mutex<Vec<(Sender<()>, JoinHandle<()>)>>,
+    parts: Mutex<Vec<Running>>,
+}
+
+type Running = (Part, Sender<()>, JoinHandle<()>);
+
+/// The work that goes on at the same time. Every agent has two parts of its own, so that one that is slow or silent holds
+/// up no other.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Watch(Agent),
+    Send(Agent),
+    Queue,
+    Read,
+    Team,
+}
+
+/// What an agent said about its open sessions when it last answered.
+#[derive(Clone, PartialEq, Default)]
+struct Said {
+    live: LiveMap,
+    known: bool,
+    /// It did not answer the last time. The second time in a row, `live` no longer counts.
+    silent: bool,
 }
 
 impl Agents {
@@ -119,22 +146,32 @@ impl Agents {
             tell();
             others.tell();
         };
-        let (f, live, tell) = (folders.clone(), self.live.clone(), tell_all.clone());
-        let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
-        let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
+        // Until all are there, nobody can wake another one.
+        let mut parts = held(&self.parts);
+        let mut add = |part, (wake, thread)| parts.push((part, wake, thread));
+        for agent in messaging::ASKED {
+            let (f, agents, tell) = (folders.clone(), self.clone(), tell_all.clone());
+            add(Part::Watch(agent), keep("watching an agent", move |woken| watch(agent, &f, &agents, &tell, woken)));
+            let (f, agents) = (folders.clone(), self.clone());
+            add(Part::Send(agent), keep("sending follow-ups", move |woken| deliver(agent, &f, &agents, woken)));
+        }
+        let (f, agents, tell) = (folders.clone(), self.clone(), tell_all);
+        let worked = move |who: &[Agent]| {
+            who.iter().for_each(|agent| agents.wake_parts(&[Part::Watch(*agent), Part::Send(*agent)]));
+            agents.wake_parts(&[Part::Queue]);
+        };
         let agents = self.clone();
-        let reading = keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken));
+        add(Part::Read, keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken)));
         let (f, tell, others) = (folders.clone(), changed.clone(), team.clone());
-        let sending = keep("sending follow-ups", move |woken| deliver(&f, &tell, &|| others.tell(), woken));
+        add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &tell, &|| others.tell(), woken)));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
-        let syncing = keep("team sync", move |woken| team.run(&f, &agents, &changed, woken));
-        held(&self.parts).extend([watching, reading, sending, syncing]);
+        add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
     }
 
     pub fn stop(&self) {
         let parts = std::mem::take(&mut *held(&self.parts));
-        // Not for the first part: asking agents what they do can be left halfway, and one may not answer.
-        let threads: Vec<_> = parts.into_iter().map(|(_, thread)| thread).skip(1).collect();
+        // Asking agents what they do can be left halfway, and one may not answer.
+        let threads: Vec<_> = parts.into_iter().filter(|(part, ..)| !matches!(part, Part::Watch(_))).map(|(.., thread)| thread).collect();
         let begun = Instant::now();
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
@@ -142,8 +179,14 @@ impl Agents {
     }
 
     pub fn wake(&self) {
-        for (part, _) in held(&self.parts).iter() {
-            let _ = part.send(());
+        for (_, wake, _) in held(&self.parts).iter() {
+            let _ = wake.send(());
+        }
+    }
+
+    fn wake_parts(&self, these: &[Part]) {
+        for (_, wake, _) in held(&self.parts).iter().filter(|(part, ..)| these.contains(part)) {
+            let _ = wake.send(());
         }
     }
 
@@ -175,8 +218,53 @@ impl Agents {
         }
     }
 
+    /// The open sessions of every agent that answers.
     pub fn live(&self) -> LiveMap {
-        held(&self.live).clone()
+        held(&self.said).values().filter(|said| said.known).flat_map(|said| said.live.clone()).collect()
+    }
+
+    /// The sessions here whose follow-ups wait although the session is free, by the graph's id. `live` is what `live`
+    /// returned.
+    pub fn paused(&self, store: &Store, live: &LiveMap) -> Res<HashMap<String, turns::Pause>> {
+        let all = turns::paused(&store.conn)?.into_iter().map(|(session, pause)| (format!("session:{session}"), pause));
+        Ok(all
+            .filter(|(session, pause)| match live.get(session) {
+                Some(open) => open.busy != Some(true) && (!pause.over || open.agent == Agent::Codex.name()),
+                None => !pause.over,
+            })
+            .collect())
+    }
+
+    pub fn vscode_runs(&self) -> bool {
+        self.vscode.load(Ordering::Relaxed)
+    }
+
+    /// The agents of which nobody knows what their sessions do, by name: none when it was not asked yet, or else what was
+    /// open when it last answered.
+    pub fn silent(&self) -> HashMap<&'static str, Option<LiveMap>> {
+        let said = held(&self.said);
+        let unknown = |agent: Agent| match said.get(agent.name()) {
+            None => Some((agent.name(), None)),
+            Some(said) => (!said.known).then(|| (agent.name(), Some(said.live.clone()))),
+        };
+        messaging::ASKED.into_iter().filter_map(unknown).collect()
+    }
+
+    /// Takes in what an agent answered, or that it did not. Returns whether that is new.
+    fn hear(&self, agent: Agent, answer: Option<LiveMap>) -> bool {
+        let mut all = held(&self.said);
+        let before = all.get(agent.name());
+        let now = match answer {
+            Some(live) => Said { live, known: true, silent: false },
+            None => {
+                let last = before.cloned().unwrap_or_default();
+                // One slow answer says nothing yet.
+                Said { known: last.known && !last.silent, silent: true, ..last }
+            }
+        };
+        let new = before.is_none_or(|before| (before.known, &before.live) != (now.known, &now.live));
+        all.insert(agent.name(), now);
+        new
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
@@ -194,8 +282,16 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str) -> Res<()> {
-        messaging::enqueue(store, bare(session), message)?;
+    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<i64> {
+        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
+        let id = enqueue(store, bare(session), message)?;
+        self.wake();
+        Ok(id)
+    }
+
+    /// Lets a paused queue go on.
+    pub fn go_on(&self, store: &Store, session: &str) -> Res<()> {
+        messaging::go_on(store, bare(session))?;
         self.wake();
         Ok(())
     }
@@ -207,9 +303,23 @@ impl Agents {
         Ok(())
     }
 
-    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str) -> Res<()> {
-        messaging::reword(store, bare(session), id, was, message)?;
+    pub fn reword(&self, store: &Store, session: &str, id: i64, was: &str, message: &str, command: bool) -> Res<()> {
+        messaging::reword(store, bare(session), id, was, message, command)?;
         self.wake();
+        Ok(())
+    }
+
+    pub fn send_now(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        messaging::send_now(store, bare(session), id)?;
+        self.wake();
+        Ok(())
+    }
+
+    pub fn hold_followup(&self, store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
+        messaging::hold(store, bare(session), id, held)?;
+        if !held {
+            self.wake();
+        }
         Ok(())
     }
 
@@ -220,8 +330,8 @@ impl Agents {
     }
 
     /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
-        let id = messaging::start(store, agent, folder, task)?;
+    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::start(store, agent, folder, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
@@ -237,12 +347,8 @@ impl Agents {
 /// Leaves out what was delivered, and a failure that was sent again since.
 /// `names` is what `Store::computers` returns.
 fn shown(mut all: Vec<messaging::Queued>, names: &HashMap<i64, (String, String)>) -> Vec<Followup> {
-    let texts: Vec<String> = all.iter().map(|q| q.text.clone()).collect();
-    let mut ix = 0;
-    all.retain(|q| {
-        ix += 1;
-        !(q.status.starts_with("failed") && texts[ix..].contains(&q.text))
-    });
+    let again: HashSet<i64> = all.iter().filter_map(|q| q.again).collect();
+    all.retain(|q| !(q.status.starts_with("failed") && again.contains(&q.id)));
     all.into_iter().filter_map(|q| followup(q, names)).collect()
 }
 
@@ -253,10 +359,11 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
     let text = secrets::clean(words);
-    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && text == q.text;
+    let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
+    let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
     let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };
     let to = q.computer.map(|computer| (names.values().find(|(id, _)| *id == computer).map_or(String::new(), |(_, name)| name.clone()), way));
-    Some(Followup { id: q.id, text, from, failed, sending: q.sending, editable, to, at: q.at, until: q.until })
+    Some(Followup { id: q.id, text, from, failed, unsure, sending: q.sending, given: q.given, hidden, editable, to, at: q.at, until: q.until })
 }
 
 /// The graph's id for a session, without its prefix, is the agent's own id.
@@ -296,12 +403,13 @@ enum Source<'a> {
     Session(&'a Database, &'a Session),
 }
 
-fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+/// `worked` hears which agents did something.
+fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
     let (mut ingester, mut new) = (Ingester::new(), HashSet::new());
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
     loop {
-        let (mut updated, mut last) = (false, Instant::now());
+        let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&agents.reading).asked {
             let before = import::sessions(&store.conn)?;
             import::forget_looks(&store.conn)?;
@@ -319,7 +427,9 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
                     let there: HashSet<PathBuf> = open.iter().flat_map(|open| &open.sessions).map(|s| db.join(&s.id)).collect();
                     held(&agents.reading).failed.retain(|path, _| there.contains(path) || !path.starts_with(&db));
                     opencode = open;
-                    (last.elapsed() * 100).min(10 * PAUSE)
+                    // While somebody works with it, what it does matters more.
+                    let open = held(&agents.said).get(Agent::OpenCode.name()).is_some_and(|said| !said.live.is_empty());
+                    (last.elapsed() * if open { 10 } else { 100 }).min(10 * PAUSE)
                 }
                 Err(e) => {
                     eprintln!("agentmind: skipped OpenCode's database: {e}");
@@ -377,9 +487,11 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
             match done.and_then(|done| done) {
                 Ok(some) => {
                     held(&agents.reading).failed.remove(&path);
-                    updated |= some;
                     if some {
                         new.insert(agent.name());
+                    }
+                    if some && !updated.contains(&agent) {
+                        updated.push(agent);
                     }
                     // What open sessions say must not wait for all of them.
                     more = some && helper(&path) && begun.elapsed() > LONG;
@@ -412,12 +524,15 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
                 reading.found = Some(now.saturating_sub(before));
             }
         }
-        if updated || first {
+        if !updated.is_empty() || first {
             changed();
         }
         let signs = messaging::signs(&folders.data);
-        if std::mem::replace(&mut seen, signs) != signs || updated || first {
-            let _ = worked.send(());
+        if std::mem::replace(&mut seen, signs) != signs {
+            updated.push(Agent::Claude);
+        }
+        if !updated.is_empty() || first {
+            worked(if first { &messaging::ASKED } else { &updated });
         }
         if !more && !wait(woken, LOOK) {
             return Ok(());
@@ -425,18 +540,26 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
     }
 }
 
-/// Asks the agents again when a session did something, or when the mod in one says so. Otherwise it rests a hundred
-/// times as long as they took to answer, because each question starts their whole program.
-fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+/// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
+/// hundred times as long as the agent took to answer, because a question can start its whole program.
+fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     loop {
         let asked = Instant::now();
-        let sessions = messaging::live_sessions(&folders.homes());
-        let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect();
-        let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
-        if std::mem::replace(&mut *held(live), now.clone()) != now {
-            changed();
+        let answer = safely(|| messaging::live_sessions(&folders.homes(), agent));
+        if agent == Agent::Copilot {
+            let runs = answer.as_ref().map_or(true, |open| !open.is_empty()) || messaging::vscode_runs(&folders.homes());
+            if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
+                changed();
+            }
         }
-        if !wait(woken, rest) {
+        let rest = asked.elapsed() * if answer.is_ok() { 100 } else { 1 };
+        let answer = answer.map(|sessions| sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect());
+        if agents.hear(agent, answer.ok()) {
+            changed();
+            // One of its sessions may be free now.
+            agents.wake_parts(&[Part::Send(agent)]);
+        }
+        if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {
             return Ok(());
         }
     }
@@ -445,15 +568,29 @@ fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None, joins: s.joins }
+}
+
+fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {
+    let store = Store::open(&folders.graph())?;
+    loop {
+        let before = store.conn.total_changes();
+        messaging::deliver(&store, &folders.homes(), agent)?;
+        if store.conn.total_changes() != before {
+            agents.wake_parts(&[Part::Queue]);
+        }
+        if !wait(woken, PAUSE) {
+            return Ok(());
+        }
+    }
 }
 
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
-fn deliver(folders: &Folders, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+fn tend(folders: &Folders, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let (mut seen, mut theirs) = ((0, 0), (0, 0, 0));
     loop {
-        messaging::deliver(&store, &folders.homes())?;
+        messaging::tend(&store)?;
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {
@@ -484,20 +621,25 @@ mod tests {
 
     #[test]
     fn delivered_follow_ups_are_hidden_and_failures_say_why() {
-        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, theirs: false, computer: None, there: false, at: Some(7), until: None };
+        let queued = |status: &str, text: &str| messaging::Queued { id: 1, session: "a".into(), text: text.into(), status: status.into(), sending: false, given: None, theirs: false, computer: None, there: false, at: Some(7), until: None, again: None };
         let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
         let followup = |q| super::followup(q, &names);
         let one = |status: &str| followup(queued(status, "hi"));
         assert_eq!(one("sent"), None);
         assert_eq!(one("waiting").unwrap().failed, None);
         assert_eq!(one("failed: the session closed").unwrap().failed.unwrap(), "the session closed");
+        // The one that was sent again was moved before another failure and its own first try.
+        let all = [(7, "waiting", Some(2)), (2, "failed: a", None), (3, "failed: b", None)];
+        let all = all.map(|(id, status, again)| messaging::Queued { id, again, ..queued(status, "hi") });
+        assert_eq!(shown(all.to_vec(), &names).iter().map(|f| f.id).collect::<Vec<_>>(), [7, 3], "the same words that nobody sent again");
         let secret = followup(queued("waiting", "use ghp_abcdefghijklmnopqrstuvwxyz")).unwrap();
-        assert_eq!((secret.text.as_str(), secret.editable), ("use [secret removed: GitHub token]", false));
-        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable);
+        assert_eq!((secret.text.as_str(), secret.editable, secret.hidden), ("use [secret removed: GitHub token]", false, true));
+        assert!(one("waiting").unwrap().editable && !one("failed: no").unwrap().editable && !one("waiting").unwrap().hidden);
+        assert!(!one("failed: no").unwrap().unsure && one("failed: No answer, so this may have arrived.").unwrap().unsure);
         assert!(!followup(messaging::Queued { sending: true, ..queued("waiting", "hi") }).unwrap().editable);
         let text = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Sam\". Everything below is from them.\n\nhi";
         let theirs = followup(messaging::Queued { theirs: true, ..queued("waiting", text) }).unwrap();
-        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable), (Some("Sam"), "hi", false));
+        assert_eq!((theirs.from.as_deref(), theirs.text.as_str(), theirs.editable, theirs.hidden), (Some("Sam"), "hi", false, false));
         let away = |sending, there| followup(messaging::Queued { computer: Some("ben".into()), sending, there, ..queued("waiting", "hi") }).unwrap();
         let to = |way| Some(("Ben".to_string(), way));
         assert_eq!([away(false, false), away(true, false), away(false, true)].map(|f| (f.to, f.editable, f.at)), [
@@ -516,7 +658,7 @@ mod tests {
             messaging::enqueue(&store, session, text).unwrap();
         }
         // The first was sent again since, and the last was delivered.
-        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
+        store.conn.execute_batch("UPDATE follow_up SET status = 'failed: no' WHERE id IN (1, 2); UPDATE follow_up SET again = 1 WHERE id = 4; UPDATE follow_up SET status = 'sent' WHERE id = 5").unwrap();
         let mut all = agents.queues(&store).unwrap();
         assert_eq!(all["session:a"].iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);
         for session in ["session:a", "session:b", "session:c", "session:none"] {
@@ -552,8 +694,9 @@ mod tests {
 
         let agents = Arc::new(Agents::default());
         assert!(agents.import().reading, "nothing was looked at yet");
-        let (f, a, (worked, _worked)) = (folders.clone(), agents.clone(), channel());
-        held(&agents.parts).push(keep("a test", move |woken| read(&f, &a, &worked, &|| {}, woken)));
+        let (f, a) = (folders.clone(), agents.clone());
+        let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_| {}, &|| {}, woken));
+        held(&agents.parts).push((Part::Read, wake, thread));
         let look = || {
             let begun = Instant::now();
             while agents.import().reading {
@@ -595,7 +738,7 @@ mod tests {
         assert_eq!((third.found, third.unread), (Some(1), Vec::new()));
         assert!(all()[0].sessions == 3 && all()[0].at > Some(5));
 
-        for (wake, thread) in std::mem::take(&mut *held(&agents.parts)) {
+        for (_, wake, thread) in std::mem::take(&mut *held(&agents.parts)) {
             drop(wake);
             thread.join().unwrap();
         }
@@ -612,12 +755,12 @@ mod tests {
         std::fs::create_dir_all(sign.parent().unwrap()).unwrap();
         std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
         let ((wake, woken), (worked, asked)) = (channel(), channel());
-        let reading = spawn(move || read(&folders, &Agents::default(), &worked, &|| {}, &woken).is_ok());
+        let reading = spawn(move || read(&folders, &Agents::default(), &|who| worked.send(who.to_vec()).unwrap(), &|| {}, &woken).is_ok());
         let soon = || {
             wake.send(()).unwrap();
-            asked.recv_timeout(PAUSE).is_ok()
+            asked.recv_timeout(PAUSE).is_ok_and(|who: Vec<Agent>| who == [Agent::Claude])
         };
-        asked.recv_timeout(4 * PAUSE).unwrap(); // Everything was read once.
+        assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), messaging::ASKED); // Everything was read once.
         assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
         std::fs::write(&sign, "").unwrap();
         assert!(soon(), "a session waits");
@@ -628,6 +771,23 @@ mod tests {
         drop(wake);
         assert!(reading.join().unwrap());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_agent_that_does_not_answer_twice_leaves_its_sessions_unknown() {
+        let agents = Agents::default();
+        let open = LiveMap::from([("session:a".to_string(), LiveSession::default())]);
+        assert_eq!(agents.silent().len(), 4);
+        assert!(agents.silent()["codex"].is_none(), "not asked yet");
+        assert!(agents.hear(Agent::Codex, Some(open.clone())) && !agents.hear(Agent::Codex, Some(open.clone())));
+        assert!(!agents.silent().contains_key("codex"));
+        assert!(!agents.hear(Agent::Codex, None), "one slow answer says nothing yet");
+        assert_eq!(agents.live(), open);
+        assert!(agents.hear(Agent::Codex, None) && !agents.hear(Agent::Codex, None));
+        assert_eq!((agents.live(), agents.silent()["codex"].clone()), (LiveMap::new(), Some(open)));
+        assert!(agents.hear(Agent::OpenCode, None), "it never answered");
+        assert_eq!(agents.silent()["opencode"], Some(LiveMap::new()));
+        assert!(agents.hear(Agent::Codex, Some(LiveMap::new())) && !agents.silent().contains_key("codex"));
     }
 
     #[test]

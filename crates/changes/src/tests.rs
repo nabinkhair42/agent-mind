@@ -663,6 +663,7 @@ fn a_hostile_repository_runs_nothing_and_stays_untouched() {
     t.list(&Scope::Branch);
     t.lines(&Scope::Commit(root), "a");
     session_files(&t.0, Vec::new(), &["a".into()]).unwrap();
+    assert!(files(&t.0).unwrap().contains(&"c".to_string()));
     assert_eq!(marked(), [""; 0]);
     assert_eq!(before, snapshot(), "nothing in the repository changed, not even the index");
 
@@ -679,6 +680,40 @@ fn a_hostile_repository_runs_nothing_and_stays_untouched() {
     }
     let got = marked();
     assert!(expected.iter().all(|name| got.iter().any(|g| g == name)), "plain git only ran {got:?}");
+}
+
+#[test]
+fn files_are_what_git_knows_and_what_is_new_and_not_ignored() {
+    let t = Temp::repo();
+    for path in ["src/cart.rs", "src/ünï code.rs", "gone.rs", "readme.md"] {
+        t.put(path, "x");
+    }
+    t.put(".gitignore", "target\n");
+    t.commit();
+    fs::remove_file(t.0.join("gone.rs")).unwrap();
+    t.put("src/new.rs", "x");
+    t.put("target/out", "x");
+    let sorted = |folder: &str| {
+        let mut files = files(&t.0.join(folder)).unwrap();
+        files.sort();
+        files
+    };
+    assert_eq!(sorted(""), [".gitignore", "readme.md", "src/cart.rs", "src/new.rs", "src/ünï code.rs"]);
+    assert_eq!(sorted("src"), ["cart.rs", "new.rs", "ünï code.rs"], "relative to the project's folder, and nothing beside it");
+    assert!(files(&t.0.join("none")).is_err());
+}
+
+#[test]
+fn files_without_git_are_found_near_first_and_links_are_not_followed() {
+    let t = Temp::folder();
+    for path in ["b/deep/x.md", "b/y.md", "z.md", ".hidden/secret"] {
+        t.put(path, "x");
+    }
+    let other = Temp::folder();
+    other.put("outside", "x");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other.0, t.0.join("link")).unwrap();
+    assert_eq!(files(&t.0).unwrap(), ["z.md", "b/y.md", "b/deep/x.md"]);
 }
 
 #[test]

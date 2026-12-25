@@ -3,6 +3,7 @@
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
 use crate::{ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use agentmind::models::{Choice, Model};
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -38,6 +39,13 @@ pub struct Live {
     pub projects: Vec<String>,
     /// Agents installed on the computer.
     pub agents: Vec<String>,
+    /// It can list the files of a project and move follow-ups in its queue. An older AgentMind cannot, and would only hang
+    /// up when it is asked.
+    #[serde(default)]
+    pub lists_and_moves: bool,
+    /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
+    #[serde(default)]
+    pub chooses: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,6 +62,20 @@ pub struct LiveSession {
     pub can_send: bool,
     /// Why `can_send` is false, as a sentence for the user.
     pub blocked: Option<String>,
+    /// Why its follow-ups wait although it is free. An older AgentMind does not say.
+    #[serde(default)]
+    pub paused: Option<Paused>,
+    /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
+    #[serde(skip)]
+    pub joins: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Paused {
+    /// `stopped`, `error` or `credit`.
+    pub why: String,
+    /// When there is credit again, in seconds since 1970, if the agent said it.
+    pub until: Option<i64>,
 }
 
 /// The files that a session changed, and what was compared to find them.
@@ -71,7 +93,11 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts a task and returns the new session id. `folder` and `agent` are ones `live` listed.
-    fn new_task(&self, _agent: &str, _folder: &str, _text: &str, _sender: &Peer) -> Result<String, String> {
+    fn new_task(&self, _agent: &str, _folder: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The models that one of the agents `live` listed offers for a new task.
+    fn models(&self, _agent: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {
@@ -88,6 +114,15 @@ pub trait Handler: Send + Sync + 'static {
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
     fn fate(&self, _queued: &str, _sender: &Peer) -> Fate {
         Fate::Waits
+    }
+    /// Files in a project's folder. `folder` is one `live` listed.
+    fn files(&self, _folder: &str) -> Result<Vec<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Gives a follow-up from this teammate another place among its own that wait here. Both are ids that `follow_up`
+    /// returned; without `before` it goes last.
+    fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
     }
     /// The requests that a teammate took and whose end the app wants to know, 100 at most.
     fn unanswered(&self, _computer: &str) -> Vec<String> {
@@ -121,7 +156,20 @@ pub(crate) enum Ask {
     ChangedFiles { session: String, scope: Scope },
     Diff { session: String, scope: Scope, path: String },
     FollowUp { request: String, session: String, text: String },
-    NewTask { request: String, agent: String, folder: String, text: String },
+    NewTask {
+        request: String,
+        agent: String,
+        folder: String,
+        text: String,
+        #[serde(default)]
+        choice: Choice,
+    },
+    /// Only for a computer that `chooses`.
+    Models { agent: String },
+    /// Only for a computer whose `Live` says `lists_and_moves`, like the next one.
+    Files { folder: String },
+    /// Both are requests of `FollowUp`.
+    Move { request: String, before: Option<String> },
 }
 
 /// What became of a follow-up for another computer.
@@ -165,9 +213,21 @@ impl Team {
     }
 
     /// Starts a task on one computer and returns the new session id. `request` works as in `follow_up`.
-    pub async fn new_task(&self, computer: &str, request: &str, agent: &str, folder: &str, text: &str) -> Res<String> {
-        let (request, agent, folder, text) = (request.into(), agent.into(), folder.into(), text.into());
-        self.ask(computer, &Ask::NewTask { request, agent, folder, text }).await
+    pub async fn new_task(&self, computer: &str, request: &str, agent: &str, folder: &str, text: &str, choice: &Choice) -> Res<String> {
+        if *choice != Choice::default() && !self.live(computer).await?.chooses {
+            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            return Err(format!("{name} has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing.").into());
+        }
+        let (request, agent, folder, text, choice) = (request.into(), agent.into(), folder.into(), text.into(), choice.clone());
+        self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice }).await
+    }
+
+    /// The models that an agent on one computer offers for a new task. None from an older AgentMind.
+    pub async fn models(&self, computer: &str, agent: &str) -> Res<Vec<Model>> {
+        if !self.live(computer).await?.chooses {
+            return Ok(Vec::new());
+        }
+        self.ask(computer, &Ask::Models { agent: agent.into() }).await
     }
 
     /// The files a session changed, read on the computer that owns the session.
@@ -188,6 +248,17 @@ impl Team {
         }
         conn.close(VarInt::from_u32(0), b"");
         Ok(diffs)
+    }
+
+    /// The files in a folder that `live` listed, relative to it and with forward slashes.
+    pub async fn files(&self, computer: &str, folder: &str) -> Res<Vec<String>> {
+        self.ask(computer, &Ask::Files { folder: folder.into() }).await
+    }
+
+    /// Moves a follow-up that waits on the other computer: before another one from here, or behind them all. Both are named
+    /// by their requests. Doing it twice changes nothing.
+    pub async fn move_follow_up(&self, computer: &str, request: &str, before: Option<&str>) -> Res<()> {
+        self.ask(computer, &Ask::Move { request: request.into(), before: before.map(String::from) }).await
     }
 
     async fn ask<T: DeserializeOwned>(&self, computer: &str, ask: &Ask) -> Res<T> {
@@ -255,12 +326,12 @@ impl Team {
         }
         let handler = self.handler.clone();
         let done = tokio::task::spawn_blocking(move || match &ask {
-            Ask::NewTask { agent, folder, text, .. } => {
+            Ask::NewTask { agent, folder, text, choice, .. } => {
                 let live = handler.live();
                 if !live.agents.contains(agent) || !live.folders.contains(folder) {
                     return Err("that agent or project folder is not available there".to_string());
                 }
-                handler.new_task(agent, folder, text, &peer)
+                handler.new_task(agent, folder, text, choice, &peer)
             }
             Ask::FollowUp { session, text, .. } => handler.follow_up(session, text, &peer),
             _ => Err(NOT_ACCEPTED.into()),
@@ -286,9 +357,11 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
                 (request, fate)
             });
-            let news: News = (handler.live(), last.map_err(|e| e.to_string())?, fates.collect());
+            let news: News = (Live { lists_and_moves: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
+        Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
+        Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -299,12 +372,25 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             let file = changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
             serde_json::to_value(shorten(handler.diff(changed, file)?))
         }
+        Ask::Files { folder } => {
+            if !handler.live().folders.contains(&folder) {
+                return Err("that project folder is not available there".into());
+            }
+            serde_json::to_value(handler.files(&folder)?)
+        }
+        Ask::Move { request, before } => {
+            // Only this teammate's own requests are found.
+            let queued = |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
+            let moved = queued(&request).ok_or("it does not know this follow-up")?;
+            let before = before.map(|before| queued(&before).ok_or("it does not know this follow-up")).transpose()?;
+            serde_json::to_value(handler.move_follow_up(&moved, before.as_deref(), peer)?)
+        }
         _ => return Err(NOT_ACCEPTED.into()),
     };
     let answer = answer.map_err(|e| e.to_string())?;
     // Half, because marking removed secrets can make the text longer.
     if answer.to_string().len() > MAX_ANSWER / 2 {
-        return Err("there are too many changes to send".into());
+        return Err("there is too much to send".into());
     }
     Ok(answer)
 }
@@ -354,7 +440,7 @@ fn clean(message: &impl Serialize) -> Res<Value> {
 
 fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live { .. } => return Ok(()),
+        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } => return Ok(()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -365,7 +451,10 @@ fn check(ask: &Ask) -> Res<()> {
             };
         }
         Ask::FollowUp { request, session, text } => (request, text, session.len()),
-        Ask::NewTask { request, agent, folder, text } => (request, text, agent.len() + folder.len()),
+        Ask::NewTask { request, agent, folder, text, choice } => {
+            choice.check()?;
+            (request, text, agent.len() + folder.len())
+        }
     };
     if text.trim().is_empty() {
         return Err("The message is empty.".into());
