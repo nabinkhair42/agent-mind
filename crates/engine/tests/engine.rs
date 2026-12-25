@@ -3,7 +3,8 @@
 
 use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Place, Rights, Session, State, SubAgentState};
+use agentmind::turns;
+use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -272,6 +273,25 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(app.files(HERE, cwd).unwrap(), ["cart.rs"]);
     assert!(app.files(HERE, "/made/up").is_err());
 
+    // A stop holds up what waits. The person lets it go on, but not where the agent would take nothing.
+    let graph = agentmind::store::Store::open(&folders.graph()).unwrap();
+    let paused = |app: &App, id: &str| app.overview().unwrap().sessions.iter().find(|s| s.id.ends_with(id)).unwrap().paused.clone();
+    for session in [OPEN, "ses_made_up"] {
+        turns::stops(&graph.conn, session, turns::Why::Stopped).unwrap();
+        assert_eq!(paused(&app, session), Some(Paused::Stopped));
+    }
+    assert!(app.go_on("session:ses_made_up").is_ok() && app.go_on(&open).unwrap_err().contains("write in the session itself"));
+    assert_eq!((paused(&app, "ses_made_up"), paused(&app, OPEN)), (None, Some(Paused::Stopped)));
+    let no_credit = || {
+        turns::stops(&graph.conn, OPEN, turns::Why::Credit).unwrap();
+        graph.conn.execute("UPDATE turn SET until = unixepoch('2099-01-02 03:04', 'utc') WHERE session = ?1", [OPEN]).unwrap();
+    };
+    no_credit();
+    let credit = Paused::Credit { until: Some("2099-01-02 03:04".into()) };
+    assert_eq!(paused(&app, OPEN), Some(credit.clone()));
+    app.go_on(&open).unwrap();
+    assert_eq!(paused(&app, OPEN), None);
+
     // Commands go only to an agent that says it runs them.
     assert_eq!(app.commands(&open).unwrap(), [], "Codex reads them as text");
     assert!(app.send(&open, "/compact").is_err() && app.send(&asks, "/compact").is_err());
@@ -435,6 +455,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
+    no_credit();
+    wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.paused == Some(credit.clone())));
+    assert!(other.go_on(&format!("session:{mine}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
     assert_eq!(agents(&other, &format!("session:{shared}")), received);
     assert_eq!(words(&other, &received[0].0), ["Round once, password=[secret removed: password]"]);

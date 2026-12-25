@@ -1386,7 +1386,7 @@ mod tests {
 
     #[test]
     fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
-        use crate::turns::{Pause, Why::*, paused};
+        use crate::turns::{Why::*, paused};
         let (dir, mut store) = setup("turns");
         let mut ingester = Ingester::new();
         let clock = std::cell::Cell::new(0);
@@ -1398,7 +1398,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             File::options().append(true).create(true).open(path).unwrap().write_all(format!("{row}\n").as_bytes()).unwrap();
             ingester.file(&mut store, agent, path).unwrap();
-            paused(&store.conn).unwrap().remove(id).map(|Pause { why, until }| (why, until))
+            paused(&store.conn).unwrap().remove(id).map(|pause| (pause.why, pause.until))
         };
 
         let claude = dir.join(format!("{A}.jsonl"));

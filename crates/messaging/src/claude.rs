@@ -5,10 +5,10 @@
 //! follow-up counts as arrived only when the session's transcript shows it.
 
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
-use crate::codex::go_on_anew;
 use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, Res, UNSURE, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::store::{Store, held};
+use agentmind::turns::PAUSED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -77,7 +77,6 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         if rows.clone().any(|row| row["pid"].is_u64()) {
             continue;
         }
-        go_on_anew(store, &quiet.session)?;
         let Some(followup) = claim(store, &quiet.session)? else { continue };
         let result = go_on(&homes.data, &quiet, rows.next(), &followup.text);
         let status = match &result {
@@ -92,10 +91,11 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
 }
 
 fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
-    let mut stmt = store.conn.prepare_cached(
+    let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT s.session, s.path, s.cwd, max(f.id) FROM follow_up f JOIN source s ON s.session = f.session
-         WHERE f.status = 'waiting' AND f.computer IS NULL GROUP BY s.path",
-    )?;
+         WHERE f.status = 'waiting' AND f.computer IS NULL
+           AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = s.session AND {PAUSED}) GROUP BY s.path",
+    ))?;
     let rows = stmt.query_map([], |r| {
         let (path, folder): (String, String) = (r.get(1)?, r.get(2)?);
         Ok(Quiet { session: r.get(0)?, transcript: path.into(), folder: folder.into(), latest: r.get(3)? })

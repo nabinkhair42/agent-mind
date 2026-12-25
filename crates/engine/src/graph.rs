@@ -5,6 +5,7 @@ use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
+use agentmind::turns::Why;
 pub use agentmind::turns::Rights;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
@@ -50,6 +51,19 @@ pub enum Paused {
     Error,
     /// The account has no credit left. With a local time, as `2026-01-31 14:05`, the queue goes on by itself then.
     Credit { until: Option<String> },
+}
+
+impl Paused {
+    pub fn new(conn: &Connection, why: Why, until: Option<i64>) -> Result<Self> {
+        Ok(match why {
+            Why::Stopped => Self::Stopped,
+            Why::Error => Self::Error,
+            Why::Credit => {
+                let sql = "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+                Self::Credit { until: conn.prepare_cached(sql)?.query_row([until], |r| r.get(0))? }
+            }
+        })
+    }
 }
 
 /// Open sessions by node id.
@@ -822,6 +836,7 @@ mod tests {
                 needs_you: Some("Use password=zebrafish1?".into()),
                 can_send: true,
                 blocked: None,
+                paused: None,
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
