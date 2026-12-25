@@ -14,7 +14,7 @@ use crate::turns::{Rights, Turn, Why};
 use crate::worktree;
 use regex::{Regex, bytes};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -659,39 +659,93 @@ impl Ingester {
     /// Without one the id belongs to this computer, so unrelated folders with one name stay apart.
     pub(crate) fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
         let folder = tidy(folder);
-        let (root, place) = match self.root(&folder) {
-            Some(root) => {
-                let main = main_folder(&root);
-                if main != root {
-                    let note = "INSERT INTO meta VALUES ('worktree:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
-                    tx.prepare_cached(note)?.execute([&root, &main])?;
-                }
-                (Some(root), main)
-            }
-            // A worktree that was removed still belongs to its repository.
+        let (root, place) = self.place(tx, &folder)?;
+        let project = match self.projects.get(&place) {
+            Some(project) => project.clone(),
             None => {
-                let mut known = tx.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
-                let mut above = Path::new(&folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
-                let main: Option<String> = above.next();
-                (main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder))
+                let remote = match root {
+                    Some(root) => self.git(&root, &["remote", "get-url", "origin"])?,
+                    None => None,
+                };
+                let project = match remote.and_then(|url| normalize_remote(url.trim(), &ssh_hosts())) {
+                    Some(name) => {
+                        let project = Project { id: clean(&name), label: clean(&name) };
+                        self.renamed(tx, &place, &project)?;
+                        project
+                    }
+                    None => {
+                        let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+                        Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
+                    }
+                };
+                self.projects.insert(place.clone(), project.clone());
+                project
             }
         };
-        if let Some(project) = self.projects.get(&place) {
-            return Ok(project.clone());
+        // Before it had a repository or a remote, a folder had an id of its own, and no other folder ever has that one.
+        for folder in [&folder, &place] {
+            let mut own = tx.prepare_cached("SELECT 'project:' || value FROM meta WHERE key = 'folder:' || ?1 AND ?1 <> ''")?;
+            if let Some(old) = own.query_row([folder], |r| r.get::<_, String>(0)).optional()? {
+                move_sessions(tx, &old, &project, |_| Ok(true))?;
+            }
         }
-        let remote = match root {
-            Some(root) => self.git(&root, &["remote", "get-url", "origin"])?,
-            None => None,
-        };
-        let project = match remote.and_then(|url| normalize_remote(url.trim(), &ssh_hosts())) {
-            Some(name) => Project { id: clean(&name), label: clean(&name) },
-            None => {
-                let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
-                Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
-            }
-        };
-        self.projects.insert(place, project.clone());
         Ok(project)
+    }
+
+    /// The repository that a folder is in, and the folder that stands for its project.
+    fn place(&mut self, tx: &Transaction, folder: &str) -> Res<(Option<String>, String)> {
+        if let Some(root) = self.root(folder) {
+            let main = main_folder(&root);
+            if main != root {
+                let note = "INSERT INTO meta VALUES ('worktree:' || ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value";
+                tx.prepare_cached(note)?.execute([&root, &main])?;
+            }
+            return Ok((Some(root), main));
+        }
+        // A worktree that was removed still belongs to its repository.
+        let mut known = tx.prepare_cached("SELECT value FROM meta WHERE key = 'worktree:' || ?1")?;
+        let mut above = Path::new(folder).ancestors().filter_map(|folder| known.query_row([folder.to_str()?], |r| r.get(0)).ok());
+        let main: Option<String> = above.next();
+        Ok((main.as_ref().and_then(|main| self.root(main)), main.unwrap_or(folder.into())))
+    }
+
+    /// Takes the sessions along when the remote of a checkout is another one than before. Another checkout can still have
+    /// the old one, so only sessions that worked nowhere else move.
+    fn renamed(&mut self, tx: &Transaction, place: &str, project: &Project) -> Res<()> {
+        let before: Option<String> = tx.query_row("SELECT value FROM meta WHERE key = 'remote:' || ?1", [place], |r| r.get(0)).optional()?;
+        if before.as_ref() == Some(&project.id) {
+            return Ok(());
+        }
+        if let Some(before) = before {
+            move_sessions(tx, &format!("project:{before}"), project, |session| {
+                let mut cwds = tx.prepare_cached("SELECT cwd FROM source WHERE 'session:' || session = ?1")?;
+                let cwds = cwds.query_map([session], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+                for cwd in &cwds {
+                    if self.place(tx, &tidy(cwd))?.1 != place {
+                        return Ok(false);
+                    }
+                }
+                Ok(!cwds.is_empty())
+            })?;
+        }
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('remote:' || ?1, ?2)", [place, &project.id])?;
+        Ok(())
+    }
+
+    /// Looks once at every folder that only this computer knew by name, so that quiet sessions move too when it has a remote
+    /// by now. Each folder is a step of its own, and what is left is found with the next start.
+    pub fn move_quiet(&mut self, store: &mut Store) -> Res<()> {
+        let folders = "SELECT substr(key, 8) FROM meta WHERE key GLOB 'folder:?*'
+                         AND EXISTS (SELECT 1 FROM edge WHERE dst = 'project:' || value AND rel = 'in')";
+        let folders = store.conn.prepare(folders)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        for folder in folders {
+            let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            match self.project(&tx, &folder) {
+                Ok(_) => tx.commit()?,
+                Err(_) => self.projects.clear(), // Git is silent there. The others need not wait for it.
+            }
+        }
+        Ok(())
     }
 
     /// The nearest folder with a `.git`, starting at `folder`, which may itself be gone.
@@ -719,6 +773,24 @@ impl Pass {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
         Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, now_in: None, beside: None, src }
     }
+}
+
+/// Files the sessions of the project `old` that are `wanted` under `project`, which is the same one by its present name.
+fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: impl FnMut(&str) -> Res<bool>) -> Res<()> {
+    let new = format!("project:{}", project.id);
+    if old == new {
+        return Ok(());
+    }
+    let mut sessions = tx.prepare_cached("SELECT src, at FROM edge WHERE dst = ?1 AND rel = 'in'")?;
+    for (session, at) in sessions.query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<(String, String)>>>()? {
+        if wanted(&session)? {
+            put_node(tx, &new, "project", &project.label, "", &at)?;
+            put_edge(tx, &session, "in", &new, &at)?;
+            tx.prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst = ?2")?.execute([&session, old])?;
+            tx.prepare_cached("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)")?.execute([old])?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes what a rewritten transcript no longer says, with the nodes that nothing else mentions.
@@ -2196,6 +2268,64 @@ mod tests {
             Ingester::new().file(&mut store, Agent::Claude, path).unwrap();
         }
         assert_eq!(store.recent("", 24).unwrap().matches("cart.rs").count(), 1);
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
+        let (dir, mut store) = setup("renamed");
+        let (shop, other) = (dir.join("shop"), dir.join("other"));
+        std::fs::create_dir_all(shop.join("api")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let said = |cwd: &Path, text: &str| json!({"type":"user","timestamp":now(&store),"cwd":cwd,"message":{"content":text}});
+        let file = |name: &str, n: u8| dir.join(name).join(format!("{n}{}.jsonl", &A[1..]));
+        // The third worked in two folders, and has a transcript for each.
+        write(&file("shop", 1), &[said(&shop, "one")]);
+        write(&file("shop", 2), &[said(&shop.join("api"), "two")]);
+        write(&file("shop", 3), &[said(&shop, "three")]);
+        write(&file("other", 3), &[said(&other, "three")]);
+        let more = said(&shop, "more");
+        let read = |store: &mut Store, ingester: &mut Ingester, path: &Path| ingester.file(store, Agent::Claude, path).unwrap();
+        for path in [file("shop", 1), file("shop", 2), file("shop", 3), file("other", 3)] {
+            read(&mut store, &mut Ingester::new(), &path);
+        }
+        append(&file("shop", 3), format!("{more}\n").as_bytes());
+        read(&mut store, &mut Ingester::new(), &file("shop", 3));
+        let filed = |store: &Store| column(store, "SELECT substr(e.src, 9, 1) || ' ' || p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' ORDER BY 1");
+        assert_eq!(filed(&store), ["1 local/shop", "2 local/api", "3 local/other", "3 local/shop"]);
+        // What an older AgentMind left behind: the first stands under both names.
+        let origin = |folder: &Path, url: &str| run_git(folder, &["remote", "add", "origin", url]);
+        run_git(&shop, &["init", "-q"]);
+        origin(&shop, "https://github.com/me/shop.git");
+        let at = now(&store);
+        let tx = store.conn.transaction().unwrap();
+        put_node(&tx, "project:github.com/me/shop", "project", "github.com/me/shop", "", &at).unwrap();
+        put_edge(&tx, &format!("session:1{}", &A[1..]), "in", "project:github.com/me/shop", &at).unwrap();
+        tx.commit().unwrap();
+        let before = store.changes(0).unwrap().cursor;
+
+        // Stopped in the middle, nothing has changed.
+        let tx = store.conn.transaction().unwrap();
+        Ingester::new().project(&tx, &shop.to_string_lossy()).unwrap();
+        drop(tx);
+        assert_eq!(filed(&store).len(), 5);
+        Ingester::new().move_quiet(&mut store).unwrap();
+        assert_eq!(filed(&store), ["1 github.com/me/shop", "2 github.com/me/shop", "3 github.com/me/shop", "3 local/other"]);
+        assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'project' ORDER BY label"), ["github.com/me/shop", "local/other"]);
+        // A teammate hears of it as of any other change.
+        let sent = store.changes(before).unwrap().rows;
+        assert_eq!(sent.iter().filter(|(id, _, links)| id.starts_with("session:") && links.iter().any(|[rel, to, _]| rel == "in" && to == "project:github.com/me/shop")).count(), 3);
+        assert!(sent.iter().any(|(id, text, _)| id.starts_with("project:local/") && text.is_none()));
+
+        // Another name later. A second checkout keeps the old one, and so does the session that worked in both.
+        run_git(&other, &["init", "-q"]);
+        origin(&other, "https://github.com/me/shop.git");
+        Ingester::new().move_quiet(&mut store).unwrap();
+        run_git(&shop, &["remote", "set-url", "origin", "https://github.com/we/shop.git"]);
+        append(&file("shop", 1), format!("{more}\n").as_bytes());
+        read(&mut store, &mut Ingester::new(), &file("shop", 1));
+        assert_eq!(filed(&store), ["1 github.com/we/shop", "2 github.com/we/shop", "3 github.com/me/shop"]);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
