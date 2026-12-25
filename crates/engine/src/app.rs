@@ -293,6 +293,9 @@ impl App {
                         Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
                             session.blocked = Some(Blocked::FolderGone.to_string());
                         }
+                        Ok(true) if agent == Agent::Claude && !messaging::has_transcript(&store, id).map_err(text)? => {
+                            session.blocked = Some(Blocked::TranscriptGone.to_string());
+                        }
                         Ok(goes_on) => session.goes_on = goes_on,
                         Err(why) => session.blocked = Some(why.to_string()),
                     }

@@ -87,6 +87,8 @@ pub enum Blocked {
     UpdateCodex,
     /// The others are about a finished session that cannot go on: its folder does not exist any more.
     FolderGone,
+    /// Claude Code deletes its transcripts after some weeks.
+    TranscriptGone,
     FolderNotTrusted,
     OpenElsewhere,
     /// The person or their company switched background sessions off.
@@ -128,7 +130,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -137,6 +139,7 @@ impl Blocked {
         Self::NoAnswer,
         Self::UpdateCodex,
         Self::FolderGone,
+        Self::TranscriptGone,
         Self::FolderNotTrusted,
         Self::OpenElsewhere,
         Self::BackgroundOff,
@@ -159,6 +162,7 @@ impl std::fmt::Display for Blocked {
             Self::RestartSession => ADD_ON_RELOAD,
             Self::Starting => ADD_ON_STARTING,
             Self::NoAnswer => CLAUDE_SILENT,
+            Self::TranscriptGone => "Claude Code no longer has this session, so nothing can go on from it.",
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
@@ -173,6 +177,7 @@ impl std::fmt::Display for Blocked {
 pub struct Queued {
     pub id: i64,
     pub session: String,
+    /// Empty once it was sent.
     pub text: String,
     /// "waiting", "sent" or "failed: <why>". "sent" means that the agent started on it: its own transcript shows the
     /// words, or it said so. Of a command only that it was accepted is known, because no transcript has to show it.
@@ -274,6 +279,12 @@ CREATE TRIGGER IF NOT EXISTS follow_up_target_removed AFTER UPDATE OF removed ON
   UPDATE follow_up SET status = iif(status = 'waiting', 'failed: That computer was removed from the team, so this was not sent.',
     'failed: That computer was removed from the team while this was being sent. It may have arrived.')
   WHERE computer = new.id AND status IN ('waiting', 'sending', 'there');
+END;
+-- Once it was delivered, nobody needs its words any more, nor those of the tries before it, and they can hold a secret.
+CREATE TRIGGER IF NOT EXISTS follow_up_sent AFTER UPDATE OF status ON follow_up WHEN new.status = 'sent' BEGIN
+  UPDATE follow_up SET text = '' WHERE id IN (
+    WITH RECURSIVE tries(id) AS (SELECT new.id UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
+    SELECT id FROM tries);
 END;
 ";
 
@@ -459,7 +470,7 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
     let saved = change(store, session, |db| {
         let sql = "INSERT INTO follow_up(session, text, sender, key, computer, request, at, again)
                    SELECT session, text, sender, key, computer, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
-                   WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%'
+                   WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
         turns::speaks(db, session)?;
@@ -663,9 +674,10 @@ pub fn queued(store: &Store, session: &str) -> Res<Vec<Queued>> {
     select(store, "WHERE session = ?1 ORDER BY coalesce(place, id)", [session])
 }
 
-/// Every follow-up of every session, within a session in the order in which they go.
+/// Every follow-up of every session, within a session in the order in which they go. Of those that were sent only the ones
+/// that say which failure is over.
 pub fn all_queued(store: &Store) -> Res<Vec<Queued>> {
-    select(store, "ORDER BY session, coalesce(place, id)", [])
+    select(store, "WHERE status <> 'sent' OR again IS NOT NULL ORDER BY session, coalesce(place, id)", [])
 }
 
 fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Queued>> {
@@ -689,6 +701,12 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
 /// Brings the queue up to date with what is known without asking an agent. Safe to call from several processes.
 pub fn tend(store: &Store) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
+    let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('sent_emptied', '1')", [])? > 0 {
+        // Those from before their words were taken out: this makes the trigger do it.
+        tx.execute("UPDATE follow_up SET status = status WHERE status = 'sent'", [])?;
+    }
+    tx.commit()?;
     let sessions = waiting(store)?;
     confirm(store)?;
     fail_abandoned(store, data_folder(store))?;
@@ -852,12 +870,12 @@ pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
 pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
     check(text)?;
-    let mut stmt = store.conn.prepare("SELECT cwd, path FROM source WHERE session = ?1 AND cwd <> ''")?;
-    let found = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
-    let (cwd, _) = found.first().filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
-    // Claude Code deletes its transcripts after some weeks, and the task would then begin without them.
-    if agent == Agent::Claude && !found.iter().any(|(_, path)| Path::new(path).file_stem().is_some_and(|name| name == session) && Path::new(path).exists()) {
-        return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
+    let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+    let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // The task would begin without it.
+    if agent == Agent::Claude && !has_transcript(store, session)? {
+        return Err(Blocked::TranscriptGone.into());
     }
     match agent {
         Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
@@ -870,6 +888,13 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
         }
         Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
     }
+}
+
+/// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.
+pub fn has_transcript(store: &Store, session: &str) -> Res<bool> {
+    let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+    let paths = stmt.query_map([session], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(paths.iter().map(Path::new).any(|path| path.file_stem().is_some_and(|name| name == session) && path.exists()))
 }
 
 /// Such an id can be part of a file name, a web address and a command. It is never read as an option.
@@ -1604,6 +1629,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_words_go_when_a_follow_up_was_delivered_and_not_before() {
+        let dir = std::env::temp_dir().join(format!("agentmind-emptied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let graph = dir.join("graph.db");
+        let store = Store::open(&graph).unwrap();
+        let first = enqueue(&store, "a", "use zebrafish").unwrap();
+        for id in [enqueue(&store, "a", "the other").unwrap(), first] {
+            store.conn.execute("UPDATE follow_up SET status = 'failed: no', key = id WHERE id = ?1", [id]).unwrap();
+        }
+        let second = send_again(&store, "a", first).unwrap();
+        store.conn.execute("UPDATE follow_up SET status = 'failed: no' WHERE id = ?1", [second]).unwrap();
+        let third = send_again(&store, "a", second).unwrap();
+        for status in ["sending", "given"] {
+            store.conn.execute("UPDATE follow_up SET status = ?2 WHERE id = ?1", params![third, status]).unwrap();
+            assert_eq!(texts(&store, "a"), ["use zebrafish", "the other", "use zebrafish", "use zebrafish"], "{status}");
+        }
+        // As an AgentMind left it that kept the words.
+        store.conn.execute_batch("DROP TRIGGER follow_up_sent").unwrap();
+        set_status(&store, "a", third, "sent").unwrap();
+        assert_eq!(texts(&store, "a")[0], "use zebrafish");
+        tend(&store).unwrap();
+        assert_eq!(texts(&store, "a"), ["", "the other", "", ""]);
+        let all = all_queued(&store).unwrap();
+        assert_eq!(all.iter().map(|q| (q.id, q.again)).collect::<Vec<_>>(), [(first, None), (first + 1, None), (second, Some(first)), (third, Some(second))]);
+        assert!(send_again(&store, "a", first).is_err(), "nothing is left to send");
+        // And from now on at once.
+        let last = enqueue(&store, "a", "use zebrafish").unwrap();
+        assert_eq!(claim(&store, "a").unwrap().unwrap().id, last);
+        set_status(&store, "a", last, "sent").unwrap();
+        assert_eq!(texts(&store, "a")[4], "");
+        assert_eq!(all_queued(&store).unwrap().len(), 4);
+        drop(store);
+        let file = std::fs::read(&graph).unwrap();
+        assert!(!file.windows(9).any(|part| part == b"zebrafish"), "nor is it left in the file");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
         let dir = std::env::temp_dir().join(format!("agentmind-paused-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2145,7 +2209,7 @@ pub(crate) mod tests {
         assert!(reword(&store, "a", ids[0], "one", "1", false).is_err() && remove(&store, "a", ids[0]).is_err(), "it was sent");
         remove(&store, "a", ids[1]).unwrap();
         remove(&store, "a", ids[2]).unwrap();
-        assert_eq!(texts(&store), ["one"]);
+        assert_eq!(texts(&store), [""], "nobody needs its words any more");
 
         store.update_team(&["sam".into()], &[]).unwrap();
         let theirs = enqueue_from(&store, "a", &sam("Sam"), "tidy up").unwrap();

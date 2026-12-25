@@ -1,7 +1,8 @@
 //! What `@`, `#` and `/` in a text ask for, and which files of a project and which sessions fit.
 
+use crate::app::QUOTED;
 use crate::graph::Session;
-use crate::words;
+use crate::{files, words};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -153,6 +154,65 @@ pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range
     found
 }
 
+/// The address of a session in the Markdown of a message.
+pub const SESSION: &str = "session:";
+
+/// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
+/// quotes below it, which tell the agent about those sessions, are left out.
+pub fn told(text: &str) -> String {
+    let (mut end, mut from, mut sessions) = (text.len(), 0, Vec::new());
+    while let Some(at) = text[from..].find(&format!("\n{QUOTED}")).map(|ix| from + ix) {
+        let start = text[..at].rfind("\n\n").unwrap_or(at);
+        (end, from) = (end.min(start), at + 1);
+        let id = text[from..].lines().find_map(|line| line.trim_start_matches(['>', ' ']).strip_prefix(SESSION));
+        sessions.extend(id.map(str::trim).zip(text.get(start + 2..at)).filter(|(id, _)| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c))));
+    }
+    let (mut out, mut fenced) = (String::with_capacity(end), false);
+    for (ix, line) in text[..end].split('\n').enumerate() {
+        let fence = line.trim_start().starts_with("```");
+        if ix > 0 {
+            // A person expects their own line breaks to stay; Markdown would join the lines.
+            out += if fenced || fence { "\n" } else { "  \n" };
+        }
+        fenced ^= fence;
+        if fenced || fence { out += line } else { named(line, &sessions, &mut out) }
+    }
+    out
+}
+
+/// One line of it, outside of blocks of code.
+fn named(line: &str, sessions: &[(&str, &str)], out: &mut String) {
+    let mut from = 0;
+    while let Some(at) = line[from..].find('@').map(|ix| from + ix) {
+        out.push_str(&line[from..at]);
+        let rest = &line[at..];
+        let begins = !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "/._-+\"`".contains(c)) && line[..at].matches('`').count().is_multiple_of(2);
+        let session = sessions.iter().filter(|(_, name)| rest.starts_with(name)).max_by_key(|(_, name)| name.len());
+        let path = match rest[1..].strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+            Some((path, _)) => Some((path, path.len() + 3)),
+            None => rest[1..].split(char::is_whitespace).next().map(|path| path.trim_end_matches(|c: char| ".,;:!?)".contains(c))).map(|path| (path, path.len() + 1)),
+        };
+        let file = path.filter(|(path, _)| files::linked(path).is_some() && !path.contains(['<', '>', '`']));
+        from = at
+            + match (session, file) {
+                (Some((id, name)), _) if begins => {
+                    let title: String = name.trim_start_matches('@').trim_matches('"').chars().flat_map(|c| ['\\', c].into_iter().skip(!c.is_ascii_punctuation() as usize)).collect();
+                    *out += &format!("[{title}](<{SESSION}{id}>)");
+                    name.len()
+                }
+                (None, Some((path, len))) if begins => {
+                    *out += &if path.contains(' ') { format!("[](<{path}>)") } else { format!("`{path}`") };
+                    len
+                }
+                _ => {
+                    out.push('@');
+                    1
+                }
+            };
+    }
+    out.push_str(&line[from..]);
+}
+
 /// A file or a folder of a project. The path of a folder ends with `/`.
 #[derive(Clone, PartialEq, Debug)]
 pub struct File {
@@ -261,6 +321,16 @@ mod tests {
         assert_eq!(place(&home, Some(&shop)).unwrap().trim_end_matches('/'), home.to_str().unwrap().replace('\\', "/").trim_end_matches('/'));
         assert!(place(&home, None).unwrap().ends_with('/'));
         assert_eq!([name(&shop.join("a\"b")), name(&shop.join("a\nb"))], [None, None]);
+    }
+
+    #[test]
+    fn a_sent_text_shows_its_files_and_sessions_without_the_quotes() {
+        assert_eq!(told("See @src/cart.rs, and\nwrite to ana@shop.rs @me"), "See `src/cart.rs`, and  \nwrite to ana@shop.rs @me");
+        assert_eq!(told("In @\"my notes/a b.md\" now"), "In [](<my notes/a b.md>) now");
+        assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`"), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
+        let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
+        let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
+        assert_eq!(told(&sent), "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)");
     }
 
     #[test]

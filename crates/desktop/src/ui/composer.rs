@@ -3,6 +3,7 @@
 //! `problem`, `known`, `send_button` and the `chooser` are shared with the New task page.
 
 pub mod chooser;
+mod looks;
 mod queue;
 
 use super::parts::{self, Tone};
@@ -557,14 +558,16 @@ pub fn field(ringed: bool, cx: &App) -> Div {
 /// The text itself, as high as the words that stand there when nobody can write. It takes pictures and files while it is
 /// `open`.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
-    let (field, to) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone());
+    let (field, to, into) = (chooser::with_chips(Textarea::new(text), chooser), chooser.clone(), text.clone());
     let field = field.on_paste(move |item, window, cx| {
         let sources = if open { chooser::pasted(item) } else { Vec::new() };
-        let takes = !sources.is_empty();
+        if sources.is_empty() {
+            return looks::paste(&into, item, window, cx);
+        }
         // Later, because the text is busy with this key.
         let to = to.clone();
         window.defer(cx, move |window, cx| to.update(cx, |chooser, cx| chooser.add(sources, window, cx)));
-        takes
+        true
     });
     field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }

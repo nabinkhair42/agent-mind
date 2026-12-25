@@ -260,7 +260,7 @@ fn enlarge_sent(files: &Entity<Files>, backend: &Arc<Backend>, (message, ix): (i
 }
 
 /// The grey behind a file, as high as behind other code in a sentence, which is less than the line.
-fn chip(id: &'static str, icon: Icon, cx: &App) -> Stateful<Div> {
+pub fn chip(id: &'static str, icon: Icon, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     h_flex()
         .id(id)
@@ -278,7 +278,7 @@ fn chip(id: &'static str, icon: Icon, cx: &App) -> Stateful<Div> {
 }
 
 /// As high as the line, so that a file or a picture moves nothing around it.
-fn in_line(at: &InlineRenderContext, shown: impl IntoElement) -> Option<InlineElement> {
+pub fn in_line(at: &InlineRenderContext, shown: impl IntoElement) -> Option<InlineElement> {
     Some(InlineElement::new(div().h(at.line_height()).flex().items_center().text_size(at.font_size()).child(shown)))
 }
 

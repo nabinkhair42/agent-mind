@@ -97,5 +97,11 @@ Tried with made-up transcripts and stand-in agents on macOS only. That the mark 
 - [x] The menu of this computer says less: its name, the version and three commands
 - [x] General always has "Check for updates". Until there is a public release it says that there is none
 - [ ] A session whose folder is gone shows its commits instead of an error
+- [x] Finished sessions stand in the sidebar too, the row of the other projects moves to the end when opened, and the add-on's button stands at the right
+- [x] Files and sessions are chips in the prompt box and in the sent message, formats have their look, and pasted code becomes a block
+- [x] Buttons have the sizes of Tallwatch
+- [ ] Pictures and files can be put into the prompt box (`attachments`)
+- [ ] The model and its strength can be changed in an open session, with a second level in the menu (`models`)
+- [ ] Steps have plain names and open to their command and result (`remote-steps`)
 
 Linux is not tested for now. It must still build.

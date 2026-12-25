@@ -16,7 +16,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{AppMenuBar, ContextMenuExt as _, DropdownMenu as _, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Size, TitleBar, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -459,7 +459,7 @@ impl Sidebar {
         let laptop = move || Icon::new(assets::IconName::Laptop).with_size(theme::ICON).flex_none().text_color(quiet);
         let words = h_flex().w_full().min_w_0().gap(theme::CLOSE).child(laptop()).child(div().flex_1().min_w_0().truncate().child(name.clone()));
         let (this, title) = (cx.entity(), name.clone());
-        let user = Button::new("user").ghost().w_full().h(theme::NAV_ROW).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
+        let user = Button::new("user").ghost().w_full().h(theme::BUTTON).px(PAD + px(1.)).rounded(theme::RADIUS).accessibility_label(format!("{name}, menu")).child(words);
         let user = user.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
             let title = title.clone();
             let about = PopupMenuItem::element(move |_, cx| {
@@ -478,7 +478,7 @@ impl Sidebar {
                 .separator()
                 .item(item("Keyboard shortcuts", Icon::new(assets::IconName::Keyboard)).action(Box::new(Shortcuts)))
         });
-        let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").with_size(Size::Medium).tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
+        let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
         let settings = settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx));
         h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).child(self.update_button(cx))
     }
@@ -495,7 +495,7 @@ impl Sidebar {
             None => "Check for updates".into(),
         };
         let restart = ready.is_some();
-        let button = parts::icon("updates", Icon::new(assets::IconName::RefreshCw).text_color(quiet), words).with_size(Size::Medium).loading(running);
+        let button = parts::icon("updates", Icon::new(assets::IconName::RefreshCw).text_color(quiet), words).loading(running);
         let button = button.when(running, |button| button.icon(parts::spinner(theme::ICON, quiet))).on_click(move |_, window, cx| {
             let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(CheckForUpdates) };
             window.dispatch_action(act, cx)
