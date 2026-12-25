@@ -126,11 +126,12 @@ pub const NARROW_BOX: Pixels = px(480.);
 /// The corners of a menu, and of its rows, which stand 4 px inside.
 pub const MENU_RADIUS: Pixels = px(10.);
 pub const MENU_ROW_RADIUS: Pixels = px(6.);
-/// A list that floats above the composer: at most this high with eight rows, and this part of the window. Its heading,
-/// the menu of the button beside it, and a chosen file in the text.
-pub const CHOICES: Pixels = px(260.);
+/// A menu above its button: at most this high, and this part of the window.
+pub const CHOICES_MENU: Pixels = px(260.);
 pub const CHOICES_SHARE: f32 = 0.4;
-pub const CHOICES_HEADING: Pixels = px(34.);
+/// The list that floats above the composer has at most so many lines, each like a row of the search. The menu of the button
+/// beside it, and a chosen file in the text.
+pub const CHOICES: usize = 8;
 pub const ADD_MENU: Pixels = px(330.);
 pub const FILE_CHIP: Pixels = px(20.);
 /// What marks the selected row of a list.

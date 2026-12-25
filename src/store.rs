@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS source(
   size INTEGER NOT NULL DEFAULT -1, modified INTEGER NOT NULL DEFAULT 0,
   hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT, noted INTEGER NOT NULL DEFAULT 0,
   worktree TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS source_session ON source(session, path);
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Private too, see `steps`: that a session or a sub-agent thought, and when its turns ended. `text` says whether there is
@@ -591,7 +592,7 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         let new = indexes(&store);
-        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list");
+        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session");
         store
             .conn
             .execute_batch(

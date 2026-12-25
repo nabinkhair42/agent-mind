@@ -7,7 +7,7 @@ use agentmind::secrets::clean;
 pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
-use agentmind::team::from_computer;
+use agentmind::team::{from_computer, told_agent};
 pub use agentmind::turns::Rights;
 use agentmind::turns::Why;
 pub use agentmind::worktree::Worktree;
@@ -81,7 +81,7 @@ pub struct Session {
     pub project: String,
     /// Last activity, in seconds since 1970.
     pub at: i64,
-    /// Not known for a teammate's session that is not open.
+    /// Not known for a teammate's session that is not open, when an older AgentMind sent it.
     pub agent: Option<Agent>,
     /// The name of the teammate's computer it is on. None for this one.
     pub computer: Option<String>,
@@ -314,7 +314,8 @@ impl Graph {
         while let Some(row) = rows.next()? {
             let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
-            let used = Choice::from_body(&row.get::<_, String>(3)?);
+            let body: String = row.get(3)?;
+            let used = Choice::from_body(&body);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
                 Some((read, latest)) if *read == at => latest.clone(),
@@ -333,7 +334,7 @@ impl Graph {
                     project: project.clone(),
                     at,
                     computer: None,
-                    agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)),
+                    agent: open.and_then(|o| Agent::named(&o.agent)).or(source.map(|s| s.0)).or_else(|| told_agent(&body)),
                     state: match open.map(|o| o.busy) {
                         Some(Some(true)) => State::Working,
                         Some(Some(false)) => State::Ready,

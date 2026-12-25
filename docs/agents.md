@@ -291,7 +291,7 @@ AgentMind sends none yet. What each agent takes on the route that AgentMind uses
 
 ### A session named in a message
 
-A person can name another session with `@`. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, and the id for `read_session`. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
+A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, and the id for `read_session`. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
 

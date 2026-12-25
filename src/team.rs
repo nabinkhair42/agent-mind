@@ -5,6 +5,8 @@
 //! Projects with a git remote, and their files, are the same thing on every computer. They are never sent:
 //! a session names them, and their label and time follow from that, so nobody can rename or remove them.
 
+use crate::ingest::Agent;
+use crate::models::Choice;
 use crate::store::{LATEST_TIME, Store, index_later, index_now, put_edge, put_node};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::borrow::Cow;
@@ -143,6 +145,13 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     if first {
         // A graph from before it could be shared.
         tx.execute(&format!("INSERT INTO change(id) SELECT id FROM node WHERE {} ORDER BY rowid", ours("id")), [])?;
+    }
+    // Before it told the agent of a session, teammates saw it only while the session was open. So every session goes once more.
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('tells_agents', '1')", [])? == 1 {
+        tx.execute_batch(
+            "DELETE FROM change WHERE id GLOB 'session:[^@]*';
+             INSERT INTO change(id) SELECT id FROM node WHERE id GLOB 'session:[^@]*' ORDER BY rowid;",
+        )?;
     }
     tx.commit()
 }
@@ -396,7 +405,8 @@ impl Store {
         let mut found = stmt.query([after])?;
         let (mut bytes, mut count) = (0, 0);
         while let Some(r) = found.next()? {
-            let row = read_row(&tx, &r.get::<_, String>(1)?)?;
+            let mut row = read_row(&tx, &r.get::<_, String>(1)?)?;
+            tell_agent(&tx, &mut row)?;
             bytes += size(&row);
             count += 1;
             // The peer would skip anything else.
@@ -515,6 +525,23 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
         links.push(link);
     }
     Ok((id.into(), text, links))
+}
+
+/// Which agent a session has. Only the name of its transcript says that, and that stays here, so it goes along as the third
+/// line of the session's body, after the model and the effort.
+fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
+    let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
+    let path: Option<String> = tx.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?.query_row([session], |r| r.get(0)).optional()?;
+    if let Some(path) = path {
+        let Choice { model, effort } = Choice::from_body(body);
+        *body = [&model.unwrap_or_default(), &effort.unwrap_or_default(), Agent::of_source(&path).name()].join("\n");
+    }
+    Ok(())
+}
+
+/// The agent of a teammate's session, as `tell_agent` wrote it. None from an older AgentMind.
+pub fn told_agent(body: &str) -> Option<Agent> {
+    body.split('\n').nth(2).and_then(Agent::named)
 }
 
 /// Replaces what we had of this row. Returns by how many bytes the graph grew.
@@ -688,6 +715,26 @@ mod tests {
         assert_eq!(all(&b, EVERYTHING).len(), mine.len());
         assert_eq!(all(&b, "SELECT held || '' FROM computer WHERE id = 'a'"), ["0"]);
         b.conn.execute("INSERT INTO node_fts(node_fts, rank) VALUES ('integrity-check', 1)", []).unwrap();
+    }
+
+    #[test]
+    fn a_teammate_knows_the_agent_of_a_finished_session() {
+        let (mut a, mut b) = (store(), store());
+        write(&mut a, "hello", AT);
+        a.conn.execute_batch("UPDATE node SET body = 'gpt-6-sol' WHERE id = 'session:s'; INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('C:\\x\\rollout-1.jsonl', 0, 's', '', '', 0)").unwrap();
+        pull(&mut a, "a", &mut b);
+        let body = all(&b, "SELECT body FROM node WHERE id = 'session:@1/s'").remove(0);
+        assert_eq!((told_agent(&body), Choice::from_body(&body).model.as_deref()), (Some(Agent::Codex), Some("gpt-6-sol")));
+        assert_eq!(all(&a, "SELECT body FROM node WHERE id = 'session:s'"), ["gpt-6-sol"]);
+        // A graph whose sessions were already sent without it sends them once more, and only once.
+        let sent = a.changes(0).unwrap().cursor;
+        a.conn.execute_batch("DELETE FROM meta WHERE key = 'tells_agents'").unwrap();
+        prepare(&mut a.conn).unwrap();
+        assert_eq!(a.changes(sent).unwrap().rows.len(), 1);
+        let sent = a.changes(0).unwrap().cursor;
+        prepare(&mut a.conn).unwrap();
+        assert!(a.changes(sent).unwrap().rows.is_empty());
+        assert_eq!([told_agent("gpt-6-sol\nhigh"), told_agent("\n\nsomething")], [None, None]);
     }
 
     #[test]

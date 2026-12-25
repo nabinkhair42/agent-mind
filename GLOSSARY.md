@@ -54,7 +54,7 @@ The small part of AgentMind that a person adds to Claude Code with one click, so
 _Avoid_: Plugin, extension, mod
 
 **Mention**:
-A file or a session that a person names with `@` in a follow-up or a task. A session goes along as a short quote about it.
+A file that a person names with `@`, or a session with `#`, in a follow-up or a task. A session goes along as a short quote about it.
 _Avoid_: Tag, reference
 
 **Queue**:

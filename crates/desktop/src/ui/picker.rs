@@ -186,7 +186,7 @@ impl Picker {
             .track_focus(&list.focus_handle(cx))
             .trigger(button)
             .content(move |_, window, cx| {
-                let high = theme::CHOICES.min(window.viewport_size().height * theme::CHOICES_SHARE);
+                let high = theme::CHOICES_MENU.min(window.viewport_size().height * theme::CHOICES_SHARE);
                 let list = List::new(&list).max_h(high).p(theme::TIGHT).when_some(search, |list, words| list.search_placeholder(words));
                 floating(cx).w(width).ml(-ASIDE).child(list)
             })

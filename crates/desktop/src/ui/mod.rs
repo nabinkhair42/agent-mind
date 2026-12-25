@@ -3,6 +3,7 @@
 mod agent_menu;
 mod agents;
 mod board;
+mod command;
 mod commits;
 mod composer;
 mod files;
