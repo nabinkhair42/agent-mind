@@ -4,7 +4,7 @@ Reading transcripts, delivering follow-ups and team sync run in one engine, a li
 
 ## Consequences
 
-- A lock file lets only one engine run for each data folder. A second start of the window brings the first one to the front, or takes its place when it is newer ([decision 0008](0008-updates.md)). A second `agentmind run` says that AgentMind is already running.
+- A lock file lets only one engine run for each data folder. A second start of the window brings the first one to the front, or takes its place when it is newer ([decision 0008](0009-updates.md)). A second `agentmind run` says that AgentMind is already running.
 - Quitting the app stops the engine. Follow-ups wait in the queue, and the graph catches up at the next start.
 - Agents and the command line read the graph file directly, so they work without the engine.
 - The window calls the engine and nothing below it.

@@ -14,7 +14,7 @@ People run several agents at once, on several computers. They lose track of whic
 
 ## Features
 
-"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "In progress" means code is being written. "Planned" means nothing exists yet.
+"Built" means it runs and has passing tests. "Built on macOS" means it was also tried in the window on a Mac, with made-up sessions, and not on Windows. What was tried on Linux is under Platforms. "Planned" means nothing exists yet. The owner uses version 0.2.2 on a Mac and a Windows PC that share a team; what came after it was tried only with tests and made-up sessions.
 
 ### Board
 
@@ -34,12 +34,13 @@ People run several agents at once, on several computers. They lose track of whic
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. Not for a teammate's sessions, whose computer does not say it | Built |
 | Give a session a name of its own, on this computer only | Built on macOS |
-| Menus of the app: the menu bar of a Mac, and File, Edit, View and Help in the top row on Windows | Built on macOS; the Windows row was seen only on a Mac |
+| Menus of the app: the menu bar of a Mac, and File, Edit, View and Help in the top row on Windows | Built |
 | The version, in About, Settings and beside a connected computer that has an older one | Built on macOS |
 | A newer AgentMind takes the place of the one that runs | Built; tried on macOS. Version 0.1.0 from before 25 December 2026 does not know this and has to be quit by hand |
 | Finds, downloads and installs new versions by itself, signed | Built and tried on macOS with a local server and a key made for the test. Switched off until there is a public address and a key. Not built for Windows yet |
-| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; mark as unread, fork and opening it by keyboard were not looked at yet, showing the folder and VS Code were not tried |
-| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built, not looked at yet |
+| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; fork was tried with stand-in agents only |
+| One look for every menu, select and right-click menu: a card on a tray, and a light that slides from row to row | Built; looked at on macOS |
+| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built |
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Branch from one answer, and edit something the person wrote: both go on in a new session that ends there, for Claude Code, Codex and OpenCode, on this computer only | The engine is built; tried on macOS with the real programs, invented sessions and a stand-in for the model. Not tried on Windows. The window is built and was looked at on macOS with made-up sessions. In it, only an edit of the first message was sent, with a stand-in for Claude Code |
 | Continue in another agent: a new task in the same folder, with what the person asked, the last messages, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
@@ -87,9 +88,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | A follow-up waits until the session is free, and never interrupts it | Built |
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
-| Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
+| Change or remove a follow-up until it is sent; a click on it opens it in the prompt box. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
-| Send one waiting follow-up into the running turn of a Codex session that a terminal runs in Codex's shared server | Built in the engine, not yet in the window; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
 | A teammate's follow-up starts a finished session only where AgentMind knows that it then has no full access: in Claude Code, and in Codex when its rights are known. In OpenCode and Copilot never. The teammate's window says so before they write. A computer that the person called "My device" has none of these limits, and its prompts reach the agent as if typed there | Built; tested with stand-in agents |
 | A follow-up starts a finished Claude Code session again in the background, here or on a teammate's computer, in the mode it had last and never without any check. A teammate's goes on in the mode that asks, where it asked less | Built in the engine; tried with Claude Code 2.1.352 and a stand-in model on macOS |
@@ -99,7 +99,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it, and the box offers to open VS Code | Built |
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again. Signed in to another account with the agent's own program, the person clicks Continue and the same session goes on | Built; tested with made-up sessions, not with two real accounts |
-| Send one waiting follow-up into the running turn, for Claude Code, OpenCode and for Copilot in VS Code | Built; tried with stand-in models on macOS |
+| Send one waiting follow-up into the running turn, for Claude Code, OpenCode, Copilot in VS Code, and Codex in its shared server | Built; tried with stand-in models on macOS |
 | Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on, Codex in its shared server, OpenCode, and Copilot in VS Code. The queue then waits. An offline computer never gets it later | Built; tried with stand-ins only, and not looked at in the window |
 | Say that nobody knows what a session does while its agent does not answer | Built |
 | Show each step of a running Claude Code session within half a second of the transcript having it, also without the add-on. Claude Code writes an answer down only when it is complete, so a long thought shows late | Built; tried with made-up transcripts on macOS |
@@ -124,13 +124,13 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Bring the work of a worktree into the main checkout, all of it or nothing, and remove a worktree that AgentMind made after saying what would be lost | Built; tested with real git on macOS |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
-Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.
+Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. The owner sends follow-ups to real sessions of Claude Code by hand; no test does.
 
 ### Knowledge graph
 
 | Feature | Status |
 |---|---|
-| Reads Claude Code and Codex sessions, and picks up only what is new | Built |
+| Reads the sessions of every agent below, and picks up only what is new; Claude Code and Codex were the first | Built |
 | Stores messages, commits, edited files and the project of each session | Built |
 | A secret filter that everything passes through before it is stored, and that marks what it removed | Built |
 | Cleans an older graph again when the filter improves | Built |
@@ -151,21 +151,21 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 
 | Feature | Status |
 |---|---|
-| Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, tried only between two engines on one computer, also through a relay |
+| Computers in a team share the knowledge graph directly, encrypted between them, and find each other again after a restart, sleep or another network | Built, and used between a Mac and a Windows PC on one network. Through a relay it was tried only between two engines on one computer |
 | A computer joins with an invite that works once | Built, in Settings and for the command line |
-| Two computers on the same network find each other in two ways at once, and connect once a person typed the code of one on the other. It is enough when the firewall of one of them is open | Built, in Settings. Between a Mac and a PC the first version found nothing. This one connected once between Linux containers without a window: with multicast and broadcast blocked, with either firewall closed, with both closed, and with a second network. Not yet between the Mac and the PC |
+| Two computers on the same network find each other in two ways at once, and connect once a person typed the code of one on the other. It is enough when the firewall of one of them is open | Built, in Settings. Between a Mac and a PC the first version found nothing. This one connected once between Linux containers without a window: with multicast and broadcast blocked, with either firewall closed, with both closed, and with a second network. Since then a Mac and a PC share a team; which of the two ways found them was not written down |
 | List the computers of the team, and remove one | Built, in Settings and for the command line |
 | Disconnect a computer and reconnect it without an invite. Its sessions leave the board, the sidebar and the search on both sides, and come back | Built, in Settings; tried between engines on one computer, and the window with made-up data on macOS |
-| See, and send to, sessions on another computer | Built, tried only between two engines on one computer |
+| See, and send to, sessions on another computer | Built, and used between a Mac and a Windows PC |
 | Start a task on another computer | Built, tried only between two engines on one computer |
 | Learn that a follow-up failed later on another computer | Built; tried between two engines on one computer, and the window with made-up data on macOS |
 | Write follow-ups for a computer that is closed or asleep | Built in the engine: they wait for 7 days at most, and go out by themselves when it is back. The window takes new ones meanwhile, shows what waits and until when, and can change and remove it, on macOS. If the session was closed in that time, they start it again there, wait until it is open, or fail with the reason, depending on its agent and its rights. Tried between two engines on one computer |
 
 ## Platforms
 
-The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows. There, the command line also shared a team with a Mac program on the same computer. No real Windows computer has run it yet. iPhone and Android are on hold.
+The app is for macOS, Windows and Linux. On Linux, everything builds and all tests pass on Ubuntu 24.04. The window opens on X11 and Wayland, shows the board and a session in all three looks, and follows the desktop's setting. That was on virtual screens without a graphics card, on an ARM processor and with made-up sessions; no real Linux desktop has run it yet. For Windows, everything except the window compiles, and its tests pass in Wine, a stand-in for Windows. There, the command line also shared a team with a Mac program on the same computer. The owner runs the app on a Windows PC. iPhone and Android are on hold.
 
-`packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. `packaging/windows/on-mac.sh` makes a zip with the app for a test on Windows; nobody has seen its window on a real PC yet. The Linux package and the Windows installer are drafted and have not been built; `packaging/README.md` has the details.
+`packaging/macos/build.sh` makes a disk image with an app that opens from Finder, without a real signature. `packaging/windows/on-mac.sh` makes a zip with the app for Windows, without a signature. The Linux package and the Windows installer are drafted and have not been built; `packaging/README.md` has the details.
 
 ## Limits we accept
 
@@ -226,5 +226,13 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
 - [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)
+- [A task can run in a worktree that AgentMind makes](adr/0008-worktrees.md)
+- [AgentMind updates itself, from a list and packages that we sign](adr/0009-updates.md)
+- [The graph knows of a picture, but does not have it](adr/0010-pictures-of-a-person.md)
+- [A picture for an agent is copied, and the text names the copy](adr/0011-pictures-for-an-agent.md)
 - [A copy of a session answers another agent, and the graph when no copy can](adr/0012-ask-a-session.md)
+- [Pictures and files go to the one computer that a message is for](adr/0013-files-between-computers.md)
+- [A stop names one turn, and nobody keeps it for later](adr/0014-stop-one-turn.md)
+- [A branch and an edit go on in a copy, and the old session stays](adr/0015-a-copy-goes-on.md)
 - [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)
+- [A person says which other computers are theirs](adr/0017-my-other-computer.md)

@@ -32,6 +32,17 @@ flowchart LR
 | Window | `crates/desktop/` | the engine |
 | Command line | `crates/cli/` | the engine, and the graph for agents |
 
+The first line of every source file says what it holds. A large part is one file with a folder of the same name beside it, and tests of some length are in a `tests.rs` there:
+
+| File | Its folder has |
+|---|---|
+| `src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, and what the rows of each agent say |
+| `src/store.rs`, the graph | the upgrade of an older graph |
+| `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent |
+| `crates/engine/src/app.rs`, all that the window can ask | changes, conversations, follow-ups, devices, and new tasks |
+| `crates/sync/src/questions.rs` | what a computer can ask another, and what it answers |
+| `crates/desktop/src/ui/` | one file for each page and shared part; `popup.rs` is every menu, `parts.rs` the buttons and badges, `panel.rs` the cards |
+
 The library in `src/` must not depend on the other parts. The command line is a separate crate for that reason: it needs both the graph and the follow-ups.
 
 ## Knowledge graph
@@ -62,7 +73,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 
 ## Engine
 
-- **One for each data folder.** A lock file keeps a second one from starting. A newer window asks the engine that runs to end, through `start.version` in the private data folder, and takes its place: `crates/engine/src/start.rs`. An older one never does. [Decision 0008](adr/0008-updates.md) has this and how AgentMind updates itself.
+- **One for each data folder.** A lock file keeps a second one from starting. A newer window asks the engine that runs to end, through `start.version` in the private data folder, and takes its place: `crates/engine/src/start.rs`. An older one never does. [Decision 0009](adr/0009-updates.md) has this and how AgentMind updates itself.
 - **It runs without a window.** On a Mac it keeps running when the window is closed, and the Dock opens the window again. On Windows it goes on behind an icon beside the clock (`ui/tray.rs`), which opens the window and quits; without that icon closing the window quits. On Linux there is not always a way back to the window, so closing it quits. On every system, `agentmind run` starts it alone. [Decision 0005](adr/0005-one-engine.md) has the reason.
 - **The parts fail separately.** Reading, watching agents, sending follow-ups and team sync each have their own thread and their own connection to the graph, and start again after a failure. Every agent has two of its own, one that watches and one that sends, so one that is slow or silent holds up no other.
 - **What an agent does right now never gets into the graph.** `App::follow` in `crates/engine/src/live.rs` follows one open page on a thread of its own and tells the window each new picture: the thought, the step, the unfinished words and since when. It ends when the window drops what it got. So search and MCP see only what was said to its end. A page of a teammate's session or sub-agent is followed on the computer where the agent runs (`follow_here`): one question stays open, and each answer has only the steps that are new, at most four times a second and none while nothing changes. Both sides forget it when the page closes.
@@ -120,7 +131,7 @@ The window's thread only draws. It asks the engine in the background and gets fi
 - **A file from a teammate's computer** has a size, an id and a name that are checked in `src/attached.rs`. It is written only into the folder for that sender, under a name that we choose, without the right to be executed, and AgentMind never opens it, except a picture to show it, with the limits below.
 - **A link or a path in a conversation** was written by an agent. Nothing starts before the pointer has rested on it. Then the exact address of a pull request or an issue on github.com starts `gh` with the person's own login, and `curl` for the author's picture. Any other `https` link starts `curl` for the icon of its site, once until AgentMind is closed: only `/favicon.ico` of a public name is asked for, never the rest of the address, and never a number, a port or a name of the own network. The site then knows that somebody at this internet address looked at a link to it. `crates/messaging/src/github.rs` builds all three addresses again from checked parts. An answer about a pull request counts for a minute. A path is read or opened only when it really lies below the session's folder, also after following links, and never through a shell: `crates/desktop/src/files.rs`. The tab Files reads through the same check. The text of a file goes through the filter for secrets, and its hidden characters are made visible, as in a diff; it is never stored. A picture is read with limits on its file, its sides and its memory. Nothing is loaded for a picture on the network.
 - **A project folder** can hold git settings that run programs. Switch those off for every git command.
-- **Another computer in the team** may ask only for one of this computer's own sessions, sub-agents and messages by name, never for a folder or file path of its choice. What it gets of thoughts and steps is cleaned here before it leaves, and cleaned and cut to size again where it arrives. A new task can only start in a folder that this computer offered, and only for such a folder does it list the files, by name and without what git ignores.
+- **Another computer in the team** may ask only for one of this computer's own sessions, sub-agents and messages by name, never for a folder or file path of its choice. The one exception is a computer that the person here called "My device": it may read the files below the folder of a session, through the same check as the tab Files. What it gets of thoughts and steps is cleaned here before it leaves, and cleaned and cut to size again where it arrives. A new task can only start in a folder that this computer offered, and only for such a folder does it list the files, by name and without what git ignores.
 - **Secrets** pass through the filter before text is stored, shown or shared.
 
 ## Data on disk

@@ -19,8 +19,9 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## What the owner wants
 
-- **The Mac app first**, so that they can look at it and ask for changes. The engine it needs is finished.
-- **No packages until the owner approves the interface.** It has to look exactly as they want first. The owner gets a package for their own Mac when they ask.
+- **Mac and Windows first.** They use the app on both and report what they see. Fix that before anything new. Linux has to build.
+- **A new version only when every branch is merged and checked.** The owner gets the Mac and the Windows package together, with a short list of what to try, and tests by hand.
+- **Every plan is checked against the first day.** Agents that ask each other and give each other work are the core.
 - **The prompt box is the most important component**, in the owner's words. It goes before other parts of the window.
 - **Codex is the reference for the interface and for how it behaves**, in light, dark and system looks. When a decision about either is open, look at what Codex does and build that, without asking. The board stays the first screen.
 - **No lag.** Speed is a feature, and the targets on the product page are real requirements.
@@ -40,10 +41,9 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Joining the parts
 
-Several parts are often written at the same time, each on a branch of its own. The to-do list names each branch, how far it is, and how it gets into `main`; the session that keeps that list also talks with the owner. Issue 06 joined the first parts.
+Several parts are often written at the same time, each on a branch of its own. The to-do list names each branch, how far it is, and how it gets into `main`; the session that keeps that list also talks with the owner. Work goes first into the branch `next`. When all tests pass there together, the lint is clean and the window was looked at in both looks, it goes into `main`.
 
-1. **Try a team on two real computers**, also through a relay (issue 05). [The first test](first-team-test.md) is ready for a Mac and a Windows PC.
-2. **Run all tests together**, then apply one formatting style in a commit of its own.
+Still to do for the team: try it through a relay, between two houses (issue 05). [The first test](first-team-test.md) has the steps.
 
 ## On hold: iPhone and Android
 
