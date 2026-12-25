@@ -416,13 +416,13 @@ mod tests {
             assert_eq!((with(words, &[]), taken(words)), (words.into(), (words.into(), vec![])));
         }
         // Two drafts that were joined, and words that came below.
-        let joined = format!("{}\n\n{}\n\nEnd", with("One", &[a.clone()]), with("Two", &[b.clone()]));
+        let joined = format!("{}\n\n{}\n\nEnd", with("One", std::slice::from_ref(&a)), with("Two", std::slice::from_ref(&b)));
         assert_eq!(taken(&joined), ("One\n\nTwo\n\nEnd".into(), vec![a.clone(), b.clone()]));
-        assert_eq!(taken(&format!("{}\n\nEnd", with("", &[a.clone()]))).0, "End");
+        assert_eq!(taken(&format!("{}\n\nEnd", with("", std::slice::from_ref(&a)))).0, "End");
         assert_eq!(noted(&joined), "[Picture]\n[Picture]\nOne\n\nTwo\n\nEnd");
-        assert_eq!([noted("Picture: /made/up.png"), noted(&with("[Picture]\nWhy?", &[a.clone()]))], ["Picture: /made/up.png", "[Picture]\n[Picture]\nWhy?"]);
-        let secret = with("password=zebrafish1", &[a.clone()]);
-        assert_eq!(cleaned(&secret), with("password=[secret removed: password]", &[a.clone()]));
+        assert_eq!([noted("Picture: /made/up.png"), noted(&with("[Picture]\nWhy?", std::slice::from_ref(&a)))], ["Picture: /made/up.png", "[Picture]\n[Picture]\nWhy?"]);
+        let secret = with("password=zebrafish1", std::slice::from_ref(&a));
+        assert_eq!(cleaned(&secret), with("password=[secret removed: password]", std::slice::from_ref(&a)));
         assert_eq!(cleaned(&joined), joined);
         let read = format!("Read {}, then went on", b.replace("made up", "me"));
         assert_eq!(crate::secrets::clean(&read), "Read a picture, then went on");

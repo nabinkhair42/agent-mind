@@ -428,7 +428,7 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                let picture = Row::Add(Add::Picture, self.away().then(|| pictures::ONLY_HERE.into()));
+                let picture = Row::Add(Add::Picture, self.away().then(|| "Only this computer".into()));
                 vec![picture, Row::Add(Add::File, None), Row::Add(Add::Session, none), Row::Add(Add::Command, self.no_commands())]
             }
             Some(Open::Fitting(Asks::File, _, words)) => {

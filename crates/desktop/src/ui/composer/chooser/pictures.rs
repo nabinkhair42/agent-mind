@@ -22,7 +22,7 @@ const SAID: Duration = Duration::from_secs(6);
 /// The longest side of a small one in memory. It fills its place also when it is not square.
 const SMALL: u32 = 240;
 /// The files of this computer are not on the others.
-pub(super) const ONLY_HERE: &str = "Only works on this computer";
+const ONLY_HERE: &str = "Only works on this computer";
 
 pub enum Source {
     Path(PathBuf),
