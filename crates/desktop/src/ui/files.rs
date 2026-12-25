@@ -1,0 +1,402 @@
+//! The files and pictures that an agent names in its text. Only what lies below the session's folder on this computer is
+//! ever read or opened, and nothing is fetched from the network.
+
+use super::{folder, secret};
+use crate::theme;
+use agentmind_desktop::app::shown_path;
+use agentmind_desktop::files::{self, Kind, Named};
+use agentmind_desktop::pictures;
+use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// So many pictures stay in memory, and more only while they are on the screen.
+const KEPT: usize = 12;
+/// What is on the screen was drawn within this time of anything new.
+const DRAWN: Duration = Duration::from_secs(1);
+/// The longest side of a picture in memory.
+const LONGEST: u32 = 1600;
+
+/// Someone wants to see what became of a file that the session changed.
+pub struct ShowChanged(pub String);
+
+/// A picture was read, so its text has another height.
+pub struct PictureRead;
+
+/// What the texts of the open session can name.
+#[derive(Default)]
+pub struct Files {
+    /// None for a session on another computer, whose files are not here.
+    folder: Option<PathBuf>,
+    /// What the session changed, as the graph names it.
+    changed: Vec<String>,
+    /// What the pointer was on, and whether it is there.
+    there: HashMap<String, bool>,
+    /// None while it is read, and for good when it cannot be shown.
+    pictures: HashMap<String, Option<Picture>>,
+}
+
+struct Picture {
+    size: Size<Pixels>,
+    /// None when others took its place.
+    image: Option<Arc<RenderImage>>,
+    drawn: Instant,
+}
+
+impl EventEmitter<ShowChanged> for Files {}
+impl EventEmitter<PictureRead> for Files {}
+
+impl Files {
+    pub fn open(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        for picture in self.pictures.drain().filter_map(|(_, picture)| picture?.image) {
+            cx.drop_image(picture, None);
+        }
+        *self = Self { folder, ..Self::default() };
+    }
+
+    pub fn changed(&mut self, files: &[String]) {
+        self.changed = files.to_vec();
+    }
+
+    fn changes_of(&self, path: &str) -> Option<&String> {
+        files::among(&self.changed, Some(self.folder.as_deref()?), path)
+    }
+
+    fn opens(&self, path: &str) -> bool {
+        self.changes_of(path).is_some() || self.there.get(path) == Some(&true)
+    }
+
+    /// What a click does, in words.
+    fn says(&self, path: &str) -> String {
+        match self.there.get(path) {
+            _ if self.folder.is_none() => "On another computer".into(),
+            _ if self.changes_of(path).is_some() => "Show its changes".into(),
+            Some(true) if folder::has_code() => "Open in VS Code".into(),
+            Some(true) => format!("Show in {}", folder::FILES),
+            Some(false) => "Not in the folder of this session".into(),
+            None => String::new(),
+        }
+    }
+
+    /// The pointer came to it.
+    fn look(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let (of, asked) = (folder.clone(), path.clone());
+            let there = cx.background_spawn(async move { files::find(&of, &asked).is_some() }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.folder == Some(folder) && this.there.insert(path, there) != Some(there) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn go(&mut self, named: &Named, window: &Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.changes_of(&named.path).cloned() {
+            return cx.emit(ShowChanged(path));
+        }
+        let (Some(folder), path, line) = (self.folder.clone(), named.path.clone(), named.line) else { return };
+        cx.spawn_in(window, async move |_, cx| {
+            if let Some(file) = cx.background_spawn(async move { files::find(&folder, &path) }).await {
+                let _ = cx.update(|window, cx| folder::open_file(file, line, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Reads a picture that will soon be on the screen.
+    pub fn prepare(&mut self, url: &str, cx: &mut Context<Self>) {
+        if !self.pictures.contains_key(url) {
+            self.read(url, cx);
+        }
+    }
+
+    fn read(&mut self, url: &str, cx: &mut Context<Self>) {
+        let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
+        let (Some(folder), Some(named)) = (self.folder.clone(), named) else { return };
+        let (url, asked) = (url.to_string(), Instant::now());
+        self.pictures.entry(url.clone()).or_default();
+        cx.spawn(async move |this, cx| {
+            let of = folder.clone();
+            let image = cx.background_spawn(async move { pictures::read(&files::find(&of, &named.path)?, LONGEST) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(image) = image.filter(|_| this.folder == Some(folder)) else { return };
+                let size = image.size(0).map(|side| px(side.0 as f32));
+                this.pictures.insert(url, Some(Picture { size, image: Some(image), drawn: asked }));
+                this.forget(asked, cx);
+                cx.emit(PictureRead);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lets go of the picture that was not drawn for the longest time, when there are too many.
+    fn forget(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let mut held: Vec<&mut Picture> = self.pictures.values_mut().flatten().filter(|picture| picture.image.is_some()).collect();
+        if held.len() > KEPT
+            && let Some(oldest) = held.iter_mut().min_by_key(|picture| picture.drawn).filter(|oldest| oldest.drawn + DRAWN < now)
+            && let Some(image) = oldest.image.take()
+        {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// The size of a picture that can be shown, and itself once it was read.
+    fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<(Size<Pixels>, Option<Arc<RenderImage>>)> {
+        let known = self.pictures.get_mut(url).map(|picture| {
+            picture.as_mut().map(|picture| {
+                let away = picture.image.is_none() && picture.drawn + DRAWN < Instant::now();
+                picture.drawn = Instant::now();
+                (picture.size, picture.image.clone(), away)
+            })
+        });
+        if known.is_none() || matches!(known, Some(Some((_, _, true)))) {
+            self.read(url, cx);
+        }
+        known.flatten().map(|(size, image, _)| (size, image))
+    }
+}
+
+/// The grey behind a file, as high as behind other code in a sentence, which is less than the line.
+fn chip(id: &'static str, icon: Icon, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    h_flex()
+        .id(id)
+        .h(theme::APART)
+        .max_w(theme::STEP_NAME)
+        .line_height(theme::APART)
+        .px(theme::TIGHT)
+        .gap(theme::TIGHT)
+        .rounded(px(5.))
+        .bg(theme.sidebar_accent)
+        .font_family(theme.mono_font_family.clone())
+        .text_size(theme.mono_font_size)
+        .text_color(theme.muted_foreground)
+        .child(icon.with_size(theme::MARK).flex_none())
+}
+
+/// As high as the line, so that a file or a picture moves nothing around it.
+fn in_line(at: &InlineRenderContext, shown: impl IntoElement) -> Option<InlineElement> {
+    Some(InlineElement::new(div().h(at.line_height()).flex().items_center().text_size(at.font_size()).child(shown)))
+}
+
+/// The whole path or address, and what a click does.
+fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let whole = SharedString::from(whole);
+    move |window, cx| {
+        let (whole, says) = (whole.clone(), says(cx));
+        let tip = Tooltip::element(move |_, cx| {
+            let quiet = cx.theme().muted_foreground;
+            v_flex().max_w(theme::DIALOG_WIDTH).child(whole.clone()).when(!says.is_empty(), |d| d.child(div().text_color(quiet).child(says.clone())))
+        });
+        tip.build(window, cx)
+    }
+}
+
+/// `src/cart.rs:42` in a sentence, and a Markdown link to a file.
+#[derive(Clone)]
+pub struct InFile(pub Entity<Files>);
+
+struct FileNode {
+    named: Named,
+    /// What a link says in place of the path.
+    label: Option<String>,
+}
+
+impl MarkdownPlugin for InFile {
+    fn name(&self) -> &str {
+        "file"
+    }
+
+    fn parse(&self, node: &Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let (named, text) = match node {
+            Node::InlineCode(code) => (files::named(&code.value)?, code.value.clone()),
+            Node::Link(link) => (files::linked(&link.url)?, node.to_string()),
+            _ => return None,
+        };
+        let same = text.is_empty() || files::named(&text).is_some_and(|said| said.parts().1 == named.parts().1);
+        let label = (!same).then(|| text.clone());
+        let text = if text.is_empty() { named.path.clone() } else { text };
+        Some(MarkdownNode::new("file", FileNode { named, label }).text(text))
+    }
+
+    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+        let FileNode { named, label } = node.data()?;
+        let (theme, opens) = (cx.theme(), self.0.read(cx).opens(&named.path));
+        let icon = match named.kind {
+            Kind::Code => Icon::new(assets::IconName::FileCode),
+            Kind::Data => Icon::new(assets::IconName::FileBraces),
+            Kind::Text => Icon::new(assets::IconName::FileText),
+            Kind::Picture => Icon::new(assets::IconName::Image),
+        };
+        let shown = shown_path(&named.path);
+        let (folder, name) = shown.split_at(shown.len() - named.parts().1.len().min(shown.len()));
+        let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
+        // A long folder is cut before the name of the file.
+        let folder = (label.is_none() && !folder.is_empty()).then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
+        let line = named.line.filter(|_| label.is_none()).map(|line| div().flex_none().child(format!(":{line}")));
+        let whole = named.line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
+        let (look, says, go) = (self.0.clone(), self.0.clone(), self.0.clone());
+        let (path, asked, named) = (named.path.clone(), named.path.clone(), named.clone());
+        let chip = chip("file", icon, cx)
+            // Words are no code.
+            .when(label.is_some(), |d| d.font_family(theme.font_family.clone()).text_size(theme::BODY))
+            .role(Role::Link)
+            .aria_label(whole.clone())
+            .child(h_flex().min_w_0().children(folder).child(name).children(line))
+            .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(theme.sidebar_accent.blend(theme.list_hover))))
+            .on_hover(move |on, _, cx| if *on { look.update(cx, |files, cx| files.look(path.clone(), cx)) })
+            .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
+            .on_click(move |_, window, cx| go.update(cx, |files, cx| files.go(&named, window, cx)))
+            .test_support();
+        in_line(at, chip)
+    }
+}
+
+/// A picture that the agent wrote into its text: alone in a paragraph, where it is shown, or inside a sentence.
+#[derive(Clone)]
+pub struct InPicture {
+    pub files: Entity<Files>,
+    pub alone: bool,
+}
+
+#[derive(Clone)]
+struct PictureNode {
+    url: String,
+    alt: String,
+}
+
+impl PictureNode {
+    fn of(node: &Node) -> Option<Self> {
+        match node {
+            Node::Image(image) => Some(Self { url: image.url.clone(), alt: image.alt.clone() }),
+            Node::ImageReference(image) => Some(Self { url: String::new(), alt: image.alt.clone() }),
+            Node::Html(html) => {
+                let tag = html.value.trim().strip_prefix("<img")?.strip_suffix('>')?;
+                let said = |name: &str| {
+                    let rest = tag.split_once(&format!(" {name}="))?.1;
+                    let quote = rest.chars().next().filter(|c| "\"'".contains(*c))?;
+                    Some(rest[1..].split_once(quote)?.0.to_string())
+                };
+                (!tag.contains('<')).then(|| Self { url: said("src").unwrap_or_default(), alt: said("alt").unwrap_or_default() })
+            }
+            _ => None,
+        }
+    }
+
+    fn name(&self) -> String {
+        let last = || self.url.split(['?', '#']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
+        let name = if self.alt.trim().is_empty() { last() } else { &self.alt };
+        if name.is_empty() { "Picture".into() } else { shown_path(name) }
+    }
+
+    /// In place of a picture that is not shown.
+    fn chip(&self, cx: &App) -> Stateful<Div> {
+        let (url, web) = (self.url.clone(), super::links::is_web(&self.url));
+        let chip = chip("picture", Icon::new(assets::IconName::Image), cx).role(Role::Image).aria_label(self.name()).child(div().min_w_0().child(secret::line("alt", &self.name(), cx)));
+        let chip = chip.when(!url.is_empty(), |d| d.tooltip(tip(shown_path(&url), move |_| if web { "Not loaded. Open it in the browser".into() } else { String::new() })));
+        chip.when(web, |d| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
+    }
+
+    fn show(&self, files: &Entity<Files>, cx: &mut App) -> AnyElement {
+        let Some((size, image)) = files.update(cx, |files, cx| files.picture(&self.url, cx)) else {
+            return div().flex().child(self.chip(cx)).into_any_element();
+        };
+        let fits = fit(size, Size { width: theme::MEASURE, height: theme::PICTURE });
+        let name = SharedString::from(self.name());
+        let place = div().id(ElementId::Name(self.url.clone().into())).role(Role::Image).aria_label(name.clone()).rounded(theme::SURFACE_RADIUS).test_support();
+        // It keeps its shape where the text is narrower.
+        let place = place.w(fits.width).max_w_full().aspect_ratio(size.width / size.height);
+        let Some(image) = image else { return place.bg(cx.theme().muted).into_any_element() };
+        let larger = image.clone();
+        let place = place.cursor_pointer().on_click(move |_, window, cx| enlarge(larger.clone(), size, name.clone(), window, cx));
+        place.child(img(image).size_full().rounded(theme::SURFACE_RADIUS)).into_any_element()
+    }
+}
+
+/// As large as it is, or as the room allows.
+fn fit(size: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
+    let part = (room.width / size.width).min(room.height / size.height).min(1.);
+    size.map(|side| side * part)
+}
+
+fn enlarge(image: Arc<RenderImage>, size: Size<Pixels>, name: SharedString, window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, move |dialog, window, _| {
+        let around = theme::HEADER * 2.;
+        let fits = fit(size, window.viewport_size().map(|side| (side - around).max(px(1.))));
+        let shown = div().id("larger").role(Role::Image).aria_label(name.clone()).w(fits.width).h(fits.height).child(img(image.clone()).size_full().rounded(theme::SURFACE_RADIUS));
+        dialog.w(fits.width).p_0().border_0().rounded(theme::SURFACE_RADIUS).centered().close_button(false).child(shown.on_click(|_, window, cx| window.close_dialog(cx)))
+    });
+}
+
+impl MarkdownPlugin for InPicture {
+    fn is_block(&self) -> bool {
+        self.alone
+    }
+
+    fn name(&self) -> &str {
+        if self.alone { "picture" } else { "picture-in-line" }
+    }
+
+    fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let found = match node {
+            Node::Paragraph(paragraph) if self.alone => {
+                let blank = |node: &&Node| matches!(node, Node::Break(_)) || matches!(node, Node::Text(text) if text.value.trim().is_empty());
+                paragraph.children.iter().filter(|node| !blank(node)).map(PictureNode::of).collect::<Option<Vec<_>>>()?
+            }
+            node => vec![PictureNode::of(node)?],
+        };
+        let source = cx.node_source(node).unwrap_or_default().to_string();
+        let label = found.iter().map(PictureNode::name).collect::<Vec<_>>().join(", ");
+        (!found.is_empty()).then(|| MarkdownNode::new(self.name().to_string(), found).text(source).accessibility_label(label))
+    }
+
+    fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let found = node.data::<Vec<PictureNode>>().cloned().unwrap_or_default();
+        v_flex().w_full().items_start().gap(theme::CLOSE).children(found.iter().map(|picture| picture.show(&self.files, cx)).collect::<Vec<_>>())
+    }
+
+    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+        in_line(at, node.data::<Vec<PictureNode>>()?.first()?.chip(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn only_pictures_below_the_folder_are_shown(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-shown-{}", std::process::id()));
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        for at in [root.join("out.png"), folder.join("in.png")] {
+            image::RgbaImage::new(40, 20).save(at).unwrap();
+        }
+        let files = cx.update(|cx| cx.new(|_| Files::default()));
+        let mut shown = |folder: Option<PathBuf>, url: &str| {
+            files.update(cx, |files, cx| {
+                files.open(folder, cx);
+                files.prepare(url, cx);
+            });
+            cx.run_until_parked();
+            files.update(cx, |files, cx| files.picture(url, cx).map(|(size, _)| size))
+        };
+        assert_eq!(shown(Some(folder.clone()), "in.png"), Some(size(px(40.), px(20.))));
+        assert_eq!(shown(None, "in.png"), None, "on another computer");
+        for url in ["../out.png", "https://a.example/in.png", "file:///in.png", "data:image/png;base64,AA==", "none.png"] {
+            assert_eq!(shown(Some(folder.clone()), url), None, "{url}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

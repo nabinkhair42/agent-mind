@@ -2,6 +2,7 @@
 
 use super::parts::{Toast, Tone};
 use gpui_kit::*;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -27,7 +28,7 @@ pub fn show(folder: PathBuf, window: &Window, cx: &App) {
     window.spawn(cx, async move |cx| {
         let asked = folder.clone();
         if !cx.background_spawn(async move { is_there(&asked) }).await {
-            failed(GONE.into(), cx);
+            failed("The folder cannot be opened", GONE.into(), cx);
         } else {
             // Windows finds nothing by a path with `/` in it.
             let folder: PathBuf = folder.components().collect();
@@ -41,10 +42,10 @@ pub fn show(folder: PathBuf, window: &Window, cx: &App) {
     .detach();
 }
 
-const GONE: &str = "It was moved or deleted.";
+const GONE: &str = "The folder was moved or deleted.";
 
-fn failed(why: String, cx: &mut AsyncWindowContext) {
-    let _ = cx.update(|window, cx| Toast::new("folder", Tone::Bad, "The folder cannot be opened").about(why).show(window, cx));
+fn failed(title: &'static str, why: String, cx: &mut AsyncWindowContext) {
+    let _ = cx.update(|window, cx| Toast::new("folder", Tone::Bad, title).about(why).show(window, cx));
 }
 
 /// Looks for VS Code. Reads the disk, so not on the window's thread.
@@ -72,19 +73,39 @@ pub fn has_code() -> bool {
 
 /// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last one.
 pub fn open_in_code(folder: PathBuf, window: &Window, cx: &App) {
+    start_code(move || is_there(&folder).then(|| ["--new-window".into(), folder.into()]), window, cx);
+}
+
+/// Opens a file in VS Code at a line, or marks it in the file manager. Never with the program it belongs to, which could
+/// run it. Whether it may be opened was decided before.
+pub fn open_file(file: PathBuf, line: Option<u32>, window: &Window, cx: &App) {
+    // Windows wants its own separators.
+    let file: PathBuf = file.components().collect();
+    if !has_code() {
+        return cx.reveal_path(&file);
+    }
+    let mut place = file.into_os_string();
+    place.push(format!(":{}", line.unwrap_or(1)));
+    start_code(move || Some(["--goto".into(), place]), window, cx);
+}
+
+/// `with` can read the disk, and finds nothing when the folder is gone.
+fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static, window: &Window, cx: &App) {
     let Some(Some(code)) = CODE.get() else { return };
     let (tell, told) = async_channel::bounded(1);
     // A thread of its own, because it waits until the program has ended.
     std::thread::spawn(move || {
-        // Set by a VS Code that started AgentMind, it makes the next one run the folder as a program.
-        let run = || Command::new(code).arg("--new-window").arg(&folder).env_remove("ELECTRON_RUN_AS_NODE").status();
-        let why = if is_there(&folder) { run().err().map(|e| format!("VS Code did not start: {e}")) } else { Some(GONE.into()) };
+        let why = match with() {
+            // Set by a VS Code that started AgentMind, it makes the next one run what it is given as a program.
+            Some(with) => Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status().err().map(|e| e.to_string()),
+            None => Some(GONE.into()),
+        };
         why.map(|why| tell.send_blocking(why))
     });
     window
         .spawn(cx, async move |cx| {
             if let Ok(why) = told.recv().await {
-                failed(why, cx);
+                failed("VS Code did not open", why, cx);
             }
         })
         .detach();

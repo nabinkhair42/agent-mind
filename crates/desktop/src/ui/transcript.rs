@@ -1,10 +1,13 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
+use super::files::PictureRead;
+use super::links::Rich;
 use super::{Shared, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::{Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
+use agentmind_desktop::files::pictures;
 use agentmind_desktop::graph::{Kind, Page, Place, Step};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::words;
@@ -162,6 +165,8 @@ impl Drawn {
 
 pub struct Transcript {
     shared: Shared,
+    /// The links, files and pictures in the texts.
+    rich: Rich,
     session: Option<String>,
     agent: &'static str,
     /// Who wrote the prompts of a sub-agent. None for a session, where the person did.
@@ -185,7 +190,7 @@ pub struct Transcript {
     texts: HashMap<(i64, usize), Ready>,
     /// New messages were announced while a page was being read.
     again: bool,
-    _watch: Subscription,
+    _watch: [Subscription; 3],
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
@@ -193,14 +198,17 @@ impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
     /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
-    pub fn new(shared: Shared, side: ListAlignment, cx: &mut Context<Self>) -> Self {
+    pub fn new(shared: Shared, rich: Rich, side: ListAlignment, cx: &mut Context<Self>) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(side));
         let watch = cx.observe(&scroller, |this, _, cx| {
             this.fill(cx);
             cx.notify();
         });
+        let files = cx.observe(&rich.files, |_, _, cx| cx.notify());
+        let pictures = cx.subscribe(&rich.files, |this, _, _: &PictureRead, cx| this.picture_was_read(cx));
         Self {
             shared,
+            rich,
             session: None,
             agent: "Agent",
             lead: None,
@@ -217,7 +225,7 @@ impl Transcript {
             lives: false,
             texts: HashMap::new(),
             again: false,
-            _watch: watch,
+            _watch: [watch, files, pictures],
         }
     }
 
@@ -440,7 +448,10 @@ impl Transcript {
                     ready.body = body;
                 }
                 None => {
-                    let text = cx.new(|cx| TextViewState::markdown(&body, cx));
+                    for url in pictures(&body) {
+                        self.rich.files.update(cx, |files, cx| files.prepare(url, cx));
+                    }
+                    let text = cx.new(|cx| TextViewState::markdown(&body, cx).hit_testable(true));
                     let wait = text.read(cx).is_parsing().then(|| cx.observe(&text, move |this, text, cx| this.was_read(id, &text, cx)));
                     self.texts.insert(id, Ready { body, text, _wait: wait });
                 }
@@ -452,6 +463,16 @@ impl Transcript {
     fn was_read(&mut self, id: (i64, usize), text: &Entity<TextViewState>, cx: &mut Context<Self>) {
         let Some(ready) = self.texts.get_mut(&id).filter(|_| !text.read(cx).is_parsing()) else { return };
         ready._wait = None;
+        self.measure(id, cx);
+    }
+
+    /// The same for the pictures in the texts.
+    fn picture_was_read(&mut self, cx: &mut Context<Self>) {
+        let with: Vec<_> = self.texts.iter().filter(|(_, ready)| ready.body.contains("![")).map(|(id, _)| *id).collect();
+        with.into_iter().for_each(|id| self.measure(id, cx));
+    }
+
+    fn measure(&mut self, id: (i64, usize), cx: &mut Context<Self>) {
         let Some(ix) = self.rows.iter().position(|row| row.id() == id) else { return };
         if !self.drawn.borrow().rows.iter().any(|(drawn, _)| *drawn == ix) {
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
@@ -742,7 +763,7 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
         }
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {
-            let text = prose(text_of(row, view, cx), cx);
+            let text = text_of(row, view, cx);
             place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).line_height(relative(theme::READING_LINES)).child(text))
         }
         What::Step(step) => {
@@ -810,15 +831,18 @@ fn icon(step: &Shown) -> Icon {
 /// The text of a row, which is ready near the view.
 fn text_of(row: &Row, view: &Entity<Transcript>, cx: &App) -> TextView {
     match view.read(cx).texts.get(&row.id()) {
-        Some(ready) => TextView::new(&ready.text),
-        None => TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()),
+        Some(ready) => prose(TextView::new(&ready.text), Some((ready.text.clone(), ready.body.clone())), view, cx),
+        None => prose(TextView::markdown(ElementId::from(format!("text-{}-{}", row.id().0, row.id().1)), row.body.clone()), None, view, cx),
     }
 }
 
-/// Markdown as the conversation shows it.
-pub fn prose(text: TextView, cx: &App) -> TextView {
+/// Markdown as the conversation shows it. `from` is the state and the source of a text that is ready.
+pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>, view: &Entity<Transcript>, cx: &App) -> TextView {
     let theme = cx.theme();
-    text
+    let mut wide = StyleRefinement::default();
+    // One that is too wide scrolls in itself, after its cells have wrapped.
+    wide.overflow.x = Some(Overflow::Scroll);
+    let text = text
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -827,7 +851,7 @@ pub fn prose(text: TextView, cx: &App) -> TextView {
             TextViewStyle::default()
                 .code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS))
                 // A table is its rows, with one hardly visible line between them.
-                .table(StyleRefinement::default().border_0().rounded(px(0.)).bg(transparent_black()))
+                .table(wide.font_features(theme::numbers()).border_0().rounded(px(0.)).bg(transparent_black()))
                 .table_head(StyleRefinement::default().bg(transparent_black()).text_color(theme.foreground).font_weight(FontWeight::MEDIUM))
                 .table_cell(StyleRefinement::default().border_color(transparent_black()).pl(px(0.)).pr(theme::APART).py(theme::CLOSE)),
         )
@@ -861,12 +885,8 @@ pub fn prose(text: TextView, cx: &App) -> TextView {
                 .child(Clipboard::new("copy").value(block.code()).accessibility_label("Copy the code"))
         })
         // What an agent wrote must not make this computer fetch anything.
-        .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())))
-        .on_link_click(|url, event, _, cx| {
-            if !event.is_right_click() && (url.starts_with("https://") || url.starts_with("http://")) {
-                cx.open_url(url);
-            }
-        })
+        .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
+    view.read(cx).rich.show(text, from)
 }
 
 /// The space between two messages, by whether the person wrote them.
@@ -931,7 +951,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let below = if copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
     let name = if row.you { lead.unwrap_or("You") } else { agent };
-    let text = prose(text_of(row, view, cx), cx);
+    let text = text_of(row, view, cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
     let text = match row.you {
         // No person wrote this, so it is no blue bubble.
@@ -1239,7 +1259,7 @@ mod tests {
         let backend = std::sync::Arc::new(agentmind_desktop::app::App::open(folders).unwrap());
         let shared = Shared { backend, drafts: Default::default(), saving: Rc::default(), busy: Rc::default(), layout: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default() };
         cx.update(gpui_kit::init);
-        let (view, cx) = cx.add_window_view(|_, cx| Transcript::new(shared, ListAlignment::Bottom, cx));
+        let (view, cx) = cx.add_window_view(|_, cx| Transcript::new(shared, Rich::new(cx), ListAlignment::Bottom, cx));
         cx.simulate_resize(size(px(800.), px(500.)));
         let said = |key: i64| message(key, if key % 2 == 0 { "agent" } else { "user" }, &format!("Message {key} about the cart."));
         view.update(cx, |view, cx| {

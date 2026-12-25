@@ -15,6 +15,8 @@ frame-times = ["gpui-kit/profiler"]
 agentmind-engine = { path = "../engine" }
 async-channel = "2.3.1"
 gpui-kit = { version = "1.1.0", features = ["tree-sitter-languages"] }
+# Already here through gpui-kit. Read directly, because the kit has no limit on what a small file unpacks to.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
