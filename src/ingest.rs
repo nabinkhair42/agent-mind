@@ -249,8 +249,9 @@ struct Log {
 
 #[derive(Default)]
 pub struct Ingester {
-    roots: HashMap<String, Option<String>>,
-    pub(crate) projects: HashMap<String, Project>,
+    roots: HashMap<String, String>,
+    /// With the time when git was asked for the remote.
+    pub(crate) projects: HashMap<String, (Project, Instant)>,
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
@@ -660,11 +661,15 @@ impl Ingester {
     pub(crate) fn project(&mut self, tx: &Transaction, folder: &str) -> Res<Project> {
         let folder = tidy(folder);
         let (root, place) = self.place(tx, &folder)?;
-        let project = match self.projects.get(&place) {
-            Some(project) => project.clone(),
-            None => {
+        let known = self.projects.get(&place).cloned();
+        let project = match known {
+            Some((project, asked)) if root.is_none() || asked.elapsed() < ASK_AGAIN => project,
+            known => {
                 let remote = match root {
-                    Some(root) => self.git(&root, &["remote", "get-url", "origin"])?,
+                    Some(root) => match (self.git(&root, &["remote", "get-url", "origin"]), known) {
+                        (Err(_), Some((project, _))) => return Ok(project), // Git is silent, and the session goes on.
+                        (answer, _) => answer?,
+                    },
                     None => None,
                 };
                 let project = match remote.and_then(|url| normalize_remote(url.trim(), &ssh_hosts())) {
@@ -678,7 +683,7 @@ impl Ingester {
                         Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
                     }
                 };
-                self.projects.insert(place.clone(), project.clone());
+                self.projects.insert(place.clone(), (project.clone(), Instant::now()));
                 project
             }
         };
@@ -751,14 +756,14 @@ impl Ingester {
     /// The nearest folder with a `.git`, starting at `folder`, which may itself be gone.
     fn root(&mut self, folder: &str) -> Option<String> {
         // A worktree goes when its work is done.
-        if let Some(root) = self.roots.get(folder).filter(|root| root.as_ref().is_none_or(|root| Path::new(root).join(".git").exists())) {
-            return root.clone();
+        if let Some(root) = self.roots.get(folder).filter(|root| Path::new(root).join(".git").exists()) {
+            return Some(root.clone());
         }
         let absolute = Path::new(folder).is_absolute();
         let root = Path::new(folder).ancestors().find(|a| absolute && a.join(".git").exists());
-        let root = root.map(|r| r.to_string_lossy().into_owned());
-        self.roots.insert(folder.to_string(), root.clone());
-        root
+        let root = root.map(|r| r.to_string_lossy().into_owned())?;
+        self.roots.insert(folder.to_string(), root.clone()); // Only what was found: an agent can make a repository any time.
+        Some(root)
     }
 }
 
@@ -822,6 +827,8 @@ fn fingerprint(tail: &[u8]) -> i64 {
 /// Shorter than others wait for the graph, which is locked while a transcript is read.
 const GIT_LIMIT: Duration = Duration::from_secs(20);
 const GIT_RETRY: Duration = Duration::from_secs(10 * 60);
+/// How long the remote of a repository is taken for the same.
+const ASK_AGAIN: Duration = Duration::from_secs(60);
 
 /// Runs a command that must not hold anything up for good. What it writes to standard error is left out.
 pub fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
@@ -2041,6 +2048,34 @@ mod tests {
         append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
         ingester.file(&mut store, Agent::Claude, &path).unwrap();
         assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
+        drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_can_become_a_repository_and_get_a_remote_while_it_is_read() {
+        let (dir, mut store) = setup("becomes");
+        let (shop, path) = (dir.join("shop"), dir.join(format!("{A}.jsonl")));
+        std::fs::create_dir_all(&shop).unwrap();
+        write(&path, &[bash(&now(&store), "c1", &shop, "git init -q && git commit -qm 'Add the first coupon'")]);
+        let mut ingester = Ingester::new();
+        ingester.file(&mut store, Agent::Claude, &path).unwrap();
+        let labels = |store: &Store, kind: &str| column(store, &format!("SELECT label FROM node WHERE kind = '{kind}'"));
+        let goes_on = |store: &mut Store, ingester: &mut Ingester| {
+            append(&path, format!("{}\n", result(&now(store), "c1", "")).as_bytes());
+            append(&path, format!("{}\n", json!({"type":"user","timestamp":now(store),"cwd":&shop,"message":{"content":"Go on"}})).as_bytes());
+            ingester.file(store, Agent::Claude, &path).unwrap();
+        };
+        run_git(&shop, &["init", "-q"]);
+        run_git(&shop, &["commit", "-q", "--allow-empty", "-m", "Add the first coupon"]);
+        goes_on(&mut store, &mut ingester);
+        assert_eq!(labels(&store, "commit").len(), 1);
+        run_git(&shop, &["remote", "add", "origin", "https://github.com/me/shop.git"]);
+        goes_on(&mut store, &mut ingester);
+        assert_eq!(labels(&store, "project"), ["local/shop"], "git is not asked each time");
+        ingester.projects.values_mut().for_each(|(_, asked)| *asked = asked.checked_sub(ASK_AGAIN).unwrap());
+        goes_on(&mut store, &mut ingester);
+        assert_eq!(labels(&store, "project"), ["github.com/me/shop"]);
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
