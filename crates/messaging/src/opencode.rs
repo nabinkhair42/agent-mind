@@ -8,6 +8,9 @@ pub use live::listen;
 use crate::local::{LIMIT, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
 use agentmind::models::{self, Choice, Model, is_id};
+use agentmind::modes::{Mode, Modes};
+use agentmind::secrets::clean;
+use agentmind::store::clip;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -156,19 +159,43 @@ pub fn models(state: &Path, session: &str) -> Res<Vec<Model>> {
     Ok(models)
 }
 
-/// Changes the model of a session from its next turn on, and waits until the server says so.
+/// The agents of a session's folder that a person talks to, which are its modes: Build, Plan and the person's own.
+pub fn modes(state: &Path, session: &str) -> Res<Modes> {
+    let (found, listed) = offers(state, session, "agent")?;
+    let all: Vec<Mode> = listed["data"].as_array().into_iter().flatten().filter(|row| row["mode"] != "subagent" && row["hidden"] != true).filter_map(|row| {
+        let id = row["id"].as_str().filter(|id| is_id(id))?;
+        let about = row["description"].as_str().unwrap_or_default().split(['.', '\n']).next().unwrap_or_default();
+        Some(Mode { id: id.into(), name: clip(&clean(row["name"].as_str().unwrap_or(id)), 40), about: clip(&clean(about), 80) })
+    }).collect();
+    Ok(Modes { now: all.iter().find(|mode| found["data"]["agent"] == mode.id.as_str()).cloned(), all })
+}
+
+/// Changes the mode and the model of a session from its next turn on, and waits until the server says so.
 fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
+    let change = |what: &str, body: Value| -> Res<()> {
+        let (status, answer) = post(state, &format!("/api/session/{session}/{what}"), body, crate::agents::start_opencode)?
+            .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
+        match status {
+            200..=299 => Ok(()),
+            _ => Err(format!("OpenCode did not change the {what}, so nothing was sent ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+        }
+    };
+    if let Some(mode) = &choice.mode {
+        // Its server would also take a helper agent.
+        if !modes(state, session)?.all.iter().any(|known| known.id == *mode) {
+            return Err("OpenCode does not offer this mode here now, so nothing was sent.".into());
+        }
+        change("agent", json!({ "agent": mode }))?;
+    }
+    if choice.model.is_none() && choice.effort.is_none() {
+        return Ok(());
+    }
     let (provider, id) = choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;
     let mut model = json!({ "id": id, "providerID": provider });
     if let Some(effort) = &choice.effort {
         model["variant"] = effort.as_str().into();
     }
-    let (status, answer) = post(state, &format!("/api/session/{session}/model"), json!({ "model": model }), crate::agents::start_opencode)?
-        .map_err(|e| format!("OpenCode did not say whether it changed the model, so nothing was sent: {e}"))?;
-    match status {
-        200..=299 => Ok(()),
-        _ => Err(format!("OpenCode did not change the model, so nothing was sent ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
-    }
+    change("model", json!({ "model": model }))
 }
 
 /// Hands something to the server. When none runs, `start` starts one, which opens no window. An outer error says that
@@ -202,7 +229,7 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
 
 /// Queues a follow-up, or with `now` has the running turn read it after its present step; without one, that begins a turn
 /// too. OpenCode takes one message id only once, so the same `key` never arrives twice. Starts the server when none runs.
-/// With a `choice` the session changes its model first.
+/// With a `choice` the session changes its model or its mode first.
 pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
     if *choice != Choice::default() {
         switch(state, session, choice)?;
@@ -436,6 +463,34 @@ mod tests {
         assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
         let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
         assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
+    }
+
+    #[test]
+    fn a_session_changes_its_mode_before_it_gets_the_text() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let dir = serve("mode", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            let agent = |id: &str, mode: &str, hidden: bool| json!({ "id": id, "name": id.to_uppercase(), "description": "Does this. And that.", "mode": mode, "hidden": hidden });
+            Some(match () {
+                _ if line.starts_with("GET /api/session/ses_a ") => (200, json!({ "data": { "location": { "directory": "/w" }, "agent": "build" } })),
+                _ if line.starts_with("GET /api/agent?location%5Bdirectory%5D=%2Fw ") => {
+                    (200, json!({ "data": [agent("build", "primary", false), agent("mine", "all", false), agent("explore", "subagent", false), agent("title", "primary", true)] }))
+                }
+                _ => (200, json!({})),
+            })
+        });
+        let mode = |id: &str| Mode { id: id.into(), name: id.to_uppercase(), about: "Does this".into() };
+        assert_eq!(modes(&dir, "ses_a").unwrap(), Modes { now: Some(mode("build")), all: vec![mode("build"), mode("mine")] });
+        requests.lock().unwrap().clear();
+        let with = |id: &str| Choice { mode: Some(id.into()), ..Choice::default() };
+        send(&dir, "ses_a", "k", "hi", false, &[], &with("mine")).unwrap();
+        assert!(send(&dir, "ses_a", "k2", "never", false, &[], &with("explore")).unwrap_err().to_string().contains("does not offer this mode"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let requests = requests.lock().unwrap();
+        let posts: Vec<_> = requests.iter().filter_map(|line| line.strip_prefix("POST /api/session/ses_a/")).collect();
+        assert_eq!(posts.len(), 2, "{posts:?}");
+        assert!(posts[0] == r#"agent HTTP/1.1 {"agent":"mine"}"# && posts[1].starts_with("prompt "));
     }
 
     #[test]

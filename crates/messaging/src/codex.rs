@@ -7,7 +7,7 @@ pub use server::{join, listen, note_joins};
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};
-use agentmind::{ingest, models::Choice, store::Store, turns};
+use agentmind::{ingest, models::Choice, modes, store::Store, turns};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
@@ -130,7 +130,7 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// one goes on in the background as the same session, with the rights it had. Codex sees to it that only one program
 /// writes in a session: when somebody opens it at this moment, it says so and sends nothing.
 /// `may_start` says whether this follow-up may start a finished session.
-/// With a `choice` an open session changes its model first, and gets the text only after Codex accepted that.
+/// With a `choice` an open session changes its model or its mode first, and gets the text only after Codex accepted that.
 pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool, choice: &Choice) -> Res<()> {
     if !is_open(home, &session.session) {
         if !may_start {
@@ -141,6 +141,31 @@ pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool, cho
     queue(home, session, text, choice)
 }
 
+/// What a mode is made of: the sandbox, the permission profile that is the same, and who decides about what goes beyond it.
+pub(crate) fn settings(mode: &str) -> Result<[&'static str; 3], &'static str> {
+    match mode {
+        "read-only" => Ok(["read-only", ":read-only", "user"]),
+        "workspace" => Ok(["workspace-write", ":workspace", "user"]),
+        "approve-for-me" => Ok(["workspace-write", ":workspace", "auto_review"]),
+        _ => Err(modes::REFUSED),
+    }
+}
+
+/// The mode of a session, from the last turn in its transcript. None for rights that the person put together themselves.
+pub(crate) fn present(transcript: &Path) -> Option<&'static str> {
+    let turn = crate::modes::last(transcript, "turn_context")?;
+    let turn = &turn["payload"];
+    let own = turn["active_permission_profile"]["id"].as_str().is_some_and(|id| !id.starts_with(':'));
+    match (turn["sandbox_policy"]["type"].as_str()?, turn["approvals_reviewer"] == "auto_review") {
+        _ if own => None,
+        ("read-only", false) => Some("read-only"),
+        ("workspace-write", false) => Some("workspace"),
+        ("workspace-write", true) => Some("approve-for-me"),
+        ("danger-full-access", _) => Some("full-access"),
+        _ => None,
+    }
+}
+
 fn queue(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
     if *choice != Choice::default() {
         switch(home, &session.session, choice)?;
@@ -148,7 +173,7 @@ fn queue(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res
     agents::send(session, text)
 }
 
-/// Whether a follow-up can choose a model for a session: a finished one that can go on, or one in Codex's shared server.
+/// Whether a follow-up can choose a model or a mode for a session: a finished one that can go on, or one in Codex's shared server.
 pub fn can_choose(home: &Path, session: &str) -> Res<()> {
     if is_open(home, session) {
         return server::has(home, session);

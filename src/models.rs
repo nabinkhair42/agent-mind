@@ -1,4 +1,4 @@
-//! Which model an agent uses, and how hard it thinks.
+//! Which model an agent uses, how hard it thinks, and what a person chose for a task.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,18 +21,21 @@ pub struct Model {
 pub struct Choice {
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// One of the agent's `modes`. A session's node does not hold it.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 impl Choice {
     /// Leaves out what cannot be the name of a model or an effort.
     pub fn new(model: Option<&str>, effort: Option<&str>) -> Self {
         let known = |id: Option<&str>| id.filter(|id| is_id(id)).map(String::from);
-        Self { model: known(model), effort: known(effort) }
+        Self { model: known(model), effort: known(effort), mode: None }
     }
 
     /// Refuses what `new` leaves out, with a sentence for the user.
     pub fn check(&self) -> Result<(), String> {
-        for (id, what) in [(&self.model, "a model"), (&self.effort, "an effort")] {
+        for (id, what) in [(&self.model, "a model"), (&self.effort, "an effort"), (&self.mode, "a mode")] {
             if id.as_deref().is_some_and(|id| !is_id(id)) {
                 return Err(format!("That is not the name of {what}."));
             }
@@ -53,7 +56,7 @@ impl Choice {
     }
 }
 
-/// Whether a text can be the id of a model or an effort. It ends up on a command line and can come from another computer,
+/// Whether a text can be the id of a model, an effort or a mode. It ends up on a command line and can come from another computer,
 /// so it can neither be an option nor end the quotes around it.
 pub fn is_id(id: &str) -> bool {
     (1..=100).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:/[]@".contains(&b))

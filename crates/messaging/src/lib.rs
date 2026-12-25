@@ -6,6 +6,7 @@ mod claude;
 mod codex;
 pub mod github;
 mod local;
+mod modes;
 mod opencode;
 mod tell;
 mod vscode;
@@ -13,11 +14,12 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 pub use claude::{follow as claude_follow, in_shell};
+pub use modes::session_modes;
 pub use tell::{UNKNOWN, tell};
 
 use agentmind::ingest::Ingester;
 use agentmind::live::Did;
-use agentmind::models::{Choice, Model};
+use agentmind::models::{self, Choice, Model};
 use agentmind::opencode::Database;
 use agentmind::pictures;
 use agentmind::steps;
@@ -274,7 +276,7 @@ CREATE TABLE IF NOT EXISTS follow_up(
   held INTEGER, -- until when it stays, with those behind it, because somebody edits it
   now INTEGER, -- set when the person wants it in the running turn
   again INTEGER, -- id of the failed one that was sent again with it
-  choice TEXT, -- the model and the effort chosen for it, as in `Choice::body`, NULL leaves the session as it is
+  choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
   told TEXT); -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
@@ -374,8 +376,14 @@ const THEIRS: &str = "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHE
 /// Saves a follow-up from another computer in the team. The agent is told who sent it, and it does not count as the words
 /// of this computer's user, unless that computer is theirs too. It fails if that computer is removed before it is delivered.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
+    may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
     insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
+}
+
+/// Refuses a mode that a teammate chose. From another computer of the same person it is as good as chosen here.
+fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
+    if choice.mode.is_none() || store.is_mine(&sender.id)? { Ok(()) } else { Err(modes::NOT_YOURS.into()) }
 }
 
 /// The words of another computer as the agent gets them, and whether an agent there wrote them. That one signed them
@@ -650,7 +658,7 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
         return Err("A command is a turn of its own, so it cannot go into the running one.".into());
     }
     if chosen && status == "waiting" {
-        return Err("The running turn keeps its model.".into());
+        return Err("The running turn keeps its model and its mode.".into());
     }
     change(store, session, |db| db.execute("UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND status = 'waiting'", [id]))?;
     Ok(())
@@ -703,11 +711,13 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>, told: 
 /// A choice as the table keeps it. It can come from another computer, and ends on a command line.
 fn kept(choice: &Choice) -> Res<Option<String>> {
     choice.check()?;
-    Ok(Some(choice.body()).filter(|body| !body.is_empty()))
+    let lines = [&choice.model, &choice.effort, &choice.mode].map(|id| id.as_deref().unwrap_or_default()).join("\n");
+    Ok(Some(lines.trim_end().into()).filter(|lines: &String| !lines.is_empty()))
 }
 
 fn chosen(kept: Option<String>) -> Choice {
-    kept.map(|body| Choice::from_body(&body)).unwrap_or_default()
+    let mode = |kept: &str| kept.split('\n').nth(2).filter(|id| models::is_id(id)).map(String::from);
+    kept.map(|kept| Choice { mode: mode(&kept), ..Choice::from_body(&kept) }).unwrap_or_default()
 }
 
 /// The id becomes part of a file name and can come from another device.
@@ -844,6 +854,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     }
     live.extend(finished.into_iter().filter(|s| caught_up(store, &s.session)));
     deliver_to(store, &live, |session, followup @ Claimed { key, text, now, choice, .. }| match session.agent {
+        // The person took "My device" back while it waited.
+        _ if followup.sender.is_some() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?, choice),
         Agent::OpenCode | Agent::Copilot => {
@@ -907,6 +919,7 @@ pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, ch
 pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
     choice.check()?;
+    agentmind::modes::check(agent, choice.mode.as_deref())?;
     match agent {
         Agent::Claude => agents::start_claude(data, folder, None, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
@@ -916,6 +929,7 @@ pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &C
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+    may_choose(store, sender, choice)?;
     start(store, data, agent, cwd, &named(store, "Task", sender, text)?.0, choice)
 }
 
@@ -1179,7 +1193,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
-            Some(c) if c.choice != Choice::default() && c.choice != given_last(store, session)? => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
+            Some(c) if !holds(store, session, &c.choice)? => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
             next => break next,
         }
     };
@@ -1189,8 +1203,22 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     }))
 }
 
-/// Why nothing can change the model of a Claude Code session that is open: `/model` there also changes it for every new one.
-pub const CLAUDE_KEEPS: &str = "Change its model in Claude Code, with /model.";
+/// Why nothing can change an open Claude Code session: `/model` there also changes the model of every new one, and no mod
+/// can change the mode.
+pub const CLAUDE_KEEPS: &str = "Change its model in Claude Code with /model, and its mode with Shift+Tab.";
+
+/// Whether an open Claude Code session works with this choice already. Its transcript says the mode, which can change there
+/// at any time.
+fn holds(store: &Store, session: &str, choice: &Choice) -> Res<bool> {
+    if let Some(mode) = &choice.mode {
+        let now = source(store, session)?.and_then(|(path, _)| claude::present(Path::new(&path)));
+        if now.as_ref() != Some(mode) {
+            return Ok(false);
+        }
+    }
+    let last = if choice.model.is_some() || choice.effort.is_some() { given_last(store, session)? } else { Choice::default() };
+    Ok((&choice.model, &choice.effort) == (&last.model, &last.effort))
+}
 
 /// The choice that the session was started with. Then what waits behind that follow-up, for the same model, may go too.
 // shortcut: a `/model` that somebody types there in between is not seen, use the session's own record when it is quick enough.
@@ -1400,7 +1428,10 @@ pub(crate) mod tests {
         assert_eq!(claim(&store, "a").unwrap().unwrap().choice, choice);
         enqueue(&store, "b", "hi").unwrap();
         assert_eq!(claim(&store, "b").unwrap().unwrap().choice, Choice::default());
-        let odd = Choice { model: Some("--yolo".into()), effort: None };
+        let planned = Choice { mode: Some("plan".into()), ..Choice::default() };
+        enqueue_with(&store, "c", "hi", &planned).unwrap();
+        assert_eq!(claim(&store, "c").unwrap().unwrap().choice, planned, "without a model");
+        let odd = Choice { model: Some("--yolo".into()), ..Choice::default() };
         assert_eq!(enqueue_with(&store, "a", "hi", &odd).unwrap_err().to_string(), "That is not the name of a model.");
     }
     use std::cell::RefCell;

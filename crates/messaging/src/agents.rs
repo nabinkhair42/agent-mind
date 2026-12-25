@@ -1,5 +1,6 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
+use crate::claude::MODE;
 use crate::codex;
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::models::{self, Choice, Model, is_id};
@@ -311,6 +312,9 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
     if let Some(session) = from {
         args.extend(["--resume", session, "--fork-session"]);
     }
+    if let Some(mode) = &choice.mode {
+        args.extend([MODE, mode]);
+    }
     let chosen = claude_choice(choice);
     args.extend(chosen.iter().map(String::as_str));
     // Everything after `--` is the prompt, even if it looks like an option.
@@ -328,7 +332,7 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
 }
 
-/// The options with which Claude Code starts a session, new or not, with a choice.
+/// The options with which Claude Code starts a session, new or not, with a chosen model.
 pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
     [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
 }
@@ -375,7 +379,7 @@ pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice:
 }
 
 fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
-    let (out, err) = (file.try_clone()?, file);
+    let (out, err, mode) = (file.try_clone()?, file, choice.mode.as_deref().map(codex::settings).transpose()?);
     let mut child = launch("codex", &|command| {
         command.arg("exec");
         if let Some(("resume", session)) = with {
@@ -389,6 +393,12 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
         if let Some(effort) = &choice.effort {
             // Codex has no option for it. In quotes it stays a text, and an id has none of its own.
             command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+        }
+        if let Some([sandbox, _, reviewer]) = mode {
+            // `codex exec resume` has no options for them either, and one that is left out would stay as it was.
+            for setting in [format!("sandbox_mode=\"{sandbox}\""), "approval_policy=\"on-request\"".into(), format!("approvals_reviewer=\"{reviewer}\"")] {
+                command.args(["-c", &setting]);
+            }
         }
         if let Some(("fork", session)) = with {
             command.args(["fork", session]);
