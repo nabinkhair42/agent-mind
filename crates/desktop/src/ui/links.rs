@@ -1,0 +1,295 @@
+//! The links in a conversation, and the card below the one that the pointer rests on. An agent wrote the link, so a card
+//! says where it really leads. Only a pull request or an issue on GitHub is looked up, see `github::Address`.
+
+use super::files::{Files, InFile, InPicture};
+use super::now;
+use crate::theme;
+use agentmind_desktop::app::shown_path;
+use agentmind_desktop::github::{self, Address, Item, Refused, State};
+use agentmind_desktop::{files, pictures, words};
+use gpui_kit::component::text::{CaretAffinity, TextView, TextViewState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How long the pointer rests on a link before its card comes.
+const REST: Duration = Duration::from_millis(400);
+/// How long an answer counts.
+const FRESH: Duration = Duration::from_secs(60);
+
+/// Whether a click may give it to the browser.
+pub fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// What the texts of one page share.
+#[derive(Clone)]
+pub struct Rich {
+    pub files: Entity<Files>,
+    pub card: Entity<LinkCard>,
+}
+
+impl Rich {
+    pub fn new(cx: &mut App) -> Self {
+        Self { files: cx.new(|_| Files::default()), card: cx.new(|_| LinkCard::default()) }
+    }
+
+    /// Links, files and pictures in a text. `from` is its state and its source, to find the place of a link.
+    pub fn show(&self, text: TextView, from: Option<(Entity<TextViewState>, SharedString)>) -> TextView {
+        let (hovered, clicked) = (self.card.clone(), self.card.clone());
+        text.plugin(InFile(self.files.clone()))
+            .plugin(InPicture { files: self.files.clone(), alone: false })
+            .plugin(InPicture { files: self.files.clone(), alone: true })
+            // A link to nowhere is text. A footnote leads to another place in the same text.
+            .link(|link, _| (is_web(&link.url) || link.url.starts_with('#')).then(|| link.clone()))
+            .on_link_hover(move |url, window, cx| {
+                let url = url.filter(|url| is_web(url)).cloned();
+                let pointer = window.mouse_position();
+                let place = url.as_ref().and(from.as_ref()).and_then(|(state, source)| place(state.read(cx), source, pointer));
+                hovered.update(cx, |card, cx| card.rest(url.map(|url| (url, place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART))))), cx));
+            })
+            .on_link_click(move |url, event, _, cx| {
+                clicked.update(cx, |card, cx| card.put_away(cx));
+                if !event.is_right_click() && is_web(url) {
+                    cx.open_url(url);
+                }
+            })
+    }
+}
+
+/// The line of the link at the pointer, from where the link starts.
+fn place(state: &TextViewState, source: &str, pointer: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    let at = state.source_offset_for_point(pointer)?.offset();
+    let line = state.bounds_for_source_offset(at, CaretAffinity::Downstream)?;
+    let start = start(source, at).and_then(|start| state.bounds_for_source_offset(start, CaretAffinity::Downstream));
+    // A link can begin on the line above.
+    let left = start.filter(|start| start.top() == line.top()).map_or(pointer.x, |start| start.left());
+    Some(Bounds::new(point(left, line.top()), line.size))
+}
+
+/// Where the words of the Markdown link start that are at `at`.
+fn start(source: &str, at: usize) -> Option<usize> {
+    let before = source.get(..at)?;
+    let named = before.rfind('[').filter(|open| !before[*open..].contains(']'));
+    Some(named.or_else(|| before.rfind(|c: char| c.is_whitespace() || "(<|".contains(c))).map_or(0, |open| open + 1))
+}
+
+/// What is known about one address.
+struct Known {
+    at: Instant,
+    asked: bool,
+    item: Option<Item>,
+}
+
+/// The card, which is a view of its own so that nothing else is drawn again with it.
+pub struct LinkCard {
+    open: Option<(SharedString, Bounds<Pixels>)>,
+    resting: Task<()>,
+    known: HashMap<Address, Known>,
+    /// The pictures of the authors. None for one without.
+    faces: HashMap<String, Option<Arc<RenderImage>>>,
+    /// When `gh` was found to be missing, or without a login.
+    refused: Option<Instant>,
+}
+
+impl Default for LinkCard {
+    fn default() -> Self {
+        Self { open: None, resting: Task::ready(()), known: HashMap::new(), faces: HashMap::new(), refused: None }
+    }
+}
+
+impl LinkCard {
+    /// The pointer came to a link, or left one.
+    fn rest(&mut self, on: Option<(SharedString, Bounds<Pixels>)>, cx: &mut Context<Self>) {
+        self.put_away(cx);
+        let Some((url, place)) = on else { return };
+        self.resting = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(address) = Address::parse(&url) {
+                    this.ask(address, cx);
+                }
+                this.open = Some((url, place));
+                cx.notify();
+            });
+        });
+    }
+
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.resting = Task::ready(());
+        if self.open.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Asks once in a minute. The answer counts also when the pointer has left.
+    fn ask(&mut self, address: Address, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let fresh = |at: Instant| now.duration_since(at) < FRESH;
+        if self.refused.is_some_and(fresh) || self.known.get(&address).is_some_and(|known| known.asked || fresh(known.at)) {
+            return;
+        }
+        self.known.entry(address.clone()).or_insert(Known { at: now, asked: true, item: None }).asked = true;
+        cx.spawn(async move |this, cx| {
+            let of = address.clone();
+            let answer = cx.background_spawn(async move { github::ask(&of).map(|item| Item { title: shown_path(&item.title), ..item }) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if answer == Err(Refused::All) {
+                    this.refused = Some(Instant::now());
+                }
+                let author = answer.as_ref().ok().map(|item| item.author.clone());
+                this.known.insert(address, Known { at: Instant::now(), asked: false, item: answer.ok() });
+                cx.notify();
+                if let Some(author) = author.filter(|author| !this.faces.contains_key(author)) {
+                    this.meet(author, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn meet(&mut self, author: String, cx: &mut Context<Self>) {
+        self.faces.insert(author.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let of = author.clone();
+            let face = cx.background_spawn(async move { pictures::decode(&github::face(&of)?, 64) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.faces.insert(author, face);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The card of a pull request or an issue. It is as high while it waits, so nothing jumps.
+    fn item(&self, address: &Address, item: Option<&Item>, cx: &App) -> Div {
+        let theme = cx.theme();
+        let blank = |width: Pixels, height: Pixels| div().w(width).h(height).rounded(theme::SMALL_RADIUS).bg(theme.foreground.opacity(0.08));
+        let card = v_flex().h(theme::LINK_CARD).justify_between();
+        let Some(item) = item else {
+            let bar = |width: f32| h_flex().h(theme::CARD_LINE).child(blank(px(width), theme::NEAR));
+            return card.child(v_flex().child(bar(300.)).child(bar(190.))).child(bar(150.)).child(bar(240.)).child(blank(px(64.), theme::LINK_STATE).rounded_full());
+        };
+        let face = div().flex_none().size(theme::CARD_LINE).rounded_full().overflow_hidden().bg(theme.foreground.opacity(0.12));
+        let face = match self.faces.get(&item.author).cloned().flatten() {
+            Some(picture) => face.child(img(picture).size_full().rounded_full()),
+            None => {
+                let letter = item.author.trim_start_matches("app/").chars().next().map(|c| c.to_uppercase().to_string());
+                face.flex().items_center().justify_center().text_size(px(10.)).text_color(theme.foreground).children(letter)
+            }
+        };
+        let dot = || div().flex_none().child("·");
+        let when = match words::ago(item.at, now()).as_str() {
+            "Now" => "just now".into(),
+            ago => format!("{ago} ago"),
+        };
+        let number = |n: u64| words::number(n as usize);
+        let changes = item.changes.map(|[added, removed, files]| {
+            h_flex()
+                .flex_none()
+                .gap(theme::TIGHT)
+                .child(dot())
+                .child(div().text_color(theme::added(theme)).child(format!("+{}", number(added))))
+                .child(div().text_color(theme::danger(theme)).child(format!("−{}", number(removed))))
+                .child(dot())
+                .child(words::count(files as usize, "file"))
+        });
+        let (name, icon, color) = match item.state {
+            State::Open if address.pull => ("Open", Icon::new(assets::IconName::GitPullRequest), theme::added(theme)),
+            State::Open => ("Open", Icon::new(assets::IconName::CircleDot), theme::added(theme)),
+            State::Draft => ("Draft", Icon::new(assets::IconName::GitPullRequestDraft), theme.muted_foreground),
+            State::Merged => ("Merged", Icon::new(assets::IconName::GitMerge), theme::merged(theme)),
+            State::Closed if address.pull => ("Closed", Icon::new(assets::IconName::GitPullRequestClosed), theme::danger(theme)),
+            State::Closed => ("Closed", Icon::new(IconName::CircleCheck), theme::merged(theme)),
+        };
+        let state = h_flex().flex_none().h(theme::LINK_STATE).px(theme::CLOSE).gap(theme::TIGHT).rounded_full().bg(color.opacity(0.14)).text_size(theme::SMALL).text_color(color);
+        let line = h_flex().w_full().gap(theme::TIGHT).font_features(theme::numbers()).child(face).child(div().min_w_0().truncate().child(item.author.clone()));
+        card.text_color(theme.muted_foreground)
+            .child(div().text_size(theme::READING).text_color(theme.foreground).line_clamp(2).text_ellipsis().child(item.title.clone()))
+            .child(div().truncate().child(format!("{}/{} #{}", address.owner, address.repo, address.number)))
+            .child(line.when(!item.author.is_empty(), |d| d.child(dot())).child(div().flex_none().child(when)).children(changes))
+            .child(h_flex().child(state.child(icon.with_size(theme::MARK)).child(name)))
+    }
+}
+
+/// Any other link: the site and the whole address, as it is and not as the text calls it.
+fn address(url: &str, cx: &App) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let site = h_flex().gap(theme::CLOSE).child(Icon::new(IconName::Globe).with_size(theme::SMALL_ICON).flex_none().text_color(quiet));
+    v_flex()
+        .gap(theme::TIGHT)
+        .child(site.child(div().min_w_0().truncate().child(shown_path(files::site(url)))))
+        .child(div().text_size(theme::SMALL).text_color(quiet).line_clamp(8).child(shown_path(url)))
+}
+
+impl Render for LinkCard {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((url, link)) = &self.open else { return div().absolute() };
+        let looked_up = Address::parse(url).and_then(|at| self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known)));
+        let content = match looked_up {
+            Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
+            None => address(url, cx),
+        };
+        let theme = cx.theme();
+        let card = div()
+            .id("link-card")
+            .role(Role::Tooltip)
+            .w(theme::LINK_CARD_WIDTH)
+            .p(theme::APART)
+            .rounded(theme::CARD_RADIUS)
+            .border_1()
+            .border_color(theme.foreground.opacity(0.08))
+            .bg(theme.popover)
+            .shadow_lg()
+            .text_size(theme::BODY)
+            .line_height(theme::CARD_LINE)
+            .text_color(theme.foreground)
+            .child(content)
+            .test_support();
+        // Near the bottom of the window it stands above the link.
+        let fits = link.bottom() + theme::LINK_CARD + theme::APART * 3. < window.viewport_size().height;
+        let (corner, y) = if fits { (Anchor::TopLeft, link.bottom() + theme::TIGHT) } else { (Anchor::BottomLeft, link.top() - theme::TIGHT) };
+        let place = anchored().anchor(corner).position(point(link.left(), y)).snap_to_window_with_margin(theme::CLOSE);
+        div().absolute().child(deferred(place.child(card)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_start_of_a_link_is_found_in_its_source() {
+        let of = |source: &str, at: &str| start(source, source.find(at).unwrap()).map(|start| source[start..].to_string());
+        assert!(of("See [the old note](https://a.example) now", "old").unwrap().starts_with("the old"));
+        assert!(of("See https://a.example/b now", "example").unwrap().starts_with("https"));
+        assert!(of("| [1](https://a.example) | <https://b.example> |", "b.ex").unwrap().starts_with("https://b"));
+        assert_eq!(of("https://a.example", "a.ex").unwrap(), "https://a.example");
+        assert_eq!(start("ä", 1), None);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_rest_on_a_link_opens_its_card_and_only_github_is_asked(cx: &mut TestAppContext) {
+        let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
+        let on = |url: &'static str| Some((SharedString::from(url), Bounds::default()));
+        let pass = |on: Option<_>, ms: u64, cx: &mut TestAppContext| {
+            card.update(cx, |card, cx| card.rest(on, cx));
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            card.read_with(cx, |card, _| (card.open.is_some(), card.known.len()))
+        };
+        // Never as long as the wait, or the test would start the real `gh`.
+        for _ in 0..3 {
+            assert_eq!(pass(on("https://github.com/acme/shop/pull/297"), 300, cx), (false, 0));
+        }
+        assert_eq!(pass(None, 900, cx), (false, 0), "the pointer has left");
+        assert_eq!(pass(on("https://github.com@evil.example/acme/shop/pull/297"), 500, cx), (true, 0));
+        assert_eq!(pass(on("https://github.com/acme/shop/pull/297/files"), 500, cx), (true, 0));
+        assert_eq!(pass(None, 0, cx), (false, 0));
+    }
+}

@@ -13,7 +13,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 |---|---|---|
 | Finding, disconnecting and reconnecting computers (issue 39) | `connections` | Being built |
 | A running session as it happens, thinking and steps (issue 39) | `live-session` | Being built |
-| Link cards, files, tables and pictures in a session (issue 39) | `rich-text` | Being built |
+| Link cards, files, tables and pictures in a session (issue 39) | none, merged | Finished. Tried with a stand-in for `gh` only. Left: one real pull request, and opening a file in VS Code |
 | Buttons, badges, toasts and skeletons (issue 39) | `parts` | Being built |
 | Menu bar, version and updates (issue 39) | `app-menu` | Being built |
 | Notices out of the prompt box, and worktrees (issue 39) | `worktrees` | Being built |
