@@ -135,8 +135,13 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
         let answer = match got["method"].as_str().unwrap() {
             "initialized" => continue,
             "initialize" => json!({}),
+            "thread/read" if params["threadId"] == "odd" => json!({ "thread": {} }),
             "thread/read" => json!({ "thread": { "status": { "type": if params["threadId"] == shared.as_str() { "idle" } else { "notLoaded" } } } }),
             "thread/loaded/list" => json!({ "data": [shared] }),
+            "thread/turns/list" if file("no-turns").exists() => {
+                say(json!({ "id": got["id"], "error": { "code": -32601, "message": "made up" } }));
+                continue;
+            }
             "thread/turns/list" => json!({ "data": [turn] }),
             "thread/resume" => json!({ "initialTurnsPage": { "data": [turn] } }),
             "turn/steer" => {
@@ -307,7 +312,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     };
     assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Asks("ask/0".into())]));
     assert!(root.join("left").exists(), "it left, so Codex can close the session");
-    assert_eq!(listened("another"), (false, vec![]));
+    assert_eq!((listened("another"), listened("odd")), ((false, vec![]), (false, vec![])), "to resume it would open it there");
 
     // It takes words into the turn that runs. When that is over by then, they go the normal way.
     let now = |text: &str| {
@@ -321,6 +326,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::remove_file(root.join("turn")).unwrap();
     assert_eq!((now("too late"), read("steered")), (1, "only the first one".into()));
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=too late|")));
+    fs::write(root.join("turn"), "").unwrap();
+    fs::write(root.join("no-turns"), "").unwrap();
+    assert_eq!((now("not this way"), read("steered")), (1, "only the first one".into()));
+    assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
     fs::remove_file(&socket).unwrap();
     assert_eq!(listened(id), (false, vec![]));
 

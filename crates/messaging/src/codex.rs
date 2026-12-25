@@ -95,13 +95,19 @@ pub fn goes_on() -> Result<bool, Blocked> {
     {
         return known;
     }
-    let now = match agents::agent(Agent::Codex, false) {
-        AgentState::Found { version, .. } if older(&version, NEEDED) => Err(Blocked::UpdateCodex),
-        AgentState::Found { .. } => Ok(true),
-        _ => Ok(false),
-    };
+    let now = keeps(agents::agent(Agent::Codex, false));
     *last = Some((Instant::now(), now));
     now
+}
+
+/// Whether this Codex keeps what a session may do.
+fn keeps(state: AgentState) -> Result<bool, Blocked> {
+    match state {
+        AgentState::Found { version, .. } if older(&version, NEEDED) => Err(Blocked::UpdateCodex),
+        // Not one whose version cannot be read.
+        AgentState::Found { version, .. } => Ok(version == NEEDED || older(NEEDED, &version)),
+        _ => Ok(false),
+    }
 }
 
 /// The finished sessions that have a follow-up waiting and can go on. `live` are the open ones.
@@ -147,6 +153,7 @@ fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FollowUps;
 
     #[test]
     fn open_sessions_are_the_locked_ones() {
@@ -187,6 +194,14 @@ mod tests {
         assert_eq!(error(Err(Blocked::UpdateCodex)), Blocked::UpdateCodex.to_string());
         assert!(error(Ok(false)).contains("version"));
         assert!(error(Ok(true)).contains("folder"));
+    }
+
+    #[test]
+    fn only_a_codex_known_to_be_new_enough_keeps_the_rights() {
+        let keeps = |version: &str| keeps(AgentState::Found { version: version.into(), follow_ups: FollowUps::Ready });
+        assert_eq!(["", "dev", "0.17x"].map(keeps), [Ok(false); 3]);
+        assert_eq!(["0.174.0", "0.180.0-alpha.5.1", "1.0.0"].map(keeps), [Ok(true); 3]);
+        assert_eq!(keeps("0.173.9"), Err(Blocked::UpdateCodex));
     }
 
     #[test]
