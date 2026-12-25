@@ -10,6 +10,7 @@ use agentmind_desktop::live::Live;
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
@@ -53,7 +54,8 @@ pub struct Following {
     over: Option<(Instant, i64)>,
     /// When the conversation got its last message.
     came: Option<Instant>,
-    /// Tells the words of the picture apart, also when some before them are gone. No message has such a key.
+    /// Tells the words of the picture apart, also when some before them are gone. No message has such a key, not even one
+    /// that is on its way.
     keys: Vec<i64>,
     last_key: i64,
     open: bool,
@@ -86,13 +88,13 @@ impl Following {
                 }
             }
         });
-        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: 0, open: false, scroll: ScrollHandle::new(), _tasks: [pictures, clock] }
+        Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: i64::MIN, open: false, scroll: ScrollHandle::new(), _tasks: [pictures, clock] }
     }
 
     /// One that nothing feeds.
     #[cfg(test)]
     pub fn fixed(live: Live) -> Self {
-        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: 0, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
+        let mut following = Self { picture: Picture::default(), over: None, came: None, keys: Vec::new(), last_key: i64::MIN, open: false, scroll: ScrollHandle::new(), _tasks: [Task::ready(()), Task::ready(())] };
         following.show(Picture::of(live));
         following
     }
@@ -103,7 +105,7 @@ impl Following {
         for words in &new.words {
             let key = old.iter().position(|(old, _)| has(words, old)).map(|ix| old.remove(ix).1);
             self.keys.push(key.unwrap_or_else(|| {
-                self.last_key -= 1;
+                self.last_key += 1;
                 self.last_key
             }));
         }
@@ -186,7 +188,7 @@ impl Following {
                     .text_size(theme::BODY)
                     .text_color(quiet)
                     .line_height(relative(theme::READING_LINES))
-                    .child(super::transcript::prose("thinking".into(), self.picture.thought.clone(), cx)),
+                    .child(super::transcript::prose(TextView::markdown("thinking", self.picture.thought.clone()), cx)),
             )
             .child(Scrollbar::vertical(&self.scroll))
         });
@@ -249,13 +251,14 @@ mod tests {
     fn words_keep_their_key_while_they_grow_and_others_go() {
         let live = |words: &[&str]| Picture::of(Live { words: words.iter().map(|text| text.to_string()).collect(), ..Live::default() });
         let mut following = Following::fixed(Live { words: vec!["One.".into(), "Two".into()], ..Live::default() });
-        assert_eq!(following.keys, [-1, -2]);
+        let key = |n: i64| i64::MIN + n;
+        assert_eq!(following.keys, [key(1), key(2)]);
         following.show(live(&["Two and more"]));
-        assert_eq!(following.keys, [-2]);
+        assert_eq!(following.keys, [key(2)]);
         following.show(live(&["Two and more", "Three"]));
-        assert_eq!(following.keys, [-2, -3]);
+        assert_eq!(following.keys, [key(2), key(3)]);
         following.show(live(&[]));
         following.show(live(&["Two", "Two"]));
-        assert_eq!(following.keys, [-4, -5], "a message may still have the ones before");
+        assert_eq!(following.keys, [key(4), key(5)], "a message may still have the ones before");
     }
 }
