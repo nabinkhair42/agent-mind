@@ -1778,6 +1778,13 @@ pub(crate) mod tests {
         assert!(take(&store).is_none() && !file());
         enqueue(&store, "a", "new words bring no credit").unwrap();
         assert!(take(&store).is_none());
+        // The person signed in to another account of the agent, so nothing has to wait for the time that it named.
+        go_on(&store, "a").unwrap();
+        let next = take(&store);
+        assert!(next.is_some());
+        set_status(&store, "a", next.unwrap(), "sent").unwrap();
+        until("3600");
+        assert!(take(&store).is_none() && !file(), "that one has no credit either");
         until("-61");
         assert!(file() && take(&store).is_some());
         drop(store);

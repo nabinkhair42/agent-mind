@@ -219,12 +219,12 @@ pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
 }
 
 /// Notes that a session stopped just now, when somebody else knows it before its transcript does. Used-up credit stays the
-/// reason when all that is known now is an error. That the person let it go on was for the stop before.
+/// reason when all that is known now is an error, unless the person let it go on since. That was for the stop before.
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
          ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL
-         WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND unixepoch(paused) > unixepoch() - 300)",
+         WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND go_on IS NULL AND unixepoch(paused) > unixepoch() - 300)",
     )?
     .execute(params![session, why.name()])?;
     Ok(())
@@ -312,6 +312,11 @@ mod tests {
         assert_eq!(why(&store), credit);
         stops(&store.conn, "s", Why::Error).unwrap();
         assert_eq!(why(&store), credit);
+        // Signed in to another account, the person lets it go on. When that one fails too, the rest waits again.
+        go_on(&store.conn, "s").unwrap();
+        assert_eq!(why(&store), None);
+        stops(&store.conn, "s", Why::Error).unwrap();
+        assert_eq!(why(&store), Some((Why::Error, None)));
         stops(&store.conn, "s", Why::Stopped).unwrap();
         assert_eq!(why(&store), Some((Why::Stopped, None)));
         speaks(&store.conn, "s").unwrap();

@@ -11,13 +11,14 @@ use super::sidebar::{Go, Sidebar};
 use super::menu::{self, ShowBoard};
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, in_bar, now, still, toggle_at};
 use crate::theme;
-use agentmind_desktop::app::{Overview, Reply, shown_path};
+use agentmind_desktop::app::{AgentState, Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place};
 use agentmind_desktop::settings::look;
+use agentmind_desktop::task::STARTS;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -161,6 +162,7 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 let page = this.on_screen(cx);
                 if window.is_window_active() {
+                    this.look_for_starters(cx);
                     this.shared.updates.update(cx, |updates, cx| updates.notice(cx));
                 }
                 if window.is_window_active() && this.shared.kept().back(page.as_deref()) {
@@ -204,7 +206,25 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), trying: false, _watch: watch }
+        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), trying: false, _watch: watch };
+        this.look_for_starters(cx);
+        this
+    }
+
+    /// Asks which agents a task can start with. One that was found is not asked again.
+    fn look_for_starters(&self, cx: &mut Context<Self>) {
+        for agent in STARTS.into_iter().filter(|agent| !self.shared.starters.borrow().contains(agent)) {
+            let (backend, starters) = (self.shared.backend.clone(), self.shared.starters.clone());
+            cx.spawn(async move |this, cx| {
+                let state = cx.background_spawn(async move { backend.agent(agent) }).await;
+                if state == AgentState::NotFound || starters.borrow().contains(&agent) {
+                    return;
+                }
+                starters.borrow_mut().push(agent);
+                let _ = this.update(cx, |this, cx| this.board.update(cx, |_, cx| cx.notify()));
+            })
+            .detach();
+        }
     }
 
     /// The window opens there again.
@@ -307,6 +327,12 @@ impl Shell {
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 self.task.update(cx, |task, _| task.go_on_from(Some(named)));
+                return self.new_task(window, cx);
+            }
+            What::HandOver => {
+                let named = self.sessions.iter().find(|s| s.id == *id).cloned();
+                let Some((named, agent)) = named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?))) else { return };
+                self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
                 return self.new_task(window, cx);
             }
             What::Mark => self.shared.kept().mark(&session),
@@ -585,15 +611,16 @@ impl Shell {
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let started = self.task.read(cx).session().and_then(|id| self.sessions.iter().find(|s| s.id == id));
         let Some((id, title)) = started.map(|s| (s.id.clone(), s.title.clone())) else { return };
-        let forks = self.task.update(cx, |task, cx| {
+        let next = self.task.update(cx, |task, cx| {
+            let next = task.next().is_some();
             task.finish(None, window, cx);
-            task.forks()
+            next
         });
         if self.writing && self.settings.is_none() {
-            if !forks {
+            if !next {
                 return self.open(OpenSession { id, hit: None }, window, cx);
             }
-            // The person chose a fork meanwhile, and stays to write it.
+            // The person chose what comes next meanwhile, and stays to write it.
             self.task.update(cx, |task, cx| task.focus(window, cx));
         }
         self.tell(Tone::Good, "Task started", title, ("Open", Go::Session(id)), window, cx);

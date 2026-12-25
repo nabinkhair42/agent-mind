@@ -331,6 +331,9 @@ mod tests {
         let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
         let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
         assert_eq!(told(&sent), "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)");
+        // The longer one, with which another agent goes on. It can hold such a quote itself.
+        let all = format!("Continue the work of @Cart now\n\n@Cart\n{QUOTED} More:\n> session: session:x\n> folder: /shop\nThe last messages there:\n> user: See @Old\n> \n> @Old\n> {QUOTED}\n> > session: session:y\nFor more");
+        assert_eq!(told(&all), "Continue the work of [Cart](<session:session:x>) now");
     }
 
     #[test]

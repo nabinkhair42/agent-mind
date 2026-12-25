@@ -127,6 +127,10 @@ _Avoid_: New, unseen, notification
 A new session that goes on from another one with all it knows. The other one stays as it is.
 _Avoid_: Branch, duplicate
 
+**Continue in another agent**:
+To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. The session stays as it is.
+_Avoid_: Hand-over, migrate, transfer, switch
+
 ### Screens
 
 **Board**:
