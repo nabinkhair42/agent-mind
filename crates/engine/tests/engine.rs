@@ -164,7 +164,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         project.join(format!("{ASKS}.jsonl")),
         format!(
             r#"{{"type":"user","timestamp":"2026-01-02T03:04:05Z","cwd":"{cwd}","message":{{"content":"Add coupons with password=zebrafish1"}}}}
-{{"type":"assistant","timestamp":"2026-01-02T03:05:05Z","message":{{"content":[{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}]}}}}
+{{"type":"assistant","timestamp":"2026-01-02T03:05:05Z","requestId":"r","message":{{"id":"m","model":"claude-opus-5-5","usage":{{"input_tokens":4,"cache_read_input_tokens":80,"output_tokens":6}},"content":[{{"type":"tool_use","id":"e","name":"Edit","input":{{"file_path":"{cwd}/cart.rs"}}}}]}}}}
 "#
         ),
     )
@@ -241,6 +241,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
     assert_eq!(app.size(&asks).unwrap().added, 1);
+    let usage = app.detail(&asks).unwrap().usage.unwrap();
+    assert_eq!((usage.total.total(), usage.window.unwrap().used, app.detail(&open).unwrap().usage), (90, 90, None));
+    assert_eq!(app.usage(100_000).unwrap().agents, [("claude".into(), usage.total)]);
+    assert_eq!(app.usage(1).unwrap().total.total(), 0, "that was not today");
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
     // It is committed and pushed, so the default branch has all of it.
