@@ -15,7 +15,9 @@ use agentmind_desktop::app::{Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
+use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::Look;
+use agentmind_desktop::settings::look;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -33,10 +35,15 @@ const TASK: &str = "task";
 /// "2 min" on a card must not stay "2 min".
 const CLOCK: Duration = Duration::from_secs(30);
 
+/// How often new sessions appear while the first reading runs.
+const FILLS: Duration = Duration::from_secs(1);
+
 pub struct Shell {
     shared: Shared,
     /// None until the graph has been read for the first time.
     overview: Option<Result<Overview, String>>,
+    /// How far the first reading of this computer is, until it is done.
+    import: Option<Import>,
     /// Why the last reading failed, while the one before it stays on screen.
     stale: Option<String>,
     /// Every session, by the name that the person gave it.
@@ -80,13 +87,26 @@ impl Shell {
     ) -> Self {
         let layout = shared.layout.get();
         let reading = cx.spawn_in(window, async move |this, cx| {
+            let mut first = true;
             loop {
                 let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
-                let overview = cx.background_spawn(async move { backend.overview() }).await;
-                if this.update_in(cx, |this, window, cx| this.show(overview, window, cx)).is_err() {
+                // Asked before the sessions, which would else miss what was read between the two.
+                let read = cx.background_spawn(async move { (first.then(|| backend.import().ok()).flatten().filter(|import| import.reading), backend.overview()) });
+                let (import, overview) = read.await;
+                first = import.is_some();
+                let shown = this.update_in(cx, |this, window, cx| {
+                    this.import = import;
+                    this.show(overview, window, cx);
+                });
+                if shown.is_err() {
                     return;
                 }
-                let _ = changes.recv().await;
+                if first {
+                    // The engine tells of the sessions only when it has read them all.
+                    cx.background_executor().timer(FILLS).await;
+                } else {
+                    let _ = changes.recv().await;
+                }
             }
         });
         cx.spawn(async move |this, cx| {
@@ -174,7 +194,7 @@ impl Shell {
             }
         })
         .detach();
-        Self { shared, overview: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, trying: false, _watch: watch }
+        Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, trying: false, _watch: watch }
     }
 
     fn refresh(&self) {
@@ -663,7 +683,7 @@ impl Shell {
         let message = |title: &str, text: String| {
             let header = EmptyHeader::new()
                 .title(EmptyTitle::new().child(title.to_string()))
-                .description(EmptyDescription::new().child(text));
+                .description(EmptyDescription::new().font_features(theme::numbers()).child(text));
             Empty::new().h_full().header(header)
         };
         match &self.overview {
@@ -671,11 +691,16 @@ impl Shell {
             Some(Err(e)) => {
                 message("AgentMind cannot read its data", e.clone()).content(EmptyContent::new().child(self.try_again("retry", cx))).into_any_element()
             }
-            Some(Ok(overview)) if overview.sessions.is_empty() => message(
-                "No sessions yet",
-                "Start Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity or Kiro in a project. Its session appears here a few seconds later.".into(),
-            )
-            .into_any_element(),
+            Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
+                Some(import) => {
+                    let far = import.progress.filter(|(_, all)| *all > 0).and_then(|_| look(import, false)).unwrap_or_default();
+                    div().id("reading").role(Role::Status).size_full().child(message("Reading your sessions", far)).into_any_element()
+                }
+                None => {
+                    let start = parts::main("first-task", "New task").on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
+                    message("No sessions yet", "Start an agent in a project.".into()).content(EmptyContent::new().child(start)).into_any_element()
+                }
+            },
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }

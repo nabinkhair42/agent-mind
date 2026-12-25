@@ -23,6 +23,7 @@ People run several agents at once, on several computers. They lose track of whic
 | One card for each session, in the columns Needs you, Working, Ready and Finished | Built on macOS |
 | Cards move by themselves when the session's state changes; they cannot be dragged | Built on macOS |
 | Finished shows the last 7 days | Built on macOS |
+| The first start says how far the reading of old sessions is, and the board fills meanwhile | Built, not looked at yet |
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
