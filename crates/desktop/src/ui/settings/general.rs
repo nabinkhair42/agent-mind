@@ -38,7 +38,7 @@ fn versions(shared: Shared, cx: &App) -> Div {
     let now = all.read(cx);
     let look = |name, running| {
         let all = all.clone();
-        parts::small(parts::starts(parts::normal("look-for-updates", name), assets::IconName::RefreshCw, running)).on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx)))
+        parts::small(parts::starts(parts::normal("look-for-updates", name), assets::IconName::CircleArrowDown, running)).on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx)))
     };
     let button = match &now.state {
         _ if now.waiting().is_some() => {

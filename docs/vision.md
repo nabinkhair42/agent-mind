@@ -20,7 +20,7 @@ AgentMind makes these agents a team. Think of colleagues in a company: a junior 
 | 6 | **One agent gives another a task**, and that one starts, or does it after its present work | Built. It waits in the queue of that session. Not tried with real sessions yet |
 | 7 | **When the asked session has no credit, the knowledge graph answers.** No local model takes part: the asking agent reads the graph | Built |
 | 8 | **The queue knows about credit.** Tasks wait until there is credit again and then go on by themselves | Built, where the agent names the time |
-| 9 | **Work goes on elsewhere when credit ends**: the same session under another account that the person signed in to, or another agent, without explaining again | In progress |
+| 9 | **Work goes on elsewhere when credit ends**: the same session under another account that the person signed in to, or another agent, without explaining again | Built. "Continue in another agent" is in the menu of a session. After a new sign-in, "Continue" in the queue goes on. Not tried with real sessions yet |
 | 10 | **Independent of account and maker.** Two people with two accounts work in one shared team | Built |
 | 11 | **Computers connect in one room and between houses**, without a server that the project runs and without anybody else able to read | Built. Between two houses it was not tried yet |
 | 12 | **A knowledge graph that updates in the background** and joins projects, sessions, commits, files and what was said | Built. It does not know features or decisions as things of their own |

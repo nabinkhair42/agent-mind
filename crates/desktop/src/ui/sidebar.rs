@@ -496,7 +496,7 @@ impl Sidebar {
             None => "Check for updates".into(),
         };
         let restart = ready.is_some();
-        let button = parts::icon("updates", Icon::new(assets::IconName::RefreshCw).text_color(quiet), words).loading(running);
+        let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words).loading(running);
         let button = button.when(running, |button| button.icon(parts::spinner(theme::ICON, quiet))).on_click(move |_, window, cx| {
             let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(CheckForUpdates) };
             window.dispatch_action(act, cx)
