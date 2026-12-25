@@ -5,7 +5,7 @@ mod live;
 
 pub use live::listen;
 
-use crate::local::{LIMIT, Timed, connect};
+use crate::local::{LIMIT, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -37,10 +37,14 @@ fn server(state: &Path) -> Option<Server> {
     Some(Server { url, password, ends: Instant::now() + LIMIT })
 }
 
-/// What the server knows: every session changed lately, whether it runs, and whether it waits for a person.
-pub fn sessions(state: &Path) -> Vec<LiveSession> {
-    let Some(server) = server(state) else { return Vec::new() };
-    let Ok(listed) = server.get("/api/session?limit=50&archived=false") else { return Vec::new() };
+/// What the server knows: every session changed lately, whether it runs, and whether it waits for a person. None without
+/// a server.
+pub fn sessions(state: &Path) -> Res<Vec<LiveSession>> {
+    let Some(server) = server(state) else { return Ok(Vec::new()) };
+    let listed = match server.get("/api/session?limit=50&archived=false") {
+        Err(e) if gone(&*e) => return Ok(Vec::new()),
+        listed => listed?,
+    };
     let running = server.get("/api/session/active").unwrap_or_default();
     let asks = |id: &str, what: &str| {
         let answer = server.get(&format!("/api/session/{id}/{what}")).ok()?;
@@ -65,7 +69,7 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
         waiting.insert(top(id), what);
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.);
-    rows()
+    let open = rows()
         .filter_map(|s| {
             let id = s["id"].as_str()?;
             let busy = !running["data"][id].is_null();
@@ -86,7 +90,8 @@ pub fn sessions(state: &Path) -> Vec<LiveSession> {
                 blocked: None,
             })
         })
-        .collect()
+        .collect();
+    Ok(open)
 }
 
 /// OpenCode knows this message id from another session. It took nothing, and only another id can help.
@@ -280,12 +285,12 @@ mod tests {
         });
         let service = std::fs::read_to_string(dir.join("service.json")).unwrap();
         std::fs::write(dir.join("service.json"), service.replace("quokka-77", "wrong")).unwrap();
-        assert!(sessions(&dir).is_empty(), "a refused list is no list");
+        assert!(sessions(&dir).is_err(), "a refused list is no list");
         let error = send(&dir, "ses_a", "k", "hi").unwrap_err().to_string();
         assert!(error.contains("401") && !error.contains("wrong"), "{error}");
 
         std::fs::write(dir.join("service.json"), service).unwrap();
-        let mut got: Vec<_> = sessions(&dir).into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you)).collect();
+        let mut got: Vec<_> = sessions(&dir).unwrap().into_iter().map(|s| (s.session, s.cwd, s.busy, s.needs_you)).collect();
         got.sort();
         assert_eq!(got, [
             ("ses_a".into(), "/w".into(), Some(false), Some("It needs your permission to continue.".into())),
@@ -333,7 +338,7 @@ mod tests {
     #[test]
     fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
         let dir = serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
-        assert_eq!(sessions(&dir)[0].busy, None);
+        assert_eq!(sessions(&dir).unwrap()[0].busy, None);
         std::fs::remove_dir_all(&dir).unwrap();
         // A helper runs, and whether it waits for its user is not known.
         let dir = serve("asks", |line, _| match () {
@@ -341,7 +346,18 @@ mod tests {
             _ if line.contains("ses_child") => None,
             _ => Some((200, json!({ "data": [{ "id": "ses_a", "time": { "updated": now() } }, { "id": "ses_child", "parentID": "ses_a" }] }))),
         });
-        assert_eq!(sessions(&dir)[0].busy, None);
+        assert_eq!(sessions(&dir).unwrap()[0].busy, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_is_not_one_that_has_quit() {
+        let dir = serve("silent", |_, _| None);
+        assert!(sessions(&dir).is_err());
+        std::fs::write(dir.join("service.json"), json!({ "url": "http://127.0.0.1:1", "password": "quokka-77" }).to_string()).unwrap();
+        assert_eq!(sessions(&dir).unwrap(), [], "it left its address behind");
+        std::fs::remove_file(dir.join("service.json")).unwrap();
+        assert_eq!(sessions(&dir).unwrap(), []);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -369,9 +385,10 @@ mod tests {
         let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
         let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
         let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0);
+        let deliver = || crate::deliver(&store, &homes, Agent::OpenCode).unwrap();
+        assert_eq!(deliver(), 0);
         crate::send_again(&store, "ses_a", id).unwrap();
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        assert_eq!(deliver(), 1);
         let ids = ids.lock().unwrap();
         assert!(ids.len() == 2 && ids[0] != ids[1], "{ids:?}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -393,15 +410,16 @@ mod tests {
         let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
         let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
         let id = crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0);
+        let deliver = || crate::deliver(&store, &homes, Agent::OpenCode).unwrap();
+        assert_eq!(deliver(), 0);
         let status = crate::queued(&store, "ses_a").unwrap()[0].status.clone();
         assert!(status.starts_with("failed: OpenCode did not answer") && status.contains("does not arrive twice"), "{status}");
         crate::send_again(&store, "ses_a", id).unwrap();
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        assert_eq!(deliver(), 1);
         crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 0, "nothing shows yet that it started on the first");
+        assert_eq!(deliver(), 0, "nothing shows yet that it started on the first");
         crate::tests::arrive(&store, "ses_a", "add a coupon");
-        assert_eq!(crate::deliver(&store, &homes).unwrap(), 1);
+        assert_eq!(deliver(), 1);
         let ids = ids.lock().unwrap();
         assert!(ids[0].as_str().unwrap().starts_with("msg_") && ids[0] == ids[1] && ids[1] != ids[2], "{ids:?}");
         std::fs::remove_dir_all(&dir).unwrap();

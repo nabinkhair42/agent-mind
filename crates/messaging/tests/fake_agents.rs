@@ -4,7 +4,7 @@ use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, start};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, listen, live_sessions, models, queued, start};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -256,14 +256,15 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
     // OpenCode and VS Code are not running: their folders are empty.
     let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
-    let blocked = || live_sessions(&store, &homes).unwrap().iter().map(|s| s.blocked).collect::<Vec<_>>();
+    let blocked = || ASKED.iter().flat_map(|agent| live_sessions(&store, &homes, *agent).unwrap()).map(|s| s.blocked).collect::<Vec<_>>();
+    let deliver = || ASKED.map(|agent| deliver(&store, &homes, agent).unwrap()).iter().sum::<usize>();
     fs::write(root.join("version"), "2.1.332").unwrap();
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "").unwrap();
     assert_eq!(blocked(), [None, None]);
     let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
     let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
-    assert_eq!([deliver(&store, &homes).unwrap(), deliver(&store, &homes).unwrap()], [1, 0]);
+    assert_eq!([deliver(), deliver()], [1, 0]);
     assert_eq!((read("codex-queue"), given()), (format!("queue|--thread|{id}|--message={text}|"), vec![taken.clone(), waits]));
     // Codex wrote it down and answered it, and the reader saw that.
     let wrote_down = |session: &str, text: &str| {
@@ -272,7 +273,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         store.conn.execute("INSERT INTO edge(src, rel, dst, at) VALUES ('message:' || ?1, 'said_in', 'session:' || ?1, ?2)", [session, &at]).unwrap();
     };
     wrote_down(id, text);
-    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(deliver(), 1);
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
@@ -304,18 +305,18 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     store.conn.execute("INSERT INTO turn(session, paused, why) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped')", [finished]).unwrap();
     fs::remove_file(root.join("finished")).unwrap();
     enqueue(&store, finished, text).unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(deliver(), 1);
     assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{finished}|--json|-|{text}"));
     assert!(turns::paused(&store.conn).unwrap().is_empty());
     // The next one waits until the program has ended, also when the first one is in the transcript.
     wrote_down(finished, text);
     enqueue(&store, finished, "the next").unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 0);
+    assert_eq!(deliver(), 0);
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "it runs to its end");
     // Somebody opened it at this moment, so Codex's own queue takes it.
     fs::write(root.join("opened"), "").unwrap();
-    assert_eq!(deliver(&store, &homes).unwrap(), 1);
+    assert_eq!(deliver(), 1);
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{finished}|--message=the next|")));
 
     fs::write(root.join("broken"), "").unwrap();
