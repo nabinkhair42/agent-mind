@@ -26,9 +26,18 @@ CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
   size INTEGER NOT NULL DEFAULT -1, modified INTEGER NOT NULL DEFAULT 0,
-  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT);
+  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT, noted INTEGER NOT NULL DEFAULT 0);
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Private too, see `steps`: that a session or a sub-agent thought, and when its turns ended. `text` says whether there is
+-- more to read in the transcript than the title, and `exact` whether the agent itself said when the turn ended.
+CREATE TABLE IF NOT EXISTS thought(
+  rowid INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL,
+  title TEXT NOT NULL, ms INTEGER, text INTEGER NOT NULL, UNIQUE(owner, key));
+CREATE TABLE IF NOT EXISTS turn_time(
+  owner TEXT NOT NULL, ended TEXT NOT NULL, ms INTEGER, exact INTEGER NOT NULL, PRIMARY KEY(owner, ended)) WITHOUT ROWID;
+-- That it used a tool, once between two messages is enough.
+CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
@@ -86,6 +95,8 @@ pub struct Source {
     pub calls: Vec<(String, u64)>,
     /// The model and effort its session last used. None when nobody looked for them yet.
     pub used: Option<Choice>,
+    /// Its thoughts, steps and turns were noted from the start on, see `steps::unnoted`.
+    pub noted: bool,
 }
 
 pub struct Store {
@@ -325,7 +336,7 @@ fn is_line_end(c: char) -> bool {
 pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
     Ok(tx
         .query_row(
-            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used FROM source WHERE path = ?1",
+            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted FROM source WHERE path = ?1",
             [path],
             |r| {
                 let calls: String = r.get(8)?;
@@ -340,6 +351,7 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
                     hash: r.get(7)?,
                     calls: calls.lines().filter_map(|c| c.split_once(' ')).filter_map(|(at, id)| Some((id.into(), at.parse().ok()?))).collect(),
                     used: r.get::<_, Option<String>>(9)?.map(|used| Choice::from_body(&used)),
+                    noted: r.get(10)?,
                 })
             },
         )
@@ -350,9 +362,9 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
 pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     let calls: Vec<String> = s.calls.iter().map(|(id, at)| format!("{at} {id}")).collect();
     tx.execute(
-        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body)],
+        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body), s.noted],
     )?;
     Ok(())
 }
@@ -439,6 +451,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
         // Empty, so the reader looks for the model once in the end of each transcript, without reading all of it again.
         tx.execute_batch("ALTER TABLE source ADD COLUMN used TEXT")?;
     }
+    if lacks("source", "noted")? {
+        tx.execute_batch("ALTER TABLE source ADD COLUMN noted INTEGER NOT NULL DEFAULT 0")?;
+    }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.
     if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
@@ -504,6 +519,11 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
         let titles = titles.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
+        }
+        let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
+        let thoughts = thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
+        for (id, title) in thoughts {
+            tx.execute("UPDATE thought SET title = ?2 WHERE rowid = ?1", params![id, secrets::clean(&title)])?;
         }
     }
     // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.

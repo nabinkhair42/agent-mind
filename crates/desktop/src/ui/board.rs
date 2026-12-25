@@ -256,9 +256,124 @@ impl Board {
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
         }
-        let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        let card = card(&session, self.place_name(&session), COLUMNS[column], size, &self.today, unread, selected, cx).on_click(click);
+        let card = self.card(&session, COLUMNS[column], unread, selected, cx).on_click(click);
         div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
+    }
+
+    fn card(&self, session: &Session, column: Column, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
+        let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
+        let theme = cx.theme();
+        let quiet = theme.muted_foreground;
+        let latest = &session.latest;
+        let followup = session.followup.as_deref().unwrap_or_default();
+        let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
+
+        let (said, lines, color) = match column {
+            Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
+            Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
+            _ => (latest.line.as_str(), 2, quiet),
+        };
+        // The session itself waits, and only its agents work.
+        let waits = column == Column::Working && session.state != State::Working;
+        let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
+        let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
+        let agents = words::agents_working(session);
+        let credit = words::out_of_credit(session, &self.today);
+        let line = agents.clone().map(|agents| {
+            let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
+            let icon = if waits { ring() } else { div().flex_none().child(icon) };
+            h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
+        });
+        let body = if column == Column::Working && !waits {
+            let what = match &doing {
+                Some(file) => h_flex()
+                    .min_w_0()
+                    .gap(theme::TIGHT)
+                    .child(div().flex_none().text_color(quiet).child("Edited"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_size(theme::SMALL)
+                            .child(agentmind_desktop::app::shown_path(file)),
+                    )
+                    .into_any_element(),
+                None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
+            };
+            h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
+        } else {
+            div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
+        };
+
+        let footer = match column {
+            Column::NeedsYou => words::asks(session).map(|asks| {
+                let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
+                small()
+                    .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
+                    .child(div().min_w_0().truncate().text_color(color).child(asks.to_string()))
+            }),
+            _ if let Some(credit) = &credit => {
+                let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
+                Some(small().child(div().min_w_0().flex_1().truncate().child(credit.clone())).children(count))
+            }
+            _ if !followup.is_empty() => Some(
+                small()
+                    .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
+                    .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
+                    .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
+            ),
+            // The number of files is known at once. The lines join it later, in the same row.
+            Column::Ready if latest.files > 0 => {
+                let size = size.unwrap_or(Changed { files: latest.files, added: 0, removed: 0 });
+                Some(small().child(panel::size(size.files, size.added, size.removed, cx)))
+            }
+            _ => None,
+        };
+
+        let title = SharedString::from(session.title.clone());
+        // Inside the card, because the column cuts off what is beside it.
+        let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
+        let asks = words::asks(session).unwrap_or_default();
+        pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
+            panel::tray(cx)
+                .relative()
+                .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
+                .child(
+                    small()
+                        .pt(px(5.))
+                        .pb(px(7.))
+                        .child(mark(session.agent, cx))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .child(name_of(self.place_name(session), session))
+                                .children(computer(session, cx)),
+                        )
+                        .children(unread.then(|| new(cx)))
+                        .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
+                )
+                .child(
+                    panel::surface(cx)
+                        .group_hover("card", |d| d.bg(theme.popover.blend(theme.list_hover)))
+                        .p(theme::NEAR)
+                        .text_size(theme::BODY)
+                        .line_height(px(20.))
+                        .child(
+                            div()
+                                .id("title")
+                                .font_weight(FontWeight::MEDIUM)
+                                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                                .child(secret::lines("title", &session.title, 2, cx)),
+                        )
+                        .child(body)
+                        .children(line),
+                )
+                .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
+                .when(selected, |d| d.child(ring())),
+        )
     }
 
     fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -283,121 +398,6 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .w_full()
         .group("card")
         .cursor_pointer()
-}
-
-fn card(session: &Session, place: String, column: Column, size: Option<Changed>, today: &str, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let quiet = theme.muted_foreground;
-    let latest = &session.latest;
-    let followup = session.followup.as_deref().unwrap_or_default();
-    let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
-
-    let (said, lines, color) = match column {
-        Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
-        Column::NeedsYou => (latest.ask.as_deref().unwrap_or(&latest.line), 3, theme.foreground),
-        _ => (latest.line.as_str(), 2, quiet),
-    };
-    // The session itself waits, and only its agents work.
-    let waits = column == Column::Working && session.state != State::Working;
-    let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
-    let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
-    let agents = words::agents_working(session);
-    let credit = words::out_of_credit(session, today);
-    let line = agents.clone().map(|agents| {
-        let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
-        let icon = if waits { ring() } else { div().flex_none().child(icon) };
-        h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
-    });
-    let body = if column == Column::Working && !waits {
-        let what = match &doing {
-            Some(file) => h_flex()
-                .min_w_0()
-                .gap(theme::TIGHT)
-                .child(div().flex_none().text_color(quiet).child("Edited"))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_size(theme::SMALL)
-                        .child(agentmind_desktop::app::shown_path(file)),
-                )
-                .into_any_element(),
-            None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
-        };
-        h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
-    } else {
-        div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
-    };
-
-    let footer = match column {
-        Column::NeedsYou => words::asks(session).map(|asks| {
-            let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
-            small()
-                .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
-                .child(div().min_w_0().truncate().text_color(color).child(asks.to_string()))
-        }),
-        _ if let Some(credit) = &credit => {
-            let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
-            Some(small().child(div().min_w_0().flex_1().truncate().child(credit.clone())).children(count))
-        }
-        _ if !followup.is_empty() => Some(
-            small()
-                .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
-                .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
-                .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
-        ),
-        // The number of files is known at once. The lines join it later, in the same row.
-        Column::Ready if latest.files > 0 => {
-            let size = size.unwrap_or(Changed { files: latest.files, added: 0, removed: 0 });
-            Some(small().child(panel::size(size.files, size.added, size.removed, cx)))
-        }
-        _ => None,
-    };
-
-    let title = SharedString::from(session.title.clone());
-    // Inside the card, because the column cuts off what is beside it.
-    let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
-    let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
-        panel::tray(cx)
-            .relative()
-            .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
-            .child(
-                small()
-                    .pt(px(5.))
-                    .pb(px(7.))
-                    .child(mark(session.agent, cx))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .child(name_of(place, session))
-                            .children(computer(session, cx)),
-                    )
-                    .children(unread.then(|| new(cx)))
-                    .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
-            )
-            .child(
-                panel::surface(cx)
-                    .group_hover("card", |d| d.bg(theme.popover.blend(theme.list_hover)))
-                    .p(theme::NEAR)
-                    .text_size(theme::BODY)
-                    .line_height(px(20.))
-                    .child(
-                        div()
-                            .id("title")
-                            .font_weight(FontWeight::MEDIUM)
-                            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                            .child(secret::lines("title", &session.title, 2, cx)),
-                    )
-                    .child(body)
-                    .children(line),
-            )
-            .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
-            .when(selected, |d| d.child(ring())),
-    )
 }
 
 /// The project keeps its room; the computer beside it is cut first.

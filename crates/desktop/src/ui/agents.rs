@@ -94,7 +94,9 @@ impl Agents {
     fn take(&mut self, found: SubAgents, cx: &mut Context<Self>) {
         let of = |found: &SubAgents, id: &str| found.agents.iter().find(|agent| agent.id == id).map(|agent| (agent.at, agent.state));
         if let Some(open) = &self.open
-            && of(&found, open) != of(&self.found, open)
+            && let (new, old) = (of(&found, open), of(&self.found, open))
+            // The last message of a working one may have grown.
+            && (new != old || new.is_some_and(|(_, state)| state == SubAgentState::Working))
         {
             self.transcript.update(cx, |transcript, cx| transcript.refresh(cx));
         }

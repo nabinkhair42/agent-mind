@@ -1,9 +1,10 @@
 //! Reads OpenCode's sessions from its own database. Only the session tables are opened, read-only: the same file
 //! holds login tokens in `account`, `credential` and `control_account`, which are never read.
 
-use crate::ingest::{Ingester, Pass, Run, can_commit, iso, patched, said_in};
+use crate::ingest::{Agent, Ingester, Pass, Run, can_commit, iso, patched, said_in};
 use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{end_turn, put_thought, put_worked, thought};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::turns::{Turn, Why};
@@ -171,12 +172,13 @@ impl Database {
                 continue; // Read before, and only looked at for its model.
             }
             let at = iso(&tx, &Value::from(created))?;
+            // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
+            let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown") || data["error"].is_object();
+            let last = kind == "assistant" && data["role"] == "assistant" && finish;
             if let Some(agent) = &mut pass.agent {
                 agent.seen(&at);
-                // Version 1 has no row for the end of a turn: its last answer tells how it finished, or failed.
-                let finish = data["finish"].as_str().is_some_and(|f| f != "tool-calls" && f != "unknown");
                 match kind.as_str() {
-                    "assistant" if data["role"] == "assistant" && (finish || data["error"].is_object()) => agent.running = None,
+                    "assistant" if last => agent.running = None,
                     "user" | "assistant" => agent.running = Some(0),
                     "idle" => agent.running = None, // Written when a turn ends, however it ends.
                     _ => {}
@@ -199,11 +201,11 @@ impl Database {
                     }
                 }
                 "assistant" => {
-                    // Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
-                    let mut parts = parts(theirs, tables, &id)?;
-                    parts.extend(data["content"].as_array().cloned().unwrap_or_default());
+                    let parts = all_parts(theirs, tables, &id, &data)?;
+                    // Until then what has no end is still running.
+                    let (completed, over) = (&data["time"]["completed"], data["time"]["completed"].is_number() || data["error"].is_object());
                     let mut text = Vec::new();
-                    for part in &parts {
+                    for (ix, part) in parts.iter().enumerate() {
                         match part["type"].as_str() {
                             Some("text") => text.extend(part["text"].as_str().map(str::trim).filter(|t| !t.is_empty())),
                             Some("tool") => {
@@ -211,7 +213,20 @@ impl Database {
                                 if let Some(tools) = pass.agent.as_mut().and_then(|agent| agent.running.as_mut()).filter(|_| runs) {
                                     *tools += 1;
                                 }
-                                tool(ingester, &tx, &mut pass, part, &at)?
+                                if let Some(owner) = pass.owner() {
+                                    put_worked(&tx, &owner, &at)?;
+                                }
+                                if !ingester.only_notes {
+                                    tool(ingester, &tx, &mut pass, part, &at)?
+                                }
+                            }
+                            Some("reasoning") => {
+                                if let (Some((text, ms)), Some(owner)) = (thought(Agent::OpenCode, part), pass.owner())
+                                    && (ms.is_some() || over)
+                                {
+                                    // With the time of its message, or it would count for the next one.
+                                    put_thought(&tx, &owner, &format!("{id}.{ix}"), &at, (text.as_str(), ms))?;
+                                }
                             }
                             _ => {}
                         }
@@ -219,25 +234,33 @@ impl Database {
                     if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
+                    if let Some(owner) = pass.owner().filter(|_| last && completed.is_number()) {
+                        end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
+                    }
                 }
                 // Version 2 writes one when a turn ends, but not when OpenCode itself is closed.
-                "idle" => match data["outcome"].as_str() {
-                    Some("succeeded") => pass.last.answers(&at),
-                    Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
-                    _ => {
-                        let error = &data["error"];
-                        let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
-                        let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
-                        pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                "idle" => {
+                    if let Some(owner) = pass.owner() {
+                        end_turn(&tx, &owner, &at, None)?;
                     }
-                },
+                    match data["outcome"].as_str() {
+                        Some("succeeded") => pass.last.answers(&at),
+                        Some("interrupted") => pass.last.stops(&at, Why::Stopped, None),
+                        _ => {
+                            let error = &data["error"];
+                            let credit = error["type"].as_str().is_some_and(|kind| NO_CREDIT.contains(&kind));
+                            let until = error["retryAfterMs"].as_i64().filter(|_| credit).map(|ms| (created.saturating_add(ms)) / 1000);
+                            pass.last.stops(&at, if credit { Why::Credit } else { Why::Error }, until)
+                        }
+                    }
+                }
                 _ => {}
             }
             pass.src.offset = pass.src.offset.max(updated as u64);
             last_at = last_at.max(at);
         }
         drop(rows);
-        if !pass.subagent && (!last_at.is_empty() || first) {
+        if !pass.subagent && !ingester.only_notes && (!last_at.is_empty() || first) {
             let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at.clone() };
             let project = ingester.project(&tx, &pass.src.cwd)?;
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
@@ -260,11 +283,55 @@ impl Database {
         }
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
+        pass.src.noted |= first;
         save_source(&tx, &key(&session.id), &pass.src)?;
         index_now(&tx)?;
         tx.commit()?;
         Ok(changed)
     }
+}
+
+/// The parts of the assistant's messages after `from`, up to and with `to`, in order. None when `to` is gone.
+pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Option<Vec<Value>>> {
+    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(None) };
+    let mut rows = theirs.prepare(tables.messages)?;
+    let mut rows = rows.query((session, 0))?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        if id == from {
+            found.clear();
+        } else if kind == "assistant" {
+            found.extend(all_parts(&theirs, &tables, &id, &serde_json::from_str(&data).unwrap_or_default())?);
+        }
+        if id == to {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.
+fn all_parts(theirs: &Connection, tables: &Tables, message: &str, data: &Value) -> rusqlite::Result<Vec<Value>> {
+    let mut all = parts(theirs, tables, message)?;
+    all.extend(data["content"].as_array().into_iter().flatten().filter(|part| part.is_object()).cloned());
+    // The end of a thought can be written too late. What the agent said or did next shows when it was over.
+    let mut next = None;
+    for part in all.iter_mut().rev() {
+        let start = [&part["time"]["created"], &part["time"]["start"], &part["state"]["time"]["start"]].into_iter().find_map(Value::as_f64);
+        if part["type"] == "reasoning" {
+            for end in ["completed", "end"] {
+                if let (Some(late), Some(next), Some(start)) = (part["time"][end].as_f64(), next, start)
+                    && (start..late).contains(&next)
+                {
+                    part["time"][end] = Value::from(next);
+                }
+            }
+        } else {
+            next = start.or(next);
+        }
+    }
+    Ok(all)
 }
 
 /// The parts of one message, in order. In version 2 their `type` is a column, not part of the data. What is no
@@ -376,6 +443,49 @@ mod tests {
         assert_eq!(column(&store, said), ["in the first", "in the second", "in the third"]);
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT id FROM node WHERE kind = 'project'").len(), 1, "one folder is one project");
+        drop((store, theirs));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn thoughts_steps_and_turns_are_known_while_a_message_grows() {
+        use crate::steps::{Kind, stretch};
+        let dir = std::env::temp_dir().join(format!("agentmind-opencode-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = made_up(&dir);
+        let theirs = Connection::open(&db).unwrap();
+        let start = 1_798_091_000_000i64;
+        let put = |id: &str, kind: &str, seq: i64, at: i64, data: Value| {
+            theirs.execute("INSERT OR REPLACE INTO session_message VALUES (?1, 'ses_1', ?2, ?3, ?4, ?5, ?6)", (id, kind, seq, start + at, start + at + seq, data.to_string())).unwrap();
+            theirs.execute("INSERT OR REPLACE INTO session_v2 VALUES ('ses_1', 'p', NULL, '/none/shop', 'Cents', ?1, ?2)", (start, start + at + seq)).unwrap();
+        };
+        let thinking = |ended: Option<i64>| json!({"type":"reasoning","text":"**Counting**\n\nIn cents.","time":{"created":start + 1000,"completed":ended.map(|ms| start + ms)}});
+        let failed = json!({"type":"tool","name":"bash","state":{"status":"error","input":{"command":"cargo test"},"error":{"message":"left: 1049"}},"time":{"created":start + 4000,"ran":start + 4000,"completed":start + 9000}});
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        let mut ingester = Ingester::new();
+        put("m1", "user", 1, 0, json!({"text":"Count in cents"}));
+        put("m2", "assistant", 2, 1000, json!({"content":[thinking(None)]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title FROM thought"), [""; 0], "it still thinks");
+
+        put("m2", "assistant", 3, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test"}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        put("m2", "assistant", 4, 1000, json!({"content":[thinking(Some(3000)), failed, {"type":"text","text":"One test fails."}]}));
+        read(&mut ingester, &mut store, &db).unwrap();
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting20001"]);
+        assert_eq!(column(&store, "SELECT owner FROM worked"), ["session:ses_1"]);
+        let answer = store.conn.query_row("SELECT rowid FROM node WHERE body = 'One test fails.'", [], |r| r.get(0)).unwrap();
+        let steps = stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap();
+        let seen: Vec<_> = steps.iter().map(|step| (step.kind, step.text.as_str(), step.more.as_str(), step.ms, step.failed)).collect();
+        assert_eq!(seen, [(Kind::Thought, "Counting", "In cents.", Some(2000), false), (Kind::Ran, "cargo test", "left: 1049", Some(5000), true)]);
+
+        // A graph from before it noted these gets them when somebody opens the session.
+        store.conn.execute_batch("DELETE FROM thought; DELETE FROM worked; UPDATE source SET noted = 0").unwrap();
+        let old = crate::steps::unnoted(&store.conn, "session:ses_1").unwrap().unwrap();
+        assert!(old.read().unwrap().unwrap().save(&mut store).unwrap());
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought UNION ALL SELECT owner FROM worked"), ["Counting20001", "session:ses_1"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Count in cents", "One test fails."]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
     }

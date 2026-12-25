@@ -62,10 +62,25 @@ Antigravity:
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
+Thoughts, steps and turns. AgentMind keeps only that there was a thought, its title and length, that a tool was used, and when a turn ended. The rest is read from the transcript when somebody opens the line, by `src/steps.rs`. "Tried" means with a stand-in model.
+
+| Agent | A thought | A step and its failure | The end of a turn |
+|---|---|---|---|
+| Claude Code | A part of type `thinking`, tried. Its text is mostly empty, and `thinkingDurationMs` has the length | `tool_use` and its `tool_result`, which has `is_error` | `system` with `turn_duration` and `durationMs`. Sessions in an editor and sub-agents have none, so AgentMind counts from the question to the last answer |
+| Codex | A `reasoning` row, whose `summary` has the text, tried. Its length is in the `item_completed` row with the same id | In new threads `item_completed` with `CommandExecution` and others. In older ones only the call and its output, which [says the exit code in words](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/core/src/tools/mod.rs), read in the source | `task_complete` or `turn_aborted`, with `duration_ms` |
+| OpenCode | A part of type `reasoning` with its times, tried. The end can be written late, so the start of what follows counts when it is earlier | A `tool` part with `state.status` and its times | A message of type `idle` |
+| GitHub Copilot | `reasoningText` of `assistant.message`, without a length, tried | `tool.execution_start` and `tool.execution_complete`, which has `success` | An `assistant.message` that asks for no tool, or `abort` |
+| Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
+| Kiro | An `assistant` row with the `operationType` `Reasoning`, from public source code only | `tool_call`, or `toolUse` in version 2. Whether one failed and how long it took is not used, because one source only names it | Not used, for the same reason |
+
+- Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
+- A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
+- A thread that Codex imported from Claude Code has the time of the import, so its turns have no length.
+
 Kiro, **not tried with a real Kiro**. Its maker documents no format. This is what the maker's own [Kiro Crew](https://github.com/kirodotdev/KiroCrew/tree/9700c37443b53ca9f913ddb15cedd02fc9efd279) shows, or what at least two of these readers agree on: [AWS Labs](https://github.com/awslabs/aidlc-workflows/tree/abc458999cd90147ebcefb9b8ea0dc492c2984be), [Atuin](https://github.com/atuinsh/atuin/tree/1c0ee691f91544d0debcaef1bf234ca9e5eb602d), [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [AgentsView](https://github.com/kenn-io/agentsview/tree/20dafb61a0734a8b20341431232968546725da2d) and [Tokscale](https://github.com/junhoyeo/tokscale/tree/9dd21d06bfb09594d9b6a2235a2602f382d513fd).
 
-- The editor and version 3 write rows `{"timestamp", "payload": {"type", …}}`. AgentMind reads `user`, `assistant`, `tool_call` and `tool_result`. An `assistant` row with the `operationType` `Reasoning` is its thinking, and `Summary` stands in for old messages. Both are left out.
-- Version 2 writes rows `{"kind", "data"}`: `Prompt`, `AssistantMessage` and `ToolResults`. Only a prompt has a time, so an answer in the graph carries the time of its prompt.
+- The editor and version 3 write rows `{"timestamp", "payload": {"type", …}}`. AgentMind reads `user`, `assistant`, `tool_call` and `tool_result`. An `assistant` row with the `operationType` `Reasoning` is its thinking. `Summary` stands in for old messages and is left out.
+- Version 2 writes rows `{"kind", "data"}`: `Prompt`, `AssistantMessage` and `ToolResults`. Only a prompt has a time, so an answer in the graph carries the time of its prompt, and all files and commits of a turn stand above its first answer.
 - No row names the title or the folder. They are in `session.json` beside `messages.jsonl`, or in `<id>.json` for version 2. Kiro finds the title later, so a change of that file alone is read too.
 - The `id` of a row can repeat, so a message is known by its place in the file.
 - A `tool_call` row is written when the tool has ended. So its commits are looked for from the last message on.

@@ -15,15 +15,15 @@ The owner sent two follow-ups to GitHub Copilot in VS Code from the installed ap
 - [x] Research for Antigravity, Kiro and Replit, and for protocols that several agents share: [the report](../follow-ups-research/antigravity-kiro-replit-protocols.md)
 - [x] Our own path is followed from Enter to the agent's first word, and every way to lose a message is known: [the report](../follow-ups-research/our-own-path.md). Read in the code; no time was measured
 - [ ] A plan from it, which the owner sees before it is built
-- [ ] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
+- [x] The message is on the screen from Enter on, and stays until the agent has written it: "Given to Codex, not started yet"
 - [x] Enter always works and empties the box at once. When it fails, the text comes back. Drafts survive a restart
 - [ ] The box is closed only when an agent can truly not take a message. An agent that did not answer once does not make its sessions "finished"
-- [ ] A session that the person stopped in Claude Code says that it waits for them
+- [x] A session that the person stopped in Claude Code says that it waits for them
 - [ ] A session that becomes free gets its follow-up at once, and one slow agent holds up no other
-- [ ] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
+- [x] Thinking is shown for every agent that gives it: one quiet line with its title and time, which opens
 - [ ] Words appear as they come, where the agent allows a second program to follow. Elsewhere the page says that the agent is at work
 - [ ] **Sub-agents are as live as the session.** An open sub-agent shows its thinking, its words and what it does at the moment, and its row in the list says the step it is at. The owner asked for this on 25 December 2026
-- [ ] The time and duration of a turn are shown
+- [x] The time and duration of a turn are shown
 - [ ] Streamed text passes the secret filter too, also when a secret comes in two pieces
 
 ## Facts

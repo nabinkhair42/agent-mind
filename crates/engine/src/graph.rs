@@ -2,6 +2,7 @@
 
 use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
+pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
 use agentmind::turns::Why;
@@ -190,6 +191,32 @@ pub struct Message {
     // shortcut: the graph keeps only the latest edit of a file, so a file shows once, store every edit if that misleads.
     pub files: Vec<String>,
     pub commits: Vec<Commit>,
+    /// The agent did more since the message before it, which `App::steps` can read.
+    pub worked: bool,
+    /// That the agent thought since the message before it. What it thought is read with `App::steps`.
+    pub thought: Option<Thought>,
+    /// Set for the last thing an agent said in a turn.
+    pub ended: Option<Ended>,
+}
+
+/// All that an agent thought before one message.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Thought {
+    /// The latest one, or empty.
+    pub title: String,
+    /// None when that is not known of every thought.
+    pub ms: Option<i64>,
+    /// There is more to read than the title.
+    pub text: bool,
+}
+
+/// The end of a turn.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ended {
+    /// Local time as `2026-01-31 14:05`.
+    pub at: String,
+    /// How long the turn took, when that is known.
+    pub seconds: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -207,6 +234,8 @@ pub enum Place {
     Latest,
     Before(i64),
     After(i64),
+    /// From this message on, for when it may have changed.
+    From(i64),
     Around(i64),
 }
 
@@ -556,6 +585,10 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
             let (messages, newer) = read(conn, session, ">", Some(key))?;
             (messages, true, newer)
         }
+        Place::From(key) => {
+            let (messages, newer) = read(conn, session, ">=", Some(key))?;
+            (messages, true, newer)
+        }
         Place::Around(key) => {
             let (mut messages, older) = read(conn, session, "<=", Some(key))?;
             let (after, newer) = read(conn, session, ">", Some(key))?;
@@ -569,22 +602,92 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
 /// A message with its exact time and that of the message before it.
 type Timed = (Message, String, String);
 
-/// Gives every message the files and commits since the one before it.
+/// The message that comes after what the agent did at `at`. The older Kiro gives all of a turn the time of its question,
+/// so nothing with that time was done before the question.
+fn after<'a>(read: &'a mut [Timed], at: &str) -> Option<&'a mut Message> {
+    let next = read.partition_point(|(_, said, _)| said.as_str() < at);
+    read[next..].iter_mut().find(|(message, said, _)| message.who != "user" || said != at).map(|(message, ..)| message)
+}
+
+/// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
-    if let (Some((_, _, from)), Some((_, to, _))) = (read.first(), read.last()) {
-        let mut stmt = conn.prepare_cached(
-            "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
-             WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
-        )?;
-        let work: Vec<(String, String, String, String)> =
-            stmt.query_map([session, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
-        for (rel, label, at, local) in work {
-            let next = read.partition_point(|(_, said, _)| *said < at);
-            let message = &mut read[next].0;
-            if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
+    let Some(((_, first, from), (_, to, _))) = read.first().cloned().zip(read.last().cloned()) else { return Ok(Vec::new()) };
+    let mut stmt = conn.prepare_cached(
+        "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
+    )?;
+    let work: Vec<(String, String, String, String)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+    for (rel, label, at, local) in work {
+        let Some(message) = after(&mut read, &at) else { continue };
+        if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
+    }
+    let mut stmt = conn.prepare_cached("SELECT at, title, ms, text FROM thought WHERE owner = ?1 AND at > ?2 AND at <= ?3 ORDER BY at, rowid")?;
+    let thoughts: Vec<(String, Thought)> =
+        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, Thought { title: r.get(1)?, ms: r.get(2)?, text: r.get(3)? })))?.collect::<Result<_>>()?;
+    for (at, thought) in thoughts {
+        let Some(Message { thought: all, .. }) = after(&mut read, &at) else { continue };
+        *all = Some(match all.take() {
+            None => thought,
+            Some(before) => Thought {
+                title: if thought.title.is_empty() { before.title } else { thought.title },
+                ms: before.ms.zip(thought.ms).map(|(a, b)| a + b),
+                text: before.text || thought.text,
+            },
+        });
+    }
+    let mut stmt = conn.prepare_cached("SELECT at FROM worked WHERE owner = ?1 AND at > ?2 AND at <= ?3")?;
+    for at in stmt.query_map([session, &from, &to], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()? {
+        if let Some(message) = after(&mut read, &at) {
+            message.worked = true;
+        }
+    }
+    // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
+    for (message, ..) in read.iter_mut().filter(|_| !session.contains(":@")) {
+        message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
+    }
+    // Until something else was said, which may be on the next page.
+    let mut stmt = conn.prepare_cached(
+        "SELECT ended, coalesce(strftime('%Y-%m-%d %H:%M', ended, 'localtime'), ''), (ms + 500) / 1000 FROM turn_time WHERE owner = ?1 AND ended >= ?2
+           AND ended < coalesce((SELECT min(at) FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at > ?3), '~') ORDER BY ended",
+    )?;
+    let turns: Vec<(String, Ended)> =
+        stmt.query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?.collect::<Result<_>>()?;
+    for (at, ended) in turns {
+        let next = read.partition_point(|(_, said, _)| *said <= at);
+        let message = &mut read[next.max(1) - 1].0;
+        // A turn in which nothing was said does not count for the one before it.
+        if message.who != "user" && message.ended.is_none() {
+            message.ended = Some(ended);
         }
     }
     Ok(read.into_iter().map(|(message, _, _)| message).collect())
+}
+
+/// The session or sub-agent a message belongs to, or nothing when the message is gone.
+pub fn owner(conn: &Connection, message: i64) -> Result<String> {
+    let sql = "SELECT e.dst FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'";
+    Ok(conn.prepare_cached(sql)?.query_row([message], |r| r.get(0)).optional()?.unwrap_or_default())
+}
+
+/// The files and commits that the graph has between a message and the one before it.
+pub fn changed(conn: &Connection, message: i64) -> Result<Vec<Step>> {
+    conn.prepare_cached(
+        "WITH here AS (SELECT e.dst AS owner, e.at AS at FROM edge e JOIN node n ON n.id = e.src WHERE n.rowid = ?1 AND e.rel = 'said_in'),
+           before AS (SELECT coalesce(max(e.at), '') AS at FROM edge e, here WHERE e.dst = here.owner AND e.rel = 'said_in' AND e.at < here.at)
+         SELECT e.rel, n.label FROM here, before, edge e JOIN node n ON n.id = e.dst
+         WHERE e.src = here.owner AND e.rel IN ('edited', 'committed') AND e.at > before.at AND e.at <= here.at ORDER BY e.at, n.label",
+    )?
+    .query_map([message], |r| {
+        let (rel, label): (String, String) = (r.get(0)?, r.get(1)?);
+        Ok(if rel == "edited" {
+            Step::new(Kind::Changed, &label)
+        } else {
+            let Commit { hash, message, .. } = commit(&label, String::new());
+            Step { more: hash, ..Step::new(Kind::Committed, &message) }
+        })
+    })?
+    .collect()
 }
 
 /// What the person asked in a session, oldest first: everything, or from one question on.
@@ -622,7 +725,7 @@ pub fn questions(conn: &Connection, session: &str, from: Option<i64>) -> Result<
 
 /// Reads up to a page from `key` in one direction, and says whether there is more that way.
 fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Result<(Vec<Timed>, bool)> {
-    let order = if from == ">" { "ASC" } else { "DESC" };
+    let order = if from.starts_with('>') { "ASC" } else { "DESC" };
     let bound = if from.is_empty() {
         "?2 IS NULL".to_string()
     } else {
@@ -642,8 +745,9 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     ))?;
     let mut messages = stmt
         .query_map(params![session, key], |r| {
-            let (files, commits) = (Vec::new(), Vec::new());
-            Ok((Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits }, r.get(5)?, r.get(6)?))
+            let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended };
+            Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;
     let more = messages.len() > PAGE;
@@ -1038,6 +1142,23 @@ mod tests {
     }
 
     #[test]
+    fn work_with_the_time_of_its_question_stands_above_the_answer() {
+        let (graph, at) = (graph("same-time"), "2026-03-01T10:00:00.000Z");
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        for (key, who) in [("0", "user"), ("1", "assistant")] {
+            let id = format!("message:b:{key}");
+            put_node(&tx, &id, "message", who, "Text", at).unwrap();
+            put_edge(&tx, &id, "said_in", "session:b", at).unwrap();
+        }
+        put_node(&tx, "file:b", "file", "src/cart.rs", "", at).unwrap();
+        put_edge(&tx, "session:b", "edited", "file:b", at).unwrap();
+        tx.commit().unwrap();
+        let all = messages(&store.conn, "session:b", Place::Latest).unwrap().messages;
+        assert_eq!(all.iter().map(|m| m.files.len()).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
     fn a_message_has_the_work_since_the_one_before_it() {
         let graph = graph("work");
         let mut store = graph.store();
@@ -1066,6 +1187,29 @@ mod tests {
         assert!(all[0].files.is_empty() && all[2].files.is_empty() && all[2].commits.is_empty());
         // The same when the page starts there.
         assert_eq!(read(Place::After(all[0].key))[..], all[1..]);
+        assert_eq!(read(Place::From(all[1].key))[..], all[1..]);
+        assert!(all[1].worked && !all[2].worked, "nothing takes four minutes without a step");
+        let made: Vec<_> = changed(&store.conn, all[1].key).unwrap().into_iter().map(|step| (step.kind, step.text, step.more)).collect();
+        assert_eq!(made, [(Kind::Changed, "src/cart.rs".into(), String::new()), (Kind::Committed, "Round once".into(), "1a2b3c4".into())]);
+        assert_eq!(owner(&store.conn, all[1].key).unwrap(), "session:b");
+
+        // What the reader notes about thoughts, steps and turns.
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO thought(owner, key, at, title, ms, text) VALUES
+                   ('session:b', '1', '2026-03-01T10:01:00.000Z', 'Counting', 2000, 1), ('session:b', '2', '2026-03-01T10:02:00.000Z', '', 1500, 0),
+                   ('session:b', '3', '2026-03-01T10:05:00.000Z', '', NULL, 0);
+                 INSERT INTO worked VALUES ('session:b', '2026-03-01T10:04:30.000Z');
+                 INSERT INTO turn_time VALUES ('session:b', '2026-03-01T10:05:01.000Z', 301000, 1);",
+            )
+            .unwrap();
+        let read = |place| messages(&store.conn, "session:b", place).unwrap().messages;
+        let all = read(Place::Latest);
+        let thought = |title: &str, ms, text| Some(Thought { title: title.into(), ms, text });
+        assert_eq!(all.iter().map(|m| m.thought.clone()).collect::<Vec<_>>(), [None, thought("Counting", Some(3500), true), thought("", None, false)]);
+        assert!(all[2].worked);
+        assert_eq!(all.iter().map(|m| m.ended.as_ref().and_then(|ended| ended.seconds)).collect::<Vec<_>>(), [None, None, Some(301)]);
     }
 
     #[test]

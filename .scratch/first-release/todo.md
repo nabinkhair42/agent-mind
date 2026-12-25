@@ -6,8 +6,8 @@ One page with everything that is open, for the owner and for whoever leads. The 
 
 Work is joined in the branch `next` (`../new-feature-next`) first, tested there as a whole and looked at in the window, and then goes into `main`.
 
-- **Joined on 25 December and in `main`:** `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro`, `reconnect` (with `many-check`), `prompt-window` (with `prompt-engine` and `models`), `follow-up-errors`. All tests and the lint pass on macOS, and every page was looked at in dark, light and narrow with made-up data. Not tried: Linux and Windows.
-- **Comes next, in this order:** `thinking`, `live`, `claude-sessions` (holds `codex-sessions`). Then the app for the owner.
+- **Joined on 25 December and in `main`:** `window-polish`, `session-menu`, `large-changes`, `linux-buttons`, `search`, `kiro`, `reconnect` (with `many-check`), `prompt-window` (with `prompt-engine` and `models`), `follow-up-errors`, `thinking`. All tests and the lint pass on macOS, and every page was looked at in dark, light and narrow with made-up data. Not tried: Linux and Windows.
+- **Comes next, in this order:** `live`, `claude-sessions` (holds `codex-sessions`). Then the app for the owner.
 
 | What | Branch | Next step |
 |---|---|---|
@@ -21,7 +21,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Prompt box, engine: files, sessions, commands, order of the queue | none, merged | Finished. Tried between the window and a made-up OpenCode server |
 | Prompt box, window, as in drawing A | none, merged | Finished: 17 faults found by a strict reader are corrected. Left: dragging rows and "Open VS Code" were not tried; the last row of a long `@` list is slightly cut |
 | Model and effort (issue 31) | none, merged | Finished for New task. In an open session both are only shown |
-| What the agent did in a conversation (issue 32) | `thinking` | Written and tested. Left: sessions that are already in the graph, then pictures |
+| What the agent did in a conversation (issue 32) | none, merged | Finished: thoughts and steps open from one quiet line, also in sessions from before. They are read from the agent's transcript when somebody opens the line |
 | A package for the owner's Mac | none | Built from `d0a7db1`. The next one follows when the follow-ups are joined |
 | Search: each session once, at most three lines for each, and commands such as New task | none, merged | Left: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | none, merged | Left: one real try of Open in |
@@ -34,9 +34,9 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Kiro (16) | none, merged | Read only. Built from public facts: check one real session of each kind first |
 | Antigravity: new tasks and follow-ups (15) | none | Read only for now |
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none, merged | The button "Add it" is there. Tried with a stand-in for Claude Code only |
-| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | `thinking`, `live` | The research is finished. Both are written and tested, and are read by somebody else before they join |
+| Follow-ups and answers as smooth as in the agent itself: thinking, words as they come, time of a turn, also for sub-agents (issue 35) | `live` | Thinking and the time of a turn are merged. Words as they come, and live sub-agents, are written and tested and join next |
 | Write to a finished session, and it goes on (issue 37) | `claude-sessions` | Merged for OpenCode and Copilot in VS Code. Claude Code and Codex are written and tested; two points of the security reading are open: a teammate and unknown rights, and a session that was stopped while AgentMind was closed |
-| What the same session showed better in Codex (issue 38) | `thinking` | Everything but the time of a message is merged |
+| What the same session showed better in Codex (issue 38) | none, merged | Everything but the time of a message is merged |
 | Follow-ups that an agent accepts and never answers, in Copilot and Codex (issue 33) | none, merged | "Sent" needs the agent's own record. A message whose record can never be read waits for up to 7 days, and only the log says why |
 
 **A branch goes into `main` when its work is finished:** all tests and the lint pass, and somebody has looked at the window. The owner asked for exactly that on 25 December.

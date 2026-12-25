@@ -1,8 +1,9 @@
 //! Kiro's sessions, which its editor and its command line write in two forms. Neither is documented, and the reader was
 //! never tried with a real Kiro: it knows what `docs/agents.md` lists, and leaves out everything else.
 
-use crate::ingest::{Event, Pass, calls, iso, returned, said, texts};
+use crate::ingest::{Agent, Event, Pass, calls, iso, returned, said, texts};
 use crate::secrets::clean;
+use crate::steps::thought;
 use crate::store::clip;
 use regex::bytes::Regex;
 use rusqlite::{OptionalExtension, Result, Transaction};
@@ -121,7 +122,10 @@ impl Beside {
             // An answer stands at the time of its prompt, so that the next prompt always comes after it.
             at = [&self.said, &self.created, &self.changed].into_iter().find(|at| !at.is_empty()).cloned().unwrap_or_default();
         }
-        if !matches!(row["payload"]["type"].as_str(), Some("tool_call" | "tool_result")) && row["kind"] != "ToolResults" {
+        if !matches!(row["payload"]["type"].as_str(), Some("tool_call" | "tool_result"))
+            && row["payload"]["operationType"] != "Reasoning"
+            && row["kind"] != "ToolResults"
+        {
             self.said = at.clone();
         }
         Ok(at)
@@ -148,10 +152,11 @@ pub(crate) fn wanted(line: &[u8]) -> bool {
 /// `{"timestamp", "payload": {"type", …}}` rows, and `{"kind", "data"}` rows from version 2.
 pub(crate) fn events(row: &Value) -> Vec<Event> {
     let (mut out, p) = (Vec::new(), &row["payload"]);
+    out.extend(thought(Agent::Kiro, row).map(|(text, ms)| Event::Thought(text, ms)));
     let edited = |file: &Value| file.as_str().map(|file| Event::Edited(file.into()));
     match p["type"].as_str() {
         Some("user") => out.extend(texts(&p["content"]).filter_map(|text| said("user", text, true))),
-        // Others are its thinking, and the summary that stands in for a long conversation.
+        // Others are its thinking, see `thought`, and the summary that stands in for a long conversation.
         Some("assistant") if matches!(p["operationType"].as_str(), None | Some("Say" | "Print")) => {
             out.extend(texts(&p["content"]).filter_map(|text| said("assistant", text, false)));
         }
@@ -180,6 +185,7 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
         }
         _ => {}
     }
+    out.extend(tools(row).next().map(|_| Event::Worked));
     out.extend(calls(row).map(|(id, _)| Event::Called(id.into())));
     out
 }
@@ -187,6 +193,13 @@ pub(crate) fn events(row: &Value) -> Vec<Event> {
 /// The parts of one kind in a row of version 2.
 fn parts<'a>(row: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Value> {
     row["data"]["content"].as_array().into_iter().flatten().filter(move |part| part["kind"] == kind).map(|part| &part["data"])
+}
+
+/// The tools that one row says were used, with their input.
+pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    let p = &row["payload"];
+    let one = p["toolName"].as_str().filter(|_| p["type"] == "tool_call").map(|name| (name, &p["args"]));
+    one.into_iter().chain(parts(row, "toolUse").filter_map(|tool| Some((tool["name"].as_str()?, &tool["input"]))))
 }
 
 /// The commands in one row, with their ids.
@@ -199,7 +212,7 @@ pub(crate) fn commands(row: &Value) -> impl Iterator<Item = (&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::{Agent, Ingester, transcripts};
+    use crate::ingest::{Ingester, transcripts};
     use crate::store::Store;
     use serde_json::json;
     use std::process::Command;

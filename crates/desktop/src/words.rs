@@ -2,7 +2,7 @@
 
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, CLAUDE_SILENT, Followup, Given, Way, shown_path, unsure};
 use crate::board::Column;
-use crate::graph::{Agent, Paused, Rights, Session, State, SubAgent, SubAgentState};
+use crate::graph::{Agent, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -467,25 +467,89 @@ pub fn ago(at: i64, now: i64) -> String {
     }
 }
 
-/// "40 s", "4 min", "1 h 5 min".
+/// "40 s", "4 min" or "1 h 5 min".
 pub fn lasts(seconds: i64) -> String {
-    match seconds {
-        s @ ..60 => format!("{s} s"),
-        s @ ..3600 => format!("{} min", s / 60),
-        s if s % 3600 < 60 => format!("{} h", s / 3600),
-        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    match (seconds / 3600, seconds % 3600 / 60) {
+        (0, 0) => format!("{seconds} s"),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     }
 }
 
-/// What the agent did before a message: "Worked for 4 min", or "2 files, 1 commit" when nobody knows how long it took.
-/// None when that is nothing worth a line.
+/// "Thinking" while it runs, then "Thought for 3 s", or "Thought" when nobody knows how long it took.
+pub fn thinking(running: bool, ms: Option<i64>) -> String {
+    match ms {
+        _ if running => "Thinking".into(),
+        Some(ms) => format!("Thought for {}", lasts((ms.max(0) as u64).div_ceil(1000).max(1) as i64)),
+        None => "Thought".into(),
+    }
+}
+
+/// The end of a turn: "14:05 · 4 min".
+pub fn ended(ended: &Ended, today: &str) -> String {
+    let took = ended.seconds.filter(|s| *s > 0).map(lasts);
+    [Some(clock(&ended.at, today)).filter(|at| !at.is_empty()), took].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// How long a step took: "1 min 20 s". Empty when nobody knows, and for less than a second.
+pub fn took(ms: Option<i64>) -> String {
+    match ms.unwrap_or_default() / 1000 {
+        0 => String::new(),
+        s @ 60..600 if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
+        s => lasts(s),
+    }
+}
+
+/// What the agent did before a message: "Worked for 4 min · 3 files · 1 commit", without the time when nobody knows it.
+/// `steps` says that it did more than change files. None when that is nothing worth a line.
 // shortcut: this is the time between two messages, so waiting for a permission counts, subtract it once agents report it.
-pub fn worked(seconds: Option<i64>, files: usize, commits: usize) -> Option<String> {
+pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -> Option<String> {
     let changed = files + commits > 0;
-    match seconds {
-        Some(s @ 1..60) if changed => Some(format!("Worked for {}", lasts(s))),
-        Some(s @ 60..) => Some(format!("Worked for {}", lasts(s))),
-        _ => changed.then(|| [(files, "file"), (commits, "commit")].iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(*n, thing)).collect::<Vec<_>>().join(", ")),
+    let time = match seconds {
+        Some(s) if s >= 60 || (s > 0 && (changed || steps)) => Some(format!("Worked for {}", lasts(s))),
+        _ => (steps && !changed).then(|| "Worked".into()),
+    };
+    let done = [(files, "file"), (commits, "commit")].into_iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(n, thing));
+    let all: Vec<String> = time.into_iter().chain(done).collect();
+    (!all.is_empty()).then(|| all.join(" · "))
+}
+
+/// What the agent does or did in one step. The command, file or task comes after it. A thought has `thinking`.
+pub fn step(kind: Kind, running: bool) -> &'static str {
+    match (kind, running) {
+        (Kind::Thought, true) => "Thinking",
+        (Kind::Thought, false) => "Thought",
+        (Kind::Ran, true) => "Running",
+        (Kind::Ran, false) => "Ran",
+        (Kind::Read, true) => "Reading",
+        (Kind::Read, false) => "Read",
+        (Kind::Searched, true) => "Searching for",
+        (Kind::Searched, false) => "Searched for",
+        (Kind::Looked, true) => "Looking at",
+        (Kind::Looked, false) => "Looked at",
+        (Kind::Changed, true) => "Changing",
+        (Kind::Changed, false) => "Changed",
+        (Kind::Asked, true) => "Asking an agent",
+        (Kind::Asked, false) => "Asked an agent",
+        (Kind::Used, true) => "Using",
+        (Kind::Used, false) => "Used",
+        (Kind::Committed, true) => "Committing",
+        (Kind::Committed, false) => "Committed",
+    }
+}
+
+/// Many files read and searches in one line, in three parts: "Looked at", "6 files", "and searched twice".
+pub fn looked(files: usize, searches: usize) -> (&'static str, String, String) {
+    let times = match searches {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{} times", number(n)),
+    };
+    match (files, searches) {
+        (0, _) => ("Searched", times, String::new()),
+        (files, 0) => ("Looked at", count(files, "file"), String::new()),
+        (files, _) => ("Looked at", count(files, "file"), format!("and searched {times}")),
     }
 }
 
@@ -639,11 +703,18 @@ mod tests {
         assert_eq!(clock("2026-01-31 14:05", "2026-02-01"), "31 Jan, 14:05");
         assert_eq!([0, 999, 1_204, 25_638, 1_000_000].map(number), ["0", "999", "1,204", "25,638", "1,000,000"]);
         assert_eq!([count(1, "file"), count(1_204, "file")], ["1 file", "1,204 files"]);
-        let worked = |seconds, files, commits| worked(seconds, files, commits).unwrap_or_default();
-        assert_eq!([worked(Some(40), 0, 0), worked(None, 0, 0)], ["", ""]);
-        assert_eq!([worked(Some(40), 1, 0), worked(Some(250), 0, 0)], ["Worked for 40 s", "Worked for 4 min"]);
-        assert_eq!([worked(Some(7230), 0, 0), worked(Some(3700), 0, 0)], ["Worked for 2 h", "Worked for 1 h 1 min"]);
-        assert_eq!([worked(None, 2, 1), worked(Some(0), 1, 0)], ["2 files, 1 commit", "1 file"]);
+        let worked = |seconds, files, commits, steps| worked(seconds, files, commits, steps).unwrap_or_default();
+        assert_eq!([worked(Some(40), 0, 0, false), worked(None, 0, 0, false), worked(None, 0, 0, true)], ["", "", "Worked"]);
+        assert_eq!([worked(Some(40), 0, 0, true), worked(Some(250), 3, 1, true)], ["Worked for 40 s", "Worked for 4 min · 3 files · 1 commit"]);
+        assert_eq!([worked(Some(7230), 0, 0, false), worked(Some(3700), 0, 0, false)], ["Worked for 2 h", "Worked for 1 h 1 min"]);
+        assert_eq!([worked(None, 2, 1, true), worked(Some(0), 1, 0, false)], ["2 files · 1 commit", "1 file"]);
+        assert_eq!([None, Some(900), Some(22_400), Some(80_000), Some(3_900_000)].map(took), ["", "", "22 s", "1 min 20 s", "1 h 5 min"]);
+        let looked = |files, searches| { let (verb, what, rest) = looked(files, searches); format!("{verb} {what} {rest}") };
+        assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Looked at 6 files and searched twice", "Looked at 1 file ", "Searched 7 times "]);
+        assert_eq!([thinking(true, None), thinking(true, Some(9)), thinking(false, None)], ["Thinking", "Thinking", "Thought"]);
+        assert_eq!([0, 2_810, 65_000].map(|ms| thinking(false, Some(ms))), ["Thought for 1 s", "Thought for 3 s", "Thought for 1 min"]);
+        let end = |at: &str, seconds| ended(&Ended { at: at.into(), seconds }, "2026-01-31");
+        assert_eq!([end("2026-01-31 14:05", Some(250)), end("2026-01-30 14:05", None), end("", Some(6))], ["14:05 · 4 min", "30 Jan, 14:05", "6 s"]);
         assert_eq!(["shop", "me/shop", "me/shop"], ["local/shop", "github.com/me/shop", "me/shop"].map(project));
     }
 }
