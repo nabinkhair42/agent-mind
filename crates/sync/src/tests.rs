@@ -5,6 +5,7 @@ use crate::contact::{ADDRESS, Cut, LIVE, address_at, keep_address, possible, rec
 use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
+use agentmind::models::{Choice, Model};
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::{Batch, Row};
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
@@ -38,13 +39,14 @@ impl Handler for App {
         }
         Ok(format!("queue-{}", self.0.lock().unwrap().len()))
     }
-    fn new_task(&self, agent: &str, folder: &str, text: &str, sender: &Peer) -> Result<String, String> {
-        self.0.lock().unwrap().push(format!("{} started {agent} in {folder}: {text}", sender.name));
+    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
+        let with = choice.model.iter().chain(&choice.effort).map(|id| format!(" with {id}")).collect::<String>();
+        self.0.lock().unwrap().push(format!("{} started {agent} in {folder}{with}: {text}", sender.name));
         Ok("new".into())
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -631,7 +633,7 @@ async fn an_uninvited_computer_gets_nothing() {
     let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await;
     assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this computer yet")), "{sent:?}");
     for error in [
-        stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this").await.unwrap_err(),
+        stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this", &Choice::default()).await.unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
     ] {
@@ -914,11 +916,11 @@ async fn requests_reach_one_computer_once() {
 
     assert_eq!(cat.live(&id).await.unwrap(), app.live());
     for _ in 0..2 {
-        let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests").await;
+        let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
         assert_eq!(started.unwrap(), "new");
     }
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
-    let error = cat.new_task(&id, "r3", "claude", "/etc", "x").await.unwrap_err().to_string();
+    let error = cat.new_task(&id, "r3", "claude", "/etc", "x", &Choice::default()).await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
     assert_eq!(cat.follow_up(&id, "r4", "s", "fail").await, Delivery::Refused("ana: no such session".into()));
     let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await;
@@ -1000,7 +1002,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     write(&x, "planted", 3).await;
     assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this computer"));
     assert!(x.follow_up(&a.id(), "r1", "s", "hi").await != Delivery::Done);
-    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
+    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
     assert!(x.join(&unused).await.is_err(), "an invite from before the removal must not work");
@@ -1040,7 +1042,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this computer"));
     assert!(x.follow_up(&b_id, "r1", "s", "hi").await != Delivery::Done);
     // Nor does it get anywhere by naming one computer as the target while calling another.
-    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi").await.is_err());
+    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
     assert!(a.remove(&a.id()).await.is_err() && a.remove("nobody").await.is_err());
     assert!(!knows(&a, &id).await && knows(&a, &b_id).await);
@@ -1304,11 +1306,70 @@ async fn a_member_cannot_keep_a_computer_busy() {
     assert!(e.id() != id);
 }
 
+/// Knows models, unless it is older than that.
+struct Models(App, bool);
+
+impl Handler for Models {
+    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
+        self.0.new_task(agent, folder, text, choice, sender)
+    }
+    fn models(&self, agent: &str) -> Result<Vec<Model>, String> {
+        Ok(vec![Model { id: "opus".into(), name: format!("Opus of {agent}"), ..Model::default() }])
+    }
+    fn live(&self) -> Live {
+        Live { chooses: self.1, ..self.0.live() }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
+    let net = Net::new();
+    let (new, old) = (App::default(), App::default());
+    let (ana, ben) = (net.open("ana", Models(new.clone(), true)).await, net.open("ben", Models(old.clone(), false)).await);
+    for team in [&ana, &ben] {
+        tokio::spawn(team.clone().run());
+    }
+    let cat = net.open("cat", ()).await;
+    cat.join(&invite(&ana)).await.unwrap();
+    cat.join(&invite(&ben)).await.unwrap();
+    let start = async |to: &Team, request: &str, choice: &Choice| {
+        cat.new_task(&to.id(), request, "claude", "/work/shop", "hi", choice).await.map_err(|e| e.to_string())
+    };
+    let opus = Choice::new(Some("opus"), Some("high"));
+
+    assert_eq!(cat.models(&ana.id(), "claude").await.unwrap()[0].name, "Opus of claude");
+    assert!(cat.models(&ana.id(), "codex").await.unwrap_err().to_string().contains("not available there"));
+    start(&ana, "r1", &opus).await.unwrap();
+    assert_eq!(*new.0.lock().unwrap(), ["cat started claude in /work/shop with opus with high: hi"]);
+
+    assert_eq!(cat.models(&ben.id(), "claude").await.unwrap(), []);
+    let why = start(&ben, "r2", &opus).await.unwrap_err();
+    assert_eq!(why, "ben has an older AgentMind that cannot use the chosen model or effort. Update it there, or start the task without choosing.");
+    assert!(old.0.lock().unwrap().is_empty(), "nothing started");
+    start(&ben, "r3", &Choice::default()).await.unwrap();
+    assert_eq!(*old.0.lock().unwrap(), ["cat started claude in /work/shop: hi"]);
+
+    // A teammate that does not look at it first. This computer does.
+    let odd = Choice { model: Some("--dangerous".into()), effort: None };
+    assert_eq!(start(&ana, "r4", &odd).await.unwrap_err(), "That is not the name of a model.");
+    let ask = Ask::NewTask { request: "r5".into(), agent: "claude".into(), folder: "/work/shop".into(), text: "hi".into(), choice: odd };
+    let (conn, _) = cat.connect(&ana.id(), ASK).await.unwrap();
+    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut tx, &ask).await.unwrap();
+    let answer: Result<String, String> = receive(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await.unwrap();
+    assert_eq!(answer.unwrap_err(), "That is not the name of a model.");
+    assert_eq!(new.0.lock().unwrap().len(), 1);
+    // As an older AgentMind asks and answers.
+    let task = r#"{"NewTask":{"request":"r","agent":"claude","folder":"/w","text":"hi"}}"#;
+    assert!(matches!(serde_json::from_str(task).unwrap(), Ask::NewTask { choice, .. } if choice == Choice::default()));
+    assert!(!serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap().chooses);
+}
+
 /// Starts tasks as slowly as Claude Code can, and fails to say what its sessions do when told to.
 struct Busy(Arc<AtomicBool>);
 
 impl Handler for Busy {
-    fn new_task(&self, _: &str, _: &str, _: &str, _: &Peer) -> Result<String, String> {
+    fn new_task(&self, _: &str, _: &str, _: &str, _: &Choice, _: &Peer) -> Result<String, String> {
         std::thread::sleep(Duration::from_secs(3));
         Ok("new".into())
     }
@@ -1332,7 +1393,7 @@ async fn a_slow_task_holds_up_no_follow_up() {
     let id = a.id();
     let begun = Instant::now();
     let task = async {
-        b.new_task(&id, "r1", "claude", "/work/shop", "add tests").await.unwrap();
+        b.new_task(&id, "r1", "claude", "/work/shop", "add tests", &Choice::default()).await.unwrap();
         begun.elapsed()
     };
     let others = async {

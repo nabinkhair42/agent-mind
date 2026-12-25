@@ -1,5 +1,6 @@
 //! What the window shows, read from the graph.
 
+use agentmind::models::{self, Choice};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
@@ -238,7 +239,7 @@ impl Graph {
             projects.entry(session).or_default().push(project);
         }
         let mut stmt = store.conn.prepare_cached(
-            "SELECT id, label, coalesce(unixepoch(at), 0) FROM node INDEXED BY node_session_scan
+            "SELECT id, label, coalesce(unixepoch(at), 0), body FROM node INDEXED BY node_session_list
              WHERE kind = 'session' ORDER BY at DESC, id",
         )?;
         let mut rows = stmt.query([])?;
@@ -246,6 +247,7 @@ impl Graph {
         while let Some(row) = rows.next()? {
             let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
+            let used = Choice::from_body(&row.get::<_, String>(3)?);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
                 Some((read, latest)) if *read == at => latest.clone(),
@@ -278,8 +280,8 @@ impl Graph {
                     queued: 0,
                     failed: None,
                     followup: None,
-                    model: None,
-                    effort: None,
+                    model: used.model.as_deref().map(models::name),
+                    effort: used.effort.clone(),
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
@@ -681,7 +683,8 @@ mod tests {
             put_node(&tx, &format!("project:{project}"), "project", project, "", at).unwrap();
         }
         for (id, project, at) in [("a", "me/new", "2026-02-01"), ("b", "me/new", "2026-03-01"), ("c", "me/old", "2026-01-01")] {
-            put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), "", at).unwrap();
+            let used = if id == "a" { "gpt-6-sol\nhigh" } else { "" };
+            put_node(&tx, &format!("session:{id}"), "session", &format!("Title {id}"), used, at).unwrap();
             put_edge(&tx, &format!("session:{id}"), "in", &format!("project:{project}"), at).unwrap();
         }
         for i in 0..150 {
@@ -720,6 +723,8 @@ mod tests {
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
+        let used = |id: &str| sessions.iter().find(|s| s.id == id).map(|s| (s.model.as_deref(), s.effort.as_deref())).unwrap();
+        assert_eq!((used("session:a"), used("session:b")), ((Some("GPT 6 Sol"), Some("high")), (None, None)));
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
             got,

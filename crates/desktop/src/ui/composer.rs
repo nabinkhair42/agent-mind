@@ -256,7 +256,7 @@ impl Composer {
             "Your follow-up was not queued.",
             window,
             cx,
-            move || backend.send(&to, &chooser::whole(&backend, message, named)?),
+            move || backend.send(&to, &chooser::whole(&backend, message, named)?).map(drop),
             move |this, window, cx| {
                 // The text goes only once it is safely in the queue, and only if nobody typed on in the meantime.
                 let same = this.shared.drafts.borrow().get(&id) == Some(&text);
