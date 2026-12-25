@@ -1,11 +1,12 @@
 //! What can be done with a message that was said: a person's own is sent again in other words, from a box in its place, and
 //! a new session goes on from an answer.
 
-use super::{Row, Transcript};
+use super::{Row, Transcript, land};
 use crate::theme;
 use crate::ui::composer::chooser::{Chooser, Target, with_list};
 use crate::ui::composer::{field, problem, writing};
 use crate::ui::parts::{self, Toast, Tone};
+use crate::ui::secret;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, Shared, StopEditing};
 use agentmind_desktop::drafts::whole;
@@ -24,6 +25,9 @@ const WARNING: &str = "Sending this edit will replace the reply and remove later
 /// How long to wait until a session that just began has been read, and how often to look.
 const PATIENCE: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_millis(200);
+
+/// How much higher than its message the box is at most when it opens.
+const ROOM: Pixels = px(100.);
 
 /// The box is gone, so the keyboard needs another place.
 pub struct Edited;
@@ -160,7 +164,7 @@ impl Render for EditBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready(cx);
         let ringed = self.ringed && self.text.focus_handle(cx).is_focused(window);
-        let note = div().flex_1().min_w(theme::EDIT_NOTE).px(theme::TEXT_SIDE).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(WARNING);
+        let note = div().flex_1().min_w(theme::EDIT_NOTE).px(theme::ROW_SIDE).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(WARNING);
         let cancel = parts::normal("cancel-edit", "Cancel").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let send = parts::main("send-edit", "Send").loading(self.busy).disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let buttons = h_flex().flex_none().ml_auto().gap(theme::CLOSE).child(cancel).child(send);
@@ -169,7 +173,7 @@ impl Render for EditBox {
             .block_mouse_except_scroll()
             // Only words: a picture that is pasted has no way to the agent from here.
             .child(writing(&self.text, &self.chooser, false).aria_label(format!("Edit your message. {WARNING}")).disabled(self.busy))
-            .children(self.failed.clone().map(|why| problem(why, cx)))
+            .children(self.failed.clone().map(|why| div().ml(-theme::ROW_SIDE).child(problem(why, cx))))
             .child(h_flex().w_full().flex_wrap().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(note).child(buttons));
         div().w_full().key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, _, cx| this.cancel(cx))).child(with_list(&self.chooser, field))
     }
@@ -194,6 +198,11 @@ impl Transcript {
         self.put_away(cx);
         self.editing = Some((key, edit, watch));
         self.hold(key, cx);
+        // At an edge the box would open out of view.
+        let ix = self.rows.iter().position(|row| row.key == key && row.done.is_none());
+        if let Some(ix) = ix.filter(|ix| !self.drawn.borrow().fits(*ix, ROOM)) {
+            self.scroller.update(cx, |scroller, cx| land(scroller, ix, cx));
+        }
     }
 
     fn put_away(&mut self, cx: &mut Context<Self>) {
@@ -235,7 +244,8 @@ impl Transcript {
 pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
     row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some())?;
-    let why = this.fixed.or(row.asked.is_none().then_some("Too long to edit here"));
+    let secret = || row.copy.as_ref().is_some_and(|words| secret::any(words));
+    let why = this.fixed.or_else(|| row.asked.is_none().then(|| if secret() { "It holds a hidden secret, which editing would lose" } else { "Too long to edit here" }));
     let (key, view) = (row.key, view.clone());
     let button = Button::new(("edit", key as u64)).ghost().xsmall().icon(Lucide::Pencil).disabled(why.is_some()).tooltip(why.unwrap_or("Edit"));
     let label = why.map_or("Edit the message".to_string(), |why| format!("Edit the message, not possible: {why}"));
@@ -249,7 +259,7 @@ pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElemen
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
     let why = if session.computer.is_some() { Some("On another device") } else { session.folder.is_none().then_some("No folder") };
     let (key, from, menus) = (row.key, view.clone(), view.clone());
-    let button = Button::new(("more", key as u64)).ghost().icon(IconName::Ellipsis).tooltip("More").accessibility_label("More for the answer");
+    let button = Button::new(("more", key as u64)).ghost().xsmall().icon(IconName::Ellipsis).tooltip("More").accessibility_label("More for the answer");
     let button = button.dropdown_menu(move |menu, _, _| {
         let (from, asked) = (from.clone(), Asked { id: session.id.clone(), what: What::Fork, at: Some(at.clone()) });
         menu.accessibility_label("Answer").item(session_menu::row(("Branch in new chat", icon.clone()), "", why, None).on_click(move |_, _, cx| from.update(cx, |_, cx| cx.emit(asked.clone()))))
@@ -276,7 +286,7 @@ mod tests {
     fn an_edit_that_is_refused_or_left_is_not_lost(cx: &mut TestAppContext) {
         let (view, cx) = window("edit", Default::default(), cx);
         let said = |key: i64, body: &str| agentmind_desktop::graph::Message { id: Some(format!("m{key}")), ..message(key, "user", body) };
-        let rows = page(vec![said(1, "The cart counts wrong."), said(2, &"x".repeat(BODY + 1))]);
+        let rows = page(vec![said(1, "The cart counts wrong."), said(2, &"x".repeat(BODY + 1)), said(3, "Use [secret removed: Slack token] now.")]);
         let open = |view: &Entity<Transcript>, cx: &mut VisualTestContext| {
             cx.update(|window, cx| view.update(cx, |view, cx| view.edit(1, window, cx)));
             cx.run_until_parked();
@@ -288,9 +298,11 @@ mod tests {
             view.now = Some(session("session:a", "Cart"));
             view.add(Place::Latest, rows, false, false, cx);
         });
-        // The graph has only the beginning of a long one, so the rest would be lost.
-        cx.update(|window, cx| view.update(cx, |view, cx| view.edit(2, window, cx)));
-        assert!(view.read_with(cx, |view, _| view.editing.is_none() && view.rows[1].asked.is_none()));
+        // The graph has only the beginning of a long one, and not what the filter took out, so that would be lost.
+        for key in [2, 3] {
+            cx.update(|window, cx| view.update(cx, |view, cx| view.edit(key, window, cx)));
+        }
+        assert!(view.read_with(cx, |view, _| view.editing.is_none() && view.rows[1..3].iter().all(|row| row.asked.is_none())));
 
         let edit = open(&view, cx);
         assert_eq!(words(&edit, cx), "The cart counts wrong.");

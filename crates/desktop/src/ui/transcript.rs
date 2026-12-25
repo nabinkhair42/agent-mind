@@ -155,10 +155,11 @@ impl Tail {
     }
 }
 
-/// Where the conversation starts on the screen, and where each row on it does.
+/// Where the conversation starts and ends on the screen, and where each row on it does.
 #[derive(Default)]
 struct Drawn {
     start: Pixels,
+    end: Pixels,
     rows: Vec<(usize, Pixels)>,
     /// The live part of the last row, and the words in it.
     live: Option<Pixels>,
@@ -177,7 +178,14 @@ impl Drawn {
         ListOffset { item_ix, offset_in_item: if item_ix == 0 { (above + ENDS).max(px(0.)) } else { above } }
     }
 
+    /// Whether all of a row is on the screen, with this much free space below it.
+    fn fits(&self, ix: usize, room: Pixels) -> bool {
+        let y = |ix: usize| self.rows.iter().find(|(row, _)| *row == ix).map(|(_, y)| *y);
+        y(ix).is_some_and(|y| y >= self.start) && y(ix + 1).is_some_and(|y| y + room <= self.end)
+    }
+
     fn look(&mut self, rows: &[Row], end: Pixels, at_end: bool) -> Seen {
+        self.end = end;
         let line = self.start + (end - self.start) * READ_AT;
         let first = if at_end { rows.len() } else { self.rows.iter().rfind(|(_, y)| *y <= line).map_or(0, |(ix, _)| ix + 1) };
         let place = |key: i64| self.rows.iter().find(|(ix, _)| rows.get(*ix).is_some_and(|row| row.key == key)).map(|(_, y)| *y - self.start);
@@ -747,9 +755,9 @@ fn rows(page: Page) -> Rows {
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
         // Not the quotes that AgentMind put below it.
-        let copy = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
+        let copy: Option<SharedString> = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
-        let asked = Some(words).filter(|_| you && m.body.chars().count() <= BODY).map(|words| words.to_string().into());
+        let asked = (you && m.body.chars().count() <= BODY && !copy.as_ref().is_some_and(|words| secret::any(words))).then(|| words.to_string().into());
         let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
         let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
@@ -1191,7 +1199,7 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let last = ix + 1 == rows.len();
     if let Some(edit) = this.edit_of(row) {
         let pictures = (row.pictures > 0).then(|| sent_pictures(&this.rich.files, &this.shared.backend, row.key, row.pictures, cx));
-        return div().w_full().flex().justify_center().child(v_flex().w_full().max_w(theme::MEASURE).pb(below).gap(theme::CLOSE).children(pictures).child(edit)).into_any_element();
+        return div().w_full().flex().justify_center().child(v_flex().w_full().max_w(theme::MEASURE).pb(below).items_end().gap(theme::CLOSE).children(pictures).child(edit)).into_any_element();
     }
     let name: SharedString = if row.you { row.from.clone().unwrap_or(lead.unwrap_or("You").into()) } else { agent.into() };
     let text = text_of(row, view, cx);
@@ -1383,6 +1391,10 @@ mod tests {
         assert_eq!(drawn.look(&rows, px(500.), false), seen(Some(0), Some(3), true, false));
         // At its end the last question counts, wherever it is.
         assert_eq!(drawn.look(&rows, px(500.), true), seen(Some(3), None, false, true));
+
+        // The first is cut off above, and nothing is known of what is below the last.
+        assert_eq!([1, 2, 3, 4].map(|ix| drawn.fits(ix, px(20.))), [false, true, true, false]);
+        assert!(!drawn.fits(3, px(21.)));
 
         // The one a person jumped to counts until it moves.
         drawn.jumped = Some((3, None));
