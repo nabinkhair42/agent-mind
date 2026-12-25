@@ -89,9 +89,9 @@ impl Imports {
             Some(Ok(import)) => import,
             Some(Err(why)) => {
                 let why = say("import-problem", Err(format!("What was imported cannot be read. {why}").into()), cx).py(theme::NEAR);
-                return card("Agents", None, [why.into_any_element()], foot, cx);
+                return card("Providers", None, [why.into_any_element()], foot, cx);
             }
-            None => return card("Agents", None, [still_loading("import", "Looking for sessions on this computer", window, cx)], foot, cx),
+            None => return card("Providers", None, [still_loading("import", "Looking for sessions on this device", window, cx)], foot, cx),
         };
         let state = div().id("import-state").role(Role::Status).font_features(theme::numbers()).children(look(import, self.seen));
         let again = parts::starts(parts::small(parts::normal("import-again", "Import again")), assets::IconName::RefreshCw, import.reading)
@@ -110,16 +110,16 @@ impl Imports {
         if !others.is_empty() {
             let others = others.iter().map(|agent| h_flex().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent)));
             let line = h_flex().flex_wrap().gap_x(theme::APART).gap_y(theme::TIGHT).py(theme::NEAR).text_color(quiet);
-            rows.push(line.child("No sessions on this computer").children(others).into_any_element());
+            rows.push(line.child("No sessions on this device").children(others).into_any_element());
         }
         if let Some((files, folders)) = unread(&import.unread) {
             let folders = folders.into_iter().map(|line| div().text_color(quiet).child(line));
             rows.push(v_flex().id("unread").role(Role::Status).py(theme::NEAR).gap(px(2.)).child(files).children(folders).into_any_element());
         }
         if rows.is_empty() {
-            rows.push(div().py(theme::NEAR).text_color(quiet).child("Looking for sessions on this computer.").into_any_element());
+            rows.push(div().py(theme::NEAR).text_color(quiet).child("Looking for sessions on this device.").into_any_element());
         }
-        card("Agents", Some(state), rows, foot, cx)
+        card("Providers", Some(state), rows, foot, cx)
     }
 
     fn here(&self, cx: &App) -> Div {
@@ -136,7 +136,7 @@ impl Imports {
             note = note.whitespace_nowrap().text_ellipsis_middle().overflow_hidden().tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
         }
         let row = line("Data folder", note, div().children(open));
-        card("On this computer", None, [row.into_any_element()], None, cx)
+        card("On this device", None, [row.into_any_element()], None, cx)
     }
 }
 

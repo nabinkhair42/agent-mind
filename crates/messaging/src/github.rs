@@ -7,7 +7,7 @@ use std::fmt;
 use std::process::Command;
 use std::time::Duration;
 
-/// The largest picture of a person that is taken.
+/// The largest picture of a person or a site that is taken.
 const FACE_BYTES: usize = 200_000;
 const FACE_TIME: Duration = Duration::from_secs(5);
 
@@ -103,15 +103,31 @@ fn item(json: &str) -> Option<Item> {
 
 /// The picture of an account, as GitHub gives it to anyone.
 pub fn face(login: &str) -> Option<Vec<u8>> {
-    if !is_login(login) {
-        return None;
-    }
+    is_login(login).then(|| load(&format!("https://github.com/{login}.png?size=64")))?
+}
+
+/// The icon of a site, from the one place where most have it. The site learns that somebody asked, and nothing of the
+/// address or the conversation.
+pub fn icon(site: &str) -> Option<Vec<u8>> {
+    is_public(site).then(|| load(&format!("https://{site}/favicon.ico")))?
+}
+
+/// Whether it is a plain name on the internet: no number, no port, and nothing that only a network at home or at work knows.
+fn is_public(site: &str) -> bool {
+    let parts: Vec<&str> = site.split('.').collect();
+    let plain = |part: &&str| (1..=63).contains(&part.len()) && !part.starts_with('-') && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let last = parts.last().unwrap_or(&"").to_ascii_lowercase();
+    let own = ["local", "localhost", "internal", "intranet", "lan", "home", "corp", "private", "arpa", "test", "example", "invalid", "onion"];
+    parts.len() > 1 && site.len() <= 253 && parts.iter().all(plain) && !last.bytes().all(|b| b.is_ascii_digit()) && !own.contains(&last.as_str())
+}
+
+fn load(url: &str) -> Option<Vec<u8>> {
     let mut curl = Command::new("curl");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // No console window.
     // `-q` first: it leaves out what the person's own settings for curl would add.
     curl.args(["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "2", "--max-time", "5"]);
-    curl.args(["--max-filesize", &FACE_BYTES.to_string(), &format!("https://github.com/{login}.png?size=64")]);
+    curl.args(["--max-filesize", &FACE_BYTES.to_string(), url]);
     let got = agentmind::ingest::output(&mut curl, FACE_TIME).ok()?;
     (got.status.success() && got.stdout.len() <= FACE_BYTES).then_some(got.stdout)
 }
@@ -151,6 +167,16 @@ mod tests {
             assert_eq!(Address::parse(bad), None, "{bad}");
         }
         assert!(!is_login("app/dependabot") && !is_login("") && is_login("ana-1"));
+    }
+
+    #[test]
+    fn only_a_public_site_is_asked_for_its_icon() {
+        for good in ["docs.rs", "a-b.docs.example.com", "GitHub.com", "xn--bcher-kva.ch"] {
+            assert!(is_public(good), "{good}");
+        }
+        for bad in ["", "localhost", "router", "nas.local", "wiki.corp", "10.0.0.1", "0x7f.1", "[::1]", "docs.rs:8080", "docs.rs.", "-a.com", "a b.com", "bücher.ch", "a.com/x", "evil.example"] {
+            assert!(!is_public(bad), "{bad}");
+        }
     }
 
     /// A stand-in for `gh`. The real one, with somebody's login, is never started here.

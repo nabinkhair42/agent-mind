@@ -49,8 +49,8 @@ impl std::fmt::Display for Whole {
 /// One team cannot become part of another one, because nobody could take that back.
 fn way_out(why: &str) -> Error {
     Box::new(Whole(format!(
-        "{why} To join the other team, first remove the computers in this list that are not in it. Compare with the team list on \
-         the other computer. If one is in both, turn it on, open AgentMind there and wait up to ten minutes. If it still shows as \
+        "{why} To join the other team, first remove the devices in this list that are not in it. Compare with the team list on \
+         the other device. If one is in both, turn it on, open AgentMind there and wait up to ten minutes. If it still shows as \
          offline here, or no longer exists, remove it here too. At worst it then needs a new invite."
     )))
 }
@@ -117,7 +117,7 @@ impl Team {
         let _ = timeout(RELAY_WAIT, ready).await;
         let addr = address(&endpoint);
         if addr.is_empty() {
-            return Err("This computer is not connected to a network. Connect it and try again.".into());
+            return Err("This device is not connected to a network. Connect it and try again.".into());
         }
         let secret = random_id();
         let removed = self.db(|s| Ok(s.removed()?.len())).await?;
@@ -161,7 +161,7 @@ impl Team {
 
     /// `nearby` is for a person who never saw an invite.
     pub(crate) async fn join_as(&self, invite: &str, nearby: bool) -> Res<String> {
-        let they = if nearby { "The other computer" } else { "The computer that made this invite" };
+        let they = if nearby { "The other device" } else { "The device that made this invite" };
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
         let inviter = id.clone();
@@ -174,22 +174,22 @@ impl Team {
                 self.db(move |s| Ok(s.note_refusal(&id, true)?)).await?;
             }
             let or = if nearby { ", or press Connect on the other one" } else { "" };
-            return Err(format!("{they} was removed from the team. Make the invite on this computer instead{or}.").into());
+            return Err(format!("{they} was removed from the team. Make the invite on this device instead{or}.").into());
         }
         let together = self.touch(&id, |t| t.link.online());
         let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
-        let two_teams = || Err(way_out("Both computers already have a team, and two teams cannot be connected."));
+        let two_teams = || Err(way_out("Both devices already have a team, and two teams cannot be connected."));
         let mut renewed = false;
         let mut was_alone = false;
         for tries_left in (0..3).rev() {
             let endpoint = self.endpoint().await?;
             if addr.id == endpoint.id() {
-                return Err("This invite was made on this computer. Paste it on the other one.".into());
+                return Err("This invite was made on this device. Paste it on the other one.".into());
             }
             let conn = match reach(&endpoint, &addr, JOIN).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(e)) if other_version(&e) => return Err(format!("{they} {OTHER_VERSION}").into()),
-                _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both computers are online, then try again.").into()),
+                _ => return Err(format!("{they} did not answer. Check that AgentMind is open there and that both devices are online, then try again.").into()),
             };
             // Until the answer is stored nobody joins this computer, or it could bring two teams together.
             let one_at_a_time = self.admitting.lock().await;
@@ -220,7 +220,7 @@ impl Team {
                     if refused.await? > 0 {
                         return Err(way_out(&format!(
                             "{they} once removed this one, so this one needs a new key. To keep its present team, remove this \
-                             computer on another one of that team, wait until every computer of that team has been online, join again \
+                             device on another one of that team, wait until every device of that team has been online, join again \
                              with an invite from there, and then try this again."
                         )));
                     }
@@ -235,11 +235,11 @@ impl Team {
                     continue;
                 }
                 _ if closed_with(&conn, TWO_TEAMS) => return two_teams(),
-                _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one computer. Make a new one on the other computer.".into()),
+                _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one device. Make a new one on the other device.".into()),
                 _ if closed_with(&conn, DISCONNECTED) => return Err(format!("{they} is not connected to this one. Press Reconnect there.").into()),
-                _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other computer.".into()),
+                _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other device.".into()),
                 _ if closed_with(&conn, REFUSED) => {
-                    return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other computer.".into());
+                    return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other device.".into());
                 }
                 // The invite lets in the same computer again, so nothing can go wrong twice.
                 _ if tries_left > 0 => {
@@ -259,14 +259,14 @@ impl Team {
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
             if together && known && nearby {
-                return Err(Box::new(Whole("Both computers are already in one team.".into())));
+                return Err(Box::new(Whole("Both devices are already in one team.".into())));
             }
             if together && known {
-                return Err(format!("{name} is already in your team. The invite can still be used for another computer.").into());
+                return Err(format!("{name} is already in your team. The invite can still be used for another device.").into());
             }
             return Ok(name);
         }
-        Err("This invite does not work on this computer. Ask for a new one.".into())
+        Err("This invite does not work on this device. Ask for a new one.".into())
     }
 
     /// Asks a computer that this one removed whether it removed this one too.
@@ -407,7 +407,7 @@ pub(crate) fn read_invite(text: &str) -> Res<(EndpointAddr, String)> {
         (checksum(&addr, &secret).ok()? == sum).then_some((addr, secret))
     };
     let found = text.match_indices(INVITE_PREFIX).take(10).find_map(read);
-    found.ok_or("This invite is not complete, or it comes from another version of AgentMind. Copy the whole invite, and check that both computers have the newest version.".into())
+    found.ok_or("This invite is not complete, or it comes from another version of AgentMind. Copy the whole invite, and check that both devices have the newest version.".into())
 }
 
 /// Finds a wrong character. It protects against nothing else.

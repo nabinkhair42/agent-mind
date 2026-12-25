@@ -146,10 +146,10 @@ impl Render for Agents {
         }
         // Those who have not answered yet have no panel, so none jumps from one place to another.
         let last = if self.found.contains(&None) {
-            Some(card("Agents", None, [still_loading("agents", "Looking for agents on this computer", window, cx)], None, cx))
+            Some(card("Providers", None, [still_loading("agents", "Looking for providers on this device", window, cx)], None, cx))
         } else {
             let foot = "An agent moves up once its command works in a terminal, or once it has a session here.";
-            (!others.is_empty()).then(|| card("Not found on this computer", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
+            (!others.is_empty()).then(|| card("Not found on this device", Some(self.again(AGENTS.len(), cx).into_any_element()), others, Some(foot), cx))
         };
         v_flex().w_full().child(heading(Page::Agents, cx)).child(v_flex().gap(theme::NEAR).children(here).children(last))
     }
