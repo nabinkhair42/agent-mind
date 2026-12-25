@@ -4,9 +4,9 @@
 
 **Blocked by:** 04
 
-**Status:** claimed. The queue and the prompt box are built and merged. The board does not show used-up credit yet
+**Status:** claimed. The queue, the prompt box and the board are built. Going on with another account, and a new session from the graph, are not
 
-- [ ] The board says that a session has no credit left, and until when, if the agent tells. The engine gives it: `Session.paused`, `Paused::Credit { until }`
+- [x] The board says that a session has no credit left, and until when, if the agent tells
 - [x] Follow-ups to it wait and are sent once it can work again, each one once. Tried with stand-in agents
 - [ ] After the person signs in to another account in the agent itself, the same session goes on with it
 - [ ] When the agent cannot continue the session, a new one can start from what the graph knows about it

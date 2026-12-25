@@ -24,6 +24,8 @@ pub struct Board {
     focus: FocusHandle,
     sessions: Vec<Arc<Session>>,
     project: Option<String>,
+    /// The local date, to leave it out of today's times.
+    today: String,
     columns: [Vec<Arc<Session>>; 4],
     lists: [ListState; 4],
     selected: Option<String>,
@@ -56,6 +58,7 @@ impl Board {
             focus: cx.focus_handle().tab_stop(true),
             sessions: Vec::new(),
             project: None,
+            today: String::new(),
             columns: Default::default(),
             lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
             selected: None,
@@ -68,13 +71,13 @@ impl Board {
         }
     }
 
-    pub fn show(&mut self, sessions: Vec<Arc<Session>>, project: Option<String>, cx: &mut Context<Self>) {
+    pub fn show(&mut self, sessions: Vec<Arc<Session>>, project: Option<String>, today: String, cx: &mut Context<Self>) {
         if self.project != project {
             for list in &self.lists {
                 list.scroll_to(ListOffset::default());
             }
         }
-        (self.sessions, self.project) = (sessions, project);
+        (self.sessions, self.project, self.today) = (sessions, project, today);
         if !self.pressed {
             self.arrange(cx);
         }
@@ -254,7 +257,7 @@ impl Board {
             self.measure(&session, cx);
         }
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        let card = card(&session, self.place_name(&session), COLUMNS[column], size, unread, selected, cx).on_click(click);
+        let card = card(&session, self.place_name(&session), COLUMNS[column], size, &self.today, unread, selected, cx).on_click(click);
         div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
 
@@ -282,7 +285,7 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-fn card(session: &Session, place: String, column: Column, size: Option<Changed>, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
+fn card(session: &Session, place: String, column: Column, size: Option<Changed>, today: &str, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
     let latest = &session.latest;
@@ -299,6 +302,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
     let ring = || div().flex_none().child(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL).color(theme.foreground));
     let agents = words::agents_working(session);
+    let credit = words::out_of_credit(session, today);
     let line = agents.clone().map(|agents| {
         let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
         let icon = if waits { ring() } else { div().flex_none().child(icon) };
@@ -333,6 +337,10 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                 .child(div().flex_none().size(theme::DOT).rounded_full().bg(color))
                 .child(div().min_w_0().truncate().text_color(color).child(asks.to_string()))
         }),
+        _ if let Some(credit) = &credit => {
+            let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
+            Some(small().child(div().min_w_0().flex_1().truncate().child(credit.clone())).children(count))
+        }
         _ if !followup.is_empty() => Some(
             small()
                 .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
@@ -351,7 +359,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     // Inside the card, because the column cuts off what is beside it.
     let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, if unread { "Unread" } else { "" }]).child(
+    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
         panel::tray(cx)
             .relative()
             .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -409,14 +417,14 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
-        _ if session.queued > 0 => format!("{} waiting", words::number(session.queued)),
+        _ if session.queued > 0 => waiting(session),
         // Another computer's commits may simply not be known here.
         0 if session.state == State::Elsewhere => String::new(),
         0 => "No commits".into(),
         n => words::count(n, "commit"),
     };
-    let waiting = if session.queued > 0 { "Follow-ups" } else { "" };
-    pressable(session, &[waiting, &commits, if unread { "Unread" } else { "" }])
+    let follow_ups = if session.queued > 0 { "Follow-ups" } else { "" };
+    pressable(session, &[follow_ups, &commits, if unread { "Unread" } else { "" }])
         .h(theme::FINISHED_ROW)
         .relative()
         .px(theme::NEAR)
@@ -454,6 +462,10 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
                         .child(quiet(commits, cx)),
                 ),
         )
+}
+
+fn waiting(session: &Session) -> String {
+    format!("{} waiting", words::number(session.queued))
 }
 
 /// The dot has its word beside it only under the pointer; a card has no room for more.

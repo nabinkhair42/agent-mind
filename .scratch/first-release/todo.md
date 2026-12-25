@@ -30,7 +30,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Every page and state looked at again and corrected | none, merged | Finished, on 260 pictures. Left: two unlike lines in a change are marked word by word, because of the UI kit |
 | Window buttons at the left on Linux | none, merged | Left: run its test and look at it on Linux |
 | Many computers once more, then two computers that removed each other can connect again on purpose | none, merged | Finished after a security review. One rare gap after a lost answer is described in issue 30 |
-| Out of credit (23) | none, merged | The queue goes on by itself one minute after the time the agent named, else after a click. The names of the errors come from public source, not from a real limit |
+| Out of credit (23) | none, merged | The card says "Out of credit until 14:05". The queue goes on by itself one minute after the time the agent named, else after a click. The names of the errors come from public source, not from a real limit |
 | Kiro (16) | none, merged | Read only. Built from public facts: check one real session of each kind first |
 | Antigravity: new tasks and follow-ups (15) | none | Read only for now |
 | Follow-ups to Claude Code after one click, or without the mod where that is possible (issue 34) | none, merged | The button "Add it" is there. Tried with a stand-in for Claude Code only |

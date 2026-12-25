@@ -208,7 +208,8 @@ impl Shell {
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let (sessions, project) = (self.listed.clone(), self.project.clone());
-        self.board.update(cx, |board, cx| board.show(sessions, project, cx));
+        let today = self.overview.iter().flatten().map(|o| o.today.clone()).next().unwrap_or_default();
+        self.board.update(cx, |board, cx| board.show(sessions, project, today, cx));
     }
 
     fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {

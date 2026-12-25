@@ -376,6 +376,15 @@ pub fn asks(session: &Session) -> Option<&str> {
     })
 }
 
+/// That the account of a session has no credit left, and until when if its agent said it.
+pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
+    match session.paused.as_ref()? {
+        Paused::Credit { until: Some(at) } => Some(format!("Out of credit until {}", clock(at, today))),
+        Paused::Credit { until: None } => Some("Out of credit".into()),
+        _ => None,
+    }
+}
+
 /// What a session is about, in the card beside its row: what it asks, or else its last message, and whether it asks.
 /// None when there is neither, so that the card has no empty line.
 pub fn gist(session: &Session) -> Option<(&str, bool)> {
@@ -592,6 +601,8 @@ mod tests {
         assert_eq!(says(&codex, &[]), Some(("Goes on in shop".into(), None)), "nothing waits");
         let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
         assert_eq!(says(&credit, one), Some(("Codex is out of credit until 14:05. Your follow-ups wait.".into(), None)));
+        assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");
+        assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
         let there = Session { computer: Some("Ben".into()), ..codex };
         assert_eq!(says(&there, one), Some(("Codex was stopped there. Your follow-ups wait.".into(), None)));
     }

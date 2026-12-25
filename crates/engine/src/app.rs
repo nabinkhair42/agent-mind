@@ -42,6 +42,8 @@ pub struct Overview {
     /// Latest activity first.
     pub sessions: Vec<Arc<Session>>,
     pub projects: Vec<String>,
+    /// The local date, to leave it out of today's times.
+    pub today: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -246,7 +248,8 @@ impl App {
             session.followup = shown.map(|q| q.text.clone());
         }
         let projects = graph::projects(&store.conn).map_err(text)?;
-        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects })
+        let today = graph::today(&store.conn).map_err(text)?;
+        Ok(Overview { sessions: sessions.into_iter().map(Arc::new).collect(), projects, today })
     }
 
     /// The agents a session started, also those of a teammate's session. `messages` and `detail` take their ids too.
