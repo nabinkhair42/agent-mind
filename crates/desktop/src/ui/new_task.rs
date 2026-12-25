@@ -375,13 +375,13 @@ impl NewTask {
         };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
-        let (shared, named) = (self.shared.clone(), self.chooser.read(cx).named(cx));
+        let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
         shared.drafts().write(DRAFT, String::new());
         shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, task) = (shared.backend.clone(), text.clone());
-            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| backend.mention(id))?) }).await;
+            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| backend.mention(id, here))?) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if !runs {
                 shared.drafts().write(DRAFT, text);

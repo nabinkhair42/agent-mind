@@ -533,7 +533,7 @@ pub fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
 }
 
 /// A service the command started can keep the pipe open after the command has ended, so stop after a second.
-fn collect(pipe: Receiver<Vec<u8>>) -> String {
+pub(crate) fn collect(pipe: Receiver<Vec<u8>>) -> String {
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut bytes = Vec::new();
     while let Ok(chunk) = pipe.recv_timeout(deadline.saturating_duration_since(Instant::now())) {

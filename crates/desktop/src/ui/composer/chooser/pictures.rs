@@ -133,7 +133,7 @@ impl Chooser {
     }
 
     /// Whether the text goes to another computer.
-    pub(super) fn away(&self) -> bool {
+    pub fn away(&self) -> bool {
         match &self.target {
             Some(Target::Session { computer, .. }) => computer.is_some(),
             Some(Target::Task { computer, .. }) => computer != agentmind_desktop::app::HERE,

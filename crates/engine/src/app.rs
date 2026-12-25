@@ -14,7 +14,7 @@ use agentmind::steps;
 pub use agentmind::steps::Output;
 pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
-use agentmind::team::from_computer;
+pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 use agentmind::turns;
 use agentmind::usage;
@@ -678,9 +678,11 @@ impl App {
     }
 
     /// The text that stands for a session a person tagged with `@`: a quote with its id, title, project and last answer,
-    /// and how an agent with our MCP server reads more. For sessions here and of teammates, read by an agent anywhere.
-    pub fn mention(&self, session: &str) -> Reply<String> {
-        let mention = self.graph()?.store().mention(session).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+    /// and how the agent reads more or asks the session. For sessions here and of teammates. `here` says that the agent
+    /// which reads it is on this computer: a path of this one means nothing on another.
+    pub fn mention(&self, session: &str, here: bool) -> Reply<String> {
+        let program = if here { messaging::in_shell() } else { "agentmind".into() };
+        let mention = self.graph()?.store().mention(session, &program).map_err(text)?.ok_or("AgentMind does not know this session.")?;
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 

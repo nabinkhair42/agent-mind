@@ -1,6 +1,7 @@
 //! Finds running agent sessions, delivers queued follow-ups to them and starts new ones.
 
 mod agents;
+mod ask;
 mod claude;
 mod codex;
 pub mod github;
@@ -9,7 +10,8 @@ mod opencode;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
-pub use claude::follow as claude_follow;
+pub use ask::{ANSWER_TIME, answer, answered};
+pub use claude::{follow as claude_follow, in_shell};
 
 use agentmind::ingest::Ingester;
 use agentmind::live::Did;

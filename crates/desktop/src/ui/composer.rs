@@ -12,7 +12,7 @@ use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_me
 use chooser::{Chooser, Target};
 use queue::Lift;
 use crate::theme;
-use agentmind_desktop::app::{Followup, Model, Reply, Usage};
+use agentmind_desktop::app::{Followup, Model, Reply, Usage, from_computer};
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::settings::change_add_on;
@@ -363,7 +363,7 @@ impl Composer {
                 let (backend, to) = (shared.backend.clone(), id.clone());
                 let answer = cx
                     .background_spawn(async move {
-                        let whole = whole(&text, &named, |id| backend.mention(id))?;
+                        let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
                         let queued = backend.send(&to, &whole, &choice)?;
                         // It is safe in the queue now. What cannot go at once waits like any other.
                         let late = if at_once { backend.send_now(&to, queued).err() } else { None };
@@ -407,7 +407,7 @@ impl Composer {
         cx.emit(Did::Read);
         let (backend, to, new, back) = (self.shared.backend.clone(), id.clone(), edit.now.clone(), edit.clone());
         let ask = move || {
-            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id))?)?;
+            backend.reword(&to, edit.followup, &edit.whole, &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?)?;
             // Without this answer it ends a little later.
             let _ = backend.hold_followup(&to, edit.followup, false);
             Ok(())

@@ -502,10 +502,10 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
     }
     // A tagged session is named as its own computer names it, whoever reads the text.
-    let mention = app.mention(&there).unwrap();
+    let mention = app.mention(&there, true).unwrap();
     assert!(mention.contains(&format!("\n> session: session:{}\n", there.split_once('/').unwrap().1)) && mention.contains("\n> project: "), "{mention}");
-    assert!(app.mention(&asks).unwrap().contains(&format!("\n> session: {asks}\n")));
-    assert!(app.mention("session:gone").is_err());
+    assert!(app.mention(&asks, false).unwrap().contains(&format!("\n> session: {asks}\n")));
+    assert!(app.mention("session:gone", true).is_err());
 
     assert!(app.commands(&there).unwrap().is_empty() && app.send(&there, "/compact", &Choice::default()).is_err());
 

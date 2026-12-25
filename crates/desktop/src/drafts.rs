@@ -32,10 +32,11 @@ pub enum Named {
 /// The sessions that a text names: the words in the sentence, the id, and what is sent about it when that is known.
 pub type Sessions = Vec<(String, String, Option<String>)>;
 
-/// The text as the agent gets it: what the sessions in it are stands below the sentence. `ask` says it when it is not known.
+/// The text as the agent gets it: what the sessions in it are stands below the sentence. `ask` says it for the agent that
+/// gets this text. What is known was said for another one, perhaps on another computer, so it only fills in.
 pub fn whole(text: &str, named: &Sessions, ask: impl Fn(&str) -> Reply<String>) -> Reply<String> {
     named.iter().try_fold(text.to_string(), |text, (name, id, about)| {
-        let about = about.clone().map_or_else(|| ask(id), Ok)?;
+        let about = ask(id).or_else(|why| about.clone().ok_or(why))?;
         Ok(text + &below(name, &about))
     })
 }
