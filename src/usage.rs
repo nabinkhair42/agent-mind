@@ -13,8 +13,8 @@ use meter::sane;
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::io::{BufRead, Read};
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufRead, Read};
 use std::ops::AddAssign;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -110,23 +110,22 @@ pub struct Totals {
 const WAITING: &str = "FROM source WHERE counted = 0 AND path NOT LIKE '%opencode.db#%'";
 
 /// Counts transcripts that were read before AgentMind knew tokens, the latest first, for about `time`. Returns whether
-/// some are left. The graph is only locked while the numbers of one are written.
+/// some are left. One that cannot be read now goes to `unread` and is passed over until the caller takes it out again.
+/// The graph is only locked while the numbers of one are written.
 // shortcut: one transcript is read in one go, about a second for each GB, stop within it if somebody has such.
-pub fn fill(store: &mut Store, time: Duration) -> Res<bool> {
+pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> Res<bool> {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#""usage"|"compact_boundary"|"turn_context"|"token_count"|"token_usage_record"|"session\.shutdown"|"assistant\.message""#).unwrap()
     });
     let begun = Instant::now();
     while begun.elapsed() < time {
-        let next = format!("SELECT path, offset {WAITING} ORDER BY modified DESC LIMIT 1");
-        let next = store.conn.query_row(&next, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).optional()?;
-        let Some((path, offset)) = next else { return Ok(false) };
+        let Some((path, offset)) = next(&store.conn, unread)? else { return Ok(false) };
         let (agent, plain) = (Agent::of_source(&path), Path::new(&path));
         let parent = parent_session(plain).filter(|_| agent == Agent::Claude);
         let session = parent.clone().unwrap_or_else(|| session_id(agent, plain));
         let file = steps::file(&path).filter(|_| matches!(agent, Agent::Claude | Agent::Codex | Agent::Copilot));
         let mut meter = Meter::new(&store.conn, agent, file.as_deref().unwrap_or(plain), &session, parent.is_some())?;
-        let mut read = |file: &Path| -> Res<()> {
+        let mut read = |file: &Path| -> io::Result<()> {
             let (mut text, mut line, mut used) = (open(file, 0)?.take(offset as u64), Vec::new(), Choice::default());
             while text.read_until(b'\n', &mut line)? > 0 {
                 if ABOUT.is_match(&line) && let Ok(row) = serde_json::from_slice::<Value>(&line) {
@@ -139,6 +138,11 @@ pub fn fill(store: &mut Store, time: Duration) -> Res<bool> {
         };
         if let Some(Err(e)) = file.as_deref().map(&mut read) {
             eprintln!("agentmind: did not count the tokens in all of {:?}: {e}", plain.file_name().unwrap_or_default());
+            // A damaged one stays so. Anything else can pass, such as a lock of another program.
+            if e.kind() != io::ErrorKind::InvalidData {
+                unread.insert(path);
+                continue;
+            }
         }
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // When more of it was read in the meantime, it is still waiting.
@@ -147,7 +151,13 @@ pub fn fill(store: &mut Store, time: Duration) -> Res<bool> {
         }
         tx.commit()?;
     }
-    Ok(waits(&store.conn)?)
+    Ok(next(&store.conn, unread)?.is_some())
+}
+
+/// The path of the latest transcript that waits, and how much of it was read.
+fn next(conn: &Connection, unread: &HashSet<String>) -> Result<Option<(String, i64)>> {
+    let mut rows = conn.prepare_cached(&format!("SELECT path, offset {WAITING} ORDER BY modified DESC"))?;
+    rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.find(|row| !matches!(row, Ok((path, _)) if unread.contains(path))).transpose()
 }
 
 fn waits(conn: &Connection) -> Result<bool> {

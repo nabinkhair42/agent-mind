@@ -163,12 +163,34 @@ fn a_graph_from_before_tokens_is_counted_once() {
     rows.push(said("m3", [1, 0, 0, 1]));
     made.read(Agent::Claude, "s1.jsonl", &rows);
     assert_eq!(made.of("s1"), Usage::default(), "it waits for the whole transcript");
-    assert!(!fill(&mut made.1, Duration::from_secs(60)).unwrap());
+    assert!(!fill(&mut made.1, Duration::from_secs(60), &mut HashSet::new()).unwrap());
     assert_eq!(made.of("s1").total.fresh, want.total.fresh + 1);
     assert!(totals(&made.1.conn, 1, |_| false).unwrap().complete);
     rows.push(said("m4", [1, 0, 0, 1]));
     made.read(Agent::Claude, "s1.jsonl", &rows);
     assert_eq!(made.of("s1").total.fresh, want.total.fresh + 2);
+}
+
+#[test]
+fn a_transcript_that_cannot_be_read_now_is_counted_later() {
+    let mut made = Made::new("unread");
+    made.read(Agent::Claude, "s1.jsonl", &[said("m1", [10, 0, 0, 1])]);
+    made.read(Agent::Claude, "s2.jsonl", &[said("m2", [5, 0, 0, 1])]);
+    made.1.conn.execute_batch("DELETE FROM usage; UPDATE source SET counted = 0").unwrap();
+    // A folder in its place cannot be read on any system.
+    let (file, aside, mut unread) = (made.0.join("s1.jsonl"), made.0.join("aside"), HashSet::new());
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(!fill(&mut made.1, Duration::from_secs(60), &mut unread).unwrap(), "it does not try it again and again");
+    assert_eq!((made.of("s1").total.fresh, made.of("s2").total.fresh, unread.len()), (0, 5, 1));
+    assert!(!totals(&made.1.conn, 1, |_| false).unwrap().complete);
+
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+    unread.clear();
+    assert!(!fill(&mut made.1, Duration::from_secs(60), &mut unread).unwrap());
+    assert_eq!((made.of("s1").total.fresh, unread.len()), (10, 0));
+    assert!(totals(&made.1.conn, 1, |_| false).unwrap().complete);
 }
 
 #[test]
