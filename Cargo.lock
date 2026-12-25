@@ -264,6 +264,7 @@ dependencies = [
  "agentmind",
  "agentmind-engine",
  "async-channel",
+ "ed25519-dalek",
  "embed-resource",
  "gpui-kit",
  "rust-embed",

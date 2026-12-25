@@ -1,6 +1,6 @@
 [package]
 name = "agentmind-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 description = "Every coding agent session on one screen"
@@ -14,6 +14,8 @@ frame-times = ["gpui-kit/profiler"]
 [dependencies]
 agentmind-engine = { path = "../engine" }
 async-channel = "2.3.1"
+# Checks who signed a new version. Team sync brings it anyway.
+ed25519-dalek = "3"
 gpui-kit = { version = "1.1.0", features = ["tree-sitter-languages"] }
 rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
 serde = { version = "1", features = ["derive"] }
