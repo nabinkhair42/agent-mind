@@ -226,7 +226,7 @@ impl NewTask {
             let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
             Choice { id: f.path.clone(), name: name(f).into(), note: (!alone).then(|| f.path.clone().into()), icon: Icon::new(IconName::Folder), disabled: false }
         });
-        let open = Choice { id: OPEN.into(), name: "Open folder…".into(), note: None, icon: Icon::new(assets::IconName::FolderPlus), disabled: false };
+        let open = Choice { id: OPEN.into(), name: "Open folder…".into(), note: None, icon: Icon::new(IconName::FolderOpen), disabled: false };
         let rows = rows.chain((computer == HERE && folders.is_ok()).then_some(open)).collect::<Vec<_>>();
         let kept = self.folder(cx).map(|f| (f.project.clone(), f.path.clone()));
         let last = kept.or_else(|| self.shared.last.borrow().folders.get(computer).cloned());

@@ -23,7 +23,7 @@ People run several agents at once, on several computers. They lose track of whic
 | One card for each session, in the columns Needs you, Working, Ready and Finished | Built on macOS |
 | Cards move by themselves when the session's state changes; they cannot be dragged | Built on macOS |
 | Finished shows the last 7 days | Built on macOS |
-| The first start says how far the reading of old sessions is, and the board fills meanwhile | Built, not looked at yet |
+| The first start says how far the reading of old sessions is, and the board fills meanwhile | Built; looked at on macOS |
 | Cards grouped by project, with a project filter | Built on macOS |
 | Light, dark and system looks | Built on macOS |
 | A sidebar on every page, with each project and its open sessions | Built on macOS |
@@ -43,9 +43,9 @@ People run several agents at once, on several computers. They lose track of whic
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
-| A session that stopped with an error says so in red on its card and on its page | Built, not looked at yet |
+| A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
-| The window opens where it was and as large as it was, also when its screen is gone | Built, not looked at yet. On Linux with Wayland the desktop chooses the place |
+| The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
 ### Session view
@@ -66,7 +66,7 @@ People run several agents at once, on several computers. They lose track of whic
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
-| Changes and commits of a session whose worktree was removed, read from the main checkout; without one, the files it edited | Built, not looked at yet |
+| Changes and commits of a session whose worktree was removed, read from the main checkout; without one, the files it edited | Built; the reading is tested, and the page without a checkout was looked at on macOS |
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 
