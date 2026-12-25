@@ -12,7 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// What the window's close button does, which `main.rs` decides. Not on a Mac, where AgentMind goes on.
-pub const CLOSING: &str = "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again.";
+pub const CLOSING: &str = if cfg!(windows) {
+    "AgentMind goes on beside the clock. Quit it there."
+} else {
+    "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again."
+};
 
 /// How many bytes the files in a folder have. It reads the disk.
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {

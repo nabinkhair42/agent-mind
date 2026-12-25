@@ -3,9 +3,11 @@
 //! looks at it.
 //!
 //! A picture that the person puts into the prompt box here is first copied into our data folder, and the text for the agent
-//! names the copy on a line of its own, see [`with`]. The copy stays on this computer: [`noted`] makes such a line a sign.
+//! names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a line a
+//! sign. How a copy gets to another computer is in [`crate::attached`].
 
 use crate::ingest::{Agent, open};
+use crate::attached::{self, THEIRS};
 use crate::{opencode, steps};
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,14 +26,14 @@ const SIGN: &str = "[Picture]";
 /// Longest row that is read for its pictures. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
 /// Stands before the path of a copy in the text for the agent.
-const LINE: &str = "Picture: ";
+pub(crate) const LINE: &str = "Picture: ";
 /// The names that we give, as a pattern.
-const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
+pub(crate) const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
 /// How large a picture can be, and how many one message can have.
 pub const LARGEST: u64 = 20_000_000;
 pub const MOST: usize = 10;
 /// How long a copy is kept.
-const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub(crate) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// How many pictures a message has, and its words.
 pub fn split(body: &str) -> (usize, &str) {
@@ -61,7 +63,7 @@ pub(crate) fn signed(count: usize, words: &str) -> String {
 }
 
 /// The end of a file name for the pictures that every agent reads, by their first bytes.
-fn end(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn end(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("png"),
         [0xff, 0xd8, 0xff, ..] => Some("jpg"),
@@ -85,29 +87,53 @@ pub fn keep(data: &Path, mut from: impl Read) -> Res<Option<String>> {
     if bytes.len() as u64 > LARGEST {
         return Err("Pictures can have 20 MB at most".into());
     }
+    Ok(Some(save(&folder(data), &format!("agentmind-{}.{end}", random()), &bytes)?))
+}
+
+pub(crate) fn random() -> String {
+    let half = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", half(), half())
+}
+
+/// Writes a copy that only this person can read and nobody can run, and never leaves half of one under its name.
+pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Res<String> {
     let (mut dir, mut file) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
     #[cfg(unix)]
     {
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
     }
-    dir.recursive(true).create(folder(data))?;
-    let random = || RandomState::new().build_hasher().finish();
-    let path = folder(data).join(format!("agentmind-{:016x}{:016x}.{end}", random(), random()));
-    file.write(true).create_new(true).open(&path)?.write_all(&bytes)?;
-    Ok(Some(path.to_str().ok_or("the data folder has a name that is no text")?.into()))
+    dir.recursive(true).create(folder)?;
+    let (path, part) = (folder.join(name), folder.join(format!("agentmind-{}-part", random())));
+    let written = file.write(true).create_new(true).open(&part).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&part, &path)) {
+        let _ = std::fs::remove_file(part);
+        return Err(e.into());
+    }
+    Ok(path.to_str().ok_or("the data folder has a name that is no text")?.into())
 }
 
-/// Whether we gave a file this name.
+/// Whether we gave a picture this name.
 fn given(name: &str) -> bool {
     static NAME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).unwrap());
     NAME.is_match(name)
 }
 
-/// Our copy that a text names. Only its name counts, so that no text can lead to another file.
+/// Our copy that a text names. Only the names that we give count, so that no text can lead to another file.
 pub fn copy(data: &Path, path: &str) -> Option<PathBuf> {
-    let name = path.rsplit(['/', '\\']).next().filter(|name| given(name))?;
-    Some(folder(data).join(name)).filter(|path| path.is_file())
+    // In a row of JSON a backslash is written twice.
+    let mut parts = path.rsplit(['/', '\\']).filter(|part| !part.is_empty());
+    let name = parts.next()?;
+    let mut place = match attached::shown(name) {
+        Some(_) => attached::folder(data),
+        None if given(name) => folder(data),
+        None => return None,
+    };
+    place.extend(parts.next().filter(|from| attached::is_theirs(from)));
+    Some(place.join(name)).filter(|path| path.is_file())
 }
 
 /// The kind of a copy and its bytes in base64, for an agent that takes the picture itself.
@@ -122,12 +148,18 @@ pub fn encoded(data: &Path, path: &str) -> Res<(&'static str, String)> {
     Ok((mime, data_encoding::BASE64.encode(&bytes)))
 }
 
-/// Deletes old copies, and nothing else in their folder.
+/// Deletes old copies, and nothing else in their folders.
 pub fn clean_up(data: &Path) {
-    for file in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
-        let old = file.metadata().is_ok_and(|about| about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)));
-        if old && file.file_name().to_str().is_some_and(given) {
-            let _ = std::fs::remove_file(file.path());
+    let list = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let named = |file: &std::fs::DirEntry, ours: fn(&str) -> bool| file.file_name().to_str().is_some_and(ours);
+    for file in [folder(data), attached::folder(data)].into_iter().flat_map(list) {
+        let theirs = named(&file, attached::is_theirs) && file.file_type().is_ok_and(|kind| kind.is_dir());
+        let inside = theirs.then(|| list(file.path())).into_iter().flatten();
+        for file in inside.chain([file]) {
+            let old = file.metadata().is_ok_and(|about| about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)));
+            if old && named(&file, |name| given(name) || attached::shown(name).is_some()) {
+                let _ = std::fs::remove_file(file.path());
+            }
         }
     }
 }
@@ -157,20 +189,21 @@ pub fn taken(text: &str) -> (String, Vec<String>) {
     (words.join("\n"), copies)
 }
 
-/// A text as the graph and the window have it: signs instead of the lines that name our copies.
+/// A text as the graph and the window have it: signs instead of the lines that name our copies, and only the names of
+/// other files.
 pub fn noted(text: &str) -> Cow<'_, str> {
     let (words, copies) = if text.contains(LINE) { taken(text) } else { Default::default() };
     if copies.is_empty() {
-        return text.into();
+        return attached::told(text);
     }
     let (count, words) = split(&words);
-    signed(count + copies.len(), words).into()
+    signed(count + copies.len(), &attached::told(words)).into()
 }
 
-/// A text through the secret filter with the lines of its copies, for the person who wrote it.
+/// A text through the secret filter with the paths of its copies, for the person who wrote it.
 pub fn cleaned(text: &str) -> String {
     let (words, copies) = taken(text);
-    let clean = crate::secrets::clean(&words);
+    let clean = crate::secrets::clean_secrets(&words);
     if clean == words { text.into() } else { with(&clean, &copies) }
 }
 
@@ -178,7 +211,14 @@ pub fn cleaned(text: &str) -> String {
 // shortcut: a home folder with a space in its name stays up to the space, look for the data folder itself if that matters.
 pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
     static PATH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).unwrap());
-    if text.contains("agentmind-") { PATH.replace_all(text, "a picture") } else { text.into() }
+    if !text.contains("agentmind-") {
+        return text.into();
+    }
+    let text = attached::told(text);
+    match PATH.replace_all(&text, "a picture") {
+        Cow::Owned(text) => text.into(),
+        Cow::Borrowed(_) => text,
+    }
 }
 
 /// One picture as a row names it.
@@ -235,6 +275,7 @@ pub(crate) fn count(agent: Agent, row: &Value) -> usize {
     named(agent, row).len()
 }
 
+#[derive(Clone)]
 pub enum Picture {
     Bytes(Vec<u8>),
     File(PathBuf),
@@ -281,7 +322,7 @@ impl Place {
 
     /// Our copies that a row names. Copilot has the text of a message twice in its row.
     fn copies(&self, row: &[u8]) -> Vec<Picture> {
-        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?({OURS})"#)).unwrap());
+        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).unwrap());
         let mut names: Vec<String> = Vec::new();
         for found in LINES.captures_iter(row) {
             let name = String::from_utf8_lossy(&found[1]);
