@@ -6,7 +6,9 @@ use crate::ingest::{Agent, claude_running, said, texts};
 use crate::secrets::{clean, unfinished};
 use crate::steps::{Kind, thought, titled, tool};
 use crate::store::{BODY, clean_body, clip};
+use rusqlite::Connection;
 use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One thing a source tells. An `id` is the source's own, and texts are as they come: `Turn` cleans them.
 #[derive(Clone, PartialEq, Debug)]
@@ -190,6 +192,17 @@ impl Turn {
         };
         Live { doing: Some(doing), thought: text.into(), words, since: self.since, waited: self.waited }
     }
+}
+
+/// The time in seconds since 1970.
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
+}
+
+/// The same for a time as agents write it, such as `2026-01-02T03:04:05.000Z`.
+pub fn seconds(at: &str) -> Option<i64> {
+    thread_local!(static CLOCK: Option<Connection> = Connection::open_in_memory().ok());
+    CLOCK.with(|clock| clock.as_ref()?.prepare_cached("SELECT unixepoch(?1)").ok()?.query_row([at], |row| row.get(0)).ok()?)
 }
 
 /// The first line of what a tool is about, and only the name of a file.

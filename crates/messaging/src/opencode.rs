@@ -1,11 +1,16 @@
 //! OpenCode's background server: it says which sessions run or wait, and queues follow-ups for them.
 //! Everything goes over plain HTTP to the address in its service file, with the password from that file.
 
-use crate::local::{LIMIT, connect};
+mod live;
+
+pub use live::listen;
+
+use crate::local::{LIMIT, Timed, connect};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -123,6 +128,17 @@ impl Server {
 
     /// One HTTP/1.1 request to the local server, without a library: the answer is small JSON.
     fn request(&self, method: &str, path: &str, body: Option<&str>) -> Res<(u16, Value)> {
+        let stream = self.open(method, path, body)?;
+        let mut answer = Vec::new();
+        if stream.take(LARGEST).read_to_end(&mut answer)? as u64 == LARGEST {
+            return Err("the answer is too large".into());
+        }
+        let (status, body) = parse(&answer).ok_or("the connection ended too early")?;
+        Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
+    }
+
+    /// Sends a request. What can be read then is the answer.
+    fn open(&self, method: &str, path: &str, body: Option<&str>) -> Res<Timed<TcpStream>> {
         let address = self.url.strip_prefix("http://").ok_or("OpenCode's service file names no local address")?;
         let mut stream = connect(address, self.ends)?;
         let auth = data_encoding::BASE64.encode(format!("opencode:{}", self.password).as_bytes());
@@ -133,12 +149,7 @@ impl Server {
         );
         stream.write_all(head.as_bytes())?;
         stream.write_all(body.as_bytes())?;
-        let mut answer = Vec::new();
-        if stream.take(LARGEST).read_to_end(&mut answer)? as u64 == LARGEST {
-            return Err("the answer is too large".into());
-        }
-        let (status, body) = parse(&answer).ok_or("the connection ended too early")?;
-        Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
+        Ok(stream)
     }
 }
 

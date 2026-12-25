@@ -1,13 +1,18 @@
 //! GitHub Copilot sessions inside VS Code, through VS Code's own Agent Host Protocol: a JSON-RPC conversation over a
 //! WebSocket to the editor. The editor publishes where to connect and a token in its user data folder.
 
-use crate::local::{LIMIT, Limited, Timed, connect};
+mod live;
+
+pub use live::listen;
+
+use crate::local::{LIMIT, Limited, Timed, Until, connect};
 use crate::{Agent, LiveSession, Res};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
@@ -85,13 +90,7 @@ fn ask<T: Send + 'static>(user_data: &Path, ends: Instant, question: impl Fn(Hos
 /// Queues a follow-up in the session's chat. `kind: queued` means the editor sends it as a new turn when the
 /// current one finishes, and at once when the session is idle. The same `key` replaces a message that still waits there.
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
-    let wanted = session.to_string();
-    let find = move |mut host: Host| {
-        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
-        Some((host, chat))
-    };
-    let found = ask(user_data, Instant::now() + LIMIT, find).next();
-    let (mut host, chat) = found.ok_or("VS Code is not running this session now. Open it there to send a follow-up.")?;
+    let (mut host, chat) = find(user_data, session).ok_or("VS Code is not running this session now. Open it there to send a follow-up.")?;
     // Subscribing proves the chat exists: an action to an unknown channel is quietly dropped.
     host.call("subscribe", json!({ "channel": chat }))?;
     let action = json!({
@@ -101,6 +100,16 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
     let answer = answer.map_err(|_| "VS Code did not answer in time, so this may have arrived. Check before you try again.")?;
     result("dispatchAction", answer).map(drop)
+}
+
+/// The host that has the session, and its chat.
+fn find(user_data: &Path, session: &str) -> Option<(Host, String)> {
+    let wanted = session.to_string();
+    let find = move |mut host: Host| {
+        let (_, _, chat) = host.sessions().ok()?.into_iter().find(|(_, found, _)| *found == wanted)?;
+        Some((host, chat))
+    };
+    ask(user_data, Instant::now() + LIMIT, find).next()
 }
 
 /// What a request gave, or why it was refused.
@@ -141,8 +150,8 @@ struct Host {
     next_id: u64,
 }
 
-trait Stream: Read + Write + Send {}
-impl<T: Read + Write + Send> Stream for T {}
+trait Stream: Read + Write + Send + Until {}
+impl<T: Read + Write + Send + Until> Stream for T {}
 
 impl Host {
     fn connect(endpoint: &Endpoint, ends: Instant) -> Res<Self> {
@@ -153,8 +162,11 @@ impl Host {
         };
         let mut host = Self { name: name.clone(), stream: BufReader::new(stream), next_id: 0 };
         host.handshake(&endpoint.token)?;
+        // The host takes a second connection with the same id for the first one that comes back.
+        static CLIENTS: AtomicU32 = AtomicU32::new(0);
+        let client = format!("agentmind-{}-{}", std::process::id(), CLIENTS.fetch_add(1, Ordering::Relaxed));
         let params = json!({
-            "channel": "ahp-root://", "protocolVersions": VERSIONS, "clientId": format!("agentmind-{}", std::process::id()),
+            "channel": "ahp-root://", "protocolVersions": VERSIONS, "clientId": client,
             "clientInfo": { "name": "AgentMind", "version": env!("CARGO_PKG_VERSION") }, "initialSubscriptions": []
         });
         host.call("initialize", params)?;
@@ -390,12 +402,19 @@ mod tests {
                             // The fifth has no answer yet.
                             let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("{name}-{}", &chat[10..]) } } } }, {}]);
                             let turns = if chat == "ahp-chat:/5" { json!([]) } else { used };
-                            json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns } } } })
+                            let active = if request["params"]["view"].is_null() { Value::Null } else { live::tests::turn() };
+                            json!({ "id": id, "result": { "snapshot": { "state": { "turns": turns, "activeTurn": active } } } })
                         }
+                        "unsubscribe" => continue, // It has no answer.
                         "dispatchAction" if request["params"]["action"]["message"]["text"] == "lost" => break,
                         _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                     };
                     write(&mut stream, &answer.to_string());
+                    if !request["params"]["view"].is_null() {
+                        for (chat, action) in [("ahp-chat:/9", json!({ "type": "chat/turnComplete" }))].into_iter().chain(live::tests::actions().into_iter().map(|a| ("ahp-chat:/1", a))) {
+                            write(&mut stream, &json!({ "method": "action", "params": { "channel": chat, "action": action } }).to_string());
+                        }
+                    }
                 }
             }
         });
@@ -439,6 +458,45 @@ mod tests {
         assert_eq!((action["message"]["text"].as_str(), action["message"]["origin"]["kind"].as_str()), (Some("hello"), Some("user")));
         let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());
+    }
+
+    #[test]
+    fn a_page_follows_its_chat_and_leaves_it() {
+        use agentmind::live::{Did, Turn, now};
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-live-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("sdk", calls.clone()) });
+        std::fs::write(entries.join("live.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        assert!(!listen(&dir, "nope", &mut |_| true).unwrap(), "it has no such chat");
+        let (mut turn, mut first, mut silent) = (Turn::default(), None, 0);
+        // The host goes on without a word when everything was told, and the page closes in that silence.
+        let left = listen(&dir, "sdk-1", &mut |did| {
+            silent += did.is_none() as u32;
+            if let Some((did, at)) = did {
+                first.get_or_insert(did.clone());
+                turn.take(did, at);
+            }
+            silent < 2 || turn.live(now()).thought.is_empty()
+        });
+        assert!(left.unwrap());
+        let live = turn.live(now());
+        assert_eq!((first, live.thought.as_str(), live.since), (Some(Did::Rested), "Three so", Some(1767323045)));
+        assert_eq!(live.words, ["I look."]);
+        let left = || calls.lock().unwrap().iter().any(|c: &Value| c["method"] == "unsubscribe" && c["params"]["channel"] == "ahp-chat:/1");
+        let began = Instant::now();
+        while !left() {
+            assert!(began.elapsed() < LIMIT, "it never left the chat");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let calls = calls.lock().unwrap();
+        let mut clients: Vec<_> = calls.iter().filter_map(|c| c["params"]["clientId"].as_str()).collect();
+        let count = clients.len();
+        clients.sort();
+        clients.dedup();
+        assert_eq!(clients.len(), count, "each connection is a client of its own");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -486,6 +544,10 @@ mod tests {
         let took = began.elapsed();
         assert!(took >= limit && took < 2 * limit, "one limit for all of them: {took:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    impl Until for std::io::Cursor<Vec<u8>> {
+        fn until(&mut self, _: Instant) {}
     }
 
     #[test]

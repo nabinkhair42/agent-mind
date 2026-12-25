@@ -1,7 +1,7 @@
 //! Connections to agents on this computer, each with one time limit for everything that happens on it.
 
 use crate::Res;
-use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::io::{BufRead, BufReader, Error, ErrorKind, Read, Result, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,47 @@ impl<S: Limited> Write for Timed<S> {
     }
 }
 
+/// A connection that can get another end, for one that stays open.
+pub trait Until {
+    fn until(&mut self, ends: Instant);
+}
+
+impl<S> Until for Timed<S> {
+    fn until(&mut self, ends: Instant) {
+        self.ends = ends;
+    }
+}
+
+impl<S: Until + ?Sized> Until for Box<S> {
+    fn until(&mut self, ends: Instant) {
+        (**self).until(ends);
+    }
+}
+
+/// Waits until the other side says something, and then gives it `LIMIT` for all of it. Once a second it asks whether to go
+/// on, and gives false when not.
+// shortcut: on Windows a pipe cannot stop waiting, see `Limited`, so there it asks only when something came.
+pub fn wait<S: Read + Until>(stream: &mut BufReader<S>, silence: Duration, mut go_on: impl FnMut() -> bool) -> Res<bool> {
+    let began = Instant::now();
+    loop {
+        stream.get_mut().until(Instant::now() + Duration::from_secs(1));
+        match stream.fill_buf().map(|bytes| !bytes.is_empty()) {
+            Ok(true) => {
+                stream.get_mut().until(Instant::now() + LIMIT);
+                return Ok(true);
+            }
+            Ok(false) => return Err("it closed the connection".into()),
+            Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => return Err(e.into()),
+            Err(_) if began.elapsed() >= silence => return Err("it says nothing any more".into()),
+            Err(_) => {}
+        }
+        if !go_on() {
+            stream.get_mut().until(Instant::now() + LIMIT); // There can be a last word.
+            return Ok(false);
+        }
+    }
+}
+
 fn left(ends: Instant) -> Result<Duration> {
     let left = ends.saturating_duration_since(Instant::now());
     if left.is_zero() { Err(Error::new(ErrorKind::TimedOut, "no answer in time")) } else { Ok(left) }
@@ -93,6 +134,22 @@ pub fn connect(address: &str, ends: Instant) -> Res<Timed<TcpStream>> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn waiting_ends_when_nobody_waits_any_more_or_the_other_side_is_gone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let mut stream = BufReader::new(connect(&address, Instant::now() + LIMIT).unwrap());
+        let mut other = listener.accept().unwrap().0;
+        other.write_all(b"a").unwrap();
+        assert!(wait(&mut stream, LIMIT, || false).unwrap(), "something came");
+        stream.read_exact(&mut [0]).unwrap();
+        assert!(!wait(&mut stream, LIMIT, || false).unwrap());
+        stream.get_mut().write_all(b"bye").unwrap();
+        assert!(wait(&mut stream, Duration::ZERO, || true).unwrap_err().to_string().contains("nothing any more"));
+        drop(other);
+        assert!(wait(&mut stream, LIMIT, || true).is_err());
+    }
 
     #[test]
     fn a_slow_answer_ends_in_time_and_other_computers_are_refused() {
