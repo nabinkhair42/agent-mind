@@ -122,6 +122,7 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(30))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "secure_delete", "FAST")?; // What is taken out of a row does not stay in the file.
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
         team::prepare(&mut conn)?;
