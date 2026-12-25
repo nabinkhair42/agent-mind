@@ -323,12 +323,17 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     Ok(None)
 }
 
-/// The files that a person sent with one message.
-pub(crate) fn files(db: &Path, message: &str) -> Res<Value> {
-    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(Value::Null) };
+/// The files that a person sent with one message, and the message as its rows have it.
+pub(crate) fn files(db: &Path, message: &str) -> Res<(Value, String)> {
+    let Some(Database { theirs, tables, .. }) = Database::open(db)? else { return Ok(Default::default()) };
     let data: String = theirs.query_row(tables.message, [message], |r| r.get(0))?;
     let files = serde_json::from_str::<Value>(&data)?["files"].take();
-    Ok(if files.is_null() { Value::from(parts(&theirs, &tables, message)?) } else { files })
+    if !files.is_null() {
+        return Ok((files, data));
+    }
+    let parts = Value::from(parts(&theirs, &tables, message)?);
+    let rows = data + &parts.to_string();
+    Ok((parts, rows))
 }
 
 /// Newer rows keep their parts in `session_part`, older ones inside `data.content`; a row can have both.

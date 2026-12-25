@@ -853,7 +853,8 @@ pub(crate) enum Event {
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
     // A teammate's task is named by its own words, and a follow-up names no session.
     if pass.src.title.is_empty() && who == "user" && sent_by("Follow-up", text).is_none() {
-        let text = pictures::words(text);
+        let text = pictures::noted(text);
+        let text = pictures::words(&text);
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
         pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
     }

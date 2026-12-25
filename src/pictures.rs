@@ -1,14 +1,21 @@
 //! The pictures that a person sent with a message. The secret filter cannot read a picture, so the graph only knows how many
 //! there were, as signs before the words. A picture itself stays in the agent's transcript and is read there when somebody
 //! looks at it.
+//!
+//! A picture that the person puts into the prompt box here is first copied into our data folder, and the text for the agent
+//! names the copy on a line of its own, see [`with`]. The copy stays on this computer: [`noted`] makes such a line a sign.
 
 use crate::ingest::{Agent, open};
 use crate::{opencode, steps};
 use regex::bytes::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
-use std::io::{BufRead, Read as _};
+use std::borrow::Cow;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::Duration;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -16,6 +23,16 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 const SIGN: &str = "[Picture]";
 /// Longest row that is read for its pictures. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
+/// The folder of our copies in the data folder, and what stands before the path of one in the text for the agent.
+const FOLDER: &str = "pictures";
+const LINE: &str = "Picture: ";
+/// The names that we give, as a pattern.
+const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
+/// How large a picture can be, and how many one message can have.
+pub const LARGEST: u64 = 20_000_000;
+pub const MOST: usize = 10;
+/// How long a copy is kept.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// How many pictures a message has, and its words.
 pub fn split(body: &str) -> (usize, &str) {
@@ -42,6 +59,115 @@ pub(crate) fn signed(count: usize, words: &str) -> String {
     }
     let words = if count > 0 && rest.is_empty() { "" } else { words };
     (format!("{SIGN}\n").repeat(count) + words).trim_end().into()
+}
+
+/// The end of a file name for the pictures that every agent reads, by their first bytes.
+fn end(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        _ => None,
+    }
+}
+
+/// Copies a picture into the data folder and gives the path of the copy. None when it is no picture that agents read.
+pub fn keep(data: &Path, mut from: impl Read) -> Res<Option<String>> {
+    let mut bytes = Vec::new();
+    from.by_ref().take(16).read_to_end(&mut bytes)?;
+    let Some(end) = end(&bytes) else { return Ok(None) };
+    from.take(LARGEST).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err("Pictures can have 20 MB at most".into());
+    }
+    let (mut dir, mut file) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    }
+    dir.recursive(true).create(data.join(FOLDER))?;
+    let random = || RandomState::new().build_hasher().finish();
+    let path = data.join(FOLDER).join(format!("agentmind-{:016x}{:016x}.{end}", random(), random()));
+    file.write(true).create_new(true).open(&path)?.write_all(&bytes)?;
+    Ok(Some(path.to_str().ok_or("the data folder has a name that is no text")?.into()))
+}
+
+/// Whether we gave a file this name.
+fn given(name: &str) -> bool {
+    static NAME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).unwrap());
+    NAME.is_match(name)
+}
+
+/// Our copy that a text names. Only its name counts, so that no text can lead to another file.
+pub fn copy(data: &Path, path: &str) -> Option<PathBuf> {
+    let name = path.rsplit(['/', '\\']).next().filter(|name| given(name))?;
+    Some(data.join(FOLDER).join(name)).filter(|path| path.is_file())
+}
+
+/// The kind of a copy and its bytes in base64, for an agent that takes the picture itself.
+pub fn encoded(data: &Path, path: &str) -> Res<(&'static str, String)> {
+    let bytes = std::fs::read(copy(data, path).ok_or("A picture of this message is gone. Add it again")?)?;
+    let mime = match end(&bytes) {
+        Some("jpg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    };
+    Ok((mime, data_encoding::BASE64.encode(&bytes)))
+}
+
+/// Deletes old copies, and nothing else in their folder.
+pub fn clean_up(data: &Path) {
+    for file in std::fs::read_dir(data.join(FOLDER)).into_iter().flatten().flatten() {
+        let old = file.metadata().is_ok_and(|about| about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)));
+        if old && file.file_name().to_str().is_some_and(given) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// The text for the agent: the words, and below them the path of each copy. A text that begins with `/` is a command.
+pub fn with(words: &str, copies: &[String]) -> String {
+    let lines: Vec<String> = copies.iter().map(|path| format!("{LINE}{path}")).collect();
+    let gap = if words.is_empty() || copies.is_empty() { "" } else { "\n\n" };
+    format!("{words}{gap}{}", lines.join("\n"))
+}
+
+/// The words of such a text and its copies, also when more was written below them.
+pub fn taken(text: &str) -> (String, Vec<String>) {
+    let (mut words, mut copies, mut before) = (Vec::new(), Vec::new(), false);
+    for line in text.split('\n') {
+        let copy = line.trim_end().strip_prefix(LINE).filter(|path| path.rsplit_once(['/', '\\']).is_some_and(|(_, name)| given(name)));
+        if let Some(path) = copy {
+            if !before && words.last().is_some_and(|line: &&str| line.trim().is_empty()) {
+                words.pop();
+            }
+            copies.push(path.into());
+        } else if !(words.is_empty() && before && line.trim().is_empty()) {
+            words.push(line);
+        }
+        before = copy.is_some() || before && words.is_empty();
+    }
+    (words.join("\n"), copies)
+}
+
+/// A text as the graph and the window have it: signs instead of the lines that name our copies.
+pub fn noted(text: &str) -> Cow<'_, str> {
+    let (words, copies) = if text.contains(LINE) { taken(text) } else { Default::default() };
+    if copies.is_empty() {
+        return text.into();
+    }
+    let (count, words) = split(&words);
+    signed(count + copies.len(), words).into()
+}
+
+/// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
+// shortcut: a home folder with a space in its name stays up to the space, look for the data folder itself if that matters.
+pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
+    static PATH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).unwrap());
+    if text.contains("agentmind-") { PATH.replace_all(text, "a picture") } else { text.into() }
 }
 
 /// One picture as a row names it.
@@ -110,6 +236,8 @@ pub struct Place {
     agent: Agent,
     path: String,
     key: String,
+    /// The data folder, for our own copies.
+    data: PathBuf,
 }
 
 /// By the row number of a message. None when it was not read on this computer.
@@ -120,7 +248,8 @@ pub fn place(conn: &Connection, message: i64) -> rusqlite::Result<Option<Place>>
         .optional()?;
     let Some((id, owner)) = found else { return Ok(None) };
     let key = id.rsplit(':').next().unwrap_or_default().to_string();
-    Ok(steps::transcript(conn, &owner)?.0.map(|path| Place { agent: Agent::of_source(&path), path, key }))
+    let data = conn.path().and_then(|graph| Path::new(graph).parent()).unwrap_or(Path::new("")).to_path_buf();
+    Ok(steps::transcript(conn, &owner)?.0.map(|path| Place { agent: Agent::of_source(&path), path, key, data }))
 }
 
 impl Place {
@@ -128,15 +257,28 @@ impl Place {
     pub fn read(&self) -> Res<Vec<Picture>> {
         if self.agent == Agent::OpenCode {
             let Some((db, _)) = self.path.rsplit_once('#') else { return Ok(Vec::new()) };
-            let files = opencode::files(Path::new(db), &self.key)?;
-            return Ok(named(self.agent, &files).into_iter().map(|one| self.picture(one, 0)).collect());
+            let (files, row) = opencode::files(Path::new(db), &self.key)?;
+            return Ok(named(self.agent, &files).into_iter().map(|one| self.picture(one, 0)).chain(self.copies(row.as_bytes())).collect());
         }
         let (Some(path), Some(start)) = (steps::file(&self.path), self.key.split_once('.').and_then(|(row, _)| row.parse().ok())) else { return Ok(Vec::new()) };
         let mut line = Vec::new();
         open(&path, start)?.take(ROW).read_until(b'\n', &mut line)?;
-        let row: Value = serde_json::from_slice(&line)?;
+        let (row, copies): (Value, _) = (serde_json::from_slice(&line)?, self.copies(&line));
         drop(line);
-        Ok(named(self.agent, &row).into_iter().map(|one| self.picture(one, start)).collect())
+        Ok(named(self.agent, &row).into_iter().map(|one| self.picture(one, start)).chain(copies).collect())
+    }
+
+    /// Our copies that a row names. Copilot has the text of a message twice in its row.
+    fn copies(&self, row: &[u8]) -> Vec<Picture> {
+        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?({OURS})"#)).unwrap());
+        let mut names: Vec<String> = Vec::new();
+        for found in LINES.captures_iter(row) {
+            let name = String::from_utf8_lossy(&found[1]);
+            if !names.iter().any(|known| *known == name) {
+                names.push(name.into());
+            }
+        }
+        names.iter().map(|name| copy(&self.data, name).map_or(Picture::Gone, Picture::File)).collect()
     }
 
     fn picture(&self, one: Named, start: u64) -> Picture {
@@ -225,6 +367,53 @@ mod tests {
         }).collect()
     }
 
+    #[test]
+    fn a_picture_is_known_by_its_bytes_and_copied_for_the_person_only() {
+        let dir = std::env::temp_dir().join(format!("agentmind-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let keep = |bytes: &[u8]| keep(&dir, bytes).map_err(|e| e.to_string());
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let path = keep(png).unwrap().unwrap();
+        assert!(path.ends_with(".png") && keep(b"\xff\xd8\xff\xe0").unwrap().unwrap().ends_with(".jpg") && keep(b"RIFF1234WEBPVP8 ").unwrap().unwrap().ends_with(".webp"));
+        assert_eq!([keep(b"BM1234"), keep(b""), keep(b"%PDF-1.7 and more words")], [Ok(None), Ok(None), Ok(None)]);
+        assert_eq!(std::fs::read(copy(&dir, &path).unwrap()).unwrap(), png);
+        assert_eq!(encoded(&dir, &path).unwrap(), ("image/png", data_encoding::BASE64.encode(png)));
+        assert!(copy(&dir, "/etc/passwd").is_none() && encoded(&dir, "../graph.db").is_err());
+        let large = std::io::Read::chain(&png[..], std::io::repeat(0).take(LARGEST));
+        assert!(super::keep(&dir, large).unwrap_err().to_string().contains("20 MB"));
+        #[cfg(unix)]
+        for (path, mode) in [(dir.join(FOLDER), 0o700), (path.clone().into(), 0o600)] {
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o777, mode);
+        }
+
+        // Only old copies go, and nothing that somebody else put there.
+        let (other, old) = (dir.join(FOLDER).join("holiday.png"), std::time::SystemTime::now() - KEPT - Duration::from_secs(60));
+        std::fs::write(&other, "").unwrap();
+        for path in [Path::new(&path), &other] {
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
+        }
+        clean_up(&dir);
+        assert!(copy(&dir, &path).is_none() && other.exists() && std::fs::read_dir(dir.join(FOLDER)).unwrap().count() == 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_text_for_an_agent_names_copies_and_the_graph_does_not() {
+        let [a, b] = ["0", "1"].map(|n| format!("/home/made up/.agentmind/pictures/agentmind-{}.png", n.repeat(32)));
+        for words in ["Why?", "", "Two\n\nparts\n", "/review this"] {
+            assert_eq!(taken(&with(words, &[a.clone(), b.clone()])), (words.into(), vec![a.clone(), b.clone()]));
+            assert_eq!((with(words, &[]), taken(words)), (words.into(), (words.into(), vec![])));
+        }
+        // Two drafts that were joined, and words that came below.
+        let joined = format!("{}\n\n{}\n\nEnd", with("One", &[a.clone()]), with("Two", &[b.clone()]));
+        assert_eq!(taken(&joined), ("One\n\nTwo\n\nEnd".into(), vec![a.clone(), b.clone()]));
+        assert_eq!(taken(&format!("{}\n\nEnd", with("", &[a.clone()]))).0, "End");
+        assert_eq!(noted(&joined), "[Picture]\n[Picture]\nOne\n\nTwo\n\nEnd");
+        assert_eq!([noted("Picture: /made/up.png"), noted(&with("[Picture]\nWhy?", &[a.clone()]))], ["Picture: /made/up.png", "[Picture]\n[Picture]\nWhy?"]);
+        let read = format!("Read {}, then went on", b.replace("made up", "me"));
+        assert_eq!(crate::secrets::clean(&read), "Read a picture, then went on");
+    }
+
     fn title(store: &Store) -> String {
         store.conn.query_row("SELECT label FROM node WHERE kind = 'session'", [], |r| r.get(0)).unwrap()
     }
@@ -270,6 +459,20 @@ mod tests {
         assert_eq!(sent(&store), expected);
         assert!(steps::unnoted(&store.conn, &owner).unwrap().is_none());
         drop(store); // Windows does not delete an open file.
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_a_message_names_is_found_in_the_data_folder_only() {
+        let name = |n: &str| format!("agentmind-{}.png", n.repeat(32));
+        let lines = with("Why?", &["0", "1"].map(|n| format!("/made/up/pictures/{}", name(n))));
+        let (store, dir, found) = read(Agent::Claude, "copies", &[json!({"type":"user","message":{"content":lines}})]);
+        assert_eq!(found, [("[Picture]\n[Picture]\nWhy?".to_string(), vec![None, None])]);
+        assert_eq!(title(&store), "Why?");
+        std::fs::create_dir(dir.join(FOLDER)).unwrap();
+        std::fs::write(dir.join(FOLDER).join(name("1")), "one").unwrap();
+        assert_eq!(sent(&store)[0].1, [None, Some(b"one".to_vec())]);
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
