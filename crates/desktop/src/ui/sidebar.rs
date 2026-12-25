@@ -10,7 +10,7 @@ use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::sidebar::{Line, hold, lines};
+use agentmind_desktop::sidebar::{Line, Unfolded, hold, lines};
 use agentmind_desktop::{app, words};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,8 +44,10 @@ pub enum Go {
     Board,
     Project(String),
     Session(String),
-    /// The projects without an open session, which it shows or hides.
+    /// The projects that are not listed, which it shows or hides.
     More,
+    /// The same for the older sessions of this project.
+    Rest(String),
     Settings(Page),
     /// Out of Settings.
     Back,
@@ -73,8 +75,7 @@ pub struct Sidebar {
     resting: Task<()>,
     /// Rows keep their places while the pointer is over them.
     pointed: bool,
-    /// The projects without an open session are shown. Not at a start, and nothing remembers it.
-    more: bool,
+    unfolded: Unfolded,
     /// The menu of the app, on Windows.
     pub menu: Option<Entity<AppMenuBar>>,
 }
@@ -105,7 +106,7 @@ impl Sidebar {
             card: None,
             resting: Task::ready(()),
             pointed: false,
-            more: false,
+            unfolded: Unfolded::default(),
             menu: super::menu::IN_WINDOW.then(|| AppMenuBar::new(cx)),
         }
     }
@@ -169,7 +170,7 @@ impl Sidebar {
             Go::Project(name) => (None, Some(name.as_str())),
             _ => (None, None),
         };
-        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, self.more);
+        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, &self.unfolded);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -218,11 +219,18 @@ impl Sidebar {
 
     fn press(&mut self, go: Go, cx: &mut Context<Self>) {
         (self.cursor, self.button) = (go.clone(), None);
-        if go == Go::More {
-            self.more = !self.more;
-            return self.arrange(cx);
+        match go {
+            Go::More => self.unfolded.projects = !self.unfolded.projects,
+            Go::Rest(project) => {
+                if !self.unfolded.sessions.remove(&project) {
+                    self.unfolded.sessions.insert(project);
+                }
+            }
+            go => return cx.emit(go),
         }
-        cx.emit(go);
+        self.arrange(cx);
+        // Folded, the row is above the place where it was.
+        self.reveal();
     }
 
     /// The session that the arrow keys are on.
@@ -361,10 +369,16 @@ impl Sidebar {
                     .into_any_element()
             }
             Line::More { count, open } => {
-                let text = words::count(*count, "more project");
-                let icon = if *open { IconName::ChevronDown } else { IconName::ChevronRight };
+                let text = if *open { "Show fewer projects".into() } else { words::count(*count, "more project") };
+                let icon = if *open { IconName::ChevronUp } else { IconName::ChevronDown };
                 let button = self.button("more-projects", Go::More, text.clone(), window, cx).aria_expanded(*open).text_color(theme::label(cx.theme()));
                 row.pt(theme::CLOSE).child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support()).into_any_element()
+            }
+            Line::Rest { project, open } => {
+                let text = if *open { "Show less" } else { "Show more" };
+                let (id, label) = (ElementId::Name(format!("rest:{project}").into()), format!("{text} of {}", words::project(project)));
+                let button = self.button(id, Go::Rest(project.clone()), label, window, cx).aria_expanded(*open).pl(theme::INDENT).text_color(theme::label(cx.theme()));
+                row.child(button.child(text).test_support()).into_any_element()
             }
             Line::Session(session) => {
                 let go = Go::Session(session.id.clone());
@@ -569,6 +583,7 @@ fn target(line: &Line) -> Option<Go> {
         Line::Pinned => None,
         Line::Project { name, .. } => Some(Go::Project(name.clone())),
         Line::Session(session) => Some(Go::Session(session.id.clone())),
+        Line::Rest { project, .. } => Some(Go::Rest(project.clone())),
         Line::More { .. } => Some(Go::More),
     }
 }

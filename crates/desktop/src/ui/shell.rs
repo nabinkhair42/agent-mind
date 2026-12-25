@@ -428,8 +428,8 @@ impl Shell {
             Go::Session(id) => self.open(OpenSession { id, message: None }, window, cx),
             Go::Settings(page) => self.open_settings(page, window, cx),
             Go::Back => self.back(window, cx),
-            // The sidebar opens it itself.
-            Go::More => {}
+            // The sidebar opens them itself.
+            Go::More | Go::Rest(_) => {}
         }
     }
 
