@@ -69,7 +69,7 @@ pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
-/// The title of a session in the header, and its menu.
+/// The longest title of a session in the header, and the width of its menu.
 pub const TITLE: Pixels = px(280.);
 /// The card beside a session in the sidebar.
 pub const CARD: Pixels = px(300.);

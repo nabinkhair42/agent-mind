@@ -363,8 +363,9 @@ impl SessionView {
             strikethrough: None,
         };
         let one_line = SharedString::from(title.replace('\n', " "));
-        let cut = window.text_system().shape_line(one_line, theme::READING, &[run], None).width() > theme::TITLE - theme::NEAR * 2. - gap - theme::MARK;
-        let menu = div().id("title-menu").w(theme::TITLE).min_w_0().when(cut, |d| {
+        let whole = window.text_system().shape_line(one_line, theme::READING, &[run], None).width().ceil() + theme::NEAR * 2. + gap + theme::MARK;
+        let cut = whole > theme::TITLE;
+        let menu = div().id("title-menu").w(whole.min(theme::TITLE)).min_w_0().when(cut, |d| {
             d.tooltip(move |window, cx| {
                 // Over the open menu it would hide the first rows.
                 if super::in_menu(window) {
