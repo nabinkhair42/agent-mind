@@ -71,6 +71,8 @@ fn open<V: Render>(cx: &mut App, build: impl FnOnce(&mut Window, &mut App) -> En
     let mut options = TitleBar::window_options();
     options.window_bounds = Some(WindowBounds::centered(None, theme::WINDOW, cx));
     options.window_min_size = Some(theme::SMALLEST_WINDOW);
+    // On Linux the taskbar finds the name and the icon by it, in packaging/linux/agentmind.desktop.
+    options.app_id = Some("agentmind".into());
     if let Some(bar) = &mut options.titlebar {
         bar.title = Some("AgentMind".into());
         bar.traffic_light_position = Some(theme::TRAFFIC_LIGHTS);

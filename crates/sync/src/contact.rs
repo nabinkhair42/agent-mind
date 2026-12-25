@@ -250,10 +250,13 @@ impl Team {
             let id = peer.id.clone();
             let noted = self.db(move |s| {
                 s.note_unknown(&id)?;
-                Ok(s.former()?)
+                Ok((s.former()?, s.refused_by(&id)?))
             });
-            // It can have refused only now, long after somebody new joined.
-            self.hang_up(&noted.await.unwrap_or_default());
+            if let Ok((former, removed)) = noted.await {
+                // It can have refused only now, long after somebody new joined.
+                self.hang_up(&former);
+                return if removed { Link::Removed } else { unheard(&peer.name) };
+            }
         }
         why_closed(conn, peer)
     }
@@ -391,13 +394,15 @@ pub(crate) fn why_not(e: Error) -> Link {
 pub(crate) fn why_closed(conn: &Connection, Peer { name, synced_at, .. }: &Peer) -> Link {
     match () {
         // This computer heard of it from another member, who had no chance yet to tell it.
-        _ if closed_with(conn, REFUSED) && synced_at.is_empty() => {
-            Link::Stopped(format!("{name} has not heard of this computer yet. It connects by itself when another computer of the team is online."))
-        }
+        _ if closed_with(conn, REFUSED) && synced_at.is_empty() => unheard(name),
         _ if closed_with(conn, REFUSED) => Link::Removed,
         _ if closed_with(conn, NOT_READY) => Link::Stopped(format!("{name} is still cleaning its history. It connects by itself when that is done.")),
         _ => Link::Offline,
     }
+}
+
+fn unheard(name: &str) -> Link {
+    Link::Stopped(format!("{name} has not heard of this computer yet. It connects by itself when another computer of the team is online."))
 }
 
 /// The other side speaks none of the protocols, which is what an older or newer AgentMind looks like.

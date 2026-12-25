@@ -1,7 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, live_sessions, queued, start};
+use agentmind_messaging::{Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, deliver, enqueue, fork, live_sessions, queued, start};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -123,6 +123,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
     assert_eq!(start(&store, Agent::Codex, cwd, text).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
+
+    // OpenCode and VS Code are not running: their folders are empty.
+    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let go_on = |agent, id: &str| fork(&store, &homes, agent, id, text).map_err(|e| e.to_string());
+    let transcript = root.join("old-1.jsonl");
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'old-1', ?2, '', 0)", [transcript.to_str().unwrap(), cwd]).unwrap();
+    assert!(go_on(Agent::Claude, "old-1").unwrap_err().contains("no longer has"));
+    fs::write(&transcript, "").unwrap();
+    assert_eq!(go_on(Agent::Claude, "old-1").unwrap(), "7c5dcf5d-full");
+    assert_eq!(read("claude-start"), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
+    assert_eq!(go_on(Agent::Codex, "old-1").unwrap(), "new-thread");
+    assert_eq!(read("codex-start"), format!("{here}|exec|--json|fork|old-1|-|{text}"));
+    assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("cannot fork"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
@@ -134,8 +147,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, text).unwrap();
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
-    // OpenCode and VS Code are not running: their folders are empty.
-    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let blocked = || live_sessions(&homes).iter().map(|s| s.blocked).collect::<Vec<_>>();
     fs::write(root.join("version"), "2.1.332").unwrap();
     assert_eq!(blocked(), [Some(Blocked::UpdateClaude), None]);

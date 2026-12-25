@@ -210,7 +210,7 @@ impl Finder {
             rows.push(full.py(theme::NEAR).into_any_element());
         }
         // The lines between them reach the edges of the surface, as between the other rows.
-        let border = cx.theme().border;
+        let border = cx.theme().sidebar_accent;
         let rows = rows.into_iter().map(|row| div().mx(-theme::NEAR).px(theme::NEAR).border_t_1().border_color(border).child(row));
         v_flex().child(top).children(rows).into_any_element()
     }
@@ -235,7 +235,7 @@ impl Finder {
         let note: Vec<&str> = state.into_iter().chain(twice).collect();
         let name = div().truncate().child(format!("\"{}\"", one.name));
         let note = (!note.is_empty()).then(|| say("act-note", Ok(note.join(" ").into()), cx));
-        computer(line(name, div().children(note), button), true, cx).id(SharedString::from(one.id.clone()))
+        computer(line(name, div().children(note), button), assets::IconName::Monitor, true, cx).id(SharedString::from(one.id.clone()))
     }
 
     /// Nothing in here was written by the other side, because it could carry the digits that the person expects.

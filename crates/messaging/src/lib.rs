@@ -371,7 +371,7 @@ fn signed(what: &str, sender: &Peer, text: &str) -> Res<String> {
 
 fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res<i64> {
     // The id becomes part of a file name and can come from another device.
-    if session.is_empty() || session.len() > 64 || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if !is_id(session) {
         return Err("That session does not exist.".into());
     }
     store.conn.execute_batch(SCHEMA)?;
@@ -426,7 +426,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         Agent::Codex => agents::send(session, text),
         Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
         Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
-        Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
@@ -436,8 +436,8 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
     check(text)?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, text),
-        Agent::Codex => agents::start_codex(&folder, text),
+        Agent::Claude => agents::start_claude(&folder, None, text),
+        Agent::Codex => agents::start_codex(&folder, None, text),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
@@ -445,6 +445,34 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str) -> Res<String> 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str) -> Res<String> {
     start(store, agent, cwd, &signed("Task", sender, text)?)
+}
+
+/// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
+pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
+    check(text)?;
+    let mut stmt = store.conn.prepare("SELECT cwd, path FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let found = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let (cwd, _) = found.first().filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // Claude Code deletes its transcripts after some weeks, and the task would then begin without them.
+    if agent == Agent::Claude && !found.iter().any(|(_, path)| Path::new(path).file_stem().is_some_and(|name| name == session) && Path::new(path).exists()) {
+        return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
+    }
+    match agent {
+        Agent::Claude => agents::start_claude(&known_project(store, cwd)?, Some(session), text),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text),
+        Agent::OpenCode => {
+            let copy = opencode::fork(&homes.opencode, session)?;
+            // Through the queue, so an answer that gets lost makes no second copy.
+            enqueue(store, &copy, text)?;
+            Ok(copy)
+        }
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
+    }
+}
+
+/// Such an id can be part of a file name, a web address and a command. It is never read as an option.
+fn is_id(session: &str) -> bool {
+    session.starts_with(|c: char| c.is_ascii_alphanumeric()) && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The folder the graph is in. None for a graph in memory.

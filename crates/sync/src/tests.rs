@@ -10,6 +10,7 @@ use agentmind::team::{Batch, Row};
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
+use iroh::tls::CaTlsConfig;
 use iroh::{EndpointAddr, TransportAddr};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -21,6 +22,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 mod nearby;
+mod reconnect;
 mod two_teams;
 
 /// Counts what reached the app. The first call is slow enough for the caller to hang up meanwhile.
@@ -46,14 +48,15 @@ impl Handler for App {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
         Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()] }
     }
-    fn changed_files(&self, session: &str, _scope: &Scope) -> Result<Vec<FileChange>, String> {
+    fn changed_files(&self, session: &str, scope: &Scope) -> Result<Changed, String> {
+        self.0.lock().unwrap().push(format!("the changes of {session}"));
         if session != "s" {
             return Err("that session is not on this computer".into());
         }
         let file = |path: &str| FileChange { path: path.into(), old_path: None, kind: Kind::Modified, added: 1, removed: 0, binary: false };
-        Ok(vec![file("small.rs"), file("huge.rs"), file("key.pem")])
+        Ok(Changed { folder: "/work/shop".into(), scope: scope.clone(), files: vec![file("small.rs"), file("huge.rs"), file("key.pem")] })
     }
-    fn diff(&self, _session: &str, _scope: &Scope, file: &FileChange) -> Result<Diff, String> {
+    fn diff(&self, _changed: &Changed, file: &FileChange) -> Result<Diff, String> {
         let texts: Vec<String> = match file.path.as_str() {
             "small.rs" => vec!["let password = \"hunter2hunter2\";".into()],
             "key.pem" => ["-----BEGIN PRIVATE KEY-----", "MIIabc", "-----END PRIVATE KEY-----"].map(String::from).to_vec(),
@@ -791,6 +794,39 @@ async fn a_good_invite_works_on_a_bad_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_invite_works_when_the_computer_that_made_it_can_answer_only_through_the_relay() {
+    let (map, relay, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+    let net = Net::new();
+    let [ana, ben] = ["ana", "ben"].map(|name| {
+        let (dir, map) = (net.dir(name), map.clone());
+        let network = move |port| {
+            let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
+            let builder = builder.clear_ip_transports().bind_addr(("127.0.0.1".parse::<std::net::IpAddr>().unwrap(), port)).unwrap();
+            (builder.ca_tls_config(CaTlsConfig::insecure_skip_verify()), RelayMode::Custom(map.clone()))
+        };
+        let store = Store::open(&dir.join("graph.db")).unwrap();
+        Team::open(&dir, Arc::new(Mutex::new(store)), (), Arc::new(network))
+    });
+    let invite = ana.invite().await.unwrap();
+    tokio::spawn(ana.clone().run());
+    // What comes here goes on to ana. What she sends back is lost.
+    let (way, to) = (tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap(), ana.bound().bound_sockets()[0]);
+    let at = way.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut packet = vec![0; 65536];
+        while let Ok((size, from)) = way.recv_from(&mut packet).await {
+            if from != to {
+                let _ = way.send_to(&packet[..size], to).await;
+            }
+        }
+    });
+    let (addr, secret) = read_invite(&invite).unwrap();
+    let both = EndpointAddr::from_parts(addr.id, [TransportAddr::Ip(at), TransportAddr::Relay(relay)]);
+    ben.join(&write_invite(&both, &secret).unwrap()).await.unwrap();
+    assert!(knows(&ana, &ben.id()).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn silent_strangers_do_not_keep_a_teammate_out() {
     let net = Net::new();
     let (a, _ra) = net.start("ana").await;
@@ -926,24 +962,30 @@ async fn requests_reach_one_computer_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
     let net = Net::new();
-    let (a, b) = (net.open("ana", App::default()).await, net.open("ben", ()).await);
+    let app = App::default();
+    let (a, b) = (net.open("ana", app.clone()).await, net.open("ben", ()).await);
     tokio::spawn(a.clone().run());
     b.join(&invite(&a)).await.unwrap();
     let id = a.id();
     let files = b.changed_files(&id, "s", Scope::Uncommitted).await.unwrap();
     assert_eq!(files.len(), 3);
-    let text = async |path: &str| -> (Vec<String>, bool) {
-        let diff = b.diff(&id, "s", Scope::Uncommitted, path).await.unwrap();
+    app.0.lock().unwrap().clear();
+    let mut diffs = b.diffs(&id, "s", &Scope::Uncommitted, &["small.rs", "key.pem", "../../.ssh/id_rsa", "huge.rs"]).await.unwrap().into_iter();
+    assert_eq!(*app.0.lock().unwrap(), ["the changes of s"], "looked for once, not for every file");
+    let mut next = || diffs.next().unwrap();
+    let text = |diff: Res<Diff>| -> (Vec<String>, bool) {
+        let diff = diff.unwrap();
         (diff.hunks.into_iter().flat_map(|h| h.lines).map(|l| l.text).collect(), diff.cut)
     };
-    let (lines, cut) = text("small.rs").await;
+    let (lines, cut) = text(next());
     assert!(!cut && lines[0].contains("[secret removed") && !lines[0].contains("hunter2"), "{lines:?}");
-    assert!(text("key.pem").await.0.iter().all(|line| line == "[secret removed: private key]"));
-    let (lines, cut) = text("huge.rs").await;
+    assert!(text(next()).0.iter().all(|line| line == "[secret removed: private key]"));
+    let outside = next().unwrap_err();
+    let (lines, cut) = text(next());
     assert!(cut && lines.len() > 500 && lines.len() < 1100, "{}", lines.len());
 
     for (error, want) in [
-        (b.diff(&id, "s", Scope::Uncommitted, "../../.ssh/id_rsa").await.unwrap_err(), "no changes in this session"),
+        (outside, "no changes in this session"),
         (b.changed_files(&id, "other", Scope::Branch).await.unwrap_err(), "not on this computer"),
         (b.changed_files(&id, "s", Scope::Commit("--output=x".into())).await.unwrap_err(), "not a commit"),
     ] {
@@ -1230,12 +1272,12 @@ async fn a_member_cannot_fill_the_disk() {
 struct Slow(Arc<AtomicUsize>, Arc<AtomicUsize>);
 
 impl Handler for Slow {
-    fn changed_files(&self, _: &str, _: &Scope) -> Result<Vec<FileChange>, String> {
+    fn changed_files(&self, _: &str, scope: &Scope) -> Result<Changed, String> {
         let now = self.0.fetch_add(1, Ordering::SeqCst) + 1;
         self.1.fetch_max(now, Ordering::SeqCst);
         std::thread::sleep(Duration::from_secs(2));
         self.0.fetch_sub(1, Ordering::SeqCst);
-        Ok(vec![])
+        Ok(Changed { folder: PathBuf::new(), scope: scope.clone(), files: vec![] })
     }
 }
 

@@ -39,6 +39,8 @@ struct Row {
     you: bool,
     time: String,
     body: SharedString,
+    /// The agent's message as it was read, so after the secret filter. This is what Copy gives.
+    copy: Option<SharedString>,
     /// What the agent did before this message.
     work: Option<Work>,
 }
@@ -271,6 +273,7 @@ type Rows = (Vec<Row>, bool, bool);
 fn rows(page: Page) -> Rows {
     let row = |m: agentmind_desktop::graph::Message| {
         let you = m.who == "user";
+        let copy = (!you).then(|| m.body.clone().into());
         // People expect their own line breaks to stay; Markdown would join the lines.
         let body = if you { m.body.replace('\n', "  \n") } else { m.body };
         let work = words::worked(m.after.filter(|_| !you), m.files.len(), m.commits.len()).map(|label| Work {
@@ -278,9 +281,14 @@ fn rows(page: Page) -> Rows {
             files: m.files,
             commits: m.commits.into_iter().map(|c| (c.hash, shown_path(&c.message))).collect(),
         });
-        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), work }
+        Row { key: m.key, you, time: words::clock(&m.at, &page.today), body: secret::markdown(&body).into(), copy, work }
     };
     (page.messages.into_iter().map(row).collect(), page.older, page.newer)
+}
+
+/// What Copy gives below a message: only below an answer, which is the last thing the agent said before the person did.
+fn copied(rows: &[Row], ix: usize) -> Option<&SharedString> {
+    rows[ix].copy.as_ref().filter(|_| rows.get(ix + 1).is_none_or(|next| next.you))
 }
 
 /// The name of a file, and its folder.
@@ -338,10 +346,14 @@ fn work(key: i64, work: &Work, open: bool, view: &Entity<Transcript>, cx: &App) 
         .into_any_element()
 }
 
-fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static str>, opened: &HashSet<i64>, view: &Entity<Transcript>, cx: &App) -> AnyElement {
-    let (row, theme) = (&rows[ix], cx.theme());
+/// `names` are the agent's, and that of who leads a sub-agent.
+fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>), opened: &HashSet<i64>, view: &Entity<Transcript>, window: &Window, cx: &App) -> AnyElement {
+    let (row, theme, (agent, lead)) = (&rows[ix], cx.theme(), names);
+    let last = ix + 1 == rows.len();
     let below = match (row.you, rows.get(ix + 1).map(|next| next.you)) {
-        (_, None) => px(0.),
+        // Room for Copy, which stands in the free space below every other answer.
+        (false, None) => theme::COPY,
+        (true, None) => px(0.),
         (false, Some(true)) => theme::BEFORE_YOU,
         (true, Some(false)) => theme::AFTER_YOU,
         (false, Some(false)) => theme::WIDE,
@@ -372,8 +384,15 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
         // The language and Copy lie over the corner of the code under the pointer, and take no line of their own.
         .code_block_actions(|block, window, cx| {
             let keyboard = window.last_input_was_keyboard();
+            // Out of the layout, because the kit paints a ground as large as this, also while nothing of it is seen.
             h_flex()
+                .absolute()
+                .top_0()
+                .right_0()
+                .whitespace_nowrap()
+                .bg(cx.theme().muted)
                 .pt(px(6.))
+                .pl(theme::CLOSE)
                 .gap(theme::TIGHT)
                 .font_family(cx.theme().font_family.clone())
                 .text_size(theme::SMALL)
@@ -405,6 +424,12 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
         true => text.ml_auto().max_w(relative(0.82)).px(theme::APART).py(px(10.)).rounded(theme::BUBBLE_RADIUS).bg(theme::bubble(theme)),
         false => text.w_full(),
     };
+    let copy = copied(rows, ix).map(|text| {
+        let button = Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label("Copy the answer");
+        let button = div().child(button).when(!last && !window.last_input_was_keyboard(), |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)));
+        // One quiet line in the free space below the answer. The icon stands below the first letter of the text.
+        h_flex().absolute().left(-theme::COPY_SIDE).bottom(below - theme::COPY).gap(theme::TIGHT).child(button)
+    });
     // Who speaks shows in the shape. Screen readers get it in words, with the time.
     let said = div().id("said").group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));
     div()
@@ -413,11 +438,14 @@ fn message(rows: &[Row], ix: usize, agent: &'static str, lead: Option<&'static s
         .justify_center()
         .child(
             v_flex()
+                .group("answer")
+                .relative()
                 .w_full()
                 .max_w(theme::MEASURE)
                 .pb(below)
                 .children(row.work.as_ref().map(|done| work(row.key, done, opened.contains(&row.key), view, cx)))
-                .child(said.w_full().flex().child(text)),
+                .child(said.w_full().flex().child(text))
+                .children(copy),
         )
         .into_any_element()
 }
@@ -455,10 +483,10 @@ impl Render for Transcript {
             .size_full()
             .on_prepaint(move |bounds, _, _| place.borrow_mut().start = bounds.top())
             .child(
-                MessageScroller::new("conversation", self.scroller.clone(), move |ix, _, cx| match rows.get(ix) {
+                MessageScroller::new("conversation", self.scroller.clone(), move |ix, window, cx| match rows.get(ix) {
                     Some(_) => {
                         let drawn = drawn.clone();
-                        let row = div().child(message(&rows, ix, agent, lead, &opened, &view, cx));
+                        let row = div().child(message(&rows, ix, (agent, lead), &opened, &view, window, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top()))).into_any_element()
                     }
                     None => div().into_any_element(),
@@ -509,7 +537,7 @@ mod tests {
     #[test]
     fn the_question_in_view_is_known_from_where_the_rows_are() {
         // Two questions with two answers each.
-        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), work: None };
+        let row = |key: i64| Row { key, you: key % 3 == 0, time: String::new(), body: "".into(), copy: None, work: None };
         let rows: Vec<Row> = (0..6).map(row).collect();
         let at = |ix: usize, y: f32| (ix, px(100. + y));
         let mut drawn = Drawn { start: px(100.), rows: vec![at(1, -50.), at(2, 200.), at(3, 300.), at(4, 380.)], ..Drawn::default() };
@@ -529,5 +557,21 @@ mod tests {
         drawn.jumped = Some((90, None));
         assert_eq!(drawn.look(&rows, px(500.), false).now, Some(90));
         assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
+    }
+
+    #[test]
+    fn copy_gives_an_answer_as_it_is_shown() {
+        use agentmind_desktop::graph::Message;
+        let say = |(key, body): (usize, &str)| {
+            let (who, at) = (if body.starts_with('Q') { "user" } else { "assistant" }, "2026-01-31 14:05".into());
+            Message { key: key as i64, who: who.into(), body: body.into(), at, after: None, files: vec![], commits: vec![] }
+        };
+        let answer = "It costs **$5**.\n\nThe key is `[secret removed: Slack token]`.";
+        let messages = ["Q1", "Let me look.", answer, "Q2", "Done."].into_iter().enumerate().map(say).collect();
+        let (rows, ..) = rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() });
+        let copied: Vec<_> = (0..rows.len()).map(|ix| copied(&rows, ix).map(|text| text.as_str())).collect();
+        assert_eq!(copied, [None, None, Some(answer), None, Some("Done.")]);
+        // What is drawn has marks for the kit in it, which nobody wants to paste.
+        assert_ne!(rows[2].body, answer);
     }
 }
