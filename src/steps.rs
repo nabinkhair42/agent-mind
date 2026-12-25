@@ -257,8 +257,8 @@ pub struct Unnoted {
 /// What is missing of a session or a sub-agent. None when nothing is, or when its transcript is not on this computer.
 pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
     let Some(path) = transcript(conn, owner)?.0 else { return Ok(None) };
-    let old = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
-    Ok(Some(Unnoted { path, owner: owner.into() }).filter(|_| old))
+    let old: bool = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
+    Ok(old.then(|| Unnoted { path, owner: owner.into() }))
 }
 
 /// The notes of one transcript, in a graph of their own in memory.
