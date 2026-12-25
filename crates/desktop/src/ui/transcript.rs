@@ -194,7 +194,7 @@ impl Transcript {
     }
 
     /// Goes to the last message, as after Enter.
-    pub fn to_end(&mut self, cx: &mut Context<Self>) {
+    pub fn show_end(&mut self, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = None;
         if self.newer {
             self.latest(cx);

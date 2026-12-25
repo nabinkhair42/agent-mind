@@ -114,8 +114,10 @@ pub struct Agents {
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
-    parts: Mutex<Vec<(Part, Sender<()>, JoinHandle<()>)>>,
+    parts: Mutex<Vec<Running>>,
 }
+
+type Running = (Part, Sender<()>, JoinHandle<()>);
 
 /// The work that goes on at the same time. Every agent has two parts of its own, so that one that is slow or silent holds
 /// up no other.

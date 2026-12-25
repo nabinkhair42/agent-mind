@@ -73,7 +73,7 @@ impl SessionView {
             cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
                 Did::Left => {
                     this.follow(cx);
-                    this.transcript.update(cx, |t, cx| t.to_end(cx));
+                    this.transcript.update(cx, |t, cx| t.show_end(cx));
                 }
                 Did::Sent => this.read(window, cx),
                 Did::Read => this.follow(cx),
