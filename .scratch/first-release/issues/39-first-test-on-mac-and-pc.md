@@ -42,7 +42,7 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## Prompt box and worktrees (`worktrees`)
 
-- [ ] Notices such as "The AgentMind add-on has not started in this session yet…" do not stand in the prompt box
+- [x] Notices such as "The AgentMind add-on has not started in this session yet…" do not stand in the prompt box
 - [ ] Worktrees: work out from Codex what is missing, then build it
 
 ## Naming a session in the prompt box (`tagging`)

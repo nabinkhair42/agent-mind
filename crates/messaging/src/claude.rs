@@ -152,12 +152,12 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
         "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
         mode => mode,
     };
-    let (plugin, settings) = (mod_copy(data)?, settings());
+    let with_mod = with_mod(data)?;
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
         // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
         // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
-        None => args.extend([MODE, mode, "--plugin-dir", &plugin, "--settings", &settings]),
+        None => args.extend([MODE, mode].into_iter().chain(with_mod.iter().map(String::as_str))),
         // With any option it would start a copy, so it has to go on with those it was started with.
         Some(row) => {
             let kept = kept(&quiet.transcript, row).filter(|kept| keeps(kept, &modes, mode)).ok_or(Blocked::OtherRights)?;
@@ -290,6 +290,11 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
             Some(Some(more)) => writeln!(out, "{more}")?,
         }
     }
+}
+
+/// The options that give a new session the mod, also where it is not installed.
+pub(crate) fn with_mod(data: &Path) -> Res<[String; 4]> {
+    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings()])
 }
 
 /// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given

@@ -18,7 +18,7 @@ use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -541,9 +541,20 @@ pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>) -> Texta
     field.appearance(false).with_size(Size::XSmall).text_size(theme::READING).min_h(theme::CLOSED).px(theme::TEXT_SIDE).py(theme::TIGHT)
 }
 
-/// Why something was not sent, above the text.
-pub fn problem(why: String, cx: &App) -> Stateful<Div> {
-    div().id("send-error").role(Role::Alert).px(theme::ROW_SIDE).pt(theme::TIGHT).text_size(theme::SMALL).text_color(theme::danger(cx.theme())).child(why)
+/// Why something was not sent, in one line on the tray or above it. All of it comes with the pointer.
+pub fn problem(why: String, cx: &App) -> impl IntoElement {
+    let color = theme::danger(cx.theme());
+    h_flex()
+        .id("send-error")
+        .role(Role::Alert)
+        .h(theme::QUEUE_ROW)
+        .px(theme::NEAR)
+        .gap(theme::CLOSE)
+        .text_size(theme::SMALL)
+        .text_color(color)
+        .child(Icon::new(IconName::CircleAlert).with_size(theme::SMALL_ICON).flex_none())
+        .child(div().flex_1().min_w_0().truncate().child(why.clone()))
+        .tooltip(hint(why.into()))
 }
 
 /// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
@@ -588,26 +599,27 @@ impl Render for Composer {
             Err(why) => (Some(why), false),
         };
         let (editing, open) = (self.edited().is_some(), self.open());
-        let (tray, add) = (self.tray(window, cx), chooser::add_button(&self.chooser, open, cx));
+        let held = words::held(&session, &self.queue, &self.today);
+        // Nothing is said twice.
+        let notice = words::notice(&session).filter(|notice| notice.step.is_some() || held.is_none());
+        let trouble = {
+            let drafts = self.shared.drafts();
+            drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
+        };
+        let (tray, add) = (self.tray(held, trouble, window, cx), chooser::add_button(&self.chooser, open, cx));
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let empty = self.input.read(cx).value().trim().is_empty();
-        let trouble = {
-            let drafts = self.shared.drafts();
-            drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
-        };
-        // What stands in the line, all of it for the pointer, and what can be done about it.
-        let (line, step) = match words::notice(&session, &self.queue, &self.today) {
-            _ if editing => (Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string())), None),
-            Some(notice) => (Some((notice.short, notice.whole)), notice.step),
+        // A few words in the line below the text, all of it for the pointer, and what can be done about it.
+        let line = match notice {
+            _ if editing => Some(("Editing a waiting follow-up".to_string(), "It is not sent while you edit it. Enter saves the change. Escape leaves the follow-up as it was.".to_string(), None)),
+            Some(notice) => Some((notice.short, notice.whole, notice.step)),
             // Where the reason would stand is a text that was typed before.
-            None => (sentence.clone().filter(|_| !takes && !empty).map(|why| (why.clone(), why)), None),
+            None => sentence.clone().filter(|_| !takes && !empty).map(|why| (words::brief(&why), why, None)),
         };
-        let step = step.and_then(|step| self.step_button(step, &session, cx));
-        // A few words stand beside the names. A sentence, and what has a button, gets its own lines above the text.
-        let (above, line) = if step.is_some() { (line, None) } else { (line.clone().filter(|(short, _)| short.ends_with('.')), line.filter(|(short, _)| !short.ends_with('.'))) };
+        let step = line.as_ref().and_then(|(.., step)| *step).and_then(|step| self.step_button(step, &session, cx));
         let theme = cx.theme();
         // Who receives the text, and on which computer when it is not this one.
         let chip = || h_flex().min_w_0().gap(px(6.));
@@ -619,16 +631,16 @@ impl Render for Composer {
             let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
             chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
-        let asks = takes && !editing && session.needs_you.is_some();
-        let dot = |color| div().flex_none().size(theme::DOT).rounded_full().bg(color);
-        let line = line.map(|(short, whole)| match self.narrow {
-            // Cut words would say less than none.
-            true => dot(if asks { theme.link } else { theme.muted_foreground }).id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element(),
-            false => chip().children(asks.then(|| dot(theme.link))).child(known(short, whole)).into_any_element(),
-        });
-        let above = above.map(|(short, whole)| {
-            let words = div().id("known").role(Role::Status).flex_1().min_w_0().child(short.clone()).when(whole != short, |d| d.tooltip(hint(whole.into())));
-            h_flex().w_full().pl(theme::ROW_SIDE).pt(theme::TIGHT).gap(theme::CLOSE).text_size(theme::SMALL).text_color(theme.muted_foreground).child(words).children(step)
+        let line = line.map(|(short, whole, _)| {
+            let words = match self.narrow {
+                // Cut words would say less than none.
+                true => {
+                    let dot = div().flex_none().size(theme::DOT).rounded_full().bg(theme.muted_foreground);
+                    dot.id("known").role(Role::Status).aria_label(whole.clone()).tooltip(hint(whole.into())).into_any_element()
+                }
+                false => known(short, whole).into_any_element(),
+            };
+            h_flex().min_w_0().gap(theme::CLOSE).child(words).children(step)
         });
         let receiver = h_flex()
             .flex_1()
@@ -651,16 +663,14 @@ impl Render for Composer {
             writing(&self.input, &self.chooser).aria_label(label).readonly(!open).into_any_element()
         } else {
             // Nobody can write here now, so the reason stands where one would write.
-            let why = div().id("closed").role(Role::Status).min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
-            why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence).into_any_element()
+            let why = div().id("closed").min_h(theme::CLOSED).px(theme::ROW_SIDE).py(theme::TIGHT);
+            why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
         };
         let send = send_button(if editing { "Save the follow-up" } else { "Send the follow-up" }, open && !empty, cx)
             .when(editing, |b| b.icon(IconName::Check))
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = field(self.ringed, cx)
-            .children(trouble.map(|e| problem(e, cx)))
-            .children(above)
             .child(text)
             .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(cancel).child(send));
         let (joins, this) = (session.joinable && !editing, cx.entity());

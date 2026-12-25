@@ -368,8 +368,11 @@ impl Render for NewTask {
         let known_words = self.known(cx);
         let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));
         let told = self.told.as_ref().map(|told| match told {
-            Ok(good) => div().id("told").role(Role::Status).px(theme::ROW_SIDE).pt(theme::TIGHT).text_size(theme::SMALL).text_color(theme.muted_foreground).child(good.clone()),
-            Err(why) => problem(why.clone(), cx).max_h(theme::QUEUE).overflow_y_scroll(),
+            Ok(good) => {
+                let line = h_flex().h(theme::QUEUE_ROW).px(theme::NEAR).text_size(theme::SMALL).text_color(theme.muted_foreground);
+                line.child(known(words::brief(good), good.clone())).into_any_element()
+            }
+            Err(why) => problem(why.clone(), cx).into_any_element(),
         });
         let line = h_flex()
             .w_full()
@@ -389,7 +392,7 @@ impl Render for NewTask {
                     .min_w_0()
                     .text_size(theme::SMALL)
                     .text_color(theme.muted_foreground)
-                    .children(known_words.map(|words| known(words.clone(), words))),
+                    .children(known_words.map(|whole| known(words::brief(&whole), whole))),
             )
             .child(
                 send_button("Start the task", self.ready(cx), cx)
@@ -398,7 +401,6 @@ impl Render for NewTask {
             );
         let focused = self.text.focus_handle(cx).is_focused(window);
         let field = field(focused && self.ringed, cx)
-            .children(told)
             .child(writing(&self.text, &self.chooser).aria_label(label).disabled(busy))
             .child(line);
 
@@ -421,7 +423,7 @@ impl Render for NewTask {
                     .justify_center()
                     .px(theme::BESIDE)
                     .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
+                    .child(v_flex().w_full().max_w(theme::MEASURE).children(told).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
             )
     }
 }

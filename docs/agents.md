@@ -172,7 +172,7 @@ An agent that is asked and does not answer says nothing about its sessions. Afte
 - Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `!`, and a leading `/` unless it is one of the session's [commands](#commands), so a message that starts with a file path is refused too.
 - If sending is cut off midway, the follow-up is marked failed and never sent again.
 - The mod needs Claude Code 2.1.333, the first version that tells a mod whether its session is idle (`$.session.info().state`). From 2.1.323 on, Claude Code does not load a plugin outside the range in its `engines`; before that, it ignores the range. The mod writes no `.alive` file while the state is missing, and AgentMind then compares `claude --version` and asks for an update. This comes from Claude Code's changelog and was not tried with an old version.
-- `claude plugin list --json` shows whether the mod is installed. After an installation, sessions that are already open load it by themselves, in 5 to 9 seconds (tried with 2.1.352). Only versions before 2.1.339 need `/reload-plugins`, typed by the person. After an update of the mod an open session can keep the old one.
+- `claude plugin list --json` shows whether the mod is installed. After an installation, sessions that are already open load it by themselves, in 5 to 9 seconds (tried with 2.1.352). A session that works loads it when its turn has ended. Only versions before 2.1.339 need `/reload-plugins`, typed by the person. A session that never loads it, such as one in WSL or over SSH in the desktop app, keeps its follow-ups in the queue, and they go in when it is closed, because a finished session needs no installed mod. AgentMind sees at once that a mod has started, by the new `.alive` file. After an update of the mod an open session can keep the old one.
 - A session that was killed can look ready for up to 30 seconds. Its follow-up stays in the queue.
 
 **OpenCode:** `POST /api/session/<id>/prompt` with `delivery: "queue"`. The default is `steer`, which joins the running turn: tried with a stand-in model, a steered message arrived between two steps, and a queued one after the last. The message `id` starts with `msg_` and is random. OpenCode answers a known id with the message it already has, so a follow-up whose answer was lost can be sent again and arrives once. Changed words get a new id, because OpenCode would answer them with the old message. Ids are shared by all sessions, and one that another session used is refused with status 409, so they must not be numbered. After that refusal the next try gets a new id. After any other failure it keeps its id, because an earlier try may have arrived. Their order does not matter: tried with the lowest and the highest.
@@ -299,7 +299,7 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 
 | Agent | Command | Limit |
 |---|---|---|
-| Claude Code | `claude --bg [--model=…] [--effort=…] -- <text>` | stops at a permission question until someone runs `claude attach` |
+| Claude Code | `claude --bg --plugin-dir <copy of the mod> --settings <where agentmind is> [--model=…] [--effort=…] -- <text>`, so that it takes follow-ups also where the mod is not installed | stops at a permission question until someone runs `claude attach` |
 | Codex | `codex exec --json [--model=…] [-c model_reasoning_effort="…"] -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
 
 ## Models and efforts

@@ -360,8 +360,8 @@ impl Agents {
     }
 
     /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
-        let id = messaging::start(store, agent, folder, task, choice)?;
+    pub fn start_task(&self, folders: &Folders, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::start(store, &folders.data, agent, folder, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
@@ -805,6 +805,11 @@ mod tests {
         assert!(soon(), "and goes on");
         std::fs::remove_file(&sign).unwrap();
         assert!(soon(), "and ends");
+        let alive = sign.with_extension("alive");
+        std::fs::write(&alive, "").unwrap();
+        assert!(soon(), "the mod started in an open session");
+        std::fs::write(&alive, "").unwrap();
+        assert!(!soon(), "and still runs");
         drop(wake);
         assert!(reading.join().unwrap());
         std::fs::remove_dir_all(&root).unwrap();
