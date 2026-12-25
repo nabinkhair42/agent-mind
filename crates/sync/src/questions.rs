@@ -41,6 +41,10 @@ pub struct Live {
     /// up when it is asked.
     #[serde(default)]
     pub lists_and_moves: bool,
+    /// The agents whose finished sessions go on when a follow-up comes. An older AgentMind keeps it until somebody opens
+    /// the session.
+    #[serde(default)]
+    pub goes_on: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]

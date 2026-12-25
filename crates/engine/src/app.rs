@@ -7,7 +7,7 @@ use crate::graph::{self, Agent, Commit, Folder, Graph, Hit, LiveMap, Page, Place
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 use agentmind::store::{Store, held};
-use agentmind::team::from_computer;
+use agentmind::{team::from_computer, turns};
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, since the branch began.
 pub use agentmind_changes::Scope as Compare;
@@ -207,13 +207,17 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let rights = turns::rights(&store.conn).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
-                let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
+                let near = near.iter().find(|near| near.peer.id == *computer);
+                let link = near.map(|near| &near.link);
                 if session.state == State::Elsewhere && link.is_some_and(Link::online) {
                     session.state = State::Finished;
+                    let agent = session.agent.or(numbered(&session.id));
+                    session.goes_on = near.zip(agent).is_some_and(|(near, agent)| near.live.goes_on.iter().any(|name| name == agent.name()));
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {
                         _ if removed.contains(computer) => Some(format!("{name} is no longer in the team.")),
@@ -228,6 +232,12 @@ impl App {
                     };
                 }
                 session.computer = Some(name.clone());
+            } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
+                match self.agents.goes_on(agent) {
+                    Ok(goes_on) => session.goes_on = goes_on,
+                    Err(why) => session.blocked = Some(why.to_string()),
+                }
+                session.rights = rights.get(session.id.trim_start_matches("session:")).copied().filter(|_| session.goes_on);
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
@@ -544,6 +554,13 @@ impl Drop for App {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The agent of a teammate's finished session, which its computer does not name: only Codex numbers its sessions by time.
+// shortcut: this tells Codex from all others and no more, have the computers send the agent when others go on too.
+fn numbered(session: &str) -> Option<Agent> {
+    let id = session.rsplit('/').next().unwrap_or_default().as_bytes();
+    (id.len() == 36 && id[14] == b'7').then_some(Agent::Codex)
 }
 
 /// The names of the projects come from the other computer, so they are only shown, and never long.

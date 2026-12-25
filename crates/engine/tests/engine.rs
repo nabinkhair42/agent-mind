@@ -3,7 +3,7 @@
 
 use agentmind_engine::app::{AgentState, App, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
-use agentmind_engine::graph::{Agent, Place, Session, State, SubAgentState};
+use agentmind_engine::graph::{Agent, Place, Rights, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -24,10 +24,14 @@ esac
 "#;
 
 const CODEX: &str = r#"#!/bin/sh
+[ "$1" != --version ] || { echo 'codex-cli 0.178.0'; exit; }
 [ ! -e "$FAKE/refuse" ] || { echo "made-up reason" >&2; exit 1; }
 case "$1" in
 login) ;;
-exec) cat > "$FAKE/codex-task"; echo '{"type":"thread.started","thread_id":"44444444-4444-4444-4444-444444444444"}' ;;
+exec)
+  id=44444444-4444-4444-4444-444444444444
+  [ "$2" != resume ] || id=$4
+  cat > "$FAKE/codex-task"; echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}" ;;
 *) printf '%s|' "$@" >> "$FAKE/codex-got" ;;
 esac
 "#;
@@ -36,7 +40,8 @@ type Find<'a> = &'a dyn Fn(&str) -> Option<Arc<Session>>;
 
 const ASKS: &str = "11111111-1111-1111-1111-111111111111";
 const OPEN: &str = "22222222-2222-2222-2222-222222222222";
-const THEIRS: &str = "33333333-3333-3333-3333-333333333333";
+/// Numbered by time, as Codex does.
+const THEIRS: &str = "33333333-3333-7333-8333-333333333333";
 
 /// Stands in for the internet: computers find each other here, and connect only inside this one.
 #[derive(Clone, Default, Debug)]
@@ -255,7 +260,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(mod_file("commands"), r#"[{"name":"compact","description":"Shorten it","source":"builtin"}]"#).unwrap();
     until(60, &|find| {
         fs::write(mod_file("alive"), "").unwrap();
-        find(ASKS).is_some_and(|s| s.blocked.is_none())
+        find(ASKS).is_some_and(|s| s.needs_you.is_some() && s.blocked.is_none())
     });
     assert_eq!(app.commands(&asks).unwrap(), [Run { name: "compact".into(), about: "Shorten it".into() }]);
     app.send(&asks, "/compact now").unwrap();
@@ -342,7 +347,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
-    assert_eq!(app.files(&team[1].id, cwd).unwrap(), ["key.pem", "post.md"].map(|name| name.to_string()));
+    assert_eq!(app.files(&team[1].id, cwd).unwrap(), ["post.md", "key.pem"].map(|name| name.to_string()));
     for folder in [root.to_str().unwrap(), &format!("{cwd}/../shop"), shop.to_str().unwrap(), "/"] {
         assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
     }
@@ -393,20 +398,17 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open));
     until(20, &|find| find(&theirs).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with("Are you there?|"), "it went out by itself: {}", got());
-    // Its session is closed before it comes back the next time. The follow-up waits there, until the session is open again.
+    // Its session is closed before it comes back the next time. The follow-up starts it again.
     drop((other, their_changes));
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
     app.send(&there, "Too late?").unwrap();
     their_lock.unlock().unwrap();
     let (other, their_changes) = start();
-    let way = || app.detail(&there).unwrap().queue.first().map(|f| (f.failed.clone(), f.to.clone().unwrap().1));
-    assert!(until_true(40, &|| way() == Some((None, Way::There))), "{:?}", way());
-    until(10, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.queued == 1));
-    std::thread::sleep(Duration::from_secs(4)); // Longer than the engine there waits between two tries.
-    assert!(way() == Some((None, Way::There)) && !got().contains("Too late?"));
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Finished && s.goes_on && s.queued == 0 && s.failed.is_none()));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
+    assert!(!got().contains("Too late?"));
     their_lock.lock().unwrap();
-    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && s.queued == 0));
-    assert!(got().ends_with("Too late?|"), "{}", got());
+    until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Open && !s.goes_on));
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| s.state == State::Open && s.latest.line == "While ben was away"));
     // The agents of a teammate's session, while it is open and after it is closed.
@@ -444,6 +446,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
     assert!(!other.computers()[1].online);
     drop(other);
+
+    // A finished session says that it goes on, and what it may do then. What its rows say of its last turn shows while it is open.
+    let turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}
+{"type":"event_msg","timestamp":"2026-01-02T03:08:05Z","payload":{"type":"task_started"}}
+{"type":"event_msg","timestamp":"2026-01-02T03:08:06Z","payload":{"type":"task_complete"}}
+"#;
+    fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + turn).unwrap();
+    until(20, &|find| find(OPEN).is_some_and(|s| s.state == State::Ready && !s.goes_on && s.rights.is_none()));
+    lock.unlock().unwrap();
+    until(20, &|find| find(OPEN).is_some_and(|s| s.state == State::Finished && s.goes_on && s.rights == Some(Rights::Write)));
 
     fs::write(root.join("hang"), "").unwrap();
     std::thread::sleep(Duration::from_secs(4)); // Until it is asked again.

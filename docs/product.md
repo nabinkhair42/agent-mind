@@ -58,6 +58,8 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
 | Change the order of waiting follow-ups | Not planned yet |
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
+| A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
+| An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |

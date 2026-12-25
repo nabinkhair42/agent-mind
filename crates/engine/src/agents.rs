@@ -96,7 +96,9 @@ impl Folders {
 
 #[derive(Default)]
 pub struct Agents {
-    live: Arc<Mutex<LiveMap>>,
+    live: Mutex<LiveMap>,
+    /// By the agent's name, what `messaging::goes_on` said last.
+    goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
     /// Every transcript was read once since the start.
     caught_up: AtomicBool,
     reading: Mutex<Reading>,
@@ -111,8 +113,8 @@ impl Agents {
             tell();
             others.tell();
         };
-        let (f, live, tell) = (folders.clone(), self.live.clone(), tell_all.clone());
-        let watching = keep("watching agents", move |woken| watch(&f, &live, &tell, woken));
+        let (f, agents, tell) = (folders.clone(), self.clone(), tell_all.clone());
+        let watching = keep("watching agents", move |woken| watch(&f, &agents, &tell, woken));
         let (f, worked, tell) = (folders.clone(), watching.0.clone(), tell_all);
         let agents = self.clone();
         let reading = keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken));
@@ -169,6 +171,12 @@ impl Agents {
 
     pub fn live(&self) -> LiveMap {
         held(&self.live).clone()
+    }
+
+    /// Whether the finished sessions of an agent here go on with a follow-up, or why it cannot do that yet. False while
+    /// nobody has asked it.
+    pub fn goes_on(&self, agent: Agent) -> Result<bool, messaging::Blocked> {
+        held(&self.goes_on).get(agent.name()).copied().unwrap_or(Ok(false))
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
@@ -411,14 +419,22 @@ fn read(folders: &Folders, agents: &Agents, worked: &Sender<()>, changed: &impl 
 
 /// Asks the agents again when a session did something, or when the mod in one says so. Otherwise it rests a hundred
 /// times as long as they took to answer, because each question starts their whole program.
-fn watch(folders: &Folders, live: &Mutex<LiveMap>, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+fn watch(folders: &Folders, agents: &Agents, changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+    let store = Store::open(&folders.graph())?;
     loop {
         let asked = Instant::now();
-        let sessions = messaging::live_sessions(&folders.homes());
+        let sessions = messaging::live_sessions(&store, &folders.homes())?;
         let now: LiveMap = sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect();
         let rest = (asked.elapsed() * 100).clamp(PAUSE, 10 * PAUSE);
-        if std::mem::replace(&mut *held(live), now.clone()) != now {
+        if std::mem::replace(&mut *held(&agents.live), now.clone()) != now {
             changed();
+        }
+        // Afterwards, because an agent that does not answer takes ten seconds.
+        for agent in [Agent::Claude, Agent::Codex] {
+            let now = messaging::goes_on(agent);
+            if held(&agents.goes_on).insert(agent.name(), now) != Some(now) {
+                changed();
+            }
         }
         if !wait(woken, rest) {
             return Ok(());
