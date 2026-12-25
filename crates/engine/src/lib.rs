@@ -11,6 +11,6 @@ pub mod worktrees;
 
 pub use agents::Folders;
 pub use agentmind::models;
-pub use agentmind::pictures;
+pub use agentmind::{attached, pictures};
 pub use agentmind_messaging::github;
 pub use agentmind_sync::Network;
