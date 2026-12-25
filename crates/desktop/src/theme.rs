@@ -125,6 +125,8 @@ pub const QUEUE_ROW: Pixels = px(32.);
 pub const TRAY_INSET: Pixels = px(14.);
 /// The name of another computer in the composer.
 pub const COMPUTER: Pixels = px(144.);
+/// The words beside Cancel and Send keep this width. Where they cannot, the buttons go below them.
+pub const EDIT_NOTE: Pixels = px(240.);
 /// A prompt box narrower than this shows the state of a session as a dot.
 pub const NARROW_BOX: Pixels = px(480.);
 /// The corners of a menu, and of its rows, which stand 4 px inside.

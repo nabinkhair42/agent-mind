@@ -755,7 +755,7 @@ impl Chooser {
 }
 
 impl Render for Chooser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.shown() {
             return div().into_any_element();
         }
@@ -776,9 +776,13 @@ impl Render for Chooser {
             (None, Some(Line::Note(words, _))) => words.to_string(),
             (None, _) => String::new(),
         };
-        // As many whole lines as there is room for between the header and the box, and the keys only when some are left.
+        // As many whole lines as there is room for between the box and the edge, and the keys only when some are left.
         let around = theme::TIGHT * 4. + px(4.);
-        let room = self.around.top() - theme::HEADER - theme::CLOSE * 2. - around;
+        let above = self.around.top() - theme::HEADER - theme::CLOSE * 2. - around;
+        // A message that is edited can stand at the top of the page. Then the list opens below it.
+        let below = window.viewport_size().height - self.around.bottom() - theme::CLOSE * 2. - around;
+        let under = above < theme::PALETTE_ROW * 4. && below > above;
+        let room = if under { below } else { above };
         let rows = !matches!(self.lines[..], [Line::Note(..)]);
         let keys = !menu && rows && room > theme::PALETTE_KEYS + theme::TIGHT + theme::PALETTE_ROW * 3.;
         let room = if keys { room - theme::PALETTE_KEYS - theme::TIGHT } else { room };
@@ -794,8 +798,7 @@ impl Render for Chooser {
             .w_full()
             .absolute()
             .left_0()
-            .bottom(relative(1.))
-            .mb(theme::CLOSE)
+            .map(|d| if under { d.top(relative(1.)).mt(theme::CLOSE) } else { d.bottom(relative(1.)).mb(theme::CLOSE) })
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
             .rounded(theme::TRAY_RADIUS)

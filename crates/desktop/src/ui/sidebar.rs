@@ -271,7 +271,7 @@ impl Sidebar {
             let at = rows.iter().position(|row| *row == self.cursor).unwrap_or(0);
             self.cursor = rows.get(at + 1).or(rows.get(at.wrapping_sub(1))).cloned().unwrap_or(Go::Board);
         }
-        cx.emit(Asked { id, what });
+        cx.emit(Asked { id, what, at: None });
     }
 
     fn lit(&self, go: &Go, window: &Window) -> bool {

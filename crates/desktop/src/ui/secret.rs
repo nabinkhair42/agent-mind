@@ -26,6 +26,11 @@ fn markers(text: &str) -> Vec<(Range<usize>, &str)> {
     found
 }
 
+/// Whether something was taken out of this text.
+pub fn any(text: &str) -> bool {
+    !markers(text).is_empty()
+}
+
 /// "secret removed: Slack token" as a sentence.
 fn describe(name: &str) -> String {
     name.replacen("secret", "Secret", 1)

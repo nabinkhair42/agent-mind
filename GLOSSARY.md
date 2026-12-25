@@ -132,11 +132,11 @@ A new session that goes on from another one with all it knows. The other one sta
 _Avoid_: Duplicate
 
 **Branch**:
-A fork that knows the other session only up to one answer.
+A fork that knows the other session only up to one answer. Made with "Branch in new chat" below that answer.
 _Avoid_: Rewind, checkpoint
 
 **Edit**:
-Sends other words in place of something the person wrote in a session. The work goes on in a new session, without that message and all that came after it. The old session stays as it is, and so do the files.
+Sends other words in place of something the person wrote in a session, from the pencil below it. The work goes on in a new session, without that message and all that came after it. The old session stays as it is, and so do the files.
 _Avoid_: Rewrite, revert
 
 **Ask**:
