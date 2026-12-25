@@ -30,11 +30,11 @@ People run several agents at once, on several computers. They lose track of whic
 | A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Written, not tried yet |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
 | Give a session a name of its own, on this computer only | Built on macOS |
-| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS |
-| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built on macOS |
+| One menu for a session, from its title, its row and its card: pin, rename, copy, mark as unread, fork, show its folder or open it in VS Code, archive | Built on macOS; mark as unread, fork and opening it by keyboard were not looked at yet, showing the folder and VS Code were not tried |
+| A blue dot on a session that finished while the person looked elsewhere, until it is opened; on this computer only | Built, not looked at yet |
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
-| Search sessions, messages, commits and files from every page | Built on macOS. In progress: each session once with its three best lines, and commands such as New task |
+| Search sessions, messages, commits and files from every page | Built on macOS; each session once with its three best lines, and commands such as New task: written, not tried yet |
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
 
@@ -45,6 +45,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
+| Copy an answer of the agent with a button below it | Written, not tried yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
