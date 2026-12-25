@@ -28,6 +28,10 @@ serde_json.workspace = true
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSPanel", "NSResponder"] }
 
+# The icon beside the clock, behind which AgentMind goes on without a window.
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
 [build-dependencies]
 embed-resource = "3.0"
 
