@@ -463,7 +463,7 @@ impl SessionView {
 
     /// The tabs of the panel, and at the end the buttons that widen and close it.
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
+        let tab = |tab: Tab, name: &'static str, icon: assets::IconName, count: usize, cx: &mut Context<Self>| {
             let (here, theme) = (self.tab == tab, cx.theme());
             let quiet = theme.muted_foreground;
             let button = Button::new(name)
@@ -479,6 +479,7 @@ impl SessionView {
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
+                        .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet))
                         .child(div().when(!here, |d| d.text_color(quiet)).child(name))
                         .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))),
                 )
@@ -507,10 +508,10 @@ impl SessionView {
             .role(Role::TabList)
             .aria_label("Changes, commits and agents")
             .gap(theme::TIGHT)
-            .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
-            .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx))
+            .child(tab(Tab::Changes, "Changes", assets::IconName::FileDiff, self.changes.read(cx).count(), cx))
+            .child(tab(Tab::Commits, "Commits", assets::IconName::GitCommitHorizontal, self.commits.read(cx).count(), cx))
             // Only for a session that has any, or may have some while older ones are still read.
-            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", count, cx)));
+            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", assets::IconName::Bot, count, cx)));
         h_flex()
             .gap(theme::TIGHT)
             // The space around the tabs is for the focus ring.

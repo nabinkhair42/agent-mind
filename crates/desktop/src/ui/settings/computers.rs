@@ -3,12 +3,12 @@
 mod nearby;
 
 use super::super::parts::{self, Tone};
-use super::super::{Back, Shared, now, session_menu::roomy};
+use super::super::{Back, Shared, now, session_menu::{loses, roomy}};
 use super::{Note, Page, card, finish, heading, quiet_button, row};
 use crate::theme;
 use agentmind_desktop::app::{Computer, HERE, Invited, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, name_problem, status, time_left};
-use gpui_kit::component::button::{Button, ButtonVariant};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -314,18 +314,13 @@ impl Computers {
 
     fn ask_to_remove(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
         let (this, id, name) = (cx.entity().downgrade(), computer.id.clone(), computer.name.clone());
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
-            alert
-                .title(format!("Remove {name} from the team?"))
-                .description("It leaves the whole team for good, and keeps what it already has.")
-                .confirm()
-                .ok_text("Remove")
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
-                    true
-                })
+            let about = "It leaves the whole team for good, and keeps what it already has.";
+            parts::asking_to_lose(alert, format!("Remove {name} from the team?"), about, "Remove", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
+                true
+            })
         });
     }
 
@@ -415,7 +410,7 @@ impl Computers {
             });
             let (this, asked, apart) = (cx.entity().downgrade(), other.clone(), link.apart());
             let working = matches!(busy, Some(Act::Disconnect | Act::Remove));
-            let more = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some()).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let more = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some()).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let (this, asked) = (this.clone(), asked.clone());
                 let menu = if apart { menu } else {
                     let (this, id) = (this.clone(), asked.id.clone());
@@ -423,7 +418,7 @@ impl Computers {
                         let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Disconnect, window, cx));
                     }))
                 };
-                menu.item(PopupMenuItem::new("Remove").icon(roomy(Icon::new(assets::IconName::Trash))).on_click(move |_, window, cx| {
+                menu.item(loses("Remove", assets::IconName::Trash, cx).on_click(move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.ask_to_remove(&asked, window, cx));
                 }))
             });

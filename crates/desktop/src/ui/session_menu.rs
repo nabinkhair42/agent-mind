@@ -5,7 +5,7 @@ use crate::theme;
 use agentmind_desktop::app::{hide, shown_path};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::kept::stays;
-use agentmind_desktop::task::forks;
+use agentmind_desktop::task::{can_fork, forks};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -78,15 +78,10 @@ pub fn menu<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: 
 /// `there` says that the folder of the session exists.
 fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Session, there: bool, shared: &Shared, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     let archived = shared.kept().archived.contains_key(&session.id);
+    let red = theme::danger(cx.theme());
     let item = |what: What, letter: &'static str, why: Option<&'static str>| {
-        let (from, id, (name, icon)) = (from.clone(), session.id.clone(), face(what, &session.id, shared));
-        let words = move |_: &mut Window, cx: &mut App| {
-            let quiet = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(why.unwrap_or(letter));
-            h_flex().flex_1().gap(theme::WIDE).justify_between().child(name).child(quiet)
-        };
-        let label = why.map_or(name.to_string(), |why| format!("{name}, not possible: {why}"));
-        let item = PopupMenuItem::element(words).icon(roomy(icon)).accessibility_label(label).disabled(why.is_some());
-        item.on_click(move |_, _, cx| ask(&from, &id, what, cx))
+        let (from, id) = (from.clone(), session.id.clone());
+        row(face(what, &id, shared), letter, why, (what == What::Remove).then_some(red)).on_click(move |_, _, cx| ask(&from, &id, what, cx))
     };
     let icon = |icon| Some(roomy(Icon::new(icon)));
 
@@ -99,7 +94,13 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
     });
     let menu = menu.separator().item(item(What::Mark, "U", stays(session)));
     let menu = match session.folder.clone().filter(|_| there) {
-        None => menu,
+        // They stay in the menu, so nobody looks for them on the other computer.
+        None => {
+            let why = if session.computer.is_some() { "On another device" } else { "No folder" };
+            let open = row(("Open in", Icon::new(IconName::ArrowUpRight)), "", Some(why), None);
+            let menu = if can_fork(session) { menu.separator().item(item(What::Fork, "", Some(why))) } else { menu };
+            menu.separator().item(open)
+        }
         Some(path) => menu.when(forks(session), |menu| menu.separator().item(item(What::Fork, "", None))).separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| places(menu, &path)),
     };
     let menu = match session.worktree.as_ref().filter(|tree| there && tree.main.is_some()) {
@@ -130,6 +131,24 @@ pub fn chosen(focus: &FocusHandle) -> Div {
 /// The kit has one height for the rows of a menu. The space around the icon makes them higher, and sets the words apart.
 pub fn roomy(icon: Icon) -> Icon {
     icon.with_size(theme::ICON).my((theme::NAV_ROW - theme::ICON) / 2.).mr(theme::TIGHT)
+}
+
+/// A row with its letter at the right, or why it is not possible now.
+fn row((name, icon): (&'static str, Icon), letter: &'static str, why: Option<&'static str>, color: Option<Hsla>) -> PopupMenuItem {
+    let color = color.filter(|_| why.is_none());
+    let icon = color.map_or(icon.clone(), |color| icon.text_color(color));
+    let words = move |_: &mut Window, cx: &mut App| {
+        let quiet = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(why.unwrap_or(letter));
+        h_flex().flex_1().gap(theme::WIDE).justify_between().when_some(color, |d, color| d.text_color(color)).child(name).child(quiet)
+    };
+    let label = why.map_or(name.to_string(), |why| format!("{name}, not possible: {why}"));
+    PopupMenuItem::element(words).icon(roomy(icon)).accessibility_label(label).disabled(why.is_some())
+}
+
+/// A row for what takes something away for good, in red.
+pub fn loses(name: &'static str, icon: impl Into<Icon>, cx: &App) -> PopupMenuItem {
+    let red = theme::danger(cx.theme());
+    PopupMenuItem::element(move |_, _| div().flex_1().text_color(red).child(name)).icon(roomy(icon.into()).text_color(red)).accessibility_label(name)
 }
 
 /// A row without an icon, as high as those with one.

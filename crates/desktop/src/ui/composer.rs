@@ -22,7 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::progress::ProgressCircle;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -446,6 +446,17 @@ impl Composer {
         let backend = self.shared.backend.clone();
         self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
         self.pressed = 0;
+    }
+
+    fn ask_to_remove(&self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let this = this.clone();
+            parts::asking_to_lose(alert, "Remove this follow-up?", "Its text and pictures are gone for good.", "Remove", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.remove(followup, window, cx));
+                true
+            })
+        });
     }
 
     fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {

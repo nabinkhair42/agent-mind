@@ -43,13 +43,14 @@ impl Column {
     }
 }
 
-/// The sessions of each column, latest activity first. Finished shows a week, or everything once a project is chosen.
-pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, now: i64) -> [Vec<Arc<Session>>; 4] {
+/// The sessions of each column, latest activity first. Finished shows a week, or everything once a project is chosen or
+/// the person asks for `all`.
+pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, all: bool, now: i64) -> [Vec<Arc<Session>>; 4] {
     let mut shown: Vec<_> = sessions.iter().filter(|s| project.is_none_or(|p| p == s.project)).collect();
     // By the minute, so two busy sessions do not swap places every few seconds.
     shown.sort_by_key(|s| (Reverse(s.at / 60), &s.id));
     COLUMNS.map(|column| {
-        let recent = |s: &Session| column != Column::Finished || project.is_some() || now - s.at < RECENT;
+        let recent = |s: &Session| column != Column::Finished || all || project.is_some() || now - s.at < RECENT;
         shown.iter().filter(|s| Column::of(s) == column && recent(s)).map(|s| Arc::clone(s)).collect()
     })
 }
@@ -138,13 +139,14 @@ mod tests {
             session("done-shop-2", "shop", 40, State::Elsewhere),
         ]
         .map(Arc::new);
-        let board = columns(&sessions, None, NOW);
+        let board = columns(&sessions, None, false, NOW);
         assert_eq!(ids(&board[0]), ["asked", "undelivered"]);
         assert_eq!(ids(&board[1]), ["busy", "leading"], "its agents still work");
         assert_eq!(ids(&board[2]), ["open", "free", "silent"], "the last one was open when its agent last answered");
         assert_eq!(ids(&board[3]), ["done-shop-2", "done-blog", "done-shop", "unknown", "looking"]);
-        let shop = columns(&sessions, Some("shop"), NOW);
+        let shop = columns(&sessions, Some("shop"), false, NOW);
         assert_eq!(ids(&shop[3]), ["done-shop-2", "done-shop", "old"], "a chosen project shows older sessions");
+        assert!(ids(&columns(&sessions, None, true, NOW)[3]).contains(&"old"));
         assert_eq!([older(&sessions, None, NOW), older(&sessions, Some("shop"), NOW), older(&sessions[..3], None, NOW)], [true, false, false]);
         assert_eq!(ids(&shop[0]), ["asked"]);
     }

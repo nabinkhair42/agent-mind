@@ -6,6 +6,7 @@ use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::files::{self, Kind, Named};
 use agentmind_desktop::pictures::{self, Sent};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -428,7 +429,7 @@ pub fn enlarge(image: Arc<RenderImage>, name: SharedString, window: &mut Window,
         let around = theme::HEADER * 2.;
         let fits = fit(size, window.viewport_size().map(|side| (side - around).max(px(1.))));
         let shown = div().id("larger").role(Role::Image).aria_label(name.clone()).w(fits.width).h(fits.height).child(img(image.clone()).size_full().rounded(theme::SURFACE_RADIUS));
-        dialog.w(fits.width).p_0().border_0().rounded(theme::SURFACE_RADIUS).centered().close_button(false).child(shown.on_click(|_, window, cx| window.close_dialog(cx)))
+        dialog.entrance(DialogEntrance::Fade).w(fits.width).p_0().border_0().rounded(theme::SURFACE_RADIUS).centered().close_button(false).child(shown.on_click(|_, window, cx| window.close_dialog(cx)))
     });
 }
 

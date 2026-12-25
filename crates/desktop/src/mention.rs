@@ -157,6 +157,12 @@ pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
 
+/// A sent text without the quotes below it, which tell the agent about the sessions that it names.
+pub fn sentence(text: &str) -> &str {
+    let end = text.find(&format!("\n{QUOTED}")).map(|at| text[..at].rfind("\n\n").unwrap_or(at));
+    &text[..end.unwrap_or(text.len())]
+}
+
 /// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
 /// quotes below it, which tell the agent about those sessions, are left out.
 pub fn told(text: &str) -> String {

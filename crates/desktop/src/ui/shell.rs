@@ -140,7 +140,6 @@ impl Shell {
                 window.close_dialog(cx);
                 this.go(go.clone(), window, cx);
             }),
-            cx.subscribe_in(&board, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
             cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
@@ -361,8 +360,8 @@ impl Shell {
                 });
             }
             let (this, session, written) = (this.clone(), session.clone(), name.clone());
-            let alert = alert.title("Rename session").description("Only on this device. Without a name, it has the title from its agent.");
-            alert.child(Input::new(&name).aria_label("Name")).confirm().ok_text("Rename").on_ok(move |_, window, cx| {
+            let alert = parts::asking(alert, "Rename session", "Only on this device. Without a name, it has the title from its agent.", "Rename", cx);
+            alert.child(Input::new(&name).aria_label("Name")).on_ok(move |_, window, cx| {
                 let name = written.read(cx).value();
                 let _ = this.update(cx, |this, cx| {
                     this.shared.kept().rename(&session, &name);
@@ -377,10 +376,10 @@ impl Shell {
     fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let (backend, session, name) = (backend.clone(), session.clone(), name.clone());
             let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
-            alert.title("Bring work back").description(what).confirm().ok_text("Bring back").on_ok(move |_, window, cx| {
+            parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
                 let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
                 let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
                 report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], window, cx);
@@ -401,9 +400,9 @@ impl Shell {
                     Err(why) => return Toast::new(WORKTREE, Tone::Bad, "The worktree was not removed").about(why).show(window, cx),
                 };
                 let backend = this.shared.backend.clone();
-                window.open_alert_dialog(cx, move |alert, _, _| {
+                window.open_alert_dialog(cx, move |alert, _, cx| {
                     let (backend, id, left) = (backend.clone(), session.id.clone(), left.clone());
-                    alert.title("Remove worktree").description(words::removing(&left)).confirm().ok_text("Remove").on_ok(move |_, window, cx| {
+                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(move |_, window, cx| {
                         let (backend, id, left) = (backend.clone(), id.clone(), left.clone());
                         let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
                         report(work, ["Removing the worktree", "Worktree removed", "The worktree was not removed"], window, cx);
@@ -475,7 +474,8 @@ impl Shell {
 
     fn show_board(&mut self, project: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let page = project.clone().map_or(Go::Board, Go::Project);
-        (self.session, self.settings, self.project, self.writing) = (None, None, project, false);
+        self.close_settings();
+        (self.session, self.project, self.writing) = (None, project, false);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
@@ -497,7 +497,8 @@ impl Shell {
         view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
         self.seen(&open.id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
-        (self.session, self.settings, self.writing) = (Some(view), None, false);
+        self.close_settings();
+        (self.session, self.writing) = (Some(view), false);
         self.watch(window, cx);
         cx.notify();
     }
@@ -532,6 +533,8 @@ impl Shell {
                 cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
                 cx.subscribe_in(&settings, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
                 self.settings = Some(settings);
+                self.shared.listed.set(Some(true));
+                self.over = false;
             }
         }
         self.watch(window, cx);
@@ -545,11 +548,17 @@ impl Shell {
 
     /// From Settings and from a new task to where they were opened, from a session to its board, and from one project's
     /// board to all of them.
+    /// Whether they were open.
+    fn close_settings(&mut self) -> bool {
+        self.shared.listed.set(None);
+        self.settings.take().is_some()
+    }
+
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.over {
             return self.fold(window, cx);
         }
-        let settings = self.settings.take().is_some();
+        let settings = self.close_settings();
         if settings && self.writing {
             return self.new_task(window, cx);
         }
@@ -571,7 +580,8 @@ impl Shell {
         if window.has_active_dialog(cx) {
             return;
         }
-        (self.writing, self.settings) = (true, None);
+        self.close_settings();
+        self.writing = true;
         self.watch(window, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));
         self.task.update(cx, |task, cx| {
@@ -631,8 +641,10 @@ impl Shell {
     }
 
     fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // What the person chose is about the sidebar beside the page, not about a narrow window.
-        if window.viewport_size().width < theme::ROOMY {
+        // What the person chose is about the sidebar beside the page, not about a narrow window or Settings.
+        if let Some(listed) = self.shared.listed.get() {
+            self.shared.listed.set(Some(!listed));
+        } else if window.viewport_size().width < theme::ROOMY {
             self.over ^= true;
             if self.over {
                 self.sidebar.focus_handle(cx).focus(window, cx);
