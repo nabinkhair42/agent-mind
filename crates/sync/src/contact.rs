@@ -1,5 +1,6 @@
 //! Contact with the other computers: who is online, where they are, who may talk to this one, and how messages travel.
 
+use crate::invites::KNOCK_WAIT;
 use crate::questions::{Ask, Fate, Live, News, question, said};
 use crate::{ASK, CONNECT_WAIT, DISCONNECTED, Error, HELLO_WAIT, JOIN, Link, MAX_ADDRESSES, MAX_OPEN, MESSAGE_WAIT, NOT_READY, OTHER_VERSION, GONE, REFUSED, Res, SILENCE, SYNC, Team, log_once};
 use agentmind::store::{Store, held};
@@ -334,7 +335,14 @@ impl Team {
             }
             open.push((id.clone(), conn.weak_handle()));
         }
-        let peer = if self.is_former(&id).await? { None } else { self.peer(&id).await? };
+        let known = async || Ok::<_, Error>(if self.is_former(&id).await? { None } else { self.peer(&id).await? });
+        let mut peer = known().await?;
+        if peer.is_none() {
+            // This one may be joining that one right now, and has not stored it yet. After a refusal that one would not count
+            // this one as its team until the next call, and could let in a computer of another team.
+            let _ = timeout(KNOCK_WAIT, self.admitting.lock()).await;
+            peer = known().await?;
+        }
         if let Some(peer) = &peer {
             if self.is_disconnected(&id).await? {
                 conn.close(DISCONNECTED, b"");

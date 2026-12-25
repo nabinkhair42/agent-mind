@@ -28,6 +28,14 @@ pub(super) async fn hears_of_it(gone: &Team, from: &[&Team]) {
     eventually("a removed device to hear of it", async || from.iter().all(|one| held(&gone.store).refused_by(&one.id()).unwrap())).await;
 }
 
+/// Two of one team find each other. A teammate of both can name them to each other first, and that is as good.
+async fn finds(team: &Team, lost: &Team) {
+    if let Err(e) = team.join(&invite(lost)).await {
+        assert!(e.to_string().contains("is already in your team"), "{e}");
+    }
+    assert!(knows(lost, &team.id()).await);
+}
+
 /// As a changed AgentMind could do it: it forgets that it removed somebody.
 async fn takes_back_alone(team: &Team) {
     sql(team, "UPDATE computer SET removed = 0".into()).await;
@@ -133,10 +141,12 @@ async fn whoever_heard_of_the_old_team_before_the_refusal_does_not_count_it() {
     ben.db(move |s| Ok(s.update_team(&[bob], &[])?)).await.unwrap();
     ana.join(&invite(&ben)).await.unwrap();
     met(&ana, &ben).await;
+    // Before amy comes, or ana could still name her to ben as one of his team.
+    ben.remove(&ana.id()).await.unwrap();
+    hears_of_it(&ana, &[&ben]).await;
     // Amy is told about ben, as if ana had not heard anything.
     amy.join(&invite(&ana)).await.unwrap();
     amy.db({ let ben = ben.id(); move |s| Ok(s.update_team(&[ben], &[])?) }).await.unwrap();
-    ben.db({ let ana = ana.id(); move |s| Ok(s.update_team(&[], &[ana])?) }).await.unwrap();
     assert_eq!(size(&amy).await, 3);
     refused(&amy, &invite(&ben), TWO).await;
     assert!(matches!(amy.follow(&ben.id(), &tokio::sync::Notify::new()).await, Ok(Link::Stopped(_))));
@@ -159,6 +169,20 @@ async fn two_teams_do_not_become_one() {
     eve.join(&open).await.unwrap();
     met(&eve, &a).await;
     assert_eq!(size(&a).await, 3);
+}
+
+/// The inviter calls the new one at once, perhaps before that one has read that it was let in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_joining_does_not_refuse_its_new_team() {
+    let net = Net::new();
+    let ((ana, _), (ben, _)) = (net.start("ana").await, net.start("ben").await);
+    let joining = ben.admitting.lock().await;
+    ana.add_peer(ben.id(), "ben".into(), addr(&ben)).await.unwrap();
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(size(&ana).await, 2, "she has a team, so nobody of another one gets in");
+    ben.add_peer(ana.id(), "ana".into(), addr(&ana)).await.unwrap();
+    drop(joining);
+    met(&ana, &ben).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -320,9 +344,7 @@ async fn two_of_one_team_find_each_other_although_only_one_still_knows_the_other
     // As if ana's graph came from an old backup, in which there is only cy.
     let old = ben.id();
     ana.db(move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?)).await.unwrap();
-    assert!(!knows(&ana, &ben.id()).await);
-    ben.join(&invite(&ana)).await.unwrap();
-    assert!(knows(&ana, &ben.id()).await);
+    finds(&ben, &ana).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -337,9 +359,8 @@ async fn two_of_one_team_find_each_other_also_after_one_heard_that_the_other_doe
     let old = ben.id();
     ana.db({ let old = old.clone(); move |s| Ok(s.conn.execute("DELETE FROM computer WHERE id = ?1", [old])?) }).await.unwrap();
     ana.hang_up(&[old], REFUSED);
-    hears_of_it(&ben, &[&ana]).await;
-    ben.join(&invite(&ana)).await.unwrap();
-    assert!(knows(&ana, &ben.id()).await);
+    eventually("ben to hear of it, or cy to name him to ana again", async || held(&ben.store).refused_by(&ana.id()).unwrap() || knows(&ana, &ben.id()).await).await;
+    finds(&ben, &ana).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

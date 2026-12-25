@@ -20,7 +20,7 @@ pub const INVITE_LIFE: Duration = Duration::from_secs(10 * 60);
 /// 3 seconds, and connects after that.
 const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For the first words of a computer that wants to join. It sends them at once, and tries again when they are lost.
-const KNOCK_WAIT: Duration = Duration::from_secs(3);
+pub(crate) const KNOCK_WAIT: Duration = Duration::from_secs(3);
 /// For reaching the other computer through the relay alone.
 const RELAY_FIRST: Duration = Duration::from_secs(3);
 
