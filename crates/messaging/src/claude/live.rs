@@ -204,6 +204,7 @@ impl Told {
                 // Without a name this Claude Code cannot stop a turn from a mod.
                 out.extend(row["turn"].as_str().map(|turn| Did::Turn(turn.into())));
             }
+            "word" => out.push(Did::Word(text("text"))),
             "step" => {
                 self.end(&mut out);
                 out.extend(self.tools.drain(..).map(Did::Ends));
@@ -258,6 +259,7 @@ mod tests {
     #[test]
     fn an_answer_in_pieces_makes_one_picture() {
         let (mut told, mut turn) = (Told::default(), Turn::default());
+        assert_eq!(told.row(&json!({ "kind": "word", "text": "Calculating…" })), [Did::Word("Calculating…".into())]);
         let mut take = |row: Value| {
             told.row(&row).into_iter().for_each(|did| turn.take(did, 100));
             let live = turn.live(100);

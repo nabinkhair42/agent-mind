@@ -172,6 +172,21 @@ fn a_secret_that_comes_in_two_pieces_is_never_shown() {
 }
 
 #[test]
+fn the_word_of_the_agent_lasts_as_long_as_its_turn() {
+    let mut turn = Turn::default();
+    let mut word = |did| {
+        turn.take(did, 1);
+        turn.live(1).word
+    };
+    word(Did::Began);
+    assert_eq!(word(Did::Word("Calculating…".into())), "Calculating…");
+    assert_eq!(word(says("a", "One.", false)), "Calculating…");
+    let clean = word(Did::Word("Waiting for\npassword=zebrafish1".into()));
+    assert!(clean.starts_with("Waiting for password=") && !clean.contains("zebrafish1"), "{clean}");
+    assert_eq!([word(Did::Over), word(Did::Began)], ["", ""]);
+}
+
+#[test]
 fn a_picture_from_another_computer_is_not_believed() {
     let step = |text: &str, more: &str| Step { ms: Some(i64::MAX), more: more.into(), ..Step::new(Kind::Ran, text) };
     let now = Now { step: step(&format!("a\n{}", "b ".repeat(400)), "password=zebrafish1"), runs: true };
@@ -182,6 +197,7 @@ fn a_picture_from_another_computer_is_not_believed() {
         since: Some(i64::MAX),
         waited: -5,
         turn: Some("a\nb".into()),
+        word: "password=zebrafish1".into(),
         note: "Look here.".into(),
         ..Live::default()
     };

@@ -22,6 +22,8 @@ pub enum Did {
     Began,
     /// The agent's name for the turn that runs, told only when AgentMind can stop it by that name.
     Turn(String),
+    /// What the agent's own window shows while it works, with its three dots.
+    Word(String),
     /// `more` adds to the text of the same id, and otherwise this is all of it.
     Thinks { id: String, text: String, more: bool },
     Says { id: String, text: String, more: bool },
@@ -73,6 +75,8 @@ pub struct Live {
     pub waited: i64,
     /// What names the running turn for a stop. None when it cannot be stopped from AgentMind.
     pub turn: Option<String>,
+    /// What the agent itself says while it works, such as "Calculating…". Empty when it says nothing.
+    pub word: String,
     /// Why nobody can say more, as a sentence. Only for a session on another computer.
     pub note: String,
 }
@@ -84,10 +88,9 @@ const MOST_WORDS: usize = 100;
 impl Live {
     /// What another computer sent, as far as it is believed here: through this computer's secret filter, and never long.
     pub fn checked(self, now: i64) -> Self {
-        let line = |text: String| steps::checked(Step::new(Kind::Used, &text)).text;
         let doing = self.doing.map(|doing| match doing {
-            Doing::Thinks(title) => Doing::Thinks(line(title)),
-            Doing::Uses(kind, about) => Doing::Uses(kind, line(about)),
+            Doing::Thinks(title) => Doing::Thinks(line(&title)),
+            Doing::Uses(kind, about) => Doing::Uses(kind, line(&about)),
             other => other,
         });
         Self {
@@ -99,9 +102,15 @@ impl Live {
             since: self.since.map(|since| since.clamp(0, now)),
             waited: self.waited.clamp(0, now),
             turn: self.turn.filter(|turn| is_id(turn)),
+            word: line(&self.word),
             note: String::new(),
         }
     }
+}
+
+/// Without secrets, on one line and never long.
+fn line(text: &str) -> String {
+    steps::checked(Step::new(Kind::Used, text)).text
 }
 
 /// A step of the turn that runs.

@@ -7,6 +7,7 @@ let isWaiting = false // A follow-up waits for the end of this turn.
 let listed = '' // The commands AgentMind knows of.
 let page // The token of the child while a page of AgentMind follows this session.
 let turn = [] // What the running turn told since its present answer began, for a page that opens in the middle.
+let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
@@ -145,6 +146,7 @@ export function register(on, options) {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turn = []
+      shown = ''
       // AgentMind offers a stop only for a turn whose name it knows.
       tell($, { kind: 'began', at: await $.clock.now(), turn: e.turnId })
     }
@@ -152,7 +154,7 @@ export function register(on, options) {
   })
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
-    turn = turn.filter(({ kind }) => kind === 'began')
+    turn = turn.filter(({ kind }) => kind === 'began' || kind === 'word')
     tell($, { kind: 'step', step: e.index })
     const answer = next(e)
     for await (const piece of answer) {
@@ -163,6 +165,18 @@ export function register(on, options) {
     // Its words are in the transcript now.
     turn = turn.filter(({ kind }) => kind !== 'thinking' && kind !== 'text')
     return await answer.result
+  })
+  // The line that Claude Code draws while it works. A sub-agent has one of its own, and nothing here changes any.
+  on('ui.render', { component: 'Spinner' }, ($, e, next) => {
+    const { word, message, suffix } = e.props
+    const text = message ?? word
+    const line = /(…|\.\.\.)$/.test(text) ? text : `${text}${suffix ?? ''}`
+    if (e.requestId === 'main' && line !== shown) {
+      shown = line
+      turn = turn.filter(({ kind }) => kind !== 'word')
+      tell($, { kind: 'word', text: line })
+    }
+    return next(e)
   })
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
