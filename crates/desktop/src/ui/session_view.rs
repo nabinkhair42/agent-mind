@@ -309,6 +309,13 @@ impl SessionView {
         badge.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).child(icons::agent(session.agent).with_size(theme::MARK)).into_any_element()
     }
 
+    /// The branch of a worktree, whose name is cut before the title.
+    fn worktree(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let branch = self.session.worktree.as_ref()?.branch.clone().map(SharedString::from);
+        let name = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
+        Some(h_flex().min_w_0().flex_shrink(8.).gap(px(6.)).children(icons::worktree(&self.session, cx)).children(branch.map(|branch| name.child(branch))))
+    }
+
     fn changes_seen(&self, window: &Window) -> bool {
         if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
     }
@@ -398,6 +405,7 @@ impl SessionView {
             .text_size(theme::SMALL)
             .child(self.title(window, cx))
             .child(self.state(window, cx))
+            .children(self.worktree(cx))
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
             // The title is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));

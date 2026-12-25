@@ -1,6 +1,6 @@
 //! What the window decides, without its drawing code.
 
-pub use agentmind_engine::{app, github, graph, import, live};
+pub use agentmind_engine::{app, github, graph, import, live, worktrees};
 pub mod agents;
 pub mod board;
 pub mod drafts;

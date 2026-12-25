@@ -26,7 +26,7 @@ flowchart LR
 |---|---|---|
 | Reader, graph, MCP server | `src/` | SQLite only |
 | Follow-ups and live states | `crates/messaging/` | the graph, and the agents' own commands |
-| Changes | `crates/changes/` | the `git` program |
+| Changes, and the worktrees that AgentMind makes | `crates/changes/` | the `git` program |
 | Team sync | `crates/sync/` | the graph, changes, iroh |
 | Engine | `crates/engine/` | all parts above |
 | Window | `crates/desktop/` | the engine |

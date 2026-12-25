@@ -94,6 +94,7 @@ mod tests {
             needs_you: None,
             blocked: None,
             folder: None,
+            worktree: None,
             latest: Latest::default(),
             agents_working: 0,
             queued: 0,

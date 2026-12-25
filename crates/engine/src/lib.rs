@@ -6,6 +6,7 @@ pub mod graph;
 pub mod import;
 pub mod live;
 mod team;
+pub mod worktrees;
 
 pub use agents::Folders;
 pub use agentmind_messaging::github;

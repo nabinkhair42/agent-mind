@@ -9,10 +9,12 @@ use agentmind::store::{Store, clip, held};
 use agentmind::subagents;
 pub use agentmind::turns::Rights;
 use agentmind::turns::Why;
+pub use agentmind::worktree::Worktree;
+use agentmind::worktree;
 pub use agentmind_messaging::Agent;
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, InterruptHandle, OptionalExtension, Result, params, params_from_iter};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -86,6 +88,8 @@ pub struct Session {
     pub needs_you: Option<String>,
     pub blocked: Option<String>,
     pub folder: Option<PathBuf>,
+    /// The linked worktree that `folder` is in. Never known for a teammate's session.
+    pub worktree: Option<Worktree>,
     pub latest: Latest,
     /// How many of its sub-agents work now.
     pub agents_working: usize,
@@ -304,6 +308,8 @@ impl Graph {
         )?;
         let mut rows = stmt.query([])?;
         let mut sessions = Vec::new();
+        // Many sessions share a few folders.
+        let mut worktrees: HashMap<&Path, Option<Worktree>> = HashMap::new();
         while let Some(row) = rows.next()? {
             let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
@@ -317,6 +323,8 @@ impl Graph {
                     latest
                 }
             };
+            let folder = source.map(|s| &s.1).filter(|f| !f.as_os_str().is_empty());
+            let worktree = folder.and_then(|folder| worktrees.entry(folder).or_insert_with(|| in_worktree(folder)).clone());
             for project in in_projects {
                 sessions.push(Session {
                     id: id.clone(),
@@ -334,7 +342,8 @@ impl Graph {
                     },
                     needs_you: open.and_then(|o| o.needs_you.as_deref().map(clean)),
                     blocked: open.and_then(refusal),
-                    folder: source.map(|s| s.1.clone()).filter(|f| !f.as_os_str().is_empty()),
+                    folder: folder.cloned(),
+                    worktree: worktree.clone(),
                     latest: latest.clone(),
                     agents_working: 0,
                     queued: 0,
@@ -447,13 +456,24 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
         .collect()
 }
 
+/// The worktree of a folder, with its branch as it may be shown.
+fn in_worktree(folder: &Path) -> Option<Worktree> {
+    let found = worktree::of(folder)?;
+    Some(Worktree { branch: found.branch.as_deref().map(crate::app::shown_path), ..found })
+}
+
+/// Where a session works: in the worktree it moved into, as long as that is there.
+fn place(cwd: String, worktree: String) -> PathBuf {
+    if !worktree.is_empty() && Path::new(&worktree).is_dir() { worktree.into() } else { cwd.into() }
+}
+
 /// The agent and folder of every session whose transcript is on this computer.
 /// The graph does not name the agent, but each agent's transcripts are named its own way.
 pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
-    conn.prepare_cached("SELECT session, path, cwd FROM source")?
+    conn.prepare_cached("SELECT session, path, cwd, worktree FROM source")?
         .query_map([], |r| {
-            let (session, path, cwd): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            Ok((format!("session:{session}"), (Agent::of_source(&path), cwd.into())))
+            let (session, path): (String, String) = (r.get(0)?, r.get(1)?);
+            Ok((format!("session:{session}"), (Agent::of_source(&path), place(r.get(2)?, r.get(3)?))))
         })?
         .collect()
 }
@@ -505,9 +525,10 @@ fn lines(body: &str) -> impl Iterator<Item = String> {
         .map(|l| l.replace("**", "").replace('`', ""))
 }
 
-/// Where each project was last worked on here, latest first. Folders that are gone are left out.
+/// Where each project was last worked on here, latest first. Folders that are gone are left out. A worktree is there for one
+/// piece of work, so it stands for its project only when no agent worked anywhere else in it.
 pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
-    let mut found: Vec<Folder> = Vec::new();
+    let mut found: Vec<(Folder, bool)> = Vec::new();
     let mut stmt = conn.prepare_cached(
         "SELECT p.label, src.cwd FROM source src
          JOIN node s ON s.id = 'session:' || src.session
@@ -515,13 +536,20 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
          WHERE src.cwd <> '' ORDER BY s.at DESC",
     )?;
     let rows = stmt.query_map([], |r| Ok(Folder { project: r.get(0)?, path: r.get(1)? }))?;
+    let mut looked = HashSet::new();
     for folder in rows {
         let folder = folder?;
-        if !found.iter().any(|f| f.project == folder.project) && Path::new(&folder.path).is_dir() {
-            found.push(folder);
+        if !looked.insert((folder.project.clone(), folder.path.clone())) || !Path::new(&folder.path).is_dir() {
+            continue;
+        }
+        let passing = worktree::of(Path::new(&folder.path)).is_some();
+        match found.iter_mut().find(|(known, _)| known.project == folder.project) {
+            None => found.push((folder, passing)),
+            Some(known) if known.1 && !passing => *known = (folder, false),
+            Some(_) => {}
         }
     }
-    Ok(found)
+    Ok(found.into_iter().map(|(folder, _)| folder).collect())
 }
 
 /// The newest first.
@@ -547,8 +575,8 @@ pub fn today(conn: &Connection) -> Result<String> {
 
 /// Where a session on this computer runs. None when its transcript is not here.
 pub fn folder(conn: &Connection, session: &str) -> Result<Option<PathBuf>> {
-    conn.prepare_cached("SELECT cwd FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
-        .query_row([session], |r| Ok(r.get::<_, String>(0)?.into()))
+    conn.prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
+        .query_row([session], |r| Ok(place(r.get(0)?, r.get(1)?)))
         .optional()
 }
 
@@ -1110,6 +1138,36 @@ mod tests {
         let graph = graph("folders");
         let found = folders(&graph.store().conn).unwrap();
         assert_eq!(found, [Folder { project: "me/new".into(), path: "/".into() }]);
+    }
+
+    #[test]
+    fn a_worktree_does_not_take_the_place_of_its_project() {
+        let graph = graph("worktree folders");
+        let dir = std::env::temp_dir().join(format!("agentmind-graph-worktree-{}", std::process::id()));
+        let (main, side) = (dir.join("shop"), dir.join("side"));
+        for folder in [main.join(".git/worktrees/side"), side.clone()] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(main.join(".git/worktrees/side/HEAD"), "ref: refs/heads/me/cart\n").unwrap();
+        std::fs::write(side.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/side").display())).unwrap();
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let place = |session: &str, cwd: &Path, worktree: &str| {
+            graph.store().conn.execute("UPDATE source SET cwd = ?2, worktree = ?3 WHERE session = ?1", [session, &text(cwd), worktree]).unwrap();
+        };
+        place("a", &main, "");
+        place("b", &side, "");
+        assert_eq!(folders(&graph.store().conn).unwrap(), [Folder { project: "me/new".into(), path: text(&main) }], "although the other one is newer");
+        let marks = || -> Vec<_> {
+            let sessions = graph.sessions(&LiveMap::new()).unwrap();
+            sessions.into_iter().filter(|s| s.project == "me/new").map(|s| (s.id, s.worktree.map(|w| (w.main, w.branch)))).collect()
+        };
+        let mark = || Some((Some(main.clone()), Some("me/cart".to_string())));
+        assert_eq!(marks(), [("session:b".to_string(), mark()), ("session:a".to_string(), None)]);
+        place("a", &main, &text(&side));
+        assert_eq!((marks()[1].1.clone(), folder(&graph.store().conn, "session:a").unwrap()), (mark(), Some(side.clone())), "it moved there");
+        std::fs::remove_dir_all(&side).unwrap();
+        assert_eq!((marks()[1].1.clone(), folder(&graph.store().conn, "session:a").unwrap()), (None, Some(main.clone())), "and that is gone");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

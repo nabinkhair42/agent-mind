@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
   size INTEGER NOT NULL DEFAULT -1, modified INTEGER NOT NULL DEFAULT 0,
-  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT, noted INTEGER NOT NULL DEFAULT 0);
+  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT, noted INTEGER NOT NULL DEFAULT 0,
+  worktree TEXT NOT NULL DEFAULT '');
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Private too, see `steps`: that a session or a sub-agent thought, and when its turns ended. `text` says whether there is
@@ -85,6 +86,8 @@ pub struct Source {
     pub offset: u64,
     pub session: String,
     pub cwd: String,
+    /// The worktree that the session moved into after it began, or empty. Its agent still resumes it from `cwd`.
+    pub worktree: String,
     pub title: String,
     pub custom_title: bool,
     /// The file as it was then: size, time of last change in nanoseconds, and a hash of its last part read.
@@ -336,7 +339,7 @@ fn is_line_end(c: char) -> bool {
 pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
     Ok(tx
         .query_row(
-            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted FROM source WHERE path = ?1",
+            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree FROM source WHERE path = ?1",
             [path],
             |r| {
                 let calls: String = r.get(8)?;
@@ -352,6 +355,7 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
                     calls: calls.lines().filter_map(|c| c.split_once(' ')).filter_map(|(at, id)| Some((id.into(), at.parse().ok()?))).collect(),
                     used: r.get::<_, Option<String>>(9)?.map(|used| Choice::from_body(&used)),
                     noted: r.get(10)?,
+                    worktree: r.get(11)?,
                 })
             },
         )
@@ -362,9 +366,9 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
 pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     let calls: Vec<String> = s.calls.iter().map(|(id, at)| format!("{at} {id}")).collect();
     tx.execute(
-        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body), s.noted],
+        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used, noted, worktree)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body), s.noted, s.worktree],
     )?;
     Ok(())
 }
@@ -453,6 +457,13 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if lacks("source", "noted")? {
         tx.execute_batch("ALTER TABLE source ADD COLUMN noted INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if lacks("source", "worktree")? {
+        // Only Claude Code moves, and without `used` the end of its transcripts is read once more.
+        tx.execute_batch(
+            "ALTER TABLE source ADD COLUMN worktree TEXT NOT NULL DEFAULT '';
+             UPDATE source SET used = NULL WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%';",
+        )?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.

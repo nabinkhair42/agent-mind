@@ -342,13 +342,16 @@ impl Sidebar {
                 let go = Go::Session(session.id.clone());
                 let unread = self.shared.kept().unread.contains(&session.id);
                 let label = format!("{}, {}{}", session.title, if unread { "unread, " } else { "" }, words::state(session));
+                let worktree = words::worktree(session);
+                let label = worktree.iter().fold(label, |label, worktree| format!("{label}, {worktree}"));
                 let lit = self.lit(&go, window);
                 let state = if lit || self.hovered.as_ref() == Some(&session.id) {
                     Some((self.buttons(session, lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
                     state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
                 };
-                let room = ROW + PAD - theme::INDENT - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
+                let marked = if worktree.is_some() { theme::CLOSE + theme::MARK } else { px(0.) };
+                let room = ROW + PAD - theme::INDENT - marked - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
                 let (title, _) = secret::fading("title", &session.title, room, window, cx);
                 let id = session.id.clone();
                 let button = self
@@ -365,6 +368,7 @@ impl Sidebar {
                         cx.notify();
                     }))
                     .child(div().flex_1().min_w_0().child(title))
+                    .children(icons::worktree(session, cx))
                     .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)))
                     .when(lit, |d| d.child(session_menu::chosen(&self.chosen)))
                     .test_support();
@@ -474,6 +478,7 @@ fn card(session: &Session, here: String, window: &Window, cx: &App) -> Div {
                 .border_color(theme.sidebar_accent)
                 .text_color(quiet)
                 .child(fact(Icon::new(IconName::Folder), words::project(&session.project)))
+                .children(words::worktree(session).map(|words| fact(Icon::new(assets::IconName::FolderGit2), &words)))
                 .child(computer)
                 .children(words::agent(session.agent).map(|name| fact(icons::agent(session.agent), name))),
         )

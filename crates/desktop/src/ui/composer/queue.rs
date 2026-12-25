@@ -1,9 +1,10 @@
 //! The follow-ups on the tray behind the box: what each one waits for, and changing, removing and moving them.
 
-use super::{Composer, Did, hint, shelf, small_button};
+use super::{Composer, Did, hint, problem, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, secret};
 use agentmind_desktop::graph::State;
+use agentmind_desktop::words::Notice;
 use agentmind_desktop::{queue, words};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -50,7 +51,7 @@ impl Render for Lifted {
 
 impl Composer {
     /// One line of the queue: a mark that says what happens to it, its text, and what the person can do.
-    fn followup(&self, ix: usize, count: usize, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn followup(&self, ix: usize, count: usize, held: Option<Notice>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (followup, place) = (&self.queue[ix], format!("{} of {count}", ix + 1));
         let (row, lift) = (&self.rows[&followup.id], self.lift.as_ref());
         let lifted = lift.is_some_and(|lift| lift.id == followup.id);
@@ -61,6 +62,7 @@ impl Composer {
             None => px(0.),
         };
         let can_move = queue::movable(followup) && self.queue.iter().filter(|f| queue::movable(f)).count() > 1 && !self.is_busy();
+        let step = held.as_ref().and_then(|held| held.step).zip(self.session.as_ref()).and_then(|(step, session)| self.step_button(step, session, cx));
         let (theme, id, quiet) = (cx.theme(), followup.id, cx.theme().muted_foreground);
         let (open, edited) = (self.unfolded.contains(&id), self.edited() == Some(id));
         let state = self.session.as_ref().map_or(State::Ready, |s| s.state);
@@ -132,6 +134,13 @@ impl Composer {
             let button = button.tooltip_with_action("The agent reads it after this step. For the text in the box:", &SendNow, Some("Prompt"));
             button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)))
         });
+        // What keeps it, and the one thing that can be done about that. Without room for the words, the mark says them too.
+        let held = held.map(|held| {
+            let words = (!self.narrow).then(|| {
+                div().id("held").role(Role::Status).flex_none().text_size(theme::SMALL).text_color(quiet).child(held.short).tooltip(hint(held.whole.into()))
+            });
+            h_flex().flex_none().gap(theme::CLOSE).children(words).children(step)
+        });
         let dimmed = |id: &'static str, icon: assets::IconName| {
             let (why, _) = fixed.as_ref()?;
             let icon = Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet.opacity(0.4));
@@ -147,7 +156,7 @@ impl Composer {
         });
         // While it is edited the place of its buttons stays free, so its text does not move.
         let actions = h_flex().flex_none().justify_end().gap(theme::TIGHT).min_w(theme::WIDE * 2. + theme::TIGHT);
-        let actions = actions.when(!edited, |d| d.children(again).children(join).children(no_edit).children(edit).children(no_remove).children(remove));
+        let actions = actions.when(!edited, |d| d.children(held).children(again).children(join).children(no_edit).children(edit).children(no_remove).children(remove));
         // Everything stands on the first line, also when the row has more.
         let first = |d: Div| d.h(theme::QUEUE_ROW).flex().flex_none().items_center();
         let lifted_look = |d: Stateful<Div>| d.bg(theme::composer(theme)).when(!theme.is_dark(), |d| d.bg(theme.popover)).shadow_md();
@@ -242,7 +251,7 @@ impl Composer {
         cx.emit(Did::Read);
     }
 
-    pub(super) fn tray(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn tray(&mut self, held: Option<Notice>, trouble: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
         self.places.resize(count, Bounds::default());
         self.rows.retain(|id, _| self.queue.iter().any(|f| f.id == *id));
@@ -260,7 +269,8 @@ impl Composer {
             self.scroll.scroll_to_item(ix);
         }
         self.reached = id;
-        let rows: Vec<_> = (0..count).map(|ix| self.followup(ix, count, window, cx).into_any_element()).collect();
+        let waits = self.queue.iter().position(|f| f.failed.is_none() && !f.sending);
+        let rows: Vec<_> = (0..count).map(|ix| self.followup(ix, count, held.clone().filter(|_| waits == Some(ix)), window, cx).into_any_element()).collect();
         let list = v_flex()
             .id("queue")
             .role(Role::List)
@@ -276,6 +286,6 @@ impl Composer {
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0).then(|| shelf(cx).child(list).child(said))
+        (count > 0 || trouble.is_some()).then(|| shelf(cx).children((count > 0).then_some(list)).children(trouble.map(|why| problem(why, cx))).child(said))
     }
 }

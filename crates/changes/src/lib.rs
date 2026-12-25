@@ -1,6 +1,6 @@
 //! What changed in a session's project folder, read from git.
 //!
-//! Only reads. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
+//! Only `worktrees` writes. The repository is untrusted, so every program its settings can name is switched off (see `Repo`).
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub mod worktrees;
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -395,6 +397,10 @@ struct Repo {
     /// From the root to the session's folder: empty, or ending with a slash.
     prefix: String,
     settings: Vec<(String, &'static str)>,
+    /// In place of git's own index.
+    index: Option<PathBuf>,
+    /// How long one git may take.
+    time: Duration,
 }
 
 impl Repo {
@@ -410,9 +416,11 @@ impl Repo {
             ("diff.renameLimit", "1000"),
             ("diff.suppressBlankEmpty", "false"),
             ("filter.agentmind.clean", ""),
+            // Only Windows looks at it: a worktree lies deeper than the project.
+            ("core.longpaths", "true"),
         ];
         let settings = settings.map(|(k, v)| (k.to_string(), v)).to_vec();
-        let mut repo = Repo { root: folder.to_path_buf(), prefix: String::new(), settings };
+        let mut repo = Repo { root: folder.to_path_buf(), prefix: String::new(), settings, index: None, time: TIMEOUT };
 
         // Git has no single switch for content filters or named hooks, so switch off each one by name.
         // shortcut: this includes the user's own filters, so an edited Git LFS or git-crypt file is compared with
@@ -426,7 +434,7 @@ impl Repo {
         for name in named {
             let off: &[_] = match name.starts_with("hook.") {
                 true => &[("enabled", "false")],
-                false => &[("clean", ""), ("process", ""), ("required", "false")],
+                false => &[("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")],
             };
             repo.settings.extend(off.iter().map(|(key, value)| (format!("{name}.{key}"), *value)));
         }
@@ -453,7 +461,8 @@ impl Repo {
         for (i, (key, value)) in self.settings.iter().enumerate() {
             cmd.env(format!("GIT_CONFIG_KEY_{i}"), key).env(format!("GIT_CONFIG_VALUE_{i}"), value);
         }
-        run(cmd, limit, TIMEOUT)
+        cmd.envs(self.index.iter().map(|path| ("GIT_INDEX_FILE", path)));
+        run(cmd, limit, self.time)
     }
 
     fn need(&self, args: &[&str], limit: usize) -> Res<Out> {
@@ -616,6 +625,12 @@ impl Repo {
     fn branch_start(&self) -> Res<(String, String)> {
         if self.commit("HEAD")?.is_none() {
             return Err("This repository has no commits yet, so there is no branch to compare.".into());
+        }
+        if let Some(start) = self.made_from()? {
+            let out = self.git(&["merge-base", "HEAD", &start], LIST_BYTES)?;
+            if out.code == Some(0) {
+                return Ok((line(&out.out), start));
+            }
         }
         let patterns = ["refs/remotes/*/HEAD", "refs/remotes/*/main", "refs/remotes/*/master"];
         let args = [&["for-each-ref", "--format=%(refname) %(symref)"][..], &patterns].concat();

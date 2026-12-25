@@ -51,6 +51,7 @@ login) ;;
 exec)
   id=44444444-4444-4444-4444-444444444444
   cat > "$FAKE/codex-task"
+  pwd > "$FAKE/codex-in"
   [ "$2" != resume ] || id=$4
   echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
   [ "$2" != resume ] || write_down "$id" "$(cat "$FAKE/codex-task")" slowly ;;
@@ -319,6 +320,48 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(paused(&app, OPEN), Some(credit.clone()));
     app.go_on(&open).unwrap();
     assert_eq!(paused(&app, OPEN), None);
+
+    // A task in a worktree of its own, which the team never hears of.
+    fs::write(shop.join("draft.rs"), "draft\n").unwrap();
+    let starts = app.starts(cwd).unwrap();
+    assert!(starts[0].starts_with("refs/heads/"), "{starts:?}");
+    let task = |text: &str| app.start_in_worktree(Agent::Codex, cwd, &starts[0], text, &Default::default());
+    fs::write(root.join("refuse"), "").unwrap();
+    assert!(task("Will not start").is_err());
+    fs::remove_file(root.join("refuse")).unwrap();
+    assert_eq!((fs::read_dir(folders.data.join("worktrees")).unwrap().count(), git("branch --list agentmind/*")), (0, String::new()), "nothing stays of it");
+    assert_eq!(task("Add a cart page").unwrap(), "session:44444444-4444-4444-4444-444444444444");
+    let made = fs::read_dir(folders.data.join("worktrees")).unwrap().next().unwrap().unwrap().path().join("shop");
+    let real = |path: &std::path::Path| path.canonicalize().unwrap();
+    assert_eq!(real(fs::read_to_string(root.join("codex-in")).unwrap().trim().as_ref()), real(&made));
+    let began = format!(r#"{{"type":"session_meta","payload":{{"cwd":"{}","source":"exec"}}}}"#, made.display());
+    let id = "44444444-4444-4444-4444-444444444444";
+    let written = day.join(format!("rollout-2026-01-02T03-04-06-{id}.jsonl"));
+    fs::write(&written, format!("{began}\n{}", said("03:08:05", "Add a cart page"))).unwrap();
+    until(10, &|find| find(id).is_some_and(|s| s.project == "local/shop" && s.worktree.clone().is_some_and(|w| w.ours && w.branch.unwrap().starts_with("agentmind/add-a-cart-page-"))));
+    assert_eq!(app.folders(HERE).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [cwd], "a new task still begins in the project");
+    let (worker, theirs) = (format!("session:{id}"), shop.join("page.rs"));
+    fs::write(made.join("page.rs"), "page\n").unwrap();
+    assert_eq!(app.branches(&worker).unwrap().unwrap().1, starts[0].trim_start_matches("refs/heads/"));
+    assert_eq!((app.bring_back(&worker).unwrap(), fs::read_to_string(&theirs).unwrap().as_str()), (1, "page\n"));
+    assert!(app.bring_back(&asks).is_err() && app.left(&asks).is_err(), "not in a worktree");
+    let left = app.left(&worker).unwrap();
+    assert_eq!((left.files, left.commits), (2, 0));
+    fs::write(made.join("more.rs"), "more\n").unwrap();
+    assert!(app.remove_worktree(&worker, &left).unwrap_err().contains("Something changed") && made.join("more.rs").exists());
+    app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap();
+    assert_eq!((fs::read_dir(folders.data.join("worktrees")).unwrap().count(), git("branch --list agentmind/*")), (0, String::new()));
+    let gone = app.overview().unwrap().sessions.iter().find(|s| s.id == worker).unwrap().clone();
+    assert!(gone.project == "local/shop" && gone.worktree.is_none(), "it stays with its project");
+    fs::remove_file(&theirs).unwrap();
+    fs::remove_file(shop.join("draft.rs")).unwrap();
+    // An agent's own worktree is not removed from here.
+    git("worktree add -q -b own ../own");
+    graph.conn.execute("UPDATE source SET cwd = ?1 WHERE session = ?2", [root.join("own").to_str().unwrap(), id]).unwrap();
+    assert!(app.remove_worktree(&worker, &app.left(&worker).unwrap()).unwrap_err().contains("did not make"));
+    git("worktree remove ../own");
+    fs::remove_file(&written).unwrap();
+    fs::remove_file(root.join("codex-task")).unwrap();
 
     // Commands go only to an agent that says it runs them.
     assert_eq!(app.commands(&open).unwrap(), [], "Codex reads them as text");

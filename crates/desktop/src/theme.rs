@@ -71,6 +71,8 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 /// The longest title of a session in the header, and the width of its menu.
 pub const TITLE: Pixels = px(280.);
+/// At most this much of the name of a branch in the header.
+pub const BRANCH: Pixels = px(180.);
 /// The card beside a session in the sidebar.
 pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
