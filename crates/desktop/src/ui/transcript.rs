@@ -384,9 +384,10 @@ impl Transcript {
     fn resize(&mut self, range: Range<usize>, count: usize, keep: bool, cx: &mut Context<Self>) {
         let drawn = self.drawn.borrow();
         let top = drawn.start + ENDS;
-        let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).filter(|_| keep).map(|&(ix, y)| {
+        // A short conversation has free space above it. Then its first row goes to the top.
+        let first = drawn.rows.iter().rfind(|(_, y)| *y <= top).or(drawn.rows.first()).filter(|_| keep).map(|&(ix, y)| {
             let item_ix = if ix < range.end { ix.min(range.start + count.saturating_sub(1)) } else { ix - range.len() + count };
-            ListOffset { item_ix, offset_in_item: top - y }
+            ListOffset { item_ix, offset_in_item: (top - y).max(px(0.)) }
         });
         self.scroller.update(cx, |scroller, cx| {
             if range.len() == count {
@@ -574,6 +575,9 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
             let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
             let mono = cx.theme().mono_font_family.clone();
             let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(mono.clone()).text_size(theme::SMALL));
+            // A long folder is cut before the name of the file, and a long message before the hash of the commit.
+            let file = matches!(step.kind, Kind::Read | Kind::Changed) && !step.rest.is_empty();
+            let text = text.when(file, |d| d.flex_none().max_w(theme::STEP_NAME));
             let words = h_flex()
                 .min_w_0()
                 .gap(theme::CLOSE)
@@ -582,7 +586,7 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
                 .child(icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color))
                 .child(div().flex_none().text_color(color).child(step.verb.clone()))
                 .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
-                .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().child(step.rest.clone())))
+                .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
                 .children(chevron);
             let label = [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ");
             let words = match &step.file {
@@ -594,8 +598,8 @@ fn done(row: &Row, done: &Done, next: Option<&Row>, view: &Entity<Transcript>, c
                 }
                 None => words.into_any_element(),
             };
-            let took = div().flex_none().ml_auto().text_size(theme::SMALL).child(step.took.clone());
-            let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().min_w_0().child(words)).child(took);
+            let took = div().flex_none().text_size(theme::SMALL).child(step.took.clone());
+            let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(words)).child(took);
             let lines = (!step.last.is_empty()).then(|| {
                 div()
                     .ml(theme::SMALL_ICON + theme::CLOSE)

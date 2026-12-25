@@ -154,6 +154,8 @@ pub const COPY_SIDE: Pixels = px(4.);
 pub const BUBBLE_RADIUS: Pixels = px(18.);
 /// One of the steps in an opened line of work.
 pub const STEP: Pixels = px(28.);
+/// How long the name of its file can get while its folder stands beside it.
+pub const STEP_NAME: Pixels = px(280.);
 /// The composer's corners share their center with those of its round button: half a button and the space around it.
 pub const COMPOSER_RADIUS: Pixels = px(22.);
 /// How far the composer lies over what is above it, so that this goes on behind its round corners.

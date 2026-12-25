@@ -195,6 +195,8 @@ pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
 pub struct Stretch {
     agent: Agent,
     path: String,
+    /// The folder of the session.
+    cwd: String,
     /// Empty before the first message.
     from: String,
     to: String,
@@ -217,8 +219,10 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .optional()?;
     let key = |id: &str| id.rsplit(':').next().unwrap_or_default().to_string();
     let (path, helper) = transcript(conn, &owner)?;
+    let Some(path) = path else { return Ok(None) };
+    let cwd = conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |r| r.get(0))?;
     let from = before.as_deref().map(key).unwrap_or_default();
-    Ok(path.map(|path| Stretch { agent: Agent::of_source(&path), path, from, to: key(&id), helper }))
+    Ok(Some(Stretch { agent: Agent::of_source(&path), path, cwd, from, to: key(&id), helper }))
 }
 
 /// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
@@ -315,7 +319,14 @@ impl Stretch {
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
         let mut found = Found { helper: self.helper, ..Found::default() };
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
-        Ok(there.then(|| found.steps()))
+        let mut steps = found.steps();
+        // Agents name a file that they read by its whole path. One that they changed has the name that the graph knows.
+        for step in steps.iter_mut().filter(|step| step.kind == Kind::Read) {
+            if let Some(name) = step.text.strip_prefix(&self.cwd).and_then(|name| name.strip_prefix(['/', '\\'])).filter(|_| !self.cwd.is_empty()) {
+                step.text = name.into();
+            }
+        }
+        Ok(there.then_some(steps))
     }
 
     fn parts(&self, found: &mut Found) -> Res<bool> {
@@ -747,7 +758,7 @@ mod tests {
         let steps = before(&store, "One test fails.").unwrap();
         let [thought, looked, failed] = &words(&steps)[..] else { panic!("{steps:?}") };
         assert!(thought.starts_with("Thought , 2810: Half a cent?") && !thought.contains("zebrafish1"), "{thought}");
-        assert_eq!(looked, "Read /none/shop/src/cart.rs, 1000");
+        assert_eq!(looked, "Read src/cart.rs, 1000");
         assert!(failed.starts_with("Ran cargo test \\ -p shop, 10000, failed: one\nleft: 1049\n") && !failed.contains("quokka77"), "{failed}");
         assert_eq!(before(&store, "You are welcome.").unwrap(), []);
 
