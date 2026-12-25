@@ -304,11 +304,13 @@ dependencies = [
  "agentmind-changes",
  "data-encoding",
  "iroh",
+ "netdev",
  "serde",
  "serde_json",
  "sha2",
  "swarm-discovery",
  "tokio",
+ "windows-registry 0.6.1",
 ]
 
 [[package]]

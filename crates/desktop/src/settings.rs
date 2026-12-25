@@ -133,21 +133,14 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// Where to look when finding fails. Nobody can tell which of the causes it is, so it claims none.
-const CHECK: &str = if cfg!(target_os = "macos") {
-    "Also check that AgentMind is on in System Settings > Privacy & Security > Local Network."
-} else if cfg!(windows) {
-    "Also check that this network is set to Private, and that Windows Firewall allows AgentMind."
-} else {
-    "Also check that your firewall lets in UDP port 5353."
-};
-
-/// What to do while this computer looks for others on the network.
-pub fn searching(found: bool, waited: Duration) -> String {
-    if found || waited < Duration::from_secs(15) {
-        return r#"Press "Look for computers" in Settings > Computers on the other computer too."#.into();
+/// What to do while this computer looks for others on the network. `blocked` says that the system itself is in the way.
+pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
+    match blocked {
+        _ if found || waited < Duration::from_secs(15) => r#"Press "Look for computers" on the other computer too."#,
+        true if cfg!(target_os = "macos") => "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite.",
+        true => "Allow AgentMind in Windows Firewall, or use an invite.",
+        false => "No computer found yet. Use an invite instead.",
     }
-    format!("No computer found yet. Both must be on the same network and look at the same time. Guest networks and VPNs often keep computers apart. An invite works there too. {CHECK}")
 }
 
 /// What will be shared once both people confirm. `here` and `there` are the sizes of the two teams, where 1 is no team, and
@@ -403,8 +396,10 @@ mod tests {
     #[test]
     fn looking_and_connecting_say_what_to_do_next() {
         let secs = Duration::from_secs;
-        let there = |text: String| text.starts_with("Press \"Look for computers\"");
-        assert!(there(searching(false, secs(14))) && there(searching(true, secs(60))) && !there(searching(false, secs(15))));
+        let there = |text: &str| text.starts_with("Press \"Look for computers\"");
+        assert!(there(searching(false, secs(14), true)) && there(searching(true, secs(60), true)));
+        assert_eq!(searching(false, secs(15), false), "No computer found yet. Use an invite instead.");
+        assert!(searching(false, secs(15), true).starts_with("Allow AgentMind in "));
         assert_eq!(digits("482913"), ("482 913".into(), "4, 8, 2, 9, 1, 3".into()));
         assert_eq!(digits("482 913").0, "482 913");
 

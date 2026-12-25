@@ -6,6 +6,7 @@
 
 mod contact;
 mod exchange;
+mod hello;
 mod invites;
 mod nearby;
 mod questions;

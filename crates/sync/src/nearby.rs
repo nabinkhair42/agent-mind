@@ -1,6 +1,7 @@
 //! Finds computers on the same network, and lets two people connect theirs by comparing six digits.
 
-use crate::contact::{closed_with, other_version, possible, receive, send};
+use crate::contact::{address, closed_with, other_version, possible, receive, send};
+use crate::hello::{self, Greeter};
 use crate::invites::Whole;
 use crate::{CONNECT_WAIT, Error, HELLO_WAIT, Invited, MAX_ADDRESSES, MAX_SHORT, MESSAGE_WAIT, Res, Team, clean_name, limits};
 use agentmind::store::held;
@@ -19,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use swarm_discovery::{Discoverer, Peer};
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -63,6 +64,8 @@ pub struct Nearby {
     pub found: Vec<Found>,
     /// There are more computers than `found` shows.
     pub full: bool,
+    /// The system is known to keep messages from AgentMind. It may still find others and be found.
+    pub blocked: bool,
     /// Set once this computer looks no longer, and why. `step` still shows how the last attempt ends.
     pub over: Option<Over>,
 }
@@ -210,7 +213,7 @@ impl Team {
     pub(crate) fn look(self: &Arc<Self>, endpoint: Endpoint, name: String, finder: Finder, times: Times) -> Looking {
         let (presses, pressed) = mpsc::unbounded_channel();
         let shown = Arc::new(Shown::default());
-        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), name, times, rows: Vec::new(), joined: Vec::new(), crowded: false, tries: 0, team_names: Vec::new() };
+        let look = Look { team: self.clone(), endpoint, shown: shown.clone(), name, times, rows: Vec::new(), joined: Vec::new(), crowded: false, blocked: false, tries: 0, team_names: Vec::new() };
         tokio::spawn(look.run(finder, pressed));
         Looking { team: self.clone(), shown, presses }
     }
@@ -235,6 +238,10 @@ pub(crate) fn way() -> Res<Builder> {
 pub(crate) enum Seen {
     There(EndpointAddr, String),
     Gone(EndpointId),
+    /// The same two, from the other way to find computers.
+    Heard(EndpointAddr, String),
+    Silent(EndpointId),
+    Blocked(bool),
     /// It starts again, so everybody has to be found once more. `crowded` when it knew too many.
     Nobody { crowded: bool },
     Broken(String),
@@ -242,62 +249,83 @@ pub(crate) enum Seen {
 
 pub(crate) struct Finder {
     pub(crate) seen: mpsc::Receiver<Seen>,
+    /// The computer that is called now. It hears that, and opens its firewall.
+    pub(crate) calling: watch::Sender<Option<EndpointId>>,
     /// Ends with this.
     pub(crate) _task: JoinSet<()>,
 }
 
-/// Announces this computer and finds others, with small messages to everyone on the network (mDNS).
+/// Announces this computer and finds others in two ways at once, because many networks and firewalls let only one through.
 fn find(endpoint: Endpoint, name: String) -> Finder {
     let ((tell, seen), mut _task) = (mpsc::channel(64), JoinSet::new());
+    let (calling, called) = watch::channel(None);
+    let (at, says, said) = (endpoint.clone(), name.clone(), tell.clone());
     _task.spawn(async move {
-        let mut addrs = endpoint.watch_addr();
-        loop {
-            let here = addrs.get();
-            let (notice, mut noticed) = mpsc::channel(64);
-            let (running, mut names) = (Arc::new(Mutex::new(None)), Names::new(notice));
-            let stop = Arc::downgrade(&running);
-            let hear = move |id: &str, peer: &Peer| {
-                // Stopped from in here, because a task that has to wake up first would leave a flood its time.
-                if !names.hear(id, peer.addrs(), peer.txt_attribute(NAME).flatten().unwrap_or_default()) && let Some(running) = stop.upgrade() {
-                    held(&running).take();
-                }
-            };
-            // A key as it is usually written is too long for a name on the network.
-            let me = BASE32_NOPAD.encode(endpoint.id().as_bytes()).to_ascii_lowercase();
-            let start = || {
-                let mut finder = Discoverer::new_interactive(SERVICE.into(), me).with_callback(hear).with_txt_attributes([(NAME.into(), Some(name.clone()))])?;
-                for at in here.ip_addrs() {
-                    finder = finder.with_addrs(at.port(), [at.ip()]);
-                }
-                Ok::<_, Error>(finder.spawn(&Handle::current())?)
-            };
-            match start() {
-                Ok(guard) => *held(&running) = Some(guard),
-                Err(e) => return drop(tell.send(Seen::Broken(format!("The system does not let it: {e}."))).await),
-            }
-            let ended = loop {
-                let seen = tokio::select! {
-                    seen = noticed.recv() => match seen {
-                        Some(seen) => seen,
-                        None => break true,
-                    },
-                    // Started again, it also joins a network that is new.
-                    Ok(now) = addrs.updated() => if now == here { continue } else { break false },
-                };
-                if tell.send(seen).await.is_err() {
-                    return;
-                }
-            };
-            let crowded = held(&running).take().is_none();
-            if tell.send(Seen::Nobody { crowded }).await.is_err() {
-                return;
-            }
-            if ended {
-                sleep(Duration::from_secs(1)).await; // What the old one kept is gone by then, also when the flood goes on.
-            }
+        match hello::socket().await {
+            Ok(socket) => drop(Greeter { endpoint: at, name: says, socket, port: hello::PORT, calling: called, tell: said }.run(hello::networks).await),
+            Err(e) => drop(said.send(Seen::Broken(format!("The system does not let it: {e}."))).await),
         }
     });
-    Finder { seen, _task }
+    _task.spawn(announce(endpoint, name, tell));
+    Finder { seen, calling, _task }
+}
+
+/// With small messages to everyone on the network (mDNS).
+async fn announce(endpoint: Endpoint, name: String, tell: mpsc::Sender<Seen>) {
+    let mut addrs = endpoint.watch_addr();
+    loop {
+        let here = addrs.get();
+        let (notice, mut noticed) = mpsc::channel(64);
+        let (running, mut names) = (Arc::new(Mutex::new(None)), Names::new(notice));
+        let stop = Arc::downgrade(&running);
+        let hear = move |id: &str, peer: &Peer| {
+            // Stopped from in here, because a task that has to wake up first would leave a flood its time.
+            if !names.hear(id, peer.addrs(), peer.txt_attribute(NAME).flatten().unwrap_or_default()) && let Some(running) = stop.upgrade() {
+                held(&running).take();
+            }
+        };
+        let nets = hello::networks().await.iter().map(|net| net.addr()).collect();
+        // A key as it is usually written is too long for a name on the network.
+        let me = BASE32_NOPAD.encode(endpoint.id().as_bytes()).to_ascii_lowercase();
+        let start = || {
+            let mut finder = Discoverer::new_interactive(SERVICE.into(), me).with_callback(hear).with_txt_attributes([(NAME.into(), Some(name.clone()))])?;
+            // Otherwise the system chooses one network, which can be the one of a virtual machine.
+            finder = finder.with_multicast_interfaces_v4(nets);
+            for at in here.ip_addrs() {
+                finder = finder.with_addrs(at.port(), [at.ip()]);
+            }
+            Ok::<_, Error>(finder.spawn(&Handle::current())?)
+        };
+        match start() {
+            Ok(guard) => *held(&running) = Some(guard),
+            Err(e) => {
+                // The other way goes on.
+                eprintln!("agentmind: mDNS does not work here: {e}");
+                sleep(Duration::from_secs(30)).await;
+                continue;
+            }
+        }
+        let ended = loop {
+            let seen = tokio::select! {
+                seen = noticed.recv() => match seen {
+                    Some(seen) => seen,
+                    None => break true,
+                },
+                // Started again, it also joins a network that is new.
+                Ok(now) = addrs.updated() => if now == here { continue } else { break false },
+            };
+            if tell.send(seen).await.is_err() {
+                return;
+            }
+        };
+        let crowded = held(&running).take().is_none();
+        if tell.send(Seen::Nobody { crowded }).await.is_err() {
+            return;
+        }
+        if ended {
+            sleep(Duration::from_secs(1)).await; // What the old one kept is gone by then, also when the flood goes on.
+        }
+    }
 }
 
 /// Every name that the finder keeps, also those that are no key. It has no limit of its own, and forgets them only slowly.
@@ -410,6 +438,8 @@ struct Row {
     name: String,
     /// None when it was not found, but called.
     addr: Option<EndpointAddr>,
+    /// Where the other way to find computers saw it.
+    heard: Option<EndpointAddr>,
     call: Option<(Line, AbortHandle)>,
 }
 
@@ -429,6 +459,7 @@ struct Look {
     /// Those that this looking already connected. They are not offered again.
     joined: Vec<EndpointId>,
     crowded: bool,
+    blocked: bool,
     /// Comparisons that did not end in a match.
     tries: usize,
     team_names: Vec<String>,
@@ -456,7 +487,10 @@ impl Look {
                     None => attempt = None,
                 },
                 Some(seen) = async { finder.as_mut()?.seen.recv().await }, if finder.is_some() => match seen {
-                    Seen::There(addr, name) => self.found(addr, &name),
+                    Seen::There(addr, name) => self.found(addr, &name, false),
+                    Seen::Heard(addr, name) => self.found(addr, &name, true),
+                    Seen::Silent(id) => self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| row.heard = None),
+                    Seen::Blocked(blocked) => self.blocked = blocked,
                     Seen::Gone(id) => self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| row.addr = None),
                     Seen::Nobody { crowded } => {
                         self.crowded |= crowded;
@@ -481,7 +515,7 @@ impl Look {
                     let called = if step == Step::Failed(Why::NoAnswer) { self.take_call(with) } else { None };
                     if let Some(id) = with.filter(|_| matches!(step, Step::Connected { .. })) {
                         self.joined.push(id);
-                        self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| row.addr = None);
+                        self.rows.iter_mut().filter(|row| row.id == id).for_each(|row| (row.addr, row.heard) = (None, None));
                     }
                     match called {
                         Some(line) => attempt = Some(self.answer(line)),
@@ -512,7 +546,11 @@ impl Look {
             for row in &mut self.rows {
                 row.call.take_if(|(line, _)| line.conn.close_reason().is_some());
             }
-            self.rows.retain(|row| row.addr.is_some() || row.call.is_some() || with == Some(row.id));
+            if let Some(finder) = &finder {
+                let calling = with.filter(|_| matches!(held(&self.shown.now).step, Step::Calling(_)));
+                finder.calling.send_if_modified(|now| std::mem::replace(now, calling) != calling);
+            }
+            self.rows.retain(|row| row.addr.is_some() || row.heard.is_some() || row.call.is_some() || with == Some(row.id));
             self.show(with, &over);
         }
     }
@@ -528,6 +566,7 @@ impl Look {
         };
         now.found = self.rows.iter().take(MAX_ROWS).map(found).collect();
         now.full = self.crowded || self.rows.len() > MAX_ROWS;
+        now.blocked = self.blocked;
         now.over.clone_from(over);
     }
 
@@ -536,17 +575,19 @@ impl Look {
         self.team_names = names.await.unwrap_or_default();
     }
 
-    fn found(&mut self, addr: EndpointAddr, name: &str) {
+    fn found(&mut self, addr: EndpointAddr, name: &str, heard: bool) {
         if addr.id == self.endpoint.id() || self.joined.contains(&addr.id) {
             return;
         }
         // Anybody can announce an address, so not every one is called. No relay is needed here.
         let addr = possible(addr, &HashSet::new(), MAX_ADDRESSES);
-        match self.rows.iter_mut().find(|row| row.id == addr.id) {
-            // The name stays, or a row could turn into somebody else.
-            Some(row) => row.addr = Some(addr),
-            None => self.rows.push(Row { id: addr.id, name: shown_name(name), addr: Some(addr), call: None }),
-        }
+        // The name stays, or a row could turn into somebody else.
+        let ix = self.rows.iter().position(|row| row.id == addr.id).unwrap_or_else(|| {
+            self.rows.push(Row { id: addr.id, name: shown_name(name), addr: None, heard: None, call: None });
+            self.rows.len() - 1
+        });
+        let row = &mut self.rows[ix];
+        *if heard { &mut row.heard } else { &mut row.addr } = Some(addr);
     }
 
     /// A computer calls, which only marks its row. Returns the line when this computer calls that one too and its own call
@@ -575,7 +616,7 @@ impl Look {
         let call = Some((line, watch));
         match at {
             Some(at) => self.rows[at].call = call,
-            None => self.rows.push(Row { id, name: shown_name(&name), addr: None, call }),
+            None => self.rows.push(Row { id, name: shown_name(&name), addr: None, heard: None, call }),
         }
         None
     }
@@ -592,7 +633,8 @@ impl Look {
         if let Some(line) = self.take_call(Some(id)) {
             return Some(self.answer(line));
         }
-        let addr = self.rows.iter().find(|row| row.id == id)?.addr.clone().filter(|_| connect)?;
+        let row = self.rows.iter().find(|row| row.id == id).filter(|row| connect && (row.addr.is_some() || row.heard.is_some()))?;
+        let addr = EndpointAddr::from_parts(id, [&row.heard, &row.addr].into_iter().flatten().flat_map(|addr| addr.addrs.clone()));
         self.shown.step(Step::Calling(id.to_string()));
         Some(self.attempt(id, |talk| Box::pin(talk.call(addr))))
     }
@@ -648,6 +690,10 @@ impl Talk {
             let digits = digits(&caller, &called, &mine, &theirs);
             self.agree(&mut line, Step::Comparing { digits, here, there: real(there)?, removed }).await?;
             let invite: String = line.hear(MESSAGE_WAIT).await?;
+            // It opens its firewall for these. An older one does not listen.
+            if let Ok(endpoint) = self.team.endpoint().await {
+                let _ = line.say(&address(&endpoint)).await;
+            }
             let joined = self.team.join_as(&invite, true).await;
             joined.map(drop).map_err(|e| {
                 line.conn.close(NOT_JOINED, b"");
@@ -673,7 +719,10 @@ impl Talk {
                 not_joined(e)
             })?;
             if line.say(&invite).await.is_ok() {
-                let _ = timeout(self.times.join, self.used(&line.conn, &invite)).await;
+                tokio::select! {
+                    _ = timeout(self.times.join, self.used(&line.conn, &invite)) => {}
+                    () = self.let_in(&mut line.rx) => {}
+                }
             }
             // The last word: it can have joined at this very moment. What the other computer says counts for nothing.
             match self.team.cancel(&invite).await {
@@ -682,6 +731,18 @@ impl Talk {
             }
         };
         done.await.map_or_else(Step::Failed, |()| Step::Connected { dropped: Vec::new() })
+    }
+
+    /// Lets the other computer through the firewall of this one while it joins. Both people confirmed it before.
+    async fn let_in(&self, rx: &mut RecvStream) {
+        if let (Ok(addr), Ok(endpoint)) = (receive(rx, MAX_SHORT, MESSAGE_WAIT).await, self.team.endpoint().await) {
+            let addr = possible(addr, &HashSet::new(), MAX_ADDRESSES);
+            loop {
+                hello::open(endpoint.clone(), addr.clone()).await;
+                sleep(Duration::from_secs(1)).await;
+            }
+        }
+        std::future::pending().await
     }
 
     /// Waits until the invite is used, or the other computer gave up. When only the line broke, it may still join.

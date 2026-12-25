@@ -22,6 +22,7 @@
 #   lost-answer [team] [count]   the network goes away after a follow-up arrived and before the sender hears of it
 #   rough 10 [count]          a team in two networks, with some killed and some cut off at the same moment
 #   remove-offline, remove-syncing, remove-sending
+#   nearby           two computers find each other and connect without an invite, in networks and with firewalls of many kinds
 #   mac              this computer joins the team too (macOS only)
 #   clean            removes what a case left behind; `clean all` also the image and the build
 #
@@ -365,6 +366,33 @@ remove-sending() {
     sleep 3; say "follow-ups of c$team that arrived: $then when all knew, $(eye arrived "c$team" $(names $(but "$team"))) at the end"
     for n in $(but "$team"); do say "c$n: $(c "$n" sh -c 'grep -c . "$HOME/received"') received; its queue: $(eye queued "c$n")"; done; shut_out
 }
+# closed <number>: a firewall that lets in only answers to what this computer sent, as Windows Firewall for a new program.
+closed() { c "$1" sh -c 'iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT; iptables -A INPUT -i lo -j ACCEPT; iptables -A INPUT -p udp -j DROP'; }
+# silent <kinds> <numbers...>: messages to many computers at once get lost, as in some Wi-Fi networks.
+silent() { local kinds=$1 n; shift; for n in "$@"; do c "$n" iptables -A OUTPUT -m addrtype --dst-type "$kinds" -j DROP; done; }
+# astray: c2 is also in a network of a virtual machine, and its system sends messages to many computers there.
+astray() { docker network create --internal "$p-b" >/dev/null; docker network connect "$p-b" "$p-c2"; c 2 ip route add 224.0.0.0/4 dev eth1; }
+# meet <what> <command...>: c1 and c2 are new, with nothing that helps them from outside. After the command, c1 calls c2.
+meet() {
+    local what=$1 said other; shift
+    team=2 servers=none; begin; computers 1 2 a; up 1; up 2; "$@"
+    c 2 computer ask find c1 wait "$limit" >"/tmp/$p-found" 2>&1 & other=$!
+    said=$(c 1 computer ask find c2 call "$limit" 2>&1); wait $other
+    if [ "${said%% *}" = "$(cut -d' ' -f1 "/tmp/$p-found")" ] && [[ $said == *connected* ]]; then say "ok     $what: ${said#* }"
+    else say "FAULT  $what: c1 $said; c2 $(cat "/tmp/$p-found")"; failed=1; fi
+    since=$(now); step "$what, then sync" "$limit" 1 2
+}
+nearby() {
+    meet "an open network" true
+    meet "multicast is blocked" silent MULTICAST 1 2
+    meet "multicast and broadcast are blocked" silent MULTICAST,BROADCAST 1 2
+    meet "c1, which calls, is closed" closed 1
+    meet "c2, which is called, is closed" closed 2
+    meet "c2 is closed, multicast and broadcast are blocked" eval 'closed 2; silent MULTICAST,BROADCAST 1 2'
+    meet "c1 is closed, multicast and broadcast are blocked" eval 'closed 1; silent MULTICAST,BROADCAST 1 2'
+    meet "both are closed" eval "closed 1; closed 2"
+    meet "c2 sends to many in another network" astray
+}
 # This computer is c99. All run the real program. Its folders are temporary, its agents are stand-ins, and a sandbox keeps the
 # program from looking up names, from everything but UDP, and from asking the router to open a port, so that it cannot reach the
 # public servers. Its graph is copied for the comparison. Build it first: cargo build --release -p agentmind-cli
@@ -406,7 +434,7 @@ mac() {
 begun=$(date +%s)
 case $case in
     clean) clean "${2:-}"; exit ;;
-    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | away | lost-answer | rough | remove-offline | remove-syncing | remove-sending | mac) "$case" "${3:-}" ;;
+    one-by-one | at-once | relay | offline | restarted | moved | two-moved | all-moved | cut | killed | clock | asleep | messages | away | lost-answer | rough | remove-offline | remove-syncing | remove-sending | nearby | mac) "$case" "${3:-}" ;;
     *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
 say "what the programs said:"
