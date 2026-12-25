@@ -3,7 +3,7 @@
 
 use super::{Row, Transcript};
 use crate::theme;
-use crate::ui::composer::chooser::{Chooser, Target, boxed, pictures_row, with_list};
+use crate::ui::composer::chooser::{Chooser, Target, with_list};
 use crate::ui::composer::{field, problem, writing};
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::session_menu::{self, Asked, What};
@@ -16,10 +16,8 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const WARNING: &str = "Sending this edit will replace the reply and remove later messages from this chat.";
@@ -53,8 +51,8 @@ pub struct EditBox {
 impl EventEmitter<Left> for EditBox {}
 
 impl EditBox {
-    /// `asked` is the whole message without its pictures, of which there are so many.
-    fn new(shared: Shared, session: &Session, (key, at): (i64, String), asked: &str, pictures: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `asked` is the message without its pictures, which stand above the box and go along by themselves.
+    fn new(shared: Shared, session: &Session, at: String, asked: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true));
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         // What was typed before somebody left this page.
@@ -64,11 +62,7 @@ impl EditBox {
         };
         let content = chooser.update(cx, |chooser, cx| {
             chooser.aim(Some(Target::session(session)), window, cx);
-            let (content, end) = chooser.show(if kept.is_empty() { &was } else { &kept }, cx);
-            if kept.is_empty() && pictures > 0 {
-                chooser.add_sent(key, window, cx);
-            }
-            (content, end)
+            chooser.show(if kept.is_empty() { &was } else { &kept }, cx)
         });
         text.update(cx, |text, cx| {
             text.set_value(content.0, window, cx);
@@ -106,8 +100,7 @@ impl EditBox {
     }
 
     fn ready(&self, cx: &App) -> bool {
-        let chooser = self.chooser.read(cx);
-        !self.busy && !chooser.adding() && !chooser.whole(cx).trim().is_empty()
+        !self.busy && !self.chooser.read(cx).whole(cx).trim().is_empty()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,17 +158,17 @@ fn known(shared: &Shared, id: &str) -> bool {
 
 impl Render for EditBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (open, ready) = (!self.busy, self.ready(cx));
+        let ready = self.ready(cx);
         let ringed = self.ringed && self.text.focus_handle(cx).is_focused(window);
-        let note = self.chooser.read(cx).note().unwrap_or(WARNING.into());
-        let note = div().flex_1().min_w(theme::EDIT_NOTE).px(theme::TEXT_SIDE).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(note);
+        let note = div().flex_1().min_w(theme::EDIT_NOTE).px(theme::TEXT_SIDE).text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(WARNING);
         let cancel = parts::normal("cancel-edit", "Cancel").disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let send = parts::main("send-edit", "Send").loading(self.busy).disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let buttons = h_flex().flex_none().ml_auto().gap(theme::CLOSE).child(cancel).child(send);
         // The wheel over it still moves the conversation.
-        let field = boxed(&self.chooser, open, field(ringed, cx).block_mouse_except_scroll(), cx)
-            .children(pictures_row(&self.chooser, open, window, cx))
-            .child(writing(&self.text, &self.chooser, open).aria_label(format!("Edit your message. {WARNING}")).disabled(self.busy))
+        let field = field(ringed, cx)
+            .block_mouse_except_scroll()
+            // Only words: a picture that is pasted has no way to the agent from here.
+            .child(writing(&self.text, &self.chooser, false).aria_label(format!("Edit your message. {WARNING}")).disabled(self.busy))
             .children(self.failed.clone().map(|why| problem(why, cx)))
             .child(h_flex().w_full().flex_wrap().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(note).child(buttons));
         div().w_full().key_context("Editing").on_action(cx.listener(|this, _: &StopEditing, _, cx| this.cancel(cx))).child(with_list(&self.chooser, field))
@@ -194,9 +187,9 @@ impl Transcript {
             return;
         }
         let row = self.rows.iter().find(|row| row.key == key && row.done.is_none());
-        let Some((session, (row, at, asked))) = self.now.clone().zip(row.and_then(|row| Some((row, row.at.clone()?, row.asked.clone()?)))) else { return };
-        let (shared, pictures) = (self.shared.clone(), row.pictures);
-        let edit = cx.new(|cx| EditBox::new(shared, &session, (key, at), &asked, pictures, window, cx));
+        let Some((session, (at, asked))) = self.now.clone().zip(row.and_then(|row| Some((row.at.clone()?, row.asked.clone()?)))) else { return };
+        let shared = self.shared.clone();
+        let edit = cx.new(|cx| EditBox::new(shared, &session, at, &asked, window, cx));
         let watch = cx.subscribe_in(&edit, window, |this, _, Left(now), window, cx| this.edited(now.clone(), window, cx));
         self.put_away(cx);
         self.editing = Some((key, edit, watch));
@@ -276,6 +269,8 @@ mod tests {
     use super::*;
     use crate::ui::results::tests::session;
     use agentmind_desktop::BODY;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
 
     #[gpui_kit::test]
     fn an_edit_that_is_refused_or_left_is_not_lost(cx: &mut TestAppContext) {

@@ -1186,7 +1186,8 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
     if let Some(edit) = this.edit_of(row) {
-        return div().w_full().flex().justify_center().child(div().w_full().max_w(theme::MEASURE).pb(below).child(edit)).into_any_element();
+        let pictures = (row.pictures > 0).then(|| sent_pictures(&this.rich.files, &this.shared.backend, row.key, row.pictures, cx));
+        return div().w_full().flex().justify_center().child(v_flex().w_full().max_w(theme::MEASURE).pb(below).gap(theme::CLOSE).children(pictures).child(edit)).into_any_element();
     }
     let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = text_of(row, view, cx);
@@ -1403,6 +1404,7 @@ mod tests {
             worked: false,
             thought: None,
             ended: None,
+            id: None,
         }
     }
 

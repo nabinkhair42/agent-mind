@@ -856,10 +856,25 @@ impl App {
         self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
-    /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
-    pub fn fork(&self, agent: Agent, session: &str, task: &str) -> Reply<String> {
+    /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
+    /// session. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
+        if at.is_some() {
+            return Err("AgentMind cannot do this yet.".into());
+        }
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         self.agents.fork(&self.folders, &store, agent, session, task).map_err(|e| hide(&text(e)))
+    }
+
+    /// Sends `text` in place of the person's message `at`: that message, its answer and all later ones are gone from the
+    /// session. Returns the id of the session in which it goes on, which may be a new one.
+    pub fn edit(&self, _session: &str, _at: &str, _text: &str, _choice: &Choice) -> Reply<String> {
+        Err("AgentMind cannot do this yet.".into())
+    }
+
+    /// Why the messages of this session cannot be edited now, for a tooltip. None: they can.
+    pub fn keeps_messages(&self, _session: &str) -> Option<&'static str> {
+        Some("Not possible yet")
     }
 }
 

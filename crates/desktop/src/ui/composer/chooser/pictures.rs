@@ -8,7 +8,7 @@ use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::mention;
-use agentmind_desktop::pictures::{self, MOST, Sent, taken, with};
+use agentmind_desktop::pictures::{self, MOST, taken, with};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputContent, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
@@ -25,7 +25,6 @@ const SAID: Duration = Duration::from_secs(6);
 const SMALL: u32 = 240;
 /// The files of this computer are not on the others.
 const ONLY_HERE: &str = "Only works on this device";
-const GONE: &str = "A picture is no longer here";
 
 pub enum Source {
     Path(PathBuf),
@@ -132,7 +131,7 @@ impl Chooser {
                         }
                     }
                 }
-                if gone { this.tell(GONE, cx) } else { this.changed(cx) }
+                if gone { this.tell("A picture is no longer here", cx) } else { this.changed(cx) }
             });
         })
         .detach();
@@ -184,30 +183,6 @@ impl Chooser {
         self.pictures.adding.push(to.clone());
         cx.spawn_in(window, async move |this, cx| {
             let added = cx.background_spawn(async move { sources.into_iter().map(|source| add(&backend, source, folder.as_deref().map(Path::new))).collect::<Vec<_>>() }).await;
-            let _ = this.update_in(cx, |this, window, cx| this.added(added, to, window, cx));
-        })
-        .detach();
-    }
-
-    /// Puts copies of the pictures into the box that the person sent with this message.
-    pub fn add_sent(&mut self, message: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let (backend, from, to) = (self.shared.backend.clone(), self.shared.backend.clone(), self.session());
-        self.pictures.adding.push(to.clone());
-        cx.spawn_in(window, async move |this, cx| {
-            let copy = move |picture| {
-                let source = match picture {
-                    Sent::Bytes(bytes) => Source::Bytes(bytes),
-                    Sent::File(path) => Source::Path(path),
-                    Sent::Gone => return Err(GONE.into()),
-                };
-                // The transcript names the file, so it must be a picture to come in.
-                add(&backend, source, None).and_then(|added| if let Added::Picture(_) = added { Ok(added) } else { Err(GONE.into()) })
-            };
-            let added = cx.background_spawn(async move {
-                let sent = from.pictures(message).ok().flatten();
-                sent.map_or_else(|| vec![Err(GONE.into())], |sent| sent.into_iter().map(copy).collect::<Vec<_>>())
-            });
-            let added = added.await;
             let _ = this.update_in(cx, |this, window, cx| this.added(added, to, window, cx));
         })
         .detach();

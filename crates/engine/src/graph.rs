@@ -197,6 +197,8 @@ pub struct Message {
     pub thought: Option<Thought>,
     /// Set for the last thing an agent said in a turn.
     pub ended: Option<Ended>,
+    /// What `App::fork` and `App::edit` call `at`. None when the agent has no id for it, and for a teammate's session.
+    pub id: Option<String>,
 }
 
 /// All that an agent thought before one message.
@@ -777,7 +779,7 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     let mut messages = stmt
         .query_map(params![session, key], |r| {
             let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
-            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended };
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended, id: None };
             Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;
