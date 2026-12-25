@@ -2,7 +2,6 @@
 
 use crate::codex;
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
-use agentmind::ingest;
 use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -567,7 +566,7 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
     if SHELL_PATH.get().is_none() {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         // A shell that hangs is asked again next time; any other answer is kept.
-        match ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
+        match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
             Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
             out => {
                 let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));

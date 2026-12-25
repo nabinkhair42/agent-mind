@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-The owner's two Codex screenshots are in `.local/window/codex/` on their Mac, with a README about the tools beside them. Colors below were measured there.
+The owner's two Codex screenshots are in `.local/codex-screenshots/` on their Mac, with a README about the tools beside them. Colors below were measured there.
 
 - [x] **Text:** the base size is 16 today, which makes everything big and heavy. Conversation 14 with a line height of about 22; sidebar, board and side panel 13; quiet details and code 12 to 12.5. Regular weight, medium only for page titles, card titles and column names
 - [x] **Dark colors:** canvas `#181818`, also behind the side panel and changes; sidebar about `#1f2225`; selected row about `#313538`; composer `#343434`; cards and chips `#252525` to `#303030`; bubble about `#183e76`; sidebar titles `#d2d6d7`; labels `#909497`; lines `#252525` to `#2e2e2e`. Text keeps a contrast of 4.5:1, also the placeholder

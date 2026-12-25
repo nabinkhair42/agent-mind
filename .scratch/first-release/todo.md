@@ -15,14 +15,14 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | First invites that worked only on the same network | none, merged | Finished: in ten runs all 40 invites worked, 20 of them from another network. Before, 4 of 20 from another network did |
 | Test with many separate computers | none, merged | Finished: all cases pass, also a computer that slept for 20 minutes, a fifth of all packets lost, and the Mac beside the others. How to run them: `crates/engine/tests/many/README.md` |
 | Speed of a team of ten | none, merged | Finished. The first reading of 5,000 sessions takes 58 to 71 s, against 74 s before the work on speed |
-| Test between a Mac and a Windows PC | none, merged | Both programs are built again from `5ef08d2`, and all 24 trial runs passed with the `.exe` in Wine. Next: the owner does [the test](../../docs/first-team-test.md) on the real PC. One join test failed once under heavy load; `many-check` finds out whether it is a real fault |
+| Test between a Mac and a Windows PC | none, merged | The whole app now builds for Windows on the Mac, with its window. In Wine it starts, reads sessions, compiles its shaders and creates the window, but Wine on a Mac cannot show it. All 24 trial runs of the command passed with the `.exe` of `5ef08d2`. Next: the owner opens the app on the real PC and does [the test](../../docs/first-team-test.md). One join test failed once under heavy load; `many-check` finds out whether it is a real fault |
 | The window on Linux | none, merged | Builds, all tests pass and the pictures look right. The jump of 20 pixels in Sway comes from the UI kit and only with one special rule (issue 09). Left: a real Linux desktop, and a place for window buttons that a desktop puts at the left |
 | Prompt box: follow-ups for an offline computer | none, merged | Finished: the box takes a follow-up while the other computer is offline, and says what waits, until when, and why nobody can take it. The next step has its own row |
 | Prompt box, engine: files, sessions, commands, order of the queue | none, merged | Finished. Tried between the window and a made-up OpenCode server |
 | Prompt box, window, as in drawing A | none, merged | Finished: 17 faults found by a strict reader are corrected. Left: dragging rows and "Open VS Code" were not tried; the last row of a long `@` list is slightly cut |
 | Model and effort (issue 31) | none, merged | Finished for New task. In an open session both are only shown |
 | What the agent did in a conversation (issue 32) | none, merged | Finished: thoughts and steps open from one quiet line, also in sessions from before. They are read from the agent's transcript when somebody opens the line |
-| A package for the owner's Mac | none | Built from `d0a7db1`. The follow-ups are joined now, so the next one follows |
+| A package for the owner's Mac | none | Built with everything joined on 25 December, in `.local/builds/` beside the one for Windows. `check.sh` passed: the window shows after 0.3 s |
 | Search: each session once, at most three lines for each, and commands such as New task | none, merged | Left: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | none, merged | Left: one real try of Open in |
 | A card beside a session in the sidebar, as in Codex (issue 36) | none, merged | Finished, with "14 more projects" |
@@ -43,7 +43,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 
 ## Waits for the owner
 
-- The first test between the Mac and the Windows PC, about 20 minutes: [first-team-test.md](../../docs/first-team-test.md). The programs are in `.local/first-team-test/`
+- The first test between the Mac and the Windows PC, about 20 minutes: [first-team-test.md](../../docs/first-team-test.md). Both apps are in `.local/builds/`
 - A private GitHub repository (issue 08)
 - **One real prompt from the window to Claude Code.** Until now only stand-in agents were used. It needs the owner's yes, because it uses credit and reads real sessions on this Mac
 - Installing the mod in Claude Code, which changes its settings (issue 07)

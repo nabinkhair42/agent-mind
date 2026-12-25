@@ -1,0 +1,43 @@
+#!/bin/sh
+# Builds AgentMind for Windows on a Mac, without Microsoft's build tools, and puts it into a zip for a test.
+# The window library compiles its shaders with Microsoft's fxc.exe. A patched copy lets Windows do that when the app starts.
+# Usage: on-mac.sh <folder of llvm-mingw, from github.com/mstorsjo/llvm-mingw>
+set -eu
+mingw=$(cd "$1/bin" && pwd)
+cd "$(dirname "$0")/../.."
+target=${CARGO_TARGET_DIR:-$PWD/target}
+out=$target/windows
+triple=x86_64-pc-windows-gnullvm
+app=$out/AgentMind
+renderer=gpui_renderer_d3d11-0.3.0
+
+cargo fetch --locked --target "$triple"
+rm -rf "$out"
+mkdir -p "$out/bin" "$app"
+cp -R "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$renderer" "$out/"
+chmod -R u+w "$out/$renderer"
+patch -s -p1 -d "$out/$renderer" < packaging/windows/shaders-at-start.patch
+
+# Only this one tool on the PATH: the folder's clang would hide the one of the Mac.
+printf '#!/bin/sh\nexec "%s/x86_64-w64-mingw32-windres" "$@"\n' "$mingw" > "$out/bin/x86_64-w64-mingw32-windres"
+chmod +x "$out/bin/x86_64-w64-mingw32-windres"
+export PATH="$out/bin:$PATH"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$mingw/x86_64-w64-mingw32-clang"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static"
+export CC_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang"
+export CXX_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang++"
+export AR_x86_64_pc_windows_gnullvm="$mingw/llvm-ar"
+# The patch changes one entry of Cargo.lock, which goes back afterwards.
+cp Cargo.lock "$out/Cargo.lock"
+trap 'cp "$out/Cargo.lock" Cargo.lock' EXIT
+cargo build --release --target "$triple" -p agentmind-desktop -p agentmind-cli \
+    --config "patch.crates-io.gpui_renderer_d3d11.path=\"$out/$renderer\""
+
+cp "$target/$triple/release/agentmind-desktop.exe" "$target/$triple/release/agentmind.exe" "$app/"
+mkdir "$app/claude-mod"
+cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks "$app/claude-mod/"
+cp LICENSE packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
+version=$(cargo pkgid -p agentmind-desktop)
+zip=$out/AgentMind-${version##*[#@]}-x64.zip
+(cd "$out" && zip -qr -X "$zip" AgentMind)
+echo "$zip"

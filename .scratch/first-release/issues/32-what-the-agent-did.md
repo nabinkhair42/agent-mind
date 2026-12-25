@@ -14,7 +14,7 @@ The owner, on 25 December 2026: this part might need more rework, without a pict
 
 ## The two proposals
 
-Drawn on 25 December 2026, in `.local/lead/for-owner/` on the owner's Mac, 34 to 37.
+Drawn on 25 December 2026, in `.local/pictures/` on the owner's Mac, 34 to 37.
 
 - **A, one line (recommended):** "Worked for 4 min · 3 files +82 −27 · 1 commit". It opens to the steps in their order. A failed command is red and shows its last lines where it happened. While the agent works, one row says what runs now.
 - **B, a panel:** as on the board, sorted by kind: failed, changed, ran, committed, agents, looked at. Quicker to scan when open, but it loses the order and puts a box between every two messages.

@@ -1,0 +1,173 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-25 18:03:48
++++ b/Cargo.toml	2026-12-25 18:03:48
+@@ -105,6 +105,7 @@
+     "Win32_UI_WindowsAndMessaging",
+     "Win32_Graphics_Direct3D",
+     "Win32_Graphics_Direct3D11",
++    "Win32_Graphics_Direct3D_Fxc",
+     "Win32_Graphics_DirectComposition",
+     "Win32_Graphics_Dxgi_Common",
+ ]
+@@ -135,3 +136,5 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++[workspace]
+diff -ruN a/build.rs b/build.rs
+--- a/build.rs	2026-12-25 18:03:48
++++ b/build.rs	2026-12-25 18:03:48
+@@ -1,3 +1,4 @@
++#![allow(dead_code, unused_imports)]
+ #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
+ 
+ use std::{
+@@ -38,26 +39,6 @@
+     let targets_windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
+     if !targets_windows {
+         return;
+-    }
+-    let debug_assertions = env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+-
+-    if let Some(shaders_dir) = env::var_os("GPUI_SHADERS_DIR") {
+-        copy_precompiled_shaders(Path::new(&shaders_dir), &out_dir);
+-    } else {
+-        #[cfg(windows)]
+-        shader_compilation::compile_shaders(&out_dir, debug_assertions);
+-
+-        #[cfg(not(windows))]
+-        if debug_assertions {
+-            write_placeholder_shaders(&out_dir);
+-        } else {
+-            panic!(
+-                "Release builds for Windows compile shaders with fxc.exe, which only runs on Windows. \
+-                 Set GPUI_SHADERS_DIR to a directory containing the .cso files from gpui_renderer_d3d11's \
+-                 OUT_DIR in a Windows build."
+-            );
+-        }
+     }
+ }
+ 
+diff -ruN a/src/directx_renderer.rs b/src/directx_renderer.rs
+--- a/src/directx_renderer.rs	2026-12-25 18:03:48
++++ b/src/directx_renderer.rs	2026-12-25 18:03:48
+@@ -1788,48 +1788,78 @@
+         Fragment,
+     }
+ 
+-    macro_rules! compiled_shader {
+-        ($name:literal) => {
+-            include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".cso"))
++    /// Compiles with the d3dcompiler_47.dll of Windows on first use, so the build needs no fxc.exe.
++    pub(crate) fn shader_bytes(module: ShaderModule, stage: ShaderStage) -> Result<&'static [u8]> {
++        static COMPILED: [std::sync::OnceLock<Vec<u8>>; 16] = [const { std::sync::OnceLock::new() }; 16];
++        let place = &COMPILED[module as usize * 2 + stage as usize];
++        if let Some(bytes) = place.get() {
++            return Ok(bytes);
++        }
++        let bytes = compile(module, stage)?;
++        Ok(place.get_or_init(|| bytes))
++    }
++
++    fn compile(module: ShaderModule, stage: ShaderStage) -> Result<Vec<u8>> {
++        use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
++        use windows::core::PCSTR;
++        const SOURCE: &str = include_str!("shaders.hlsl");
++        let name = match module {
++            ShaderModule::Quad => "quad",
++            ShaderModule::OpaqueQuad => "opaque_quad",
++            ShaderModule::Shadow => "shadow",
++            ShaderModule::Underline => "underline",
++            ShaderModule::PathTile => "path_tile",
++            ShaderModule::MonochromeSprite => "monochrome_sprite",
++            ShaderModule::SubpixelSprite => "subpixel_sprite",
++            ShaderModule::PolychromeSprite => "polychrome_sprite",
+         };
++        let (suffix, profile) = match stage {
++            ShaderStage::Vertex => ("vertex", "vs_4_1\0"),
++            ShaderStage::Fragment => ("fragment", "ps_4_1\0"),
++        };
++        let entry = format!("{name}_{suffix}\0");
++        let (mut code, mut errors) = (None, None);
++        let done = unsafe {
++            D3DCompile(
++                SOURCE.as_ptr().cast(),
++                SOURCE.len(),
++                PCSTR::null(),
++                None,
++                None,
++                PCSTR(entry.as_ptr()),
++                PCSTR(profile.as_ptr()),
++                D3DCOMPILE_OPTIMIZATION_LEVEL3,
++                0,
++                &mut code,
++                Some(&mut errors),
++            )
++        };
++        let bytes = |blob: &windows::Win32::Graphics::Direct3D::ID3DBlob| unsafe {
++            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec()
++        };
++        if let Err(e) = done {
++            let said = errors.as_ref().map(|blob| String::from_utf8_lossy(&bytes(blob)).into_owned()).unwrap_or_default();
++            anyhow::bail!("{entry} did not compile: {e} {said}");
++        }
++        Ok(bytes(&code.ok_or_else(|| anyhow::anyhow!("{entry} gave no code"))?))
+     }
++}
+ 
+-    pub(crate) fn shader_bytes(module: ShaderModule, stage: ShaderStage) -> Result<&'static [u8]> {
+-        let bytes: &'static [u8] = match (module, stage) {
+-            (ShaderModule::Quad, ShaderStage::Vertex) => compiled_shader!("quad_vs"),
+-            (ShaderModule::Quad, ShaderStage::Fragment) => compiled_shader!("quad_ps"),
+-            (ShaderModule::OpaqueQuad, ShaderStage::Vertex) => compiled_shader!("opaque_quad_vs"),
+-            (ShaderModule::OpaqueQuad, ShaderStage::Fragment) => compiled_shader!("opaque_quad_ps"),
+-            (ShaderModule::Shadow, ShaderStage::Vertex) => compiled_shader!("shadow_vs"),
+-            (ShaderModule::Shadow, ShaderStage::Fragment) => compiled_shader!("shadow_ps"),
+-            (ShaderModule::Underline, ShaderStage::Vertex) => compiled_shader!("underline_vs"),
+-            (ShaderModule::Underline, ShaderStage::Fragment) => compiled_shader!("underline_ps"),
+-            (ShaderModule::PathTile, ShaderStage::Vertex) => compiled_shader!("path_tile_vs"),
+-            (ShaderModule::PathTile, ShaderStage::Fragment) => compiled_shader!("path_tile_ps"),
+-            (ShaderModule::MonochromeSprite, ShaderStage::Vertex) => {
+-                compiled_shader!("monochrome_sprite_vs")
++
++#[cfg(test)]
++mod tests {
++    use super::shader_resources::{ShaderModule::*, ShaderStage::*, shader_bytes};
++    #[test]
++    fn all_compile() {
++        let mut bad = Vec::new();
++        for module in [Quad, OpaqueQuad, Shadow, Underline, PathTile, MonochromeSprite, SubpixelSprite, PolychromeSprite] {
++            for stage in [Vertex, Fragment] {
++                match shader_bytes(module, stage) {
++                    Ok(b) => assert!(b.starts_with(b"DXBC") && b.as_ptr() == shader_bytes(module, stage).unwrap().as_ptr()),
++                    Err(e) => bad.push(format!("{module:?} {stage:?}: {e}")),
++                }
+             }
+-            (ShaderModule::MonochromeSprite, ShaderStage::Fragment) => {
+-                compiled_shader!("monochrome_sprite_ps")
+-            }
+-            (ShaderModule::SubpixelSprite, ShaderStage::Vertex) => {
+-                compiled_shader!("subpixel_sprite_vs")
+-            }
+-            (ShaderModule::SubpixelSprite, ShaderStage::Fragment) => {
+-                compiled_shader!("subpixel_sprite_ps")
+-            }
+-            (ShaderModule::PolychromeSprite, ShaderStage::Vertex) => {
+-                compiled_shader!("polychrome_sprite_vs")
+-            }
+-            (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
+-                compiled_shader!("polychrome_sprite_ps")
+-            }
+-        };
+-        // The build script emits empty placeholders when it cannot run fxc.exe.
+-        anyhow::ensure!(
+-            !bytes.is_empty(),
+-            "gpui_renderer_d3d11 was built without compiled shaders; see build.rs"
+-        );
+-        Ok(bytes)
++        }
++        assert!(bad.is_empty(), "{bad:#?}");
+     }
+ }

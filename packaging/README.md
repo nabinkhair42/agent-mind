@@ -7,10 +7,13 @@ These scripts turn the finished programs into something a person can install and
 | macOS | `packaging/macos/build.sh` | disk image with `AgentMind.app` |
 | Linux | `packaging/linux/build.sh` | `.deb` for Debian and Ubuntu |
 | Windows | `packaging/windows/build.ps1` | installer |
+| Windows, for a test, made on a Mac | `packaging/windows/on-mac.sh <folder of llvm-mingw>` | zip |
 
-Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. Each script must run on its own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4 and Inno Setup.
+Results go to the folder `macos`, `linux` or `windows` inside `target`, or inside `CARGO_TARGET_DIR` when that is set. The first three must run on their own system. The Linux script needs `dpkg-dev`, for `dpkg-shlibdeps`; the Windows script needs PowerShell 7.4 and Inno Setup.
 
 Before a release, and whenever `Cargo.lock` changes, run `packaging/licenses.sh`. It needs one tool: `cargo install cargo-about --locked --features cli`. It stops when a dependency brings a license that is not in `about.toml`.
+
+`on-mac.sh` needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) and none of Microsoft's build tools, so nobody has to accept their license. The window library compiles its shaders with one of those tools. `windows/shaders-at-start.patch` changes a copy of that library, so that Windows compiles them when the app starts. When `Cargo.lock` brings another version of `gpui_renderer_d3d11`, the script stops, and the patch needs a look.
 
 ## Where the command is
 
@@ -39,7 +42,7 @@ Two things only a person can check, because they need the window's close button 
 
 ## Status
 
-On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit d0a7db1 and `check.sh` passed on it: the window showed 2.4 seconds after launch on a very busy Mac (1.3 seconds the day before), and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. The Linux and Windows scripts were read, but have not run on their systems. There is no real signature.
+On 25 December 2026, on macOS 27.3 (Apple silicon), `build.sh` made the disk image from commit ab3d552 and `check.sh` passed on it: the window showed 0.3 seconds after launch, and Quit ended the app. Nobody has closed and reopened the window of the packaged app yet. `on-mac.sh` made the zip for Windows. In Wine, that app starts, compiles its shaders and creates its window, but Wine on a Mac cannot show it. `packaging/linux/build.sh` and `build.ps1` were read, but have not run on their systems. There is no real signature.
 
 ## Icon
 

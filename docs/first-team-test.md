@@ -2,7 +2,7 @@
 
 About 20 minutes, 10 of them for the firewall. It uses made-up sessions in a folder of its own. In these windows AgentMind finds neither your real sessions nor your agents.
 
-**Before you start**, delete the `team-test` folders of an earlier try. Then make a folder `team-test` in your user folder on both computers. Copy `agentmind.exe` into it on the PC (`C:\Users\<you>\team-test`), and `agentmind` on the Mac (`~/team-test`). Both files must come from the same build; the ones for this test were built from commit `5ef08d2`. Older ones do not fit them. The PC needs nothing else.
+**Before you start**, delete the `team-test` folders of an earlier try. Then make a folder `team-test` in your user folder on both computers. Copy the `agentmind` command of the app into it: on the PC `agentmind.exe` from the unpacked folder `AgentMind` (to `C:\Users\<you>\team-test`), on the Mac with `cp /Applications/AgentMind.app/Contents/MacOS/agentmind ~/team-test/`. Both apps must come from the same build. The PC needs nothing else.
 
 ## 1. In every window you open
 
@@ -65,7 +65,7 @@ The Mac keeps running in its first window. Both rows should work, because AgentM
 
 If `agentmind` is not in the list of row 8, write that down and go on with row 9. If Windows asks about the firewall again in row 8, choose **Cancel** and write that down too. At the end, set the network back to what it was.
 
-**Not in this test:** the button "Look for computers", which finds a computer on the same Wi-Fi without the long word. Only the app with a window has it, not these two programs. The firewall matters most there, so it gets a test of its own once the app runs on the PC.
+**Not in this test:** the button "Look for computers", which finds a computer on the same Wi-Fi without the long word. Only the app with a window has it, in Settings > Computers, not the command. The firewall matters most there.
 
 ## When something is different
 
