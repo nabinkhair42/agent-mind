@@ -343,12 +343,32 @@ fn mod_copy(data: &Path) -> Res<String> {
     Ok(folder.to_str().ok_or("AgentMind's folder has a name that Claude Code cannot read.")?.into())
 }
 
-/// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed. The
-/// session may also read the pictures that this person sends, which are outside of its folder. A teammate's may not.
-fn settings(data: &Path, text: &str) -> String {
+/// Where the `agentmind` command is: beside this program, in an app that is installed.
+fn program() -> PathBuf {
     let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
-    let program = beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into());
-    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } });
+    beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into())
+}
+
+/// The same as an agent on this computer writes it, in sh and in PowerShell alike. Git Bash on Windows would take each
+/// `\` away. In quotes PowerShell needs an `&` before it.
+pub fn in_shell() -> String {
+    let path = program().to_string_lossy().into_owned();
+    quoted(if cfg!(windows) { path.replace('\\', "/") } else { path })
+}
+
+fn quoted(path: String) -> String {
+    match () {
+        _ if path.chars().all(|c| c.is_alphanumeric() || "/._-:".contains(c)) => path,
+        // The two shells do not agree on how to write one.
+        _ if path.contains(|c: char| c == '\'' || c.is_control()) => "agentmind".into(),
+        _ => format!("'{path}'"),
+    }
+}
+
+/// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures that this person sends, which are
+/// outside of its folder. A teammate's may not.
+fn settings(data: &Path, text: &str) -> String {
+    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
     if !text.starts_with(NOT_TYPED) {
         settings["permissions"] = json!({ "allow": [reads(&pictures::folder(data).to_string_lossy())] });
     }
@@ -403,6 +423,13 @@ mod tests {
         let rules = |text: &str| serde_json::from_str::<Value>(&settings(Path::new("/data"), text)).unwrap()["permissions"]["allow"].take();
         assert_eq!(rules("Why?"), json!([reads(&pictures::folder(Path::new("/data")).to_string_lossy())]));
         assert_eq!(rules(&format!("{NOT_TYPED}Task from \"Ana")), Value::Null);
+    }
+
+    #[test]
+    fn an_agent_can_run_the_command_wherever_it_is() {
+        let quoted = |path: &str| quoted(path.into());
+        assert_eq!([quoted("/opt/agentmind"), quoted("C:/Müller/agentmind.exe")], ["/opt/agentmind", "C:/Müller/agentmind.exe"]);
+        assert_eq!([quoted("/My Apps/$x/agentmind"), quoted("/it's/agentmind")], ["'/My Apps/$x/agentmind'", "agentmind"]);
     }
 
     #[test]

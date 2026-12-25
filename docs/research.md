@@ -6,13 +6,14 @@ Two questions, looked up in December 2026 from each project's own pages: how age
 
 [A2A](https://github.com/a2aproject/A2A) (Agent2Agent) is the open protocol that Google started. Version 1.0 is released, and there is an [official Rust library](https://github.com/a2aproject/a2a-rs). It is made for agents of different companies that run on separate servers: they find each other, hand over long tasks, and keep their inner workings hidden. Its own guide says MCP connects an agent to tools, and A2A connects agents to each other.
 
-AgentMind uses three different connections:
+AgentMind uses four different connections:
 
 | Between | Today |
 |---|---|
 | Two computers in a team | Our own small messages over iroh, encrypted, without a server |
 | An agent and the knowledge graph | MCP |
 | AgentMind and a running agent | The agent's own supported route, see [Working with Claude Code and Codex](agents.md) |
+| One agent and another | Two commands, `agentmind ask` and `agentmind tell`: [decision 0012](adr/0012-ask-a-session.md) |
 
 **A2A does not replace these now.** It expects each agent to be a web service with an address, and none of our supported routes into Claude Code or Codex offers that. Its ideas fit well, though:
 

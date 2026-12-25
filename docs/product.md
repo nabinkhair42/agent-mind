@@ -105,6 +105,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
+| Ask such a session: the agent runs `agentmind ask <session> "<question>"`, and [a copy of that session answers](adr/0012-ask-a-session.md), which can change nothing and is saved nowhere. For Claude Code and Codex, here and on another computer of the team. Out of credit, without an answer in time or for another agent, the graph answers and says why | Built; tried with stand-in agents, and on macOS with Claude Code 2.1.352, Codex 0.178.0 and a stand-in model |
+| Give such a session work: the agent runs `agentmind tell <session> "<text>"`. It waits in that session's queue like a follow-up, says which session it is from, and a person can remove it. One session can do that ten times in an hour | Built; tried with stand-in agents only |
 | Send pictures and files, with a follow-up or a new task | Built for sessions on this computer. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
 | Send a picture to a session on another computer | Not built. The box says so |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
@@ -220,3 +222,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
 - [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)
+- [A copy of a session answers another agent, and the graph when no copy can](adr/0012-ask-a-session.md)

@@ -15,6 +15,8 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind scan                      update the graph once
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
+  agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
+  agentmind tell <session> <text>     give a session work, which waits in its queue
   agentmind mcp                       run as an MCP server for an agent
 
 The graph is stored in ~/.agentmind. Set AGENTMIND_HOME to change that.";
@@ -29,7 +31,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "mcp", "claude-follow", "claude-next", "claude-done", "claude-ended"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-next", "claude-done", "claude-ended"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -115,6 +117,23 @@ fn run() -> Res<()> {
             println!("{}", store.recent(arg(1), hours)?)
         }
         "search" => println!("{}", store.search(&words, "")?),
+        "ask" => {
+            let question = args.get(2..).unwrap_or_default().join(" ");
+            let id = format!("session:{}", arg(1).trim_start_matches("session:"));
+            let (node, ..) = store.about(&id)?.ok_or(messaging::UNKNOWN)?;
+            let answer = match store.owner(&node)? {
+                Some((computer, _, there)) => messaging::answer_there(&store, &computer, &there, &question),
+                None => messaging::answer(&store, node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),
+            };
+            print!("{}", messaging::answered(&store, &node, answer)?)
+        }
+        "tell" => {
+            // By these the commands of Claude Code and Codex know their session. Codex can have been started by the other.
+            let teller = ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"].into_iter().find_map(|name| std::env::var(name).ok());
+            let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let title = messaging::tell(&store, teller.as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
+            println!("This waits in the queue of \"{title}\", and goes when that session is free. Its person can remove it until then.");
+        }
         // The Claude Code plugin in crates/messaging/claude-mod calls these three, and the one above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {

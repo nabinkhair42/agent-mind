@@ -2,7 +2,7 @@
 
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
-use crate::{ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::steps::{Output, Step};
@@ -70,6 +70,9 @@ pub struct Live {
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
+    /// Its sessions answer questions. An older AgentMind would only hang up.
+    #[serde(default)]
+    pub answers: bool,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -169,6 +172,10 @@ pub trait Handler: Send + Sync + 'static {
     fn output(&self, _id: &str, _step: &str) -> Result<Option<Output>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// What a session of this computer says to a question of another session, or why it does not. Can take two minutes.
+    fn answer(&self, _session: &str, _question: &str) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// About a page of the messages of a session or a sub-agent, from one on.
     fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
         Err(NOT_ACCEPTED.into())
@@ -245,6 +252,8 @@ pub(crate) enum Ask {
     Steps { message: String },
     Work { id: String, from: String },
     Output { id: String, step: String },
+    /// Only for a computer that `answers`.
+    Question { session: String, text: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -388,6 +397,15 @@ impl Team {
         Ok(tokio::task::spawn_blocking(|| output.map(Output::checked)).await?)
     }
 
+    /// What a session there says to a question of a session here. Can take two minutes.
+    pub async fn ask_session(&self, computer: &str, session: &str, question: &str) -> Res<String> {
+        if !self.live(computer).await?.answers {
+            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            return Err(format!("{name} has an older AgentMind whose sessions answer no questions.").into());
+        }
+        self.ask(computer, &Ask::Question { session: session.into(), text: question.into() }).await
+    }
+
     /// About a page of the messages of a session or a sub-agent there, from one on.
     pub async fn work(&self, computer: &str, id: &str, from: &str) -> Res<Vec<Work>> {
         self.ask(computer, &Ask::Work { id: id.into(), from: from.into() }).await
@@ -523,7 +541,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
                 let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
                 (request, fate)
             });
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, ..handler.live() }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
@@ -555,6 +573,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::Steps { message } => serde_json::to_value(handler.steps(&message)?),
         Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
         Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
+        Ask::Question { session, text } => serde_json::to_value(handler.answer(&session, &text)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };
     let answer = answer.map_err(|e| e.to_string())?;
@@ -613,7 +632,8 @@ fn check(ask: &Ask) -> Res<()> {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
-        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } => return Err("The request is not valid.".into()),
+        Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
+        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -656,7 +676,7 @@ pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer
     let reply: Res<Result<T, String>> = async {
         let (mut tx, mut rx) = timeout(MESSAGE_WAIT, conn.open_bi()).await??;
         send(&mut tx, &clean(ask)?).await?;
-        receive(&mut rx, MAX_ANSWER, MESSAGE_WAIT).await
+        receive(&mut rx, MAX_ANSWER, if matches!(ask, Ask::Question { .. }) { ANSWER_WAIT } else { MESSAGE_WAIT }).await
     }
     .await;
     let name = &peer.name;

@@ -78,6 +78,15 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     assert!(says(&["team"]).1.contains("Studio Mac  last synced: never  no longer knows this computer: ask for a new invite"));
     assert!(says(&["remove", "Studio", "Mac"]).0);
     assert!(!says(&["remove", "Studio", "Mac"]).0 && !says(&["remove"]).0);
+    let tx = store.conn.transaction().unwrap();
+    agentmind::store::put_node(&tx, "session:@1/theirs", "session", "Fix the coupon", "", "2026-01-01T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+    let (done, told) = says(&["ask", "theirs", "What", "was", "wrong?"]);
+    assert!(done && told.contains("The session itself did not answer. It is on another computer, and AgentMind does not run here") && told.contains("Fix the coupon"), "{told}");
+    assert!(!says(&["tell", "theirs", "Look", "again"]).0, "that computer left the team");
+    for id in ["gone", "--help", ""] {
+        assert!(!says(&["ask", id, "What?"]).0 && !says(&["tell", id, "Go on"]).0, "{id}");
+    }
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(home).unwrap();
 }

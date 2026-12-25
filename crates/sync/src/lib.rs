@@ -46,6 +46,8 @@ const ALIVE: Duration = Duration::from_secs(7);
 /// For someone we do not know yet.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
+/// For the answer of a session. The other computer gives up after 100 seconds, see `ANSWER_TIME` in agentmind-messaging.
+const ANSWER_WAIT: Duration = Duration::from_secs(105);
 
 const MAX_SHORT: usize = 4 * 1024;
 /// The most characters a computer's name keeps.

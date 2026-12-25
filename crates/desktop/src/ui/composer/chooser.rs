@@ -295,10 +295,10 @@ impl Chooser {
         let name = names.find(|name| !taken(name)).unwrap_or_default();
         drafts.named.insert(name.clone(), Named::Session { id: session.id.clone(), about: None });
         drop(drafts);
-        let (backend, id, key) = (self.shared.backend.clone(), session.id.clone(), name.clone());
+        let (backend, id, key, here) = (self.shared.backend.clone(), session.id.clone(), name.clone(), !self.away());
         cx.spawn(async move |this, cx| {
             // Without an answer it is asked again when the text is sent, and an error is told there.
-            let Ok(says) = cx.background_spawn(async move { backend.mention(&id) }).await else { return };
+            let Ok(says) = cx.background_spawn(async move { backend.mention(&id, here) }).await else { return };
             let _ = this.update(cx, |this, cx| {
                 if let Some(Named::Session { about, .. }) = this.shared.drafts().named.get_mut(&key) {
                     *about = Some(says);

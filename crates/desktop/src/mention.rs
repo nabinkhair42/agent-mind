@@ -336,7 +336,10 @@ mod tests {
         assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`"), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
         let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
         let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
-        assert_eq!(told(&sent), "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)");
+        let shown = "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)";
+        assert_eq!(told(&sent), shown);
+        let ask = |id: &str| format!("{}\nOnly if you need more than that, ask the session: `'/My Apps/agentmind' ask session:{id} \"<your question>\"`. Only when the person asks you to hand work over to it: `'/My Apps/agentmind' tell session:{id} \"<the work>\"`.", quote(id));
+        assert_eq!(told(&format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", ask("x"), ask("y"))), shown);
     }
 
     #[test]
