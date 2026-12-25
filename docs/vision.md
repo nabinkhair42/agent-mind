@@ -16,9 +16,9 @@ AgentMind makes these agents a team. Think of colleagues in a company: a junior 
 | 2 | **It does not matter where a session began**: any terminal, an editor or its extension, or AgentMind | Built |
 | 3 | **The same session in both places.** What is typed in the terminal shows in AgentMind, and what is sent from AgentMind arrives in the terminal | Built where the agent has a supported way in. Antigravity, Kiro, Cursor and Copilot in a terminal can only be read |
 | 4 | **A follow-up runs on the computer of its session**, and waits in a queue while the session is busy | Built |
-| 5 | **One agent asks another**, only when it needs to know something. Nothing is sent around unasked, and work is never interrupted | In progress |
-| 6 | **One agent gives another a task**, and that one starts, or does it after its present work | In progress |
-| 7 | **When the asked session has no credit, the knowledge graph answers.** No local model takes part: the asking agent reads the graph | Built for reading the graph. That it answers by itself in place of the session is in progress |
+| 5 | **One agent asks another**, only when it needs to know something. Nothing is sent around unasked, and work is never interrupted | Built for Claude Code and Codex, with a [copy that answers](adr/0012-ask-a-session.md). Not tried with real sessions yet |
+| 6 | **One agent gives another a task**, and that one starts, or does it after its present work | Built. It waits in the queue of that session. Not tried with real sessions yet |
+| 7 | **When the asked session has no credit, the knowledge graph answers.** No local model takes part: the asking agent reads the graph | Built |
 | 8 | **The queue knows about credit.** Tasks wait until there is credit again and then go on by themselves | Built, where the agent names the time |
 | 9 | **Work goes on elsewhere when credit ends**: the same session under another account that the person signed in to, or another agent, without explaining again | In progress |
 | 10 | **Independent of account and maker.** Two people with two accounts work in one shared team | Built |
@@ -44,4 +44,4 @@ AgentMind makes these agents a team. Think of colleagues in a company: a junior 
 ## Where the code differs today
 
 - **Teammates and finished sessions.** A teammate's follow-up starts a finished session only where AgentMind knows that it has no full access. The vision asks for no permissions at all; this limit protects the computer of the other person, and the owner has not decided on it yet.
-- **Asking does not wait.** The first idea was that a question waits until the busy session is done. A read-only copy of the session can answer at once and disturbs nothing, so that way is being built.
+- **Asking does not wait.** The first idea was that a question waits until the busy session is done. A read-only copy of the session answers at once and disturbs nothing ([decision 0012](adr/0012-ask-a-session.md)). Work that one session gives another does wait.

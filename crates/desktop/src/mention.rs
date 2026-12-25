@@ -157,6 +157,12 @@ pub fn mentions<'a, T>(text: &str, known: &'a BTreeMap<String, T>) -> Vec<(Range
 /// The address of a session in the Markdown of a message.
 pub const SESSION: &str = "session:";
 
+/// A sent text without the quotes below it, which tell the agent about the sessions that it names.
+pub fn sentence(text: &str) -> &str {
+    let end = text.find(&format!("\n{QUOTED}")).map(|at| text[..at].rfind("\n\n").unwrap_or(at));
+    &text[..end.unwrap_or(text.len())]
+}
+
 /// A sent text as the window shows it, in Markdown: the files and sessions that it names stand out as in the box, and the
 /// quotes below it, which tell the agent about those sessions, are left out.
 pub fn told(text: &str) -> String {
@@ -330,7 +336,10 @@ mod tests {
         assert_eq!(told("```\n@src/a.rs\n\nx\n```\n`@b.rs`"), "```\n@src/a.rs\n\nx\n```  \n`@b.rs`");
         let quote = |id: &str| format!("{QUOTED} More:\n> session: session:{id}\n> title: a\n\nb");
         let sent = format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", quote("x"), quote("y"));
-        assert_eq!(told(&sent), "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)");
+        let shown = "As in [Fix \\*it\\*](<session:session:x>) and [Cart](<session:session:y>)";
+        assert_eq!(told(&sent), shown);
+        let ask = |id: &str| format!("{}\nOnly if you need more than that, ask the session: `'/My Apps/agentmind' ask session:{id} \"<your question>\"`. Only when the person asks you to hand work over to it: `'/My Apps/agentmind' tell session:{id} \"<the work>\"`.", quote(id));
+        assert_eq!(told(&format!("As in @\"Fix *it*\" and @Cart\n\n@\"Fix *it*\"\n{}\n\n@Cart\n{}", ask("x"), ask("y"))), shown);
     }
 
     #[test]

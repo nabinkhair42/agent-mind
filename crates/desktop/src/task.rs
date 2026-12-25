@@ -28,13 +28,17 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
 
 /// Whether a new session can go on from this one: where that is certain to work, and on this computer.
 pub fn forks(session: &Session) -> bool {
-    session.computer.is_none()
-        && match session.agent {
-            Some(Agent::Claude | Agent::Codex) => true,
-            // Its background server makes the copy, and an open session shows that it runs.
-            Some(Agent::OpenCode) => session.state != State::Finished,
-            _ => false,
-        }
+    session.computer.is_none() && can_fork(session)
+}
+
+/// The same on the session's own computer.
+pub fn can_fork(session: &Session) -> bool {
+    match session.agent {
+        Some(Agent::Claude | Agent::Codex) => true,
+        // Its background server makes the copy, and an open session shows that it runs.
+        Some(Agent::OpenCode) => session.state != State::Finished,
+        _ => false,
+    }
 }
 
 /// The session that the next task goes on from. None for a plain task.

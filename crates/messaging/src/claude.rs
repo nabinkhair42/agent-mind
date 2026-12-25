@@ -14,6 +14,7 @@ use agentmind::ingest;
 use agentmind::models::Choice;
 use agentmind::{attached, pictures};
 use agentmind::store::{Store, held};
+use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -177,7 +178,9 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
         "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
         mode => mode,
     };
-    let (with_mod, chosen) = (with_mod(data, sender)?, claude_choice(choice));
+    // What another session here wrote gives no right to read what a person sent: nothing is from "".
+    let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
+    let (with_mod, chosen) = (with_mod(data, reader)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
         Some(_) if !chosen.is_empty() => return Err(KEEPS_MODEL.into()),
@@ -342,13 +345,32 @@ fn mod_copy(data: &Path) -> Res<String> {
     Ok(folder.to_str().ok_or("AgentMind's folder has a name that Claude Code cannot read.")?.into())
 }
 
-/// Tells the copy of the mod where the `agentmind` command is: beside this program, in an app that is installed. The
-/// session may also read the pictures and files that go with messages, which are outside of its folder. One that a teammate
-/// starts reads only what the same one sent.
-fn settings(data: &Path, sender: Option<&str>) -> String {
+/// Where the `agentmind` command is: beside this program, in an app that is installed.
+fn program() -> PathBuf {
     let beside = std::env::current_exe().map(|me| me.with_file_name(format!("agentmind{}", std::env::consts::EXE_SUFFIX)));
-    let program = beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into());
-    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program.to_string_lossy() } } } });
+    beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into())
+}
+
+/// The same as an agent on this computer writes it, in sh and in PowerShell alike. Git Bash on Windows would take each
+/// `\` away. In quotes PowerShell needs an `&` before it.
+pub fn in_shell() -> String {
+    let path = program().to_string_lossy().into_owned();
+    quoted(if cfg!(windows) { path.replace('\\', "/") } else { path })
+}
+
+fn quoted(path: String) -> String {
+    match () {
+        _ if path.chars().all(|c| c.is_alphanumeric() || "/._-:".contains(c)) => path,
+        // The two shells do not agree on how to write one.
+        _ if path.contains(|c: char| c == '\'' || c.is_control()) => "agentmind".into(),
+        _ => format!("'{path}'"),
+    }
+}
+
+/// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures and files that go with
+/// messages, which are outside of its folder. One that a teammate starts reads only what the same one sent.
+fn settings(data: &Path, sender: Option<&str>) -> String {
+    let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
     let folders = [pictures::folder(data), attached::folder(data)].map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
     settings["permissions"] = json!({ "allow": folders.map(|folder| reads(&folder.to_string_lossy())) });
     settings.to_string()
@@ -403,6 +425,13 @@ mod tests {
         assert_eq!(rules(None), json!(["Read(//data/pictures/**)", "Read(//data/files/**)"]));
         let ana = "00112233445566778899aabbccddeeff";
         assert_eq!(rules(Some(&format!("{ana}0011"))), json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")]));
+    }
+
+    #[test]
+    fn an_agent_can_run_the_command_wherever_it_is() {
+        let quoted = |path: &str| quoted(path.into());
+        assert_eq!([quoted("/opt/agentmind"), quoted("C:/Müller/agentmind.exe")], ["/opt/agentmind", "C:/Müller/agentmind.exe"]);
+        assert_eq!([quoted("/My Apps/$x/agentmind"), quoted("/it's/agentmind")], ["'/My Apps/$x/agentmind'", "agentmind"]);
     }
 
     #[test]

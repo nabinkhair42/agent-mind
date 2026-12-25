@@ -10,7 +10,7 @@ mod usage;
 use super::session_menu::Asked;
 use super::sidebar::Go;
 use super::parts::{self, Toast, Tone};
-use super::{Shared, folded, header, in_bar, panel};
+use super::{Shared, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
@@ -18,7 +18,7 @@ use archived::Archived;
 use computers::Computers;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use import::Imports;
@@ -146,16 +146,6 @@ impl Settings {
     }
 }
 
-impl Settings {
-    /// The way around Settings when the sidebar is not there to show it.
-    fn ways(&self, cx: &mut Context<Self>) -> Div {
-        let way = |button: Button, go: Go, cx: &mut Context<Self>| in_bar(button.on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone()))));
-        let back = parts::icon("back", IconName::ArrowLeft, "Back to app");
-        let pages = Page::ALL.map(|page| way(parts::quiet(page.name(), page.name()).selected(page == self.page), Go::Settings(page), cx));
-        h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
-    }
-}
-
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scrolling = |view: AnyElement| {
@@ -172,9 +162,8 @@ impl Render for Settings {
             // It can be long, so it is a list, which scrolls by itself.
             View::Archived(view) => view.clone().into_any_element(),
         };
-        let ways = if folded(&self.shared, window) { self.ways(cx) } else { div() };
         let page = v_flex().id("settings-page").track_focus(&self.focus).size_full().text_size(theme::BODY);
-        page.child(header(ways, &self.shared, window, cx)).child(div().flex_1().min_h_0().child(view))
+        page.child(header(div(), &self.shared, window, cx)).child(div().flex_1().min_h_0().child(view))
     }
 }
 
@@ -209,7 +198,7 @@ fn on_tray(cx: &App) -> Div {
 
 /// The top of a tray: the name of its group, and at the right its state or a control.
 fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
-    on_tray(cx).min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().child(name)).children(state)
+    on_tray(cx).min_h(theme::NAV_ROW).pb(theme::TIGHT).child(div().flex_1().min_w_0().overflow_hidden().child(name)).children(state)
 }
 
 /// What it is and its present state, and one control.

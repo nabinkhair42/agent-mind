@@ -3,7 +3,7 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
-use super::files::ShowChanged;
+use super::files::{Files, ShowChanged, ShowFile};
 use super::icons::{self, mark};
 use super::links::Rich;
 use super::marks::Marks;
@@ -12,6 +12,7 @@ use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
 use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, note};
+use crate::files_view::FilesView;
 use crate::theme;
 use agentmind_desktop::app::{Detail, Link};
 use agentmind_desktop::graph::{Hit, Session, State};
@@ -30,6 +31,7 @@ use std::time::Duration;
 enum Tab {
     Changes,
     Commits,
+    Files,
     Agents,
 }
 
@@ -53,6 +55,7 @@ pub struct SessionView {
     composer: Entity<Composer>,
     changes: Entity<Changes>,
     commits: Entity<Commits>,
+    files: Entity<FilesView>,
     agents: Entity<Agents>,
     panes: Entity<ResizableState>,
     /// In a narrow window: the changes are shown and not the conversation.
@@ -77,6 +80,8 @@ impl SessionView {
         let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
         let of_agent = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
+        let files = cx.new(|cx| FilesView::new(shared.clone(), transcript.clone(), window, cx));
+        let of_file = files.read(cx).rich.files.clone();
         let keep = |this: &mut Self, _: Entity<Changes>, arranged: &Arranged, cx: &mut Context<Self>| {
             this.shared.keep_layout(|layout| (layout.side_by_side, layout.wrap, layout.file_list) = (arranged.side_by_side, arranged.wrap, arranged.file_list), cx)
         };
@@ -98,6 +103,8 @@ impl SessionView {
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
+            cx.subscribe_in(&rich.files, window, Self::read_file),
+            cx.subscribe_in(&of_file, window, Self::read_file),
             // Files can change without the session saying so, for example in the person's editor.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -130,6 +137,7 @@ impl SessionView {
             composer,
             changes,
             commits,
+            files,
             agents,
             panes: cx.new(|_| ResizableState::default()),
             on_changes: false,
@@ -146,6 +154,14 @@ impl SessionView {
         }
         self.tab = Tab::Changes;
         self.changes.update(cx, |changes, cx| changes.show_file(path.into(), window, cx));
+        cx.notify();
+    }
+
+    /// A file below the folder that the session did not change.
+    fn read_file(&mut self, _: &Entity<Files>, ShowFile { path, line }: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Files;
+        self.files.update(cx, |files, cx| files.open(path.clone(), *line, window, cx));
+        if self.changes_seen(window) { self.show_changes(window, cx) } else { self.toggle_changes(window, cx) }
         cx.notify();
     }
 
@@ -181,6 +197,7 @@ impl SessionView {
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         let folder = session.folder.clone().filter(|_| session.state != State::Elsewhere);
+        self.files.update(cx, |files, cx| files.show(folder.clone(), window, cx));
         self.rich.files.update(cx, |files, cx| files.open(folder, session.computer.clone(), cx));
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
@@ -290,6 +307,9 @@ impl SessionView {
     /// Git is only asked while somebody looks at the answer.
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.unread = !self.changes_seen(window);
+        if self.tab == Tab::Files && !self.unread {
+            self.files.update(cx, |files, cx| files.refresh(window, cx));
+        }
         let Some(detail) = self.detail.as_ref().filter(|_| !self.unread) else { return };
         let place = match self.session.state {
             State::Elsewhere => {
@@ -387,8 +407,10 @@ impl SessionView {
     /// Gives the panel the whole width, and back.
     fn widen(&self, cx: &mut Context<Self>) -> Button {
         let (icon, words) = if self.whole { (IconName::Minimize, "Show the conversation too") } else { (IconName::Maximize, "Use the whole width") };
-        parts::icon("widen", icon, words).flex_none().on_click(cx.listener(|this, _, _, cx| {
+        parts::icon("widen", icon, words).flex_none().on_click(cx.listener(|this, _, window, cx| {
             this.whole ^= true;
+            // The prompt box may have the focus, and out of sight it would swallow every key.
+            this.focus(window, cx);
             cx.notify();
         }))
     }
@@ -463,7 +485,7 @@ impl SessionView {
 
     /// The tabs of the panel, and at the end the buttons that widen and close it.
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let tab = |tab: Tab, name: &'static str, count: usize, cx: &mut Context<Self>| {
+        let tab = |tab: Tab, name: &'static str, icon: assets::IconName, count: usize, cx: &mut Context<Self>| {
             let (here, theme) = (self.tab == tab, cx.theme());
             let quiet = theme.muted_foreground;
             let button = Button::new(name)
@@ -479,6 +501,7 @@ impl SessionView {
                     h_flex()
                         .gap(px(6.))
                         .text_size(theme::BODY)
+                        .child(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet))
                         .child(div().when(!here, |d| d.text_color(quiet)).child(name))
                         .when(count > 0, |d| d.child(div().text_color(quiet).font_features(theme::numbers()).child(words::number(count)))),
                 )
@@ -487,14 +510,18 @@ impl SessionView {
                         // A second click leaves the commit or the agent that is open.
                         match tab {
                             Tab::Commits => this.commits.update(cx, |commits, cx| commits.close(window, cx)),
+                            Tab::Files => this.files.update(cx, |files, cx| files.browse(window, cx)),
                             Tab::Agents => this.agents.update(cx, |agents, cx| agents.close(window, cx)),
                             Tab::Changes => {}
                         }
                     }
-                    this.tab = tab;
+                    if std::mem::replace(&mut this.tab, tab) != tab && tab == Tab::Files {
+                        this.show_changes(window, cx);
+                    }
                     // The arrow keys work in a list at once.
                     match tab {
                         Tab::Commits => this.commits.focus_handle(cx).focus(window, cx),
+                        Tab::Files => this.files.focus_handle(cx).focus(window, cx),
                         Tab::Agents => this.agents.focus_handle(cx).focus(window, cx),
                         Tab::Changes => {}
                     }
@@ -505,12 +532,14 @@ impl SessionView {
         let tabs = h_flex()
             .id("tabs")
             .role(Role::TabList)
-            .aria_label("Changes, commits and agents")
+            .aria_label("Changes, commits, files and agents")
             .gap(theme::TIGHT)
-            .child(tab(Tab::Changes, "Changes", self.changes.read(cx).count(), cx))
-            .child(tab(Tab::Commits, "Commits", self.commits.read(cx).count(), cx))
+            .child(tab(Tab::Changes, "Changes", assets::IconName::FileDiff, self.changes.read(cx).count(), cx))
+            .child(tab(Tab::Commits, "Commits", assets::IconName::GitCommitHorizontal, self.commits.read(cx).count(), cx))
+            // The files of another computer are not here.
+            .children(self.files.read(cx).here().then(|| tab(Tab::Files, "Files", assets::IconName::Folder, 0, cx)))
             // Only for a session that has any, or may have some while older ones are still read.
-            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", count, cx)));
+            .children(self.agents.read(cx).count().map(|count| tab(Tab::Agents, "Agents", assets::IconName::Bot, count, cx)));
         h_flex()
             .gap(theme::TIGHT)
             // The space around the tabs is for the focus ring.
@@ -519,7 +548,7 @@ impl SessionView {
             .child(in_bar(self.toggle(window, cx)))
     }
 
-    /// The changes, the commits and the agents, each behind a tab.
+    /// The changes, the commits, the files and the agents, each behind a tab.
     fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
@@ -534,6 +563,7 @@ impl SessionView {
             }
             (Tab::Changes, _) => still(&self.changes, window),
             (Tab::Commits, _) => still(&self.commits, window),
+            (Tab::Files, _) => still(&self.files, window),
             (Tab::Agents, _) => still(&self.agents, window),
         };
         // The page header ends with a line here too, where it goes over the panel.
@@ -577,7 +607,7 @@ impl Render for SessionView {
             // The window became wide enough for them.
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }
-        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx), self.agents.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
+        if !seen && [self.changes.focus_handle(cx), self.commits.focus_handle(cx), self.files.focus_handle(cx), self.agents.focus_handle(cx)].iter().any(|handle| handle.is_focused(window)) {
             // The window became too narrow for the panel. Without a focus on the page no key would work.
             cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }

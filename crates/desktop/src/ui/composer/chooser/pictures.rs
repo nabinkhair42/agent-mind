@@ -3,9 +3,10 @@
 
 use super::{Chooser, Target, token};
 use crate::theme;
-use crate::ui::files::{LONGEST, enlarge};
+use crate::ui::files::enlarge;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
+use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::mention;
 use agentmind_desktop::pictures::{self, MOST, taken, with};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -136,7 +137,7 @@ impl Chooser {
     }
 
     /// Whether the text goes to another computer.
-    pub(super) fn away(&self) -> bool {
+    pub fn away(&self) -> bool {
         match &self.target {
             Some(Target::Session { computer, .. }) => computer.is_some(),
             Some(Target::Task { computer, .. }) => computer != agentmind_desktop::app::HERE,
@@ -377,7 +378,7 @@ mod tests {
         let png = png.into_inner();
         let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: root.join("data"), ..Default::default() }).unwrap());
         // `saving` keeps the drafts of this test out of the person's own folder.
-        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
+        let shared = Shared { backend, drafts: Default::default(), saving: Rc::new(Cell::new(true)), busy: Rc::default(), layout: Rc::default(), listed: Rc::default(), name: Rc::default(), last: Rc::default(), sessions: Rc::default(), kept: Default::default(), updates: cx.new(|cx| Updates::new(Rc::default(), cx)) };
         cx.update(gpui_kit::init);
         let of = |id: &str, computer: Option<&str>| Target::Session { id: id.into(), agent: "Claude Code", project: "shop".into(), folder: shop.to_str().map(Into::into), computer: computer.map(Into::into) };
         let (chooser, cx) = cx.add_window_view(|window, cx| {

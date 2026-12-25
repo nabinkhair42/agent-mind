@@ -20,11 +20,15 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{JoinHandle, block_in_place};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// Between two looks for questions of the sessions here.
+const ASKED: Duration = Duration::from_secs(1);
+/// So many sessions here answer other computers at the same time. Each is an agent that starts and spends credit.
+const ANSWERING: usize = 2;
 
 pub struct Others {
     network: Network,
@@ -55,7 +59,7 @@ impl Others {
         woken: &Receiver<()>,
     ) -> Res<()> {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
-        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default() };
+        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default(), answering: Semaphore::new(ANSWERING) };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());
         let news = team.changes();
@@ -65,18 +69,19 @@ impl Others {
         self.started.notify_all();
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
         let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
+        let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
         let end = loop {
             if !wait(woken, PAUSE) {
                 break Ok(());
             }
-            if syncing.is_finished() || watching.is_finished() || sending.is_finished() {
+            if syncing.is_finished() || watching.is_finished() || sending.is_finished() || asking.is_finished() {
                 break Err("the connection to the team ended".into());
             }
         };
         *held(&self.running) = None;
         let _ = runtime.block_on(async { timeout(WAIT, team.close()).await });
         // One that is busy with the graph would go on after the runtime is gone, and panic at its next pause.
-        for task in [syncing, watching, sending] {
+        for task in [syncing, watching, sending, asking] {
             task.abort();
             let _ = runtime.block_on(task);
         }
@@ -133,6 +138,30 @@ impl Others {
         }
     }
 
+    /// Has the sessions of other computers answer what `agentmind ask` wrote down here.
+    async fn ask_all(self: Arc<Self>, team: Arc<Team>, store: Store) {
+        let store = Arc::new(Mutex::new(store));
+        loop {
+            let asked = block_in_place(|| messaging::questions(&held(&store)).map_err(text));
+            for asked in asked.unwrap_or_else(|e| {
+                eprintln!("agentmind: the questions for other computers cannot be read: {e}");
+                Vec::new()
+            }) {
+                let (others, team, store) = (self.clone(), team.clone(), store.clone());
+                tokio::spawn(async move {
+                    let answer = match others.apart(&asked.computer) {
+                        Some(why) => Err(why),
+                        None => team.ask_session(&asked.computer, &asked.session, &asked.text).await.map_err(text),
+                    };
+                    if let Err(e) = block_in_place(|| messaging::told(&held(&store), asked.id, answer).map_err(text)) {
+                        eprintln!("agentmind: the answer of another computer was not saved: {e}");
+                    }
+                });
+            }
+            sleep(ASKED).await;
+        }
+    }
+
     /// Tells that a follow-up for another computer was written.
     pub fn post(&self) {
         self.post.notify_one();
@@ -182,13 +211,16 @@ impl Others {
         }
     }
 
-    /// Asks one computer, but not when it is known to be offline, because finding that out again takes long, nor when a
-    /// person ended the connection.
+    /// Why nobody can ask a computer now: it is known to be offline, and finding that out again takes long, or a person
+    /// ended the connection.
+    fn apart(&self, computer: &str) -> Option<String> {
+        let near = self.near().into_iter().find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart()))?;
+        Some(near.link.problem(&near.peer.name).unwrap_or_default())
+    }
+
+    /// Asks one computer, but not when it is `apart`.
     pub fn ask<T>(&self, computer: &str, ask: impl AsyncFnOnce(&Arc<Team>) -> sync::Res<T>) -> Reply<T> {
-        if let Some(near) = self.near().iter().find(|near| near.peer.id == computer && (near.link == Link::Offline || near.link.apart())) {
-            return Err(near.link.problem(&near.peer.name).unwrap_or_default());
-        }
-        self.with(ask)
+        self.apart(computer).map_or_else(|| self.with(ask), Err)
     }
 
     /// Has a computer tell what one of its agents does. `id` is the one it has there. None while team sync does not run.
@@ -325,6 +357,7 @@ struct Here {
     store: Arc<Mutex<Store>>,
     agents: Arc<Agents>,
     offer: Mutex<Option<Offer>>,
+    answering: Semaphore,
 }
 
 /// Where a new task could start and with which agents, as it was after the last change of this computer's own rows.
@@ -434,6 +467,12 @@ impl Handler for Here {
             record(&store.conn, id).map_err(text)?
         };
         record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn answer(&self, session: &str, question: &str) -> Reply<String> {
+        let _place = self.answering.try_acquire().map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
+        // Its own connection, because the agent can take long.
+        messaging::answer(&Store::open(&self.folders.graph()).map_err(text)?, session, question, messaging::ANSWER_TIME)
     }
 
     fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {

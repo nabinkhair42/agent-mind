@@ -104,8 +104,8 @@ impl Imports {
         let mut rows: Vec<AnyElement> = Vec::new();
         for agent in here {
             let about = div().flex_none().text_color(quiet).font_features(theme::numbers()).child(imported(agent, now()));
-            let name = h_flex().flex_1().min_w_0().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent));
-            rows.push(h_flex().min_h(theme::NAV_ROW).py(theme::CLOSE).gap(theme::WIDE).child(name).child(about).into_any_element());
+            let name = h_flex().flex_1().min_w(theme::SETTING).gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent));
+            rows.push(h_flex().flex_wrap().min_h(theme::NAV_ROW).py(theme::CLOSE).gap_x(theme::WIDE).gap_y(theme::TIGHT).child(name).child(about).into_any_element());
         }
         if !others.is_empty() {
             let others = others.iter().map(|agent| h_flex().gap(theme::CLOSE).child(mark(Some(agent.agent), cx)).child(name(agent.agent)));

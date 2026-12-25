@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod changes_view;
+mod files_view;
 mod theme;
 mod ui;
 
@@ -100,6 +101,7 @@ impl Main {
             saving: Rc::default(),
             busy: Rc::default(),
             layout,
+            listed: Rc::default(),
             // Outside the window, so what was typed is still there when it opens again.
             last: Rc::new(RefCell::new(LastTask::load())),
             name: Rc::default(),

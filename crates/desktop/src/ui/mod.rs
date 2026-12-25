@@ -6,10 +6,10 @@ mod board;
 mod command;
 mod commits;
 mod composer;
-mod files;
+pub mod files;
 pub mod folder;
 mod icons;
-mod links;
+pub mod links;
 mod live;
 mod marks;
 pub mod menu;
@@ -26,7 +26,7 @@ mod session_view;
 mod settings;
 mod shell;
 mod sidebar;
-mod transcript;
+pub mod transcript;
 pub mod updates;
 
 pub use icons::Icons;
@@ -105,6 +105,8 @@ pub struct Shared {
     /// Since when each session works.
     pub busy: Rc<RefCell<Working>>,
     pub layout: Rc<Cell<Layout>>,
+    /// While Settings are open: whether their list stands beside the page. It does in every window, until the person hides it.
+    pub listed: Rc<Cell<Option<bool>>>,
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
     /// The last choices on the New task page.
@@ -168,7 +170,7 @@ pub struct OpenSession {
 
 /// The page has the whole window, because the person chose so or because the window is narrow.
 fn folded(shared: &Shared, window: &Window) -> bool {
-    window.viewport_size().width < theme::ROOMY || !shared.layout.get().sidebar_open
+    !shared.listed.get().unwrap_or(window.viewport_size().width >= theme::ROOMY && shared.layout.get().sidebar_open)
 }
 
 /// Where the sidebar's button starts, after the window's buttons when they are at the left. It is the same whether the sidebar is open or not.

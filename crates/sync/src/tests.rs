@@ -52,7 +52,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, switches: true, tells_steps: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, tells_steps: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -1697,6 +1697,9 @@ impl Handler for Tells {
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
         Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
     }
+    fn answer(&self, session: &str, question: &str) -> Result<String, String> {
+        if session == "s" { Ok(format!("password=zebrafish1 {question}")) } else { Err("It is out of credit.".into()) }
+    }
 }
 
 fn ran(what: &str) -> agentmind::steps::Step {
@@ -1749,7 +1752,11 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     let output = c.output(&a.id(), "session:s", "t1").await.unwrap().unwrap();
     assert_eq!((output.asked.as_str(), output.text.as_deref(), output.cut), ("session:s t1", Some("password=[secret removed: password]"), 3));
     assert!(c.steps(&a.id(), &"x".repeat(MAX_ANSWER / 1000)).await.unwrap_err().to_string().contains("not valid"));
-    assert!(!serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap().tells_steps);
+    let older = serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
+    assert!(!older.tells_steps && !older.answers);
+    assert_eq!(c.ask_session(&a.id(), "s", "Why?").await.unwrap(), "password=[secret removed: password] Why?");
+    assert_eq!(c.ask_session(&a.id(), "t", "Why?").await.unwrap_err().to_string(), "ana: It is out of credit.");
+    assert!(c.ask_session(&a.id(), "s", &"x".repeat(MAX_TEXT + 1)).await.unwrap_err().to_string().contains("not valid"));
 
     a.remove(&c.id()).await.unwrap();
     assert!(timeout(Duration::from_secs(5), page).await.expect("a removal ends it at once").unwrap().is_err());

@@ -183,6 +183,11 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
     Ok(named.take(LIST_FILES).take_while(|path| { room = room.saturating_sub(path.len() + 3); room > 0 }).collect())
 }
 
+/// Whether `files` probably left some out, because there are too many.
+pub fn is_full(files: &[String]) -> bool {
+    files.len() >= LIST_FILES || files.iter().map(|path| path.len() + 3).sum::<usize>() + 1024 > NAME_BYTES
+}
+
 /// What lies in a folder without git, the nearest first. Follows no links and leaves out hidden folders.
 fn walk(folder: &Path) -> Vec<String> {
     let begun = Instant::now();
@@ -800,6 +805,24 @@ fn measure(path: &Path) -> io::Result<(u32, bool)> {
         lines += buf[..n].iter().filter(|b| **b == b'\n').count() as u32;
         last = buf[n - 1];
     }
+}
+
+/// A whole file as a diff in which every line stayed the same, so that it is cut and made visible like one. None when it
+/// is binary, judged the way git does.
+pub fn whole(file: &[u8]) -> Option<Diff> {
+    if file[..file.len().min(8000)].contains(&0) {
+        return None;
+    }
+    let lines = || file.split_inclusive(|b| *b == b'\n');
+    let count = lines().count();
+    let mut out = format!("@@ -1,{count} +1,{count} @@\n").into_bytes();
+    lines().for_each(|line| out.extend([b" ", line].concat()));
+    if !file.ends_with(b"\n") {
+        // The last line ends like the one before it, or a file from Windows would seem to mix its line endings.
+        let windows = lines().rev().nth(1).is_some_and(|line| line.ends_with(b"\r\n"));
+        out.extend(if windows { &b"\r\n"[..] } else { b"\n" });
+    }
+    Some(parse_diff(&Out { out, ..Out::default() }, false))
 }
 
 /// Reads `git diff --raw --numstat -z`: first a kind for every file, then its line counts.

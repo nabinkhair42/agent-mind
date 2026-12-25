@@ -65,7 +65,8 @@ People run several agents at once, on several computers. They lose track of whic
 | Copy an answer of the agent with a button below it | Built |
 | A ring in the prompt box that fills with the context window, and a card with the tokens of the session | Built for Claude Code, Codex, OpenCode and GitHub Copilot. Only Codex writes down how large the window is; for the others the ring is dashed and the card has the number alone. Tested with made-up transcripts, never with a real one |
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
-| Files that an agent names open in the side panel, or in VS Code at the line | Built. Seen in the window for the side panel; VS Code was not started in the test |
+| Files that an agent names open in the side panel at the line: a changed one under Changes, any other under Files | Built. Seen in the window with made-up sessions |
+| All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Not for a session on another computer | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
@@ -104,6 +105,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Built |
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
+| Ask such a session: the agent runs `agentmind ask <session> "<question>"`, and [a copy of that session answers](adr/0012-ask-a-session.md), which can change nothing and is saved nowhere. For Claude Code and Codex, here and on another computer of the team. Out of credit, without an answer in time or for another agent, the graph answers and says why | Built; tried with stand-in agents, and on macOS with Claude Code 2.1.352, Codex 0.178.0 and a stand-in model |
+| Give such a session work: the agent runs `agentmind tell <session> "<text>"`. It waits in that session's queue like a follow-up, says which session it is from, and a person can remove it. One session can do that ten times in an hour | Built; tried with stand-in agents only |
 | Send pictures and files, with a follow-up or a new task | Built. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
 | Send pictures and files to a session or a new task on another computer. They wait with the message while it is offline | Built. [Tested between two made-up computers](adr/0013-files-between-computers.md), not yet between a Mac and a Windows PC |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
@@ -219,3 +222,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [One engine on each computer, inside the app](adr/0005-one-engine.md)
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
 - [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)
+- [A copy of a session answers another agent, and the graph when no copy can](adr/0012-ask-a-session.md)

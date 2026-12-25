@@ -2,7 +2,7 @@
 
 use super::icons::{self, mark};
 use super::parts::{self, Tone, sign};
-use super::sidebar::Go;
+use super::preview::here;
 use super::session_menu::{self, Asked};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
@@ -25,6 +25,10 @@ pub struct Board {
     focus: FocusHandle,
     sessions: Vec<Arc<Session>>,
     project: Option<String>,
+    /// Older sessions are listed too.
+    all: bool,
+    /// Sessions of other computers are there, so each says on which one it is.
+    several: bool,
     /// The local date, to leave it out of today's times.
     today: String,
     columns: [Vec<Arc<Session>>; 4],
@@ -44,7 +48,6 @@ pub struct Board {
 }
 
 impl EventEmitter<OpenSession> for Board {}
-impl EventEmitter<Go> for Board {}
 impl EventEmitter<Asked> for Board {}
 
 impl Focusable for Board {
@@ -60,6 +63,8 @@ impl Board {
             focus: cx.focus_handle().tab_stop(true),
             sessions: Vec::new(),
             project: None,
+            all: false,
+            several: false,
             today: String::new(),
             columns: Default::default(),
             lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
@@ -79,6 +84,7 @@ impl Board {
                 list.scroll_to(ListOffset::default());
             }
         }
+        self.several = sessions.iter().any(|s| s.computer.is_some());
         (self.sessions, self.project, self.today) = (sessions, project, today);
         if !self.pressed {
             self.arrange(cx);
@@ -86,7 +92,7 @@ impl Board {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let new = columns(&self.sessions, self.project.as_deref(), now());
+        let new = columns(&self.sessions, self.project.as_deref(), self.all, now());
         for (ix, list) in self.lists.iter().enumerate().filter(|(ix, _)| new[*ix] != self.columns[*ix]) {
             let (old, new, top) = (&self.columns[ix], &new[ix], list.logical_scroll_top());
             let (range, count) = difference(old, new);
@@ -170,6 +176,14 @@ impl Board {
         }
     }
 
+    /// The computer of a session, and whether it is this one.
+    fn device(&self, session: &Session) -> Option<(bool, SharedString)> {
+        match words::computer(session) {
+            Some(name) => Some((false, name.to_string().into())),
+            None => self.several.then(|| (true, here(&self.shared).into())),
+        }
+    }
+
     /// What a card says beside the agent's mark. On the board of one project its name would be on every card.
     fn place_name(&self, session: &Session) -> String {
         let agent = words::agent(session.agent).filter(|_| self.project.is_some());
@@ -230,8 +244,14 @@ impl Board {
                 let rows = if count > 0 { theme::FINISHED_ROW * count as f32 + theme::TIGHT * 2. } else { px(0.) };
                 let surface = (count > 0).then(|| panel::surface(cx).flex_1().min_h_0().child(scrolled));
                 let button = older.then(|| {
-                    let button = parts::quiet("older", "Older sessions").w_full().h(theme::NAV_ROW).text_color(theme.muted_foreground);
-                    button.on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Search)))
+                    let button = parts::quiet("older", if self.all { "Only the last 7 days" } else { "Older sessions" }).w_full().h(theme::NAV_ROW).text_color(theme.muted_foreground);
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.all ^= true;
+                        this.arrange(cx);
+                        // The first of the older ones, or the top again.
+                        let item_ix = if this.all { count.saturating_sub(1) } else { 0 };
+                        this.lists[FINISHED].scroll_to(ListOffset { item_ix, ..ListOffset::default() });
+                    }))
                 });
                 let high = rows + if older { theme::NAV_ROW } else { px(0.) };
                 div().flex_1().min_h_0().pb(theme::PAGE).child(panel::tray(cx).h(high).max_h_full().children(surface).children(button)).into_any_element()
@@ -251,7 +271,7 @@ impl Board {
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
-            let row = finished(&session, self.place_name(&session), unread, selected, first, last, cx).on_click(click);
+            let row = finished(&session, (self.place_name(&session), self.device(&session)), unread, selected, first, last, cx).on_click(click);
             return self.with_menu(row, &session, selected, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
@@ -336,6 +356,7 @@ impl Board {
         // Inside the card, because the column cuts off what is beside it.
         let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
         let asks = words::asks(session).unwrap_or_default();
+        let device = self.device(session);
         pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, credit.as_deref().or(broke).unwrap_or_default(), if unread { "Unread" } else { "" }]).child(
             panel::tray(cx)
                 .relative()
@@ -350,9 +371,9 @@ impl Board {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(6.))
-                                .child(name_of(self.place_name(session), session))
+                                .child(name_of(self.place_name(session), device.is_some()))
                                 .children(icons::worktree(session, cx))
-                                .children(computer(session, cx)),
+                                .children(device.map(|device| computer(device, cx))),
                         )
                         .children(unread.then(|| new(cx)))
                         .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
@@ -405,19 +426,16 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
 }
 
 /// The project keeps its room; the computer beside it is cut first.
-fn name_of(place: String, session: &Session) -> Div {
-    let shares = words::computer(session).is_some();
+fn name_of(place: String, shares: bool) -> Div {
     div().min_w_0().when(shares, |d| d.flex_none().max_w(relative(0.7))).truncate().child(place)
 }
 
-/// Named only when it is not this one.
-fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
-    let name = words::computer(session)?.to_string();
-    let icon = Icon::new(assets::IconName::Monitor).with_size(px(13.)).text_color(cx.theme().muted_foreground);
-    Some(h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name)))
+fn computer((here, name): (bool, SharedString), cx: &App) -> impl IntoElement + use<> {
+    let icon = icons::computer(here).with_size(px(13.)).text_color(cx.theme().muted_foreground);
+    h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name))
 }
 
-fn finished(session: &Session, place: String, unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
+fn finished(session: &Session, (place, device): (String, Option<(bool, SharedString)>), unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
@@ -461,7 +479,7 @@ fn finished(session: &Session, place: String, unread: bool, selected: bool, firs
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
                         // Together they take what the commits leave, so a long name is cut and nothing goes past the edge.
-                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, session)).children(icons::worktree(session, cx)).children(computer(session, cx)))
+                        .child(h_flex().flex_1().min_w_0().gap(px(6.)).child(name_of(place, device.is_some())).children(icons::worktree(session, cx)).children(device.map(|device| computer(device, cx))))
                         .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
                 ),
         )

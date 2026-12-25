@@ -1,11 +1,12 @@
 //! The files and pictures that an agent names in its text. Only what lies below the session's folder on this computer is
 //! ever read or opened, and nothing is fetched from the network.
 
-use super::{folder, secret};
+use super::secret;
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
-use agentmind_desktop::files::{self, Kind, Named};
+use agentmind_desktop::files::{self, Kind, LONGEST, Named};
 use agentmind_desktop::pictures::{self, Sent};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,9 +20,7 @@ use std::time::{Duration, Instant};
 const KEPT: usize = 12;
 /// What is on the screen was drawn within this time of anything new.
 const DRAWN: Duration = Duration::from_secs(1);
-/// The longest side of a picture in memory.
-pub const LONGEST: u32 = 1600;
-/// The same for a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
+/// The longest side in memory of a small one, which fills `theme::SENT` on a sharp screen also when it is not square.
 const SMALL: u32 = 320;
 
 /// A teammate's computer that did not give its pictures is asked again after this time.
@@ -29,6 +28,12 @@ const AGAIN: Duration = Duration::from_secs(10);
 
 /// Someone wants to see what became of a file that the session changed.
 pub struct ShowChanged(pub String);
+
+/// Someone wants to read any other file below the session's folder, at a line.
+pub struct ShowFile {
+    pub path: String,
+    pub line: Option<u32>,
+}
 
 /// A picture was read, so its text has another height: the text of an agent, or this message of a person.
 pub struct PictureRead(pub Option<i64>);
@@ -38,6 +43,8 @@ pub struct PictureRead(pub Option<i64>);
 pub struct Files {
     /// None for a session on another computer, whose files are not here.
     folder: Option<PathBuf>,
+    /// The file that the text itself is, or nothing.
+    from: String,
     /// What the session changed, as the graph names it.
     changed: Vec<String>,
     /// What the pointer was on, and whether it is there.
@@ -66,6 +73,7 @@ struct Picture {
 }
 
 impl EventEmitter<ShowChanged> for Files {}
+impl EventEmitter<ShowFile> for Files {}
 impl EventEmitter<PictureRead> for Files {}
 
 impl Files {
@@ -76,6 +84,12 @@ impl Files {
             cx.drop_image(picture, None);
         }
         *self = Self { folder, computer, ..Self::default() };
+    }
+
+    /// The text is a file itself, which names others beside it.
+    pub fn within(&mut self, folder: Option<PathBuf>, from: String, cx: &mut Context<Self>) {
+        self.open(folder, None, cx);
+        self.from = from;
     }
 
     pub fn changed(&mut self, files: &[String]) {
@@ -95,8 +109,7 @@ impl Files {
         match self.there.get(path) {
             _ if self.folder.is_none() => "On another device".into(),
             _ if self.changes_of(path).is_some() => "Show its changes".into(),
-            Some(true) if folder::has_code() => "Open in VS Code".into(),
-            Some(true) => format!("Show in {}", folder::FILES),
+            Some(true) => "Show the file".into(),
             Some(false) => "Not in the folder of this session".into(),
             None => String::new(),
         }
@@ -104,10 +117,10 @@ impl Files {
 
     /// The pointer came to it.
     fn look(&mut self, path: String, cx: &mut Context<Self>) {
-        let Some(folder) = self.folder.clone() else { return };
+        let (Some(folder), from) = (self.folder.clone(), self.from.clone()) else { return };
         cx.spawn(async move |this, cx| {
             let (of, asked) = (folder.clone(), path.clone());
-            let there = cx.background_spawn(async move { files::find(&of, &asked).is_some() }).await;
+            let there = cx.background_spawn(async move { files::find_from(&of, &from, &asked).is_some() }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.folder == Some(folder) && this.there.insert(path, there) != Some(there) {
                     cx.notify();
@@ -117,15 +130,19 @@ impl Files {
         .detach();
     }
 
-    fn go(&mut self, named: &Named, window: &Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.changes_of(&named.path).cloned() {
+    fn go(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
+        if let Some(path) = self.changes_of(&path).cloned() {
             return cx.emit(ShowChanged(path));
         }
-        let (Some(folder), path, line) = (self.folder.clone(), named.path.clone(), named.line) else { return };
-        cx.spawn_in(window, async move |_, cx| {
-            if let Some(file) = cx.background_spawn(async move { files::find(&folder, &path) }).await {
-                let _ = cx.update(|window, cx| folder::open_file(file, line, window, cx));
-            }
+        let (Some(folder), from) = (self.folder.clone(), self.from.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let of = folder.clone();
+            let found = cx.background_spawn(async move { files::find_from(&of, &from, &path) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(path) = found.filter(|_| this.folder == Some(folder)) {
+                    cx.emit(ShowFile { path, line });
+                }
+            });
         })
         .detach();
     }
@@ -139,12 +156,12 @@ impl Files {
 
     fn read(&mut self, url: &str, cx: &mut Context<Self>) {
         let named = files::linked(url).filter(|named| named.kind == Kind::Picture);
-        let (Some(folder), Some(named)) = (self.folder.clone(), named) else { return };
+        let (Some(folder), Some(named), from) = (self.folder.clone(), named, self.from.clone()) else { return };
         let (url, asked) = (url.to_string(), Instant::now());
         self.pictures.entry(url.clone()).or_default();
         cx.spawn(async move |this, cx| {
             let of = folder.clone();
-            let image = cx.background_spawn(async move { pictures::read(&files::find(&of, &named.path)?, LONGEST) }).await;
+            let image = cx.background_spawn(async move { pictures::read(&files::find(&of, &files::find_from(&of, &from, &named.path)?)?, LONGEST) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(image) = image.filter(|_| this.folder == Some(folder)) else { return };
                 let size = image.size(0).map(|side| px(side.0 as f32));
@@ -316,6 +333,27 @@ fn tip(whole: String, says: impl Fn(&App) -> String + 'static) -> impl Fn(&mut W
     }
 }
 
+/// What names a file: the pointer on it says what a click does, and the click does it.
+pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Stateful<Div>) -> Stateful<Div> {
+    let shown = shown_path(&path);
+    let whole = line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
+    let (look, says, go) = (files.clone(), files.clone(), files.clone());
+    let (hovered, asked) = (path.clone(), path.clone());
+    on.on_hover(move |on, _, cx| if *on { look.update(cx, |files, cx| files.look(hovered.clone(), cx)) })
+        .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
+        .on_click(move |_, _, cx| go.update(cx, |files, cx| files.go(path.clone(), line, cx)))
+}
+
+pub fn icon(kind: Option<Kind>) -> Icon {
+    Icon::new(match kind {
+        Some(Kind::Code) => assets::IconName::FileCode,
+        Some(Kind::Data) => assets::IconName::FileBraces,
+        Some(Kind::Text) => assets::IconName::FileText,
+        Some(Kind::Picture) => assets::IconName::Image,
+        None => assets::IconName::File,
+    })
+}
+
 /// `src/cart.rs:42` in a sentence, and a Markdown link to a file.
 #[derive(Clone)]
 pub struct InFile(pub Entity<Files>);
@@ -346,12 +384,6 @@ impl MarkdownPlugin for InFile {
     fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
         let FileNode { named, label } = node.data()?;
         let (theme, opens) = (cx.theme(), self.0.read(cx).opens(&named.path));
-        let icon = match named.kind {
-            Kind::Code => Icon::new(assets::IconName::FileCode),
-            Kind::Data => Icon::new(assets::IconName::FileBraces),
-            Kind::Text => Icon::new(assets::IconName::FileText),
-            Kind::Picture => Icon::new(assets::IconName::Image),
-        };
         let shown = shown_path(&named.path);
         let (folder, name) = shown.split_at(shown.len() - named.parts().1.len().min(shown.len()));
         let name = div().min_w_0().truncate().text_color(theme.foreground).child(label.clone().unwrap_or(name.into()));
@@ -359,20 +391,14 @@ impl MarkdownPlugin for InFile {
         let folder = (label.is_none() && !folder.is_empty()).then(|| div().min_w_0().flex_shrink(1000.).truncate().child(folder.to_string()));
         let line = named.line.filter(|_| label.is_none()).map(|line| div().flex_none().child(format!(":{line}")));
         let whole = named.line.map_or(shown.clone(), |line| format!("{shown}:{line}"));
-        let (look, says, go) = (self.0.clone(), self.0.clone(), self.0.clone());
-        let (path, asked, named) = (named.path.clone(), named.path.clone(), named.clone());
-        let chip = chip("file", icon, cx)
+        let chip = chip("file", icon(Some(named.kind)), cx)
             // Words are no code.
             .when(label.is_some(), |d| d.font_family(theme.font_family.clone()).text_size(theme::BODY))
             .role(Role::Link)
-            .aria_label(whole.clone())
+            .aria_label(whole)
             .child(h_flex().min_w_0().children(folder).child(name).children(line))
-            .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(theme.sidebar_accent.blend(theme.list_hover))))
-            .on_hover(move |on, _, cx| if *on { look.update(cx, |files, cx| files.look(path.clone(), cx)) })
-            .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
-            .on_click(move |_, window, cx| go.update(cx, |files, cx| files.go(&named, window, cx)))
-            .test_support();
-        in_line(at, chip)
+            .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(theme.sidebar_accent.blend(theme.list_hover))));
+        in_line(at, leads(&self.0, named.path.clone(), named.line, chip).test_support())
     }
 }
 
@@ -429,7 +455,7 @@ impl PictureNode {
         let name = SharedString::from(self.name());
         let place = div().id(ElementId::Name(self.url.clone().into())).role(Role::Image).aria_label(name.clone()).rounded(theme::SURFACE_RADIUS).test_support();
         // It keeps its shape where the text is narrower.
-        let place = place.w(fits.width).max_w_full().aspect_ratio(size.width / size.height);
+        let place = place.w_full().max_w(fits.width).aspect_ratio(size.width / size.height);
         let Some(image) = image else { return place.bg(cx.theme().muted).into_any_element() };
         let larger = image.clone();
         let place = place.cursor_pointer().on_click(move |_, window, cx| enlarge(larger.clone(), name.clone(), window, cx));
@@ -449,7 +475,7 @@ pub fn enlarge(image: Arc<RenderImage>, name: SharedString, window: &mut Window,
         let around = theme::HEADER * 2.;
         let fits = fit(size, window.viewport_size().map(|side| (side - around).max(px(1.))));
         let shown = div().id("larger").role(Role::Image).aria_label(name.clone()).w(fits.width).h(fits.height).child(img(image.clone()).size_full().rounded(theme::SURFACE_RADIUS));
-        dialog.w(fits.width).p_0().border_0().rounded(theme::SURFACE_RADIUS).centered().close_button(false).child(shown.on_click(|_, window, cx| window.close_dialog(cx)))
+        dialog.entrance(DialogEntrance::Fade).w(fits.width).p_0().border_0().rounded(theme::SURFACE_RADIUS).centered().close_button(false).child(shown.on_click(|_, window, cx| window.close_dialog(cx)))
     });
 }
 

@@ -325,11 +325,35 @@ Where each agent keeps a picture that a person sent, which `src/pictures.rs` rea
 
 ### A session named in a message
 
-A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, and the id for `read_session`. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
+A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, the id for `read_session`, and how to [ask that session or give it work](#one-session-asks-another). Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
+
+The command in the text has its full path, because an app is on nobody's `PATH`. One form works in sh and in PowerShell: the path as it is, on Windows with `/`, or in single quotes when it has a space. In quotes PowerShell needs an `&` before it, which sh does not take, so there the text says so in words. A path with an apostrophe has no common form, and then the plain name `agentmind` stands there. It also does for an agent on another computer, where a path of this one means nothing.
+
+### One session asks another
+
+`agentmind ask <session> <question>` starts a copy of the session, which answers ([decision 0012](adr/0012-ask-a-session.md), `crates/messaging/src/ask.rs`). The question goes in on stdin.
+
+| Agent | Command, in the folder where the session began | Source |
+|---|---|---|
+| Claude Code | `claude --safe-mode -p --resume <id> --fork-session --no-session-persistence --tools "" --disallowedTools "mcp__*" --strict-mcp-config --permission-mode dontAsk --output-format stream-json --verbose` | [command line](https://code.claude.com/docs/en/cli-reference) |
+| Codex | `codex exec --json --ephemeral --ignore-user-config --skip-git-repo-check --sandbox=read-only -c approval_policy="never" -c web_search="disabled" --disable=shell_tool --disable=apps --disable=plugins --disable=hooks --disable=multi_agent fork <id> -` | `codex exec --help`, `codex features list`, [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs) |
+| The others | none, the graph answers | |
+
+Tried with Claude Code 2.1.352 and Codex 0.178.0 on macOS, in made-up folders with made-up sessions and a stand-in model:
+
+- Neither changed or added a file among its sessions, so the reader has nothing to find. Hooks and MCP servers of the person's configuration did not run.
+- Claude Code offered the model no tool. `--tools` alone does not take away MCP tools, by its documentation.
+- Codex still offered `apply_patch` and `view_image`. A model that called a shell and `apply_patch` got "unsupported call" and "writing is blocked by read-only sandbox".
+- `claude agents` lists the copy while it answers, under an id of its own. The board does not, because a session is on it only once the graph has it.
+- Used-up credit ends the turn with `is_error` in the row `result` of Claude Code, and with `turn.failed` in Codex. The sentence of the agent is passed on. When the graph already knows a time of new credit, nothing is started.
+
+After 100 seconds the copy is ended together with all that it started, because Claude Code ends a command of its own after two minutes.
+
+`agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
 ## Starting a task
 
