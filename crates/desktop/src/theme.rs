@@ -3,7 +3,8 @@
 use agentmind_desktop::layout::Look;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
-use gpui_kit::{App, FontFeatures, Hsla, Pixels, Point, SharedString, Size, Window, WindowAppearance, px};
+use gpui_kit::base::Edges;
+use gpui_kit::{Anchor, App, FontFeatures, Hsla, Pixels, Point, SharedString, Size, Window, WindowAppearance, px};
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,6 +40,16 @@ pub const SMALL_RADIUS: Pixels = px(4.);
 /// A panel: a grey tray around a raised surface. The space between them is the difference of the corners.
 pub const TRAY_RADIUS: Pixels = px(13.);
 pub const SURFACE_RADIUS: Pixels = px(9.);
+/// Buttons, with the paddings and corners of Tallwatch: the usual height, that of a row or a toast, and the space beside their words.
+pub const BUTTON: Pixels = px(28.);
+pub const SMALL_BUTTON: Pixels = px(24.);
+pub const BUTTON_SIDE: Pixels = px(10.);
+/// The word for a state on its tint.
+#[allow(dead_code)]
+pub const BADGE: Pixels = px(20.);
+/// Toasts lie at the bottom right, this wide and this far from the edges.
+pub const TOAST: Pixels = px(356.);
+pub const TOAST_EDGE: Pixels = px(16.);
 /// An agent's mark, and the small icons beside text.
 pub const MARK: Pixels = px(12.);
 pub const SMALL_ICON: Pixels = px(14.);
@@ -219,7 +230,11 @@ pub const WITH_KIND: Pixels = px(560.);
 /// From this width up there is room for a diff side by side.
 pub const SIDE_BY_SIDE: Pixels = px(720.);
 
-/// Soft greys, with blue as the only accent. Red and green are for errors and diffs alone.
+/// The strength of a tint, and how far its word is mixed with the color of the text.
+const TINT: f32 = 0.12;
+const CLOSER: f32 = 0.2;
+
+/// Soft greys, with blue as the only accent. What red and green mean stands in docs/design.md.
 struct Colors {
     /// Pages, the side panel and the changes.
     canvas: &'static str,
@@ -242,11 +257,19 @@ struct Colors {
     label: &'static str,
     /// Links, the focus ring, the caret and whatever waits for the person.
     accent: &'static str,
-    /// The main button.
+    /// The main button. It is a little lighter at its top, by these two.
     filled: &'static str,
     filled_hover: &'static str,
+    filled_top: &'static str,
+    filled_hover_top: &'static str,
     on_filled: &'static str,
+    /// Every other button. See-through, so it is a button on any surface.
+    normal: &'static str,
+    normal_hover: &'static str,
     danger: &'static str,
+    /// A button that takes something away for good.
+    danger_fill: &'static str,
+    danger_hover: &'static str,
     added: &'static str,
     /// The kit makes the fills of a diff from these two, and draws its signs with them. Half clear, so that the
     /// fills are soft, and strong enough for the signs.
@@ -275,8 +298,14 @@ const LIGHT: Colors = Colors {
     accent: "#1450d8",
     filled: "#1f5fd0",
     filled_hover: "#1a52b5",
+    filled_top: "#356fd5",
+    filled_hover_top: "#3163bc",
     on_filled: "#ffffff",
+    normal: "#1c1c1c1f",
+    normal_hover: "#1c1c1c18",
     danger: "#c0142e",
+    danger_fill: "#c0142e1a",
+    danger_hover: "#c0142e29",
     added: "#166b2f",
     removed_tint: "#9c0018b8",
     added_tint: "#00401ab8",
@@ -300,9 +329,15 @@ const DARK: Colors = Colors {
     label: "#909497",
     accent: "#629fff",
     filled: "#2a64c8",
-    filled_hover: "#3470d6",
+    filled_hover: "#285cb6",
+    filled_top: "#3f74ce",
+    filled_hover_top: "#3e6cbd",
     on_filled: "#ffffff",
+    normal: "#ededed1f",
+    normal_hover: "#ededed18",
     danger: "#ff7b7d",
+    danger_fill: "#ff7b7d24",
+    danger_hover: "#ff7b7d33",
     added: "#5bc97b",
     removed_tint: "#ffa3a4b0",
     added_tint: "#7ce89aa0",
@@ -324,6 +359,9 @@ pub fn apply(cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.light_theme = Rc::new(config(&LIGHT, ThemeMode::Light));
         theme.dark_theme = Rc::new(config(&DARK, ThemeMode::Dark));
+        let toasts = &mut theme.notification;
+        (toasts.placement, toasts.max_items, toasts.width) = (Anchor::BottomRight, 3, TOAST);
+        toasts.margins = Edges::all(TOAST_EDGE);
     });
 }
 
@@ -408,6 +446,15 @@ pub fn idle(theme: &Theme) -> Hsla {
     theme.foreground.opacity(0.12)
 }
 
+/// The tint behind the word for a state, and the word itself, which is a little closer to the color of the text.
+pub fn tint(color: Hsla) -> Hsla {
+    color.opacity(TINT)
+}
+
+pub fn on_tint(color: Hsla, theme: &Theme) -> Hsla {
+    color.blend(theme.foreground.opacity(CLOSER))
+}
+
 /// The box around what the person said.
 pub fn bubble(theme: &Theme) -> Hsla {
     theme.chart_4
@@ -482,17 +529,18 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         (c.title, vec![&mut to.sidebar_foreground, &mut to.sidebar_accent_foreground]),
         (c.quiet, vec![&mut to.muted_foreground, &mut to.tab_foreground]),
         (c.accent, vec![&mut to.ring, &mut to.link, &mut to.link_hover, &mut to.link_active, &mut to.caret, &mut to.list_active_border]),
-        (c.filled, vec![&mut to.primary, &mut to.button_primary]),
-        (
-            c.filled_hover,
-            vec![&mut to.primary_hover, &mut to.primary_active, &mut to.button_primary_hover, &mut to.button_primary_active],
-        ),
+        (c.filled, vec![&mut to.primary]),
+        (c.filled_hover, vec![&mut to.primary_hover, &mut to.primary_active]),
+        (c.normal, vec![&mut to.button_secondary]),
+        (c.normal_hover, vec![&mut to.button_secondary_hover, &mut to.button_secondary_active]),
+        (c.danger_fill, vec![&mut to.button_danger]),
+        (c.danger_hover, vec![&mut to.button_danger_hover, &mut to.button_danger_active]),
         (c.on_filled, vec![&mut to.primary_foreground, &mut to.button_primary_foreground]),
         (c.removed_tint, vec![&mut to.danger]),
         (c.added_tint, vec![&mut to.success]),
         (c.secret, vec![&mut to.skeleton]),
         // AgentMind draws no charts, so their names carry the colors the kit has none for.
-        (c.danger, vec![&mut to.chart_1]),
+        (c.danger, vec![&mut to.chart_1, &mut to.button_danger_foreground]),
         (c.added, vec![&mut to.chart_2]),
         (c.composer, vec![&mut to.chart_3]),
         (c.bubble, vec![&mut to.chart_4]),
@@ -504,6 +552,10 @@ fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
             *place = hex(color);
         }
     }
+    let lit = |top: &str, below: &str| Some(SharedString::from(format!("linear-gradient(to bottom, {top}, {below})")));
+    to.button_primary = lit(c.filled_top, c.filled);
+    to.button_primary_hover = lit(c.filled_hover_top, c.filled_hover);
+    to.button_primary_active = to.button_primary_hover.clone();
     config
 }
 
@@ -536,7 +588,10 @@ mod tests {
     fn text_can_be_read_wherever_it_stands() {
         for (look, c) in [("light", &LIGHT), ("dark", &DARK)] {
             let clear = "#00000000";
-            let mut pairs = vec![(c.on_filled, c.filled, clear), (c.on_filled, c.filled_hover, clear), (c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
+            let mut pairs = vec![(c.ink, c.bubble, clear), (c.quiet, c.composer, clear)];
+            pairs.extend([c.filled, c.filled_top, c.filled_hover, c.filled_hover_top].map(|below| (c.on_filled, below, clear)));
+            // A dialog lies on the grey of the page.
+            pairs.extend([c.danger_fill, c.danger_hover].map(|state| (c.danger, c.canvas, state)));
             for state in [clear, c.hover] {
                 pairs.push((c.label, c.side, state));
                 pairs.extend([c.quiet, c.danger, c.added].map(|text| (text, c.raised, state)));
@@ -550,6 +605,15 @@ mod tests {
             for (text, below, state) in pairs {
                 let found = contrast(parse(text), over(parse(state), parse(below)));
                 assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
+            }
+            // The word for a state, on its tint.
+            for (color, below) in [c.accent, c.added, c.danger, c.quiet].iter().flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below))) {
+                let strong = |color: &str, strength: f32| {
+                    let [r, g, b, _] = parse(color);
+                    [r, g, b, strength]
+                };
+                let found = contrast(over(strong(c.ink, CLOSER), parse(color)), over(strong(color, TINT), parse(below)));
+                assert!(found >= 4.5, "{look}: {color} on its tint on {below} is {found:.2}");
             }
             // The kit's own strengths: 0.12 for a changed line, 0.3 more for a changed word.
             for tint in [c.removed_tint, c.added_tint] {
