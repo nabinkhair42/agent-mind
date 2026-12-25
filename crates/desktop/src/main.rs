@@ -105,6 +105,7 @@ impl Main {
             // Outside the window, so what was typed is still there when it opens again.
             last: Rc::new(RefCell::new(LastTask::load())),
             name: Rc::default(),
+            starters: Rc::default(),
             sessions: Rc::default(),
             kept: Arc::new(Mutex::new(Kept::load())),
             updates: updates.clone(),

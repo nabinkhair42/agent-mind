@@ -5,13 +5,11 @@ use super::model_menu::{self, Item, Opener, Pick, Row};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Choice, HERE, Model, Reply};
 use agentmind_desktop::graph::Agent;
-use agentmind_desktop::task::Picked;
+use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
-
-const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
 pub struct AgentMenu {
     shared: Shared,
@@ -28,7 +26,7 @@ impl EventEmitter<Chosen> for AgentMenu {}
 
 impl AgentMenu {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
-        let agent = Agent::named(&shared.last.borrow().agent).filter(|agent| AGENTS.contains(agent)).unwrap_or(AGENTS[0]);
+        let agent = Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
         let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new) };
         this.read(cx);
         this
@@ -83,10 +81,15 @@ impl AgentMenu {
         cx.notify();
     }
 
-    fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
+    /// Another agent, without the click that `Chosen` stands for.
+    pub fn turn_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
         self.agent = agent;
         self.shared.last.borrow_mut().agent = agent.name().into();
         self.read(cx);
+    }
+
+    fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        self.turn_to(agent, cx);
         cx.emit(Chosen);
     }
 
@@ -107,7 +110,7 @@ impl AgentMenu {
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let (agent, picked, list) = (this.read(cx).agent, this.read(cx).picked(), this.read(cx).list().cloned());
     let speaker = words::speaker(Some(agent));
-    let agents = AGENTS.into_iter().map(|each| {
+    let agents = STARTS.into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
         Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), ..Item::default() })

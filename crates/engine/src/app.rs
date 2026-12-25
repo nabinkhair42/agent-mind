@@ -14,7 +14,7 @@ use agentmind::live::MOST_STEPS;
 use agentmind::pictures::{self, Picture};
 use agentmind::steps;
 pub use agentmind::steps::Output;
-pub use agentmind::store::QUOTED;
+pub use agentmind::store::{QUOTED, clip};
 use agentmind::store::{Store, held};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
@@ -252,7 +252,7 @@ impl App {
         let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
-        let store = graph.store();
+        let store = graph.list();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
@@ -592,7 +592,7 @@ impl App {
     /// Where a new task can run on a computer.
     pub fn folders(&self, computer: &str) -> Reply<Vec<Folder>> {
         if computer == HERE {
-            let mut folders = graph::folders(&self.graph()?.store().conn).map_err(text)?;
+            let mut folders = graph::folders(&self.graph()?.list().conn).map_err(text)?;
             for folder in &mut folders {
                 // Agents worked only in worktrees of it, which are there for one piece of work.
                 if let Some(main) = worktree::of(Path::new(&folder.path)).and_then(|tree| tree.main) {
@@ -726,6 +726,14 @@ impl App {
         let program = if here { messaging::in_shell() } else { "agentmind".into() };
         let mention = self.graph()?.store().mention(session, &program).map_err(text)?.ok_or("AgentMind does not know this session.")?;
         Ok(hide(&mention).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The text with which another agent goes on with the work of a session of this computer. Asks git for the branch.
+    pub fn hand_over(&self, session: &str) -> Reply<String> {
+        let place = folder(&self.graph()?.main, session).map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default();
+        let branch = self.branches(session).ok().flatten().map(|(branch, _)| branch).unwrap_or_default();
+        let text = self.graph()?.store().hand_over(session, &place, &branch).map_err(text)?.ok_or("AgentMind does not know this session.")?;
+        Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
     }
 
     /// Whether a text goes as a command. OpenCode and VS Code can take ten seconds to list theirs, so for them a text that
@@ -1020,7 +1028,7 @@ fn their_models(models: Vec<Model>) -> Vec<Model> {
 
 /// The folder of a session on this computer.
 pub(crate) fn folder(store: &Mutex<Store>, session: &str) -> Reply<PathBuf> {
-    let folder = graph::folder(&held(store).conn, session).map_err(text)?;
+    let folder = graph::folder(store, session).map_err(text)?;
     folder.ok_or("The folder of this session is not known on this computer.".into())
 }
 
@@ -1051,8 +1059,9 @@ fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, f
     let (main, commits) = {
         let store = held(store);
         let main = main_of_removed(&store.conn, &folder.to_string_lossy()).map_err(text)?;
-        (main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?, graph::commits(&store.conn, session).map_err(text)?)
+        (main, graph::commits(&store.conn, session).map_err(text)?)
     };
+    let main = main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?;
     let scope = match compare {
         Compare::Commit(_) => Some(compare.clone()),
         Compare::Session => changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>()).map_err(text)?,

@@ -136,7 +136,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 - **OpenCode:** nothing is sent again after a lost connection, so the stream is opened first and the messages are read after that. For a thought that began before, the text is empty there until it ends, so only "Thinking" shows until then. Words that began before are read again once a second.
 - **Claude Code writes the rows of one answer together,** when that answer is done: its thought, its text and its tools. The result of each tool follows when the tool ends. So without the add-on a long thought shows nothing new until it is over, and the page says only that it works.
 - **A stream can be there and say little.** The add-on does not say how a tool ended, or what was done before the page opened. That comes from the transcript, by the id of the tool. When the transcript is more than five seconds ahead of the stream, the page shows the transcript.
-- **A call begins without its input.** Claude Code's add-on, VS Code and OpenCode first tell only the name of the tool, and the command or file when all of it is written, which takes a while for a long one. Until then a step has a kind and no text (`tool` in `src/steps.rs`). When the second message is lost, the transcript fills it in, by the id of the call.
+- **A call begins without its input.** Claude Code's add-on, VS Code and OpenCode first tell only the name of the tool, and the command or file when all of it is written, which takes a while for a long one. Until then a step has a kind and no text (`tool` in `src/steps/tools.rs`). When the second message is lost, the transcript fills it in, by the id of the call.
 - **After a lost stream** AgentMind connects anew and starts with all that runs. VS Code's `reconnect` is not needed for that.
 - **A secret can be cut in two by any piece.** So each text is kept whole, cleaned as a whole each time, and its unfinished end is held back. A piece whose beginning was missed is dropped.
 - **A list of 28 sub-agents reads no more files.** The reader reads their new rows anyway and remembers the last step of each, in memory. After a start it is known from their next step on.
@@ -236,7 +236,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 ### After a stop, an error or used-up credit
 
-The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or by writing something new. In VS Code both also repeat a failed turn, because nothing else moves its queue.
+The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
 
 | Agent | Out of credit | Time of new credit | Stopped by the person |
 |---|---|---|---|
@@ -328,6 +328,8 @@ Where each agent keeps a picture that a person sent, which `src/pictures.rs` rea
 A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it: title, project, the last answer cut to 400 characters, the id for `read_session`, and how to [ask that session or give it work](#one-session-asks-another). Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
+
+When a task goes on with a session in another agent, that agent gets more, because it cannot open the session and nobody should have to explain everything again. `App::hand_over` gives it from the knowledge graph: the folder and the branch, the commits and edited files, the first message of the person and their latest ones, and the last messages of both. It is a quote like the short one, goes through the secret filter, and has at most about 12,000 characters, so that it fits into one task with the person's own words. What the agent thought and what its commands printed is not in the graph, so it is not in the text either.
 
 Two other routes were turned down, for the reasons in [decision 0003](adr/0003-queued-follow-ups.md).
 

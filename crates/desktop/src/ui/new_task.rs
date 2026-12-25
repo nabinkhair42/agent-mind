@@ -73,6 +73,8 @@ pub struct NewTask {
     agent: Entity<AgentMenu>,
     /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
     from: task::Origin,
+    /// Chosen while a task starts: the session that another agent goes on with after that.
+    over: Option<(Arc<Session>, Agent)>,
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
     stage: Stage,
@@ -137,7 +139,7 @@ impl NewTask {
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, opened: Vec::new(), opening: Task::ready(()), reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, opened: Vec::new(), opening: Task::ready(()), reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), over: None, text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,14 +148,54 @@ impl NewTask {
 
     /// Forks this session with the next task, or starts anew.
     pub fn go_on_from(&mut self, session: Option<Arc<Session>>) {
+        self.over = None;
         // What the start of a plain task had to say stays readable for whoever comes back to it.
         if self.from.choose(session, self.stage != Stage::Writing) {
             self.told = None;
         }
     }
 
-    /// Whether the text will go to a fork.
-    pub fn forks(&self) -> bool {
+    /// Fills the page for another agent that goes on with the work of this session, in the same folder. The person sends it.
+    pub fn hand_over(&mut self, session: Arc<Session>, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_on_from(None);
+        if self.starts() {
+            self.over = Some((session, agent));
+            return cx.notify();
+        }
+        let Some(path) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
+        self.told = None;
+        self.agent.update(cx, |menu, cx| menu.turn_to(agent, cx));
+        self.computer.update(cx, |menu, cx| menu.choose(HERE, cx));
+        self.place.update(cx, |menu, cx| menu.choose(FOLDER, cx));
+        // The list is read again, and has this folder then, also when it is a worktree.
+        self.folders = None;
+        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
+        self.shared.last.borrow_mut().folders.insert(HERE.into(), (session.project.clone(), path.clone()));
+        self.opened.push(Folder { project: session.project.clone(), path });
+        self.read_folders(window, cx);
+
+        let before = self.shared.drafts().handed.take().map(|handed| handed.name);
+        let held = self.chooser.read(cx).whole(cx);
+        let name = self.chooser.update(cx, |chooser, cx| chooser.hand_over(&session, cx));
+        let text = task::go_on_with(&name, &held, before.as_deref());
+        let caret = text.find('\n').unwrap_or(text.len());
+        let (content, _) = self.chooser.update(cx, |chooser, cx| chooser.show(&text, cx));
+        self.text.update(cx, |field, cx| {
+            field.set_value(content, window, cx);
+            field.set_selected_range(caret..caret, cx);
+        });
+        self.shared.drafts().write(DRAFT, text);
+        self.shared.save_drafts(cx);
+        cx.notify();
+    }
+
+    /// What waits for the start that goes on now to end, for the line of the agent.
+    pub fn next(&self) -> Option<&'static str> {
+        if self.over.is_some() { Some(" The session you continue comes next.") } else { self.from.next.as_ref().map(|_| " Your fork comes next.") }
+    }
+
+    /// Whether the text goes to a fork.
+    fn forks(&self) -> bool {
         self.from.now.is_some()
     }
 
@@ -375,14 +417,17 @@ impl NewTask {
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
         let (shared, named, here) = (self.shared.clone(), self.chooser.read(cx).named(cx), !self.chooser.read(cx).away());
+        let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
         shared.drafts().write(DRAFT, String::new());
         shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, task) = (shared.backend.clone(), text.clone());
-            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| backend.mention(id, here))?) }).await;
+            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id) } else { backend.mention(id, here) })?) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
-            if !runs {
+            if runs {
+                shared.drafts().handed = None;
+            } else {
                 shared.drafts().write(DRAFT, text);
                 let _ = cx.update(|_, cx| shared.save_drafts(cx));
             }
@@ -394,6 +439,8 @@ impl NewTask {
                     Err(e) => {
                         (this.stage, this.told) = (stage, Some(Err(e)));
                         this.from.ended(false);
+                        // The text that did not go out stays as it is.
+                        this.over = None;
                     }
                 }
                 cx.emit(Ended);
@@ -433,13 +480,16 @@ impl NewTask {
         self.from.ended(true);
         self.chooser.update(cx, |chooser, cx| chooser.show("", cx));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        if let Some((session, agent)) = self.over.take() {
+            self.hand_over(session, agent, window, cx);
+        }
         cx.notify();
     }
 
     /// What the person should know now, in the line of the agent.
     fn known(&self, cx: &App) -> Option<String> {
         let agent = words::agent(self.with(cx)).unwrap_or_default();
-        let next = if self.from.next.is_some() { " Your fork comes next." } else { "" };
+        let next = self.next().unwrap_or_default();
         match &self.stage {
             Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
             Stage::Starting => {

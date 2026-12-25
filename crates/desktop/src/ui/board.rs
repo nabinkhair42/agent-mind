@@ -3,7 +3,7 @@
 use super::icons::{self, mark};
 use super::parts::{self, Tone, sign};
 use super::preview::here;
-use super::session_menu::{self, Asked};
+use super::session_menu::{self, Asked, What};
 use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
@@ -281,8 +281,10 @@ impl Board {
         div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
 
-    fn card(&self, session: &Session, column: Column, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
+    fn card(&self, session: &Session, column: Column, unread: bool, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
+        let credit = words::out_of_credit(session, &self.today);
+        let next = credit.as_ref().and_then(|_| self.shared.next_agent(session)).map(|_| self.hand_over(session, cx));
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let latest = &session.latest;
@@ -299,7 +301,6 @@ impl Board {
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
         let ring = || sign(Tone::Busy, cx);
         let agents = words::agents_working(session);
-        let credit = words::out_of_credit(session, &self.today);
         let broke = words::broke(session).then_some(words::BROKE);
         let line = agents.clone().map(|agents| {
             let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
@@ -395,8 +396,21 @@ impl Board {
                         .children(line),
                 )
                 .children(footer.map(|f| f.pt(px(7.)).pb(theme::TIGHT)))
+                .children(next)
                 .when(selected, |d| d.child(ring())),
         )
+    }
+
+    /// The way out of used-up credit, in words as quiet as those above it. The menu of the card has it too.
+    fn hand_over(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+        let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
+        let (name, _) = session_menu::face(What::HandOver, &id, &self.shared);
+        let button = parts::quiet("hand-over", name).xsmall().h(px(20.)).px(theme::TIGHT).rounded(theme::MENU_ROW_RADIUS).text_color(quiet);
+        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver })));
+        // A click here is not one on the card.
+        let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
+        // Its words begin where those above them do. A line of its own, because a card has no room for both in one.
+        h_flex().px(theme::NEAR - theme::TIGHT).pb(theme::TIGHT).child(button).into_any_element()
     }
 
     fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
