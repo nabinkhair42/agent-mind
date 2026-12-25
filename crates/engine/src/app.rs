@@ -5,6 +5,7 @@ use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
 use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent, SubAgentState};
 pub use agentmind::secrets::clean as hide;
+pub use agentmind_changes::is_full;
 use crate::start::{VERSION, newer};
 use crate::team::{Others, last_open_on};
 use agentmind::ingest::main_of_removed;
@@ -1055,6 +1056,12 @@ fn as_text(path: &str, diff: &changes::Diff) -> String {
         }
     }
     out
+}
+
+/// The whole text of a file, as a diff in which nothing changed: the window then draws it like any other, and it has gone
+/// through the same filter. None when it is binary.
+pub fn whole(path: &str, file: &[u8]) -> Option<Diff> {
+    changes::whole(file).map(|diff| Diff { text: as_text(path, &diff), cut: diff.cut })
 }
 
 /// Like `hide`, but keeps the number of lines, which a diff needs. A secret can span several lines.
