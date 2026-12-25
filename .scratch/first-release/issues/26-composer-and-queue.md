@@ -35,7 +35,7 @@ The owner: the composer "is not that great", and the queued messages "don't look
 - A closed session with waiting follow-ups stays in Finished, not in Needs you: at every start all sessions look finished for a moment.
 - The chips are the kit's own `InlineToken`: one letter for the cursor, selection and undo, and `value()` is still the plain text that is sent. What a chip stands for is kept in `Drafts` by its words and written down with them, so a draft gets its chips back, also after a restart.
 - What is sent about a session comes from `App::mention` and is put below the text only when it is sent (`drafts::whole`). When such a follow-up is changed, the box shows the sentence with its chip again and not these lines (`Drafts::sentence`).
-- "Send now" is only shown where the engine says that the agent can take a message into its turn (`Session.joinable`).
+- "Send now" is only shown where the engine says that the agent can take a message into its turn (`Session.joinable`), and never on a command. Tried in the window with a made-up OpenCode server: waiting, held while edited, Send now, Continue after a stop, an error and used-up credit, and a finished session that goes on. Not tried with Copilot.
 
 ## What was looked up
 
