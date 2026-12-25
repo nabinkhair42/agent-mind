@@ -556,6 +556,11 @@ impl Transcript {
         cx.notify();
     }
 
+    /// The turn that runs, when it can be stopped from here.
+    pub fn turn(&self) -> Option<String> {
+        self.live.as_ref()?.picture.turn.clone()
+    }
+
     /// Another picture of what the agent does.
     pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
         self.live.iter_mut().for_each(|live| live.show(picture.clone()));

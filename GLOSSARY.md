@@ -64,6 +64,10 @@ The follow-ups that wait for one session, in the order they were written until a
 What an agent does from one question of the person until it waits for the next one.
 _Avoid_: Run, round
 
+**Stop**:
+To end the turn that runs, before the agent is done. The session stays open, and its queue is paused.
+_Avoid_: Cancel, interrupt, kill, abort
+
 **Thinking**:
 What a model writes for itself before it answers. The finished piece is a thought.
 _Avoid_: Reasoning

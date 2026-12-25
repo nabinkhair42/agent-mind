@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, queued, remove_mod, send_now, session_models, start, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, queued, remove_mod, send_now, session_models, start, stop, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -167,6 +167,15 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
                 assert_eq!(params["expectedTurnId"], "turn-1");
                 fs::write(file("steered"), params["input"][0]["text"].as_str().unwrap()).unwrap();
                 json!({ "turnId": "turn-1" })
+            }
+            "turn/interrupt" if params["turnId"] != "turn-1" || !file("turn").exists() => {
+                say(json!({ "id": got["id"], "error": { "code": -32600, "message": "made up" } }));
+                continue;
+            }
+            "turn/interrupt" => {
+                assert_eq!(params["threadId"], shared.as_str());
+                fs::remove_file(file("turn")).unwrap();
+                json!({})
             }
             "thread/unsubscribe" => {
                 fs::write(file("left"), "").unwrap();
@@ -365,7 +374,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         });
         (on.unwrap(), heard)
     };
-    assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Asks("ask/0".into())]));
+    assert_eq!(listened(id), (true, vec![Did::Rested, Did::Began, Did::Turn("turn-1".into()), Did::Asks("ask/0".into())]));
     assert!(root.join("left").exists(), "it left, so Codex can close the session");
     assert_eq!((listened("another"), listened("odd")), ((false, vec![]), (false, vec![])), "to resume it would open it there");
 
@@ -385,9 +394,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("no-turns"), "").unwrap();
     assert_eq!((now("not this way"), read("steered")), (1, "only the first one".into()));
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
+    // A stop ends the turn that was meant, and no other.
+    fs::remove_file(root.join("no-turns")).unwrap();
+    let source = "INSERT OR IGNORE INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), id]).unwrap();
+    let stops = |turn: &str| {
+        stop(&store, &homes, id, turn).unwrap();
+        (root.join("turn").exists(), turns::stopped(&store.conn, id).unwrap())
+    };
+    assert_eq!([stops("turn-0"), stops("turn-1"), stops("turn-1")], [(true, false), (false, true), (false, true)]);
+    store.conn.execute("UPDATE turn SET paused = NULL, why = NULL WHERE session = ?1", [id]).unwrap();
+    fs::write(root.join("turn"), "").unwrap();
     // Another model is chosen before the words go, and without a yes they stay.
     let offered = || session_models(&store, &homes, id).map_err(|e| e.to_string());
-    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)", [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), id]).unwrap();
     assert_eq!(offered().unwrap()[0].id, "gpt-6-sol");
     let with = |model: &str, text: &str| {
         store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE status = 'given'", []).unwrap();

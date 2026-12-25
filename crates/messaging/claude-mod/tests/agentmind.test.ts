@@ -261,3 +261,66 @@ test('a page hears the turn from the beginning of the present answer, and nothin
   await world.clock.advance(1)
   expect(told()).toHaveLength(6)
 })
+
+test('a stop names the running turn, and Claude Code is asked for that one only', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const stopped: string[] = []
+  on('turn.abort', ($, e) => {
+    stopped.push(e.turnId)
+    if (e.turnId !== 't2') throw new Error('another turn runs')
+    return { value: undefined }
+  })
+  await $.session.start(start)
+  said.say('live\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 'helper', text: 'x', agentId: 'a1' })
+  await $.turn.start({ turnId: 't2', text: 'x' })
+  await world.clock.advance(1)
+  expect(world.told).toContain('"turn":"t2"')
+  expect(world.told).not.toContain('helper')
+  said.say('stop t1\nstop t2\n')
+  await world.clock.advance(1)
+  expect(stopped).toEqual(['t1', 't2'])
+  // The child is still heard after a refusal.
+  said.say('quiet\nlive\n')
+  await world.clock.advance(1)
+  expect(world.told.match(/rested/g)).toHaveLength(2)
+})
+
+test('the word of Claude Code itself is told when it changes, and its line stays as it is', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ kind }) => kind === 'word').map(({ text }) => text)
+  const drawn: object[] = []
+  on('ui.render', ($, e) => {
+    drawn.push(e.props)
+    const { Text } = $.ui.resolve(e)
+    return Text({ children: 'engine' })
+  })
+  const line = async (props: object, requestId = 'main') => {
+    const ui = await $.ui.mount({ plugin: 'agentmind', surface: 'terminal', component: 'Spinner', requestId, props: { word: 'Calculating', message: null, suffix: '…', mode: 'thinking', ...props } } as never)
+    await ui.unmount()
+  }
+  await $.session.start(start)
+  said.say('beat\n')
+  await world.clock.advance(1)
+  await $.turn.start({ turnId: 't', text: 'x' })
+  await line({})
+  await line({ word: 'Baking' }, 'a1')
+  await world.clock.advance(1)
+  expect(told()).toEqual([])
+  said.say('live\n')
+  await world.clock.advance(1)
+  expect(told()).toEqual(['Calculating…'])
+  await line({ mode: 'responding' })
+  await line({ message: 'Compacting…' })
+  await world.clock.advance(1)
+  expect(told()).toEqual(['Calculating…', 'Compacting…'])
+  expect(drawn).toContainEqual({ word: 'Calculating', message: null, suffix: '…', mode: 'thinking' })
+  // The next turn has a word of its own, also when it is the same one.
+  await $.turn.start({ turnId: 't2', text: 'x' })
+  await line({ message: 'Compacting…' })
+  await world.clock.advance(1)
+  expect(told()).toHaveLength(3)
+})

@@ -189,6 +189,9 @@ impl Page {
         if matches!(self.source, Some(Source { agent: Agent::OpenCode, .. })) {
             live.steps.iter_mut().for_each(|now| now.step.id.clear()); // `Record::output` does not read its database.
         }
+        if self.helper() {
+            live.turn = None; // A sub-agent ends with the turn of its session.
+        }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
             now.step.text = inside(&now.step.text, cwd).into();

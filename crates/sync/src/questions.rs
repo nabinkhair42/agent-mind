@@ -158,6 +158,10 @@ pub trait Handler: Send + Sync + 'static {
     fn session_models(&self, _session: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.
+    fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
     fn live(&self) -> Live {
         Live::default()
     }
@@ -296,6 +300,8 @@ pub(crate) enum Ask {
     OpenFile { session: String, path: String, known: Option<(SystemTime, u64)> },
     /// Only for a computer that `answers`.
     Question { session: String, text: String },
+    /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
+    Stop { session: String, turn: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -371,6 +377,11 @@ impl Team {
             return Err(format!("{name} has an older AgentMind that cannot change the model.").into());
         }
         self.ask(computer, &Ask::SessionModels { session: session.into() }).await
+    }
+
+    /// Ends a turn on another computer. It counts only now, so nothing is kept for one that cannot be reached.
+    pub async fn stop(&self, computer: &str, session: &str, turn: &str) -> Res<()> {
+        self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
     }
 
     /// The files a session changed, read on the computer that owns the session.
@@ -613,6 +624,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
+        Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -700,13 +712,13 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
-        Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
         Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } => return Err("The request is not valid.".into()),
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } | Ask::Stop { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

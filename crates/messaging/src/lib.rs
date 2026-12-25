@@ -309,6 +309,31 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
     }
 }
 
+/// Ends the turn that [`Did::Turn`] named, in a session of this computer, and nothing else: one that ended by itself
+/// meanwhile is no error, and the turn after it runs on. The follow-ups of the session then wait for the person, as after a
+/// stop in the agent itself. Can take ten seconds.
+pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> {
+    check_session(session)?;
+    if !agentmind::models::is_id(turn) {
+        return Err("That turn does not exist.".into());
+    }
+    // Only this computer's own sessions have one.
+    let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
+    let stopped = match Agent::of_source(&path) {
+        // Its mod says how the turn ended, see `claude_ended`.
+        Agent::Claude => return claude::stop(&homes.data, session, turn),
+        Agent::Codex => codex::stop(&homes.codex, session, turn)?,
+        Agent::OpenCode => opencode::stop(&homes.opencode, session, turn)?,
+        Agent::Copilot => vscode::stop(&homes.vscode, session, turn)?,
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => return Err("AgentMind cannot stop this agent.".into()),
+    };
+    if stopped {
+        store.conn.execute_batch(SCHEMA)?;
+        change(store, session, |db| turns::stops(db, session, Why::Stopped))?;
+    }
+    Ok(())
+}
+
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
 /// Whether a finished session of an agent on this computer goes on with a follow-up, or why the agent cannot do that yet.
@@ -1322,7 +1347,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     })
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands` and `.live`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live` and `.stop`.
 fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }

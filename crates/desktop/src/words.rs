@@ -718,12 +718,6 @@ pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
     Some(if running { now } else { done })
 }
 
-/// What stands beside the mark of an agent that works when nobody knows more. It is no step, and changes now and then.
-pub fn calm(seconds: i64) -> &'static str {
-    const WORDS: [&str; 10] = ["Pondering…", "Mulling it over…", "Turning it over…", "Weighing it up…", "Piecing it together…", "Thinking it through…", "Taking a closer look…", "Untangling it…", "Working it out…", "Taking its time…"];
-    WORDS[(seconds.max(0) / 8) as usize % WORDS.len()]
-}
-
 /// Many files read and searches in one line, in three parts: "Read", "6 files", "and searched twice".
 pub fn looked(files: usize, searches: usize, running: bool) -> (&'static str, String, String) {
     let times = match searches {
@@ -979,7 +973,6 @@ mod tests {
         assert_eq!([None, Some(900), Some(22_400), Some(80_000), Some(3_900_000)].map(took), ["", "", "22 s", "1 min 20 s", "1 h 5 min"]);
         let looked = |files, searches| { let (verb, what, rest) = looked(files, searches, false); format!("{verb} {what} {rest}") };
         assert_eq!([looked(6, 2), looked(1, 0), looked(0, 7)], ["Read 6 files and searched twice", "Read 1 file ", "Searched 7 times "]);
-        assert_eq!([0, 7, 8, 80, -3].map(calm), ["Pondering…", "Pondering…", "Mulling it over…", "Pondering…", "Pondering…"]);
         assert_eq!([thinking(true, None), thinking(true, Some(9)), thinking(false, None)], ["Thinking", "Thinking", "Thought"]);
         assert_eq!([0, 2_810, 65_000].map(|ms| thinking(false, Some(ms))), ["Thought for 1 s", "Thought for 3 s", "Thought for 1 min"]);
         let end = |at: &str, seconds| ended(&Ended { at: at.into(), seconds }, "2026-01-31");
