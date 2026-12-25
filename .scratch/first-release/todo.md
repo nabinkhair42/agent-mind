@@ -38,6 +38,7 @@ Work is joined in the branch `next` (`../new-feature-next`) first, tested there 
 | Search: each session once, at most three lines for each, and commands such as New task | none, merged | Left: its speed on 180,000 messages, against before |
 | Session menu: mark as unread, fork, by keyboard, and Open in with real programs | none, merged | Left: one real try of Open in |
 | A card beside a session in the sidebar, as in Codex (issue 36) | none, merged | Finished, with "14 more projects" |
+| Sidebar: finished chats show too, "Show more" in a project, and the row of the other projects moves to the end when opened | none, on `next` | Finished. Asked for by the owner on 25 December, with the add-on's button at the right |
 | A teammate's large changes load faster | none, merged | Left: measure it between two real computers |
 | Every page and state looked at again and corrected | none, merged | Finished, on 260 pictures. Left: two unlike lines in a change are marked word by word, because of the UI kit |
 | Window buttons at the left on Linux | none, merged | Left: run its test and look at it on Linux |
