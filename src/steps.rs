@@ -637,6 +637,11 @@ mod tests {
         let says = |s, part: Value| json!({"type":"assistant","timestamp":at(s),"cwd":"/none/shop","message":{"content":[part]}});
         let ran = |s, id: &str, failed: bool, out: &str| json!({"type":"user","timestamp":at(s),"message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed,"content":out}]}});
         let call = |s, id: &str, name: &str, input: Value| says(s, json!({"type":"tool_use","id":id,"name":name,"input":input}));
+        let ends = |s, text: &str| {
+            let mut row = says(s, json!({"type":"text","text":text}));
+            row["message"]["stop_reason"] = json!("end_turn");
+            row
+        };
         let mut thinks = says(3, json!({"type":"thinking","thinking":"Half a cent? The password=zebrafish1 is in there.","signature":"x"}));
         thinks["thinkingDurationMs"] = json!(2810);
         let mut other = call(9, "h", "Bash", json!({"command":"rm of a helper"}));
@@ -650,10 +655,10 @@ mod tests {
             call(6, "b", "Bash", json!({"command":"cargo test \\\n  -p shop"})),
             other,
             ran(16, "b", true, "one\n\n\u{1b}[31mleft: 1049\u{1b}[0m\nthe password=quokka77 leaked"),
-            says(17, json!({"type":"text","text":"One test fails."})),
+            ends(17, "One test fails."),
             json!({"type":"system","subtype":"turn_duration","durationMs":18000,"timestamp":at(18)}),
             user(60, "Thanks"),
-            says(61, json!({"type":"text","text":"You are welcome."})),
+            ends(61, "You are welcome."),
         ];
         read(&mut store, Agent::Claude, &path, &rows);
 
@@ -672,7 +677,7 @@ mod tests {
         assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time ORDER BY ended"), [format!("{} 18000", at(18)), format!("{} 1000", at(61))]);
 
         // Written anew, so the old places in it are wrong.
-        read(&mut store, Agent::Claude, &path, &[user(0, "Something else entirely"), says(9, json!({"type":"text","text":"Fine."}))]);
+        read(&mut store, Agent::Claude, &path, &[user(0, "Something else entirely"), ends(9, "Fine.")]);
         assert_eq!(column(&store, "SELECT owner FROM thought UNION ALL SELECT owner FROM worked"), [""; 0]);
         assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(9))]);
         std::fs::remove_file(&path).unwrap();

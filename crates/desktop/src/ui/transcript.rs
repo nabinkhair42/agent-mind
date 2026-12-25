@@ -355,24 +355,25 @@ impl Transcript {
                 inner = done.inner.clone();
             }
             if open && inner.is_empty() {
-                self.look_up(key, cx);
+                let thought = matches!(done.what, What::Line { thought: true, .. });
+                self.look_up(key, thought, cx);
             }
         }
         self.replace(ix, ix + 1..end, inner, cx);
     }
 
     /// Reads what the agent did before a message, for its line that was just opened.
-    fn look_up(&mut self, key: i64, cx: &mut Context<Self>) {
+    fn look_up(&mut self, key: i64, thought: bool, cx: &mut Context<Self>) {
         let backend = self.shared.backend.clone();
         cx.spawn(async move |this, cx| {
-            let steps = cx.background_spawn(async move { backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) }) }).await;
+            let read = async move { opened(key, thought, backend.steps(key).unwrap_or_else(|e| Steps { steps: Vec::new(), note: Some(e) })) };
+            let inner = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 // It may be closed again, or another session may be here.
                 let waits = |row: &Row| row.key == key && row.done.as_ref().is_some_and(|done| done.n == 0 && done.open == Some(true) && done.inner.is_empty());
                 let Some(ix) = this.rows.iter().position(waits) else { return };
                 let Some(done) = &mut Rc::make_mut(&mut this.rows)[ix].done else { return };
-                done.inner = opened(key, matches!(done.what, What::Line { thought: true, .. }), steps);
-                let inner = done.inner.clone();
+                done.inner = inner.clone();
                 this.replace(ix, ix + 1..ix + 1, inner, cx);
             });
         })
@@ -482,7 +483,7 @@ fn renewed(old: &[Row], mut new: Vec<Row>) -> Vec<Row> {
 }
 
 /// The rows below an opened line. `thought` says that the line is itself a thought, so that one opens at once.
-/// Runs on the window's thread, but only for what one message took.
+/// Runs in the background.
 fn opened(key: i64, thought: bool, read: Steps) -> Vec<Row> {
     let count = Cell::new(0);
     let row = |depth: usize, what: What, inner: Vec<Row>| {

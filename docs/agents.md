@@ -59,6 +59,20 @@ Antigravity:
 - No row names the session's folder. AgentMind takes it from the first command the agent runs. Until then the project is "unknown".
 - Only rows of type `PLANNER_RESPONSE` count as the agent's words. That name was not checked on a real file. If the agent's side of a conversation is missing, look there first.
 
+Thoughts, steps and turns. AgentMind keeps only that there was a thought, its title and length, that a tool was used, and when a turn ended. The rest is read from the transcript when somebody opens the line, by `src/steps.rs`. "Tried" means with a stand-in model.
+
+| Agent | A thought | A step and its failure | The end of a turn |
+|---|---|---|---|
+| Claude Code | A part of type `thinking`, tried. Its text is mostly empty, and `thinkingDurationMs` has the length | `tool_use` and its `tool_result`, which has `is_error` | `system` with `turn_duration` and `durationMs`. Sessions in an editor and sub-agents have none, so AgentMind counts from the question to the last answer |
+| Codex | A `reasoning` row, whose `summary` has the text, tried. Its length is in the `item_completed` row with the same id | In new threads `item_completed` with `CommandExecution` and others. In older ones only the call and its output, which [says the exit code in words](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/core/src/tools/mod.rs), read in the source | `task_complete` or `turn_aborted`, with `duration_ms` |
+| OpenCode | A part of type `reasoning` with its times, tried. The end can be written late, so the start of what follows counts when it is earlier | A `tool` part with `state.status` and its times | A message of type `idle` |
+| GitHub Copilot | `reasoningText` of `assistant.message`, without a length, tried | `tool.execution_start` and `tool.execution_complete`, which has `success` | An `assistant.message` that asks for no tool, or `abort` |
+| Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
+
+- Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
+- A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
+- A thread that Codex imported from Claude Code has the time of the import, so its turns have no length.
+
 ## Live states
 
 | Agent | Source | Tells us |
