@@ -13,6 +13,7 @@ mod links;
 mod live;
 mod marks;
 pub mod menu;
+mod model_menu;
 mod new_task;
 pub mod panel;
 pub mod parts;

@@ -1,6 +1,6 @@
 //! What a new task needs before it can start.
 
-use crate::app::{Computer, HERE, MAX_BYTES, Model, Reply};
+use crate::app::{Choice, Computer, HERE, MAX_BYTES, Model, Reply};
 use crate::graph::{Agent, Folder, Session, State};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -92,19 +92,64 @@ impl Picked {
             Some(list) => list.as_deref().unwrap_or_default(),
         };
         let model = self.model.as_ref().and_then(|was| models.iter().find(|now| now.id == was.id)).cloned();
-        let effort = self.effort.clone().filter(|effort| efforts(model.as_ref(), models).contains(effort));
+        let effort = self.effort.clone().filter(|effort| model.as_ref().is_some_and(|model| model.efforts.contains(effort)));
         Self { model, effort }
+    }
+
+    pub fn choice(&self) -> Choice {
+        Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone() }
+    }
+
+    /// Whether a session works with this already, as its own record says it. That can add to the name of the model how much
+    /// it reads, and not every agent writes the effort down.
+    pub fn is_in(&self, model: Option<&str>, effort: Option<&str>) -> bool {
+        self.model.as_ref().zip(model).is_some_and(|(own, model)| same(&own.name, model)) && (effort.is_none() || self.effort.is_none() || self.effort.as_deref() == effort)
     }
 }
 
-/// The efforts to choose from. While the agent decides on the model, only what every model has.
-pub fn efforts(model: Option<&Model>, models: &[Model]) -> Vec<String> {
-    let Some(first) = model.or(models.first()) else { return Vec::new() };
-    let mut efforts = first.efforts.clone();
-    if model.is_none() {
-        efforts.retain(|effort| models.iter().all(|model| model.efforts.contains(effort)));
+/// Whether two names mean one model: they can differ in what stands in brackets behind them.
+fn same(one: &str, other: &str) -> bool {
+    let bare = |name: &str| name.split([' ', '(', '[']).filter(|word| !word.is_empty() && !word.ends_with([')', ']'])).map(String::from).collect::<Vec<_>>();
+    bare(one) == bare(other)
+}
+
+/// What a session works with, among the models that it can go on with.
+pub fn works_with(session: &Session, models: &[Model]) -> Picked {
+    let name = session.model.as_deref().unwrap_or_default();
+    let model = models.iter().find(|model| model.name == name).or_else(|| models.iter().find(|model| same(&model.name, name)));
+    Picked { model: model.cloned(), effort: session.effort.clone() }
+}
+
+/// The strengths of a model, weakest first. An agent can list them in any order.
+pub fn strengths(model: &Model) -> Vec<String> {
+    const KNOWN: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+    let rank = |effort: &String| KNOWN.iter().position(|known| known == effort);
+    let mut all = model.efforts.clone();
+    if all.iter().all(|effort| rank(effort).is_some()) {
+        all.sort_by_key(rank);
     }
-    efforts
+    all
+}
+
+/// The models that a menu shows at once, and the rest: those of which there is a newer one, and what is beyond six.
+pub fn main_models(all: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
+    const MAIN: usize = 6;
+    if all.len() <= MAIN {
+        return (all.iter().collect(), Vec::new());
+    }
+    // "GPT 6.3 Astra" is the "GPT Astra" of version 6.3.
+    let parts = |model: &Model| {
+        let (numbers, words): (Vec<String>, Vec<String>) = model.name.split(' ').map(String::from).partition(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+        let version: Vec<u32> = numbers.iter().flat_map(|number| number.split('.')).filter_map(|part| part.parse().ok()).collect();
+        (words, version)
+    };
+    let known: Vec<_> = all.iter().map(parts).collect();
+    let older = |ix: usize| known.iter().any(|(words, version)| *words == known[ix].0 && *version > known[ix].1);
+    let (old, mut main): (Vec<_>, Vec<_>) = (0..all.len()).partition(|ix| older(*ix));
+    let mut more = main.split_off(main.len().min(MAIN));
+    more.extend(old);
+    let models = |list: Vec<usize>| list.into_iter().map(|ix| &all[ix]).collect();
+    (models(main), models(more))
 }
 
 #[cfg(test)]
@@ -123,10 +168,31 @@ mod tests {
         let all = || Some(Ok(models.to_vec()));
         assert_eq!(left(&pick("big", "max"), all()), (Some("big".into()), Some("max".into())));
         assert_eq!(left(&pick("small", "max"), all()), (Some("small".into()), None));
-        // An effort without a model must fit whatever model the agent takes.
-        assert_eq!([left(&pick("gone", "high"), all()), left(&pick("gone", "max"), all())], [(None, Some("high".into())), (None, None)]);
+        assert_eq!(left(&pick("gone", "high"), all()), (None, None), "an effort belongs to its model");
         assert_eq!(left(&pick("big", "max"), None), (Some("big".into()), Some("max".into())), "not read yet");
         assert_eq!([left(&pick("big", "max"), Some(Err("Offline".into()))), left(&pick("big", "max"), Some(Ok(vec![])))], [(None, None), (None, None)]);
+    }
+
+    #[test]
+    fn the_newest_models_come_first_and_the_strengths_begin_with_the_weakest() {
+        let model = |name: &str| Model { id: name.into(), name: name.into(), ..Model::default() };
+        let all = ["GPT 6.3 Astra", "GPT 6 Sol", "GPT 6.2 Astra", "One", "Two", "Three", "Four", "Five"].map(model);
+        let names = |models: Vec<&Model>| models.into_iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        let (main, more) = main_models(&all);
+        assert_eq!((names(main), names(more)), (["GPT 6.3 Astra", "GPT 6 Sol", "One", "Two", "Three", "Four"].map(String::from).into(), ["Five", "GPT 6.2 Astra"].map(String::from).into()));
+        assert_eq!(main_models(&all[..6]).0.len(), 6);
+        let with = |efforts: &[&str]| strengths(&Model { efforts: efforts.iter().map(|e| e.to_string()).collect(), ..Model::default() });
+        assert_eq!(with(&["xhigh", "low", "max", "high"]), ["low", "high", "xhigh", "max"]);
+        assert_eq!(with(&["thinking", "low"]), ["thinking", "low"], "one that nobody knows stays where its agent has it");
+    }
+
+    #[test]
+    fn a_record_names_the_same_model_in_its_own_way() {
+        let picked = |name: &str, effort: Option<&str>| Picked { model: Some(Model { name: name.into(), ..Model::default() }), effort: effort.map(String::from) };
+        assert!(picked("Claude Opus 5.5 [1m]", Some("high")).is_in(Some("Claude Opus 5.5"), None));
+        assert!(picked("GLM 6 (near)", None).is_in(Some("GLM 6"), Some("high")));
+        assert!(!picked("GPT 6", None).is_in(Some("GPT 6 Sol"), None) && !picked("GPT 6", Some("low")).is_in(Some("GPT 6"), Some("high")));
+        assert!(!picked("GPT 6", None).is_in(None, None));
     }
 
     fn folder(project: &str, path: &str) -> Folder {

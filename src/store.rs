@@ -497,6 +497,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
         )?;
     }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "choice")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN choice TEXT")?;
+    }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(

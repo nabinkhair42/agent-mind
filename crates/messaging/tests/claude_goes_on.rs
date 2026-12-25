@@ -1,9 +1,10 @@
 //! Goes on with finished Claude Code sessions, against a stand-in for `claude`: a copy of this program.
 
 use agentmind::ingest::Ingester;
+use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Blocked, Homes, claude_next, deliver, enqueue, enqueue_command, enqueue_from, queued};
+use agentmind_messaging::{Agent, Blocked, Homes, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -46,6 +47,7 @@ fn claude(args: &[String]) {
         "--version" => println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap()),
         "plugin" => println!("[]"),
         "auth" => {}
+        "--safe-mode" => println!("{}", json!({ "type": "control_response", "response": { "response": { "models": [{ "value": "opus" }] } } })),
         "agents" if file("off").exists() => fails("'claude agents --json' is disabled by the 'disableAgentView' setting."),
         "agents" => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
@@ -162,20 +164,50 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"], json!(["--resume", IDS[2], "--bg", "--", "two"]));
 
+    // With an option it would start a copy, so nobody can choose a model for it.
+    again();
+    let chosen = Choice::new(Some("opus"), Some("high"));
+    reader.file(&mut store, Agent::Claude, &transcript(IDS[2])).unwrap();
+    enqueue_with(&store, IDS[2], "three", &chosen).unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+    assert!(last(&store, IDS[2]).status.contains("keeps the model"));
+    let offered = |id: &str| session_models(&store, &homes, id).map_err(|e| e.to_string());
+    assert!(offered(IDS[2]).unwrap_err().contains("keeps the model"));
+    assert_eq!(offered(IDS[3]).unwrap()[0].id, "opus");
+    // Any other finished one begins with it, and nothing else about it changes. What waits behind it may name the same one.
+    let other = "99999999-0000-4000-8000-000000000009";
+    fs::write(transcript(other), row("acceptEdits", "Fix the cart")).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(other)).unwrap();
+    enqueue_with(&store, other, "one", &chosen).unwrap();
+    enqueue_with(&store, other, "two", &chosen).unwrap();
+    enqueue_with(&store, other, "three", &Choice::new(Some("haiku"), None)).unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
+    assert_eq!(args[..5], ["--resume", other, "--bg", "--permission-mode", "acceptEdits"]);
+    assert_eq!(args[9..], ["--model=opus", "--effort=high", "--", "one"]);
+    reader.file(&mut store, Agent::Claude, &transcript(other)).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap(); // Sees that it arrived.
+    assert!(claude_next(&store, other, false).unwrap().unwrap().contains(r#""text":"two""#));
+    claude_done(&store, queued(&store, other).unwrap()[1].id, "sent", "").unwrap();
+    assert_eq!(claude_next(&store, other, false).unwrap(), None);
+    assert!(last(&store, other).status.contains("/model"), "an open one keeps its model");
+    write("data/claude/99999999-0000-4000-8000-000000000009.alive", "");
+    assert!(session_models(&store, &homes, other).unwrap_err().to_string().contains("/model"));
+
     // Only commands that Claude Code has everywhere, and they leave no words in the transcript.
     again();
-    enqueue_command(&store, IDS[3], "/compact keep the names").unwrap();
+    enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!((last(&store, IDS[3]).status.as_str(), &started().unwrap()["args"][10]), ("sent", &json!("/compact keep the names")));
     again();
-    enqueue_command(&store, IDS[3], "/made-up").unwrap();
+    enqueue_command(&store, IDS[3], "/made-up", &Choice::default()).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
 
     // One in which nothing was asked goes on in the mode that asks, for a teammate too.
     fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
-    enqueue_from(&store, IDS[4], &sam, "one").unwrap();
+    enqueue_from(&store, IDS[4], &sam, "one", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"][4], "default");
     // Where it asked less, it asks a teammate again. The stricter ones stay.
@@ -184,7 +216,7 @@ fn a_finished_session_goes_on_once_as_itself() {
         let id = format!("88888888-0000-4000-8000-00000000000{n}");
         fs::write(transcript(&id), row(had, "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(&id)).unwrap();
-        enqueue_from(&store, &id, &sam, "one").unwrap();
+        enqueue_from(&store, &id, &sam, "one", &Choice::default()).unwrap();
         assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), &started().unwrap()["args"][4]), (1, &json!(gets)), "{had}");
     }
     // In the background without a mode of its own it gets the person's present one. Nobody knows here which that is.
@@ -197,7 +229,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     write("rows", &json!([{ "id": "66666666", "sessionId": old, "kind": "background", "state": "stopped" }]).to_string());
     fs::create_dir_all(root.join("jobs/66666666")).unwrap();
     write("jobs/66666666/state.json", &json!({ "respawnFlags": [] }).to_string());
-    enqueue_from(&store, old, &sam, "one").unwrap();
+    enqueue_from(&store, old, &sam, "one", &Choice::default()).unwrap();
     enqueue(&store, old, "two").unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
     let statuses: Vec<_> = queued(&store, old).unwrap().into_iter().map(|q| q.status).collect();
@@ -212,7 +244,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     reader.file(&mut store, Agent::Claude, &transcript(stopped)).unwrap();
     let stop = row("acceptEdits", "[Request interrupted by user]");
     fs::File::options().append(true).open(transcript(stopped)).unwrap().write_all(stop.as_bytes()).unwrap();
-    enqueue_from(&store, stopped, &sam, "one").unwrap();
+    enqueue_from(&store, stopped, &sam, "one", &Choice::default()).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
     assert_eq!(last(&store, stopped).status, "waiting");
 

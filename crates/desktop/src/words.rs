@@ -38,6 +38,11 @@ pub fn effort(name: &str) -> String {
     }
 }
 
+/// The name of a model without its maker, which its agent stands for.
+pub fn model(name: &str) -> &str {
+    name.strip_prefix("Claude ").unwrap_or(name)
+}
+
 /// The agent of a session with the model and the effort it last used: "Claude Code · Opus · High".
 pub fn doer(session: &Session) -> String {
     let parts = [agent(session.agent).map(String::from), session.model.clone(), session.effort.as_deref().map(effort)];

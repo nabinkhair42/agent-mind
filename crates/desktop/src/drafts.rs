@@ -1,8 +1,9 @@
 //! What a person wrote, from the first letter until the agent's own record shows it. The texts that were not sent yet
 //! are kept on this computer over a restart, each through the secret filter.
 
-use crate::app::{Followup, QUOTED, Reply, hide, sent_by};
+use crate::app::{Choice, Followup, Model, QUOTED, Reply, hide, sent_by};
 use crate::graph::{Session, State};
+use crate::task::Picked;
 use crate::{kept, words};
 use agentmind_engine::Folders;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 const FILE: &str = "drafts.json";
 /// For so many seconds a text stands in the conversation although nobody has taken it. Then it waits on the tray.
 const SOON: i64 = 10;
+/// For so many seconds after a message left with another model, the session's record may still say nothing about it.
+const SHOWS: i64 = 120;
 
 /// What a chip in a sentence stands for.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -96,6 +99,8 @@ struct Sent {
     plain: Arc<str>,
     /// It goes into the running turn.
     now: bool,
+    /// The model that was in the box.
+    choice: Choice,
     at: i64,
     /// The person's last message in the conversation before this one. `i64::MIN` before the first.
     after: Option<i64>,
@@ -129,6 +134,14 @@ pub struct Pending {
     pub says: String,
 }
 
+/// The model that the person chose for a session. It holds for each text until the session's own record shows it.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+struct Chosen {
+    picked: Picked,
+    /// Once a text left with it: what the record said then, and when one still waited.
+    left: Option<(Option<String>, Option<String>, i64)>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Drafts {
@@ -136,6 +149,8 @@ pub struct Drafts {
     texts: BTreeMap<String, String>,
     /// The files and sessions that were chosen, by their words in a sentence. A draft that comes back shows them as before.
     pub named: BTreeMap<String, Named>,
+    /// By session.
+    chosen: BTreeMap<String, Chosen>,
     /// By session. The draft waits meanwhile and comes back.
     #[serde(skip)]
     pub edits: BTreeMap<String, Edit>,
@@ -171,7 +186,46 @@ impl Drafts {
         let text = |key: &String| (key.clone(), hide(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))));
         let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
         let named = self.named.iter().filter(|(name, _)| texts.values().any(|text| text.contains(name.as_str())));
-        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), texts, ..Self::default() }
+        Self { named: named.map(|(name, what)| (name.clone(), what.clone())).collect(), texts, chosen: self.chosen.clone(), ..Self::default() }
+    }
+
+    /// The person chose a model. What the session works with already needs no choice, unless something before it changes that.
+    pub fn choose(&mut self, session: &Session, picked: Picked) {
+        let same = picked.is_in(session.model.as_deref(), session.effort.as_deref()) && picked.effort == session.effort;
+        if same && self.sent.get(&session.id).is_none_or(Vec::is_empty) {
+            self.chosen.remove(&session.id);
+        } else {
+            self.chosen.insert(session.id.clone(), Chosen { picked, left: None });
+        }
+    }
+
+    /// The model that the next text of a session goes with, while the record does not show it. `list` are those that can be
+    /// chosen now, and None is not known yet.
+    pub fn chosen(&self, key: &str, list: Option<&Reply<Vec<Model>>>) -> Option<Picked> {
+        let chosen = self.chosen.get(key)?;
+        // Its first text is on its way, so the others follow it.
+        let picked = if chosen.left.is_some() { chosen.picked.clone() } else { chosen.picked.among(list) };
+        picked.model.is_some().then_some(picked)
+    }
+
+    /// Takes a choice away once the record shows it, or something else after all that was sent with it.
+    fn settle(&mut self, session: &Session, failed: bool, now: i64) {
+        let Some(chosen) = self.chosen.get_mut(&session.id) else { return };
+        let list = self.sent.get(&session.id).map(Vec::as_slice).unwrap_or_default();
+        let record = (session.model.clone(), session.effort.clone());
+        if list.iter().any(|s| s.choice == chosen.picked.choice()) {
+            let (model, effort) = chosen.left.take().map_or(record, |(model, effort, _)| (model, effort));
+            chosen.left = Some((model, effort, now));
+            return;
+        }
+        let Some((model, effort, at)) = &chosen.left else { return };
+        let shows = chosen.picked.is_in(session.model.as_deref(), session.effort.as_deref()) || (model, effort) != (&record.0, &record.1);
+        if !list.is_empty() {
+        } else if failed {
+            chosen.left = None;
+        } else if shows || session.state != State::Working && now - at > SHOWS {
+            self.chosen.remove(&session.id);
+        }
     }
 
     pub fn text(&self, key: &str) -> &str {
@@ -224,21 +278,22 @@ impl Drafts {
         self.sent.get(key).into_iter().flatten().filter(|s| s.id.is_none())
     }
 
-    /// The text leaves the box. True when nobody brings the texts of this session to the queue yet.
-    pub fn leave(&mut self, key: &str, text: String, named: Sessions, now: bool, at: i64) -> bool {
+    /// The text leaves the box, with the model that stood there. True when nobody brings the texts of this session to the
+    /// queue yet.
+    pub fn leave(&mut self, key: &str, text: String, named: Sessions, now: bool, choice: Choice, at: i64) -> bool {
         let first = self.unsaved(key).next().is_none();
         self.texts.remove(key);
         self.problems.remove(key);
         self.count += 1;
         let shown = hide(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
-        let sent = Sent { nr: self.count, id: None, plain: plain(&shown), shown, text, named, now, at, after: None, near: now, seen: false, gone: None };
+        let sent = Sent { nr: self.count, id: None, plain: plain(&shown), shown, text, named, now, choice, at, after: None, near: now, seen: false, gone: None };
         self.sent.entry(key.into()).or_default().push(sent);
         first
     }
 
-    /// The next text for the queue: its words, the sessions it names, and whether it goes into the running turn.
-    pub fn next(&self, key: &str) -> Option<(String, Sessions, bool)> {
-        self.unsaved(key).next().map(|s| (s.text.clone(), s.named.clone(), s.now))
+    /// The next text for the queue: its words, the sessions it names, whether it goes into the running turn, and its model.
+    pub fn next(&self, key: &str) -> Option<(String, Sessions, bool, Choice)> {
+        self.unsaved(key).next().map(|s| (s.text.clone(), s.named.clone(), s.now, s.choice.clone()))
     }
 
     /// The text that was `next` is in the queue, with all that the agent gets.
@@ -258,12 +313,21 @@ impl Drafts {
         if let Some(list) = self.sent.get_mut(key) {
             list.retain(|s| s.id.is_some());
         }
+        self.stays(key);
         self.give_back(key, &texts);
         self.trouble(key, why);
     }
 
+    /// Nothing went out with the choice, so it waits for another text.
+    fn stays(&mut self, key: &str) {
+        if let Some(chosen) = self.chosen.get_mut(key) {
+            chosen.left = None;
+        }
+    }
+
     /// The person removed a follow-up, so it did not go out.
     pub fn forget(&mut self, key: &str, id: i64) {
+        self.stays(key);
         if let Some(list) = self.sent.get_mut(key) {
             list.retain(|s| s.id != Some(id));
         }
@@ -306,7 +370,7 @@ impl Drafts {
             }
             self.count += 1;
             let at = q.at.unwrap_or(0);
-            list.push(Sent { nr: self.count, id: Some(q.id), text: q.text.clone(), named: Vec::new(), shown: q.text.clone(), plain: words, now: false, at, after: None, near: false, seen: false, gone: None });
+            list.push(Sent { nr: self.count, id: Some(q.id), text: q.text.clone(), named: Vec::new(), shown: q.text.clone(), plain: words, now: false, choice: Choice::default(), at, after: None, near: false, seen: false, gone: None });
         }
         // What failed needs the person, and stands on the tray.
         list.retain(|s| row(s.id).is_none_or(|q| q.failed.is_none()));
@@ -371,6 +435,7 @@ impl Drafts {
                 tray.push(Followup { id: -sent.nr, text, from: None, failed: None, unsure: false, sending: true, given: None, hidden: false, editable: false, to: None, at: None, until: None });
             }
         }
+        self.settle(session, queue.iter().any(|q| q.from.is_none() && q.failed.is_some()), now);
         (tray, said)
     }
 }
@@ -408,11 +473,53 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_model_holds_until_the_record_shows_it() {
+        let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), efforts: vec!["low".into(), "high".into()], effort: None };
+        let picked = |id: &str| Picked { model: Some(model(id)), effort: Some("high".into()) };
+        let with = |id: &str, state| Session { model: Some(id.to_uppercase()), effort: Some("high".into()), ..session("s", 0, state) };
+        let look = |drafts: &mut Drafts, session: &Session, queue: &[Followup], now| {
+            drafts.look(&Look { session, queue, known: drafts.newest("s"), asked: Some(&asked(&[(4, "go on")])), today: "", now });
+            drafts.chosen("s", Some(&Ok(vec![]))).map(|picked| picked.model.unwrap().id)
+        };
+        let old = with("old", State::Ready);
+        let mut drafts = Drafts::default();
+        drafts.choose(&old, picked("old"));
+        assert_eq!(drafts.chosen("s", None), None, "it works with that already");
+        drafts.choose(&old, picked("new"));
+        assert_eq!(serde_json::from_value::<Drafts>(serde_json::to_value(drafts.kept()).unwrap()).unwrap().chosen("s", None), Some(picked("new")), "a restart");
+        assert_eq!((drafts.chosen("s", Some(&Ok(vec![model("new")]))), drafts.chosen("s", Some(&Err("no".into())))), (Some(picked("new")), None));
+        assert_eq!(look(&mut drafts, &old, &[], 0), None, "nothing goes with one that cannot be chosen any more");
+
+        // Once a text left with it, the next ones follow, whatever can be chosen then.
+        drafts.leave("s", "next".into(), Vec::new(), false, picked("new").choice(), 0);
+        assert_eq!(drafts.next("s").unwrap().3, picked("new").choice());
+        drafts.queued("s", 7, "next");
+        assert_eq!(look(&mut drafts, &old, &[row(7, "next")], 300).as_deref(), Some("new"));
+        drafts.choose(&old, picked("old"));
+        assert_eq!(drafts.chosen("s", None), Some(picked("old")), "what waits changes the session before the next one");
+        drafts.choose(&old, picked("new"));
+        look(&mut drafts, &old, &[row(7, "next")], 300);
+        assert_eq!(look(&mut drafts, &old, &[], 301).as_deref(), Some("new"), "the record has no answer yet");
+        let mut answered = drafts.clone();
+        assert_eq!(look(&mut answered, &with("new", State::Working), &[], 312), None);
+        assert_eq!(look(&mut drafts, &old, &[], 500), None, "its agent did not say which it was");
+
+        // It failed, so the choice waits for another text.
+        drafts.choose(&old, picked("new"));
+        drafts.leave("s", "one".into(), Vec::new(), false, picked("new").choice(), 0);
+        drafts.queued("s", 8, "one");
+        look(&mut drafts, &old, &[row(8, "one")], 1);
+        look(&mut drafts, &old, &[Followup { failed: Some("no".into()), ..row(8, "one") }], 2);
+        assert_eq!(drafts.chosen("s", Some(&Ok(vec![model("new")]))), Some(picked("new")));
+        assert_eq!(drafts.chosen("s", Some(&Err("no".into()))), None);
+    }
+
+    #[test]
     fn a_refused_text_comes_back_before_what_was_typed_since() {
         let mut drafts = Drafts::default();
         drafts.write("s", "one".into());
-        assert!(drafts.leave("s", "one".into(), Vec::new(), false, 0));
-        assert!(!drafts.leave("s", "two".into(), Vec::new(), false, 0), "it goes behind the first");
+        assert!(drafts.leave("s", "one".into(), Vec::new(), false, Choice::default(), 0));
+        assert!(!drafts.leave("s", "two".into(), Vec::new(), false, Choice::default(), 0), "it goes behind the first");
         assert_eq!(drafts.text("s"), "", "Enter empties the box at once");
         drafts.write("s", "three".into());
         drafts.write("other", "mine".into());
@@ -425,7 +532,7 @@ mod tests {
     fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_it() {
         let mut drafts = Drafts::default();
         let ready = |drafts: &mut Drafts, queue: &[Followup], said: &[(i64, &str)], now| at(drafts, State::Ready, queue, said, now);
-        drafts.leave("s", "go on".into(), Vec::new(), false, 0);
+        drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
         let old = [(5, "go on"), (3, "hello")];
         let old: Vec<_> = old.into_iter().rev().collect();
         assert_eq!(ready(&mut drafts, &[], &old, 0), texts(&[], &["go on"]), "an older message has the same words");
@@ -439,19 +546,19 @@ mod tests {
         assert_eq!(at(&mut drafts, State::Working, &[given], &new, 61), texts(&[], &[]), "never twice");
         assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.newest("s")), (texts(&[], &[]), 0));
         // A second one with the same words is not the first one.
-        drafts.leave("s", "go on".into(), Vec::new(), false, 63);
+        drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 63);
         assert_eq!(ready(&mut drafts, &[], &new, 63), texts(&[], &["go on"]));
     }
 
     #[test]
     fn it_waits_on_the_tray_while_the_agent_is_busy_or_nobody_takes_it() {
         let mut drafts = Drafts::default();
-        drafts.leave("s", "one".into(), Vec::new(), false, 0);
+        drafts.leave("s", "one".into(), Vec::new(), false, Choice::default(), 0);
         assert_eq!(at(&mut drafts, State::Working, &[], &[], 0), texts(&["one"], &[]));
         drafts.queued("s", 1, "one");
         assert_eq!(at(&mut drafts, State::Working, &[row(1, "one")], &[], 1), texts(&["one"], &[]));
         // The queue on the screen is older than the next one.
-        drafts.leave("s", "two".into(), Vec::new(), false, 1);
+        drafts.leave("s", "two".into(), Vec::new(), false, Choice::default(), 1);
         assert_eq!(at(&mut drafts, State::Ready, &[row(1, "one")], &[], 2), texts(&["two"], &["one"]), "only the first goes out");
         assert_eq!(at(&mut drafts, State::Ready, &[row(1, "one")], &[], 30), texts(&["one", "two"], &[]), "nobody took it");
         drafts.queued("s", 2, "two");
@@ -468,7 +575,7 @@ mod tests {
     #[test]
     fn one_for_now_goes_to_the_conversation_and_an_edited_one_stays_on_the_tray() {
         let mut drafts = Drafts::default();
-        drafts.leave("s", "now".into(), Vec::new(), true, 0);
+        drafts.leave("s", "now".into(), Vec::new(), true, Choice::default(), 0);
         assert_eq!((drafts.next("s").unwrap().2, at(&mut drafts, State::Working, &[], &[], 0)), (true, texts(&[], &["now"])));
         drafts.edits.insert("e".into(), Edit { followup: 4, whole: "old".into(), was: "old".into(), now: "new".into() });
         assert!(!drafts.overtaken("e", &[row(4, "old")]));
@@ -493,7 +600,7 @@ mod tests {
         let mut drafts = Drafts::default();
         drafts.named.insert("@src/cart.rs".into(), Named::File("src/cart.rs".into()));
         drafts.named.insert("@Fix".into(), Named::Session { id: "x".into(), about: Some("made up".into()) });
-        drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, 0);
+        drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, Choice::default(), 0);
         drafts.write("s", "password=zebrafish1".into());
         kept::write(&folder.join(FILE), &drafts.kept()).unwrap();
         let back: Drafts = kept::read(&folder.join(FILE));

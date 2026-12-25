@@ -1,7 +1,7 @@
 //! What run.sh needs on each made-up computer and the `agentmind` command does not offer: made-up sessions, stand-in
 //! agents, an engine that sends follow-ups or uses a relay of our own, and a comparison of all graphs.
 
-use agentmind_engine::app::{App, HERE, Nearby, Step};
+use agentmind_engine::app::{App, Choice, HERE, Nearby, Step};
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 use iroh::endpoint::presets;
@@ -316,7 +316,7 @@ fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
             format!("{:?}", app.detail(&id)?.queue.into_iter().map(|q| (q.text, q.failed)).collect::<Vec<_>>())
         }
         ["send", session, text] => {
-            app.send(&graph_id(app, session)?, text)?;
+            app.send(&graph_id(app, session)?, text, &Choice::default())?;
             "accepted".into()
         }
         ["flood", me, first, last, limit] => flood(app, me, number(first)..=number(last), Duration::from_secs(number(limit)))?,
@@ -382,7 +382,7 @@ fn flood(app: &Arc<App>, me: &str, numbers: RangeInclusive<u64>, limit: Duration
             spawn(move || {
                 for i in numbers {
                     loop {
-                        let told_now = match app.send(&session, &format!("{me} number {i}")) {
+                        let told_now = match app.send(&session, &format!("{me} number {i}"), &Choice::default()) {
                             Ok(_) => "accepted".to_string(),
                             Err(e) => e,
                         };

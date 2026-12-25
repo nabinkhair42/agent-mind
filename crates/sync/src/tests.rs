@@ -32,11 +32,12 @@ mod two_teams;
 struct App(Arc<Mutex<Vec<String>>>);
 
 impl Handler for App {
-    fn follow_up(&self, session: &str, text: &str, sender: &Peer) -> Result<String, String> {
+    fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
         if text == "fail" {
             return Err("no such session".into());
         }
-        self.0.lock().unwrap().push(format!("{} to {session}: {text}", sender.name));
+        let with = choice.model.iter().map(|id| format!(" with {id}")).collect::<String>();
+        self.0.lock().unwrap().push(format!("{} to {session}{with}: {text}", sender.name));
         if text == "slow" {
             std::thread::sleep(Duration::from_millis(400));
         }
@@ -49,7 +50,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, chooses: true, switches: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -634,7 +635,7 @@ async fn an_uninvited_computer_gets_nothing() {
 
     let error = stranger.sync_with(&a.id()).await.unwrap_err().to_string();
     assert!(error.contains("has not heard of this computer yet"), "{error}");
-    let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this").await;
+    let sent = stranger.follow_up(&a.id(), "r1", "session:secret", "run this", &Choice::default()).await;
     assert!(matches!(&sent, Delivery::NotSent(Link::Stopped(why)) if why.contains("has not heard of this computer yet")), "{sent:?}");
     for error in [
         stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this", &Choice::default()).await.unwrap_err(),
@@ -942,12 +943,12 @@ async fn requests_reach_one_computer_once() {
     // Hang up while the follow-up is being queued, then retry with the same request id.
     let (conn, _) = cat.connect(&id, ASK).await.unwrap();
     let (mut tx, _rx) = conn.open_bi().await.unwrap();
-    let ask = Ask::FollowUp { request: "r1".into(), session: "s".into(), text: "slow".into() };
+    let ask = Ask::FollowUp { request: "r1".into(), session: "s".into(), text: "slow".into(), choice: Choice::default() };
     send(&mut tx, &ask).await.unwrap();
     eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
     conn.close(VarInt::from_u32(0), b"");
     for _ in 0..2 {
-        assert_eq!(cat.follow_up(&id, "r1", "s", "slow").await, Delivery::Done);
+        assert_eq!(cat.follow_up(&id, "r1", "s", "slow", &Choice::default()).await, Delivery::Done);
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
@@ -959,10 +960,10 @@ async fn requests_reach_one_computer_once() {
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
     let error = cat.new_task(&id, "r3", "claude", "/etc", "x", &Choice::default()).await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
-    assert_eq!(cat.follow_up(&id, "r4", "s", "fail").await, Delivery::Refused("ana: no such session".into()));
-    let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1)).await;
+    assert_eq!(cat.follow_up(&id, "r4", "s", "fail", &Choice::default()).await, Delivery::Refused("ana: no such session".into()));
+    let long = cat.follow_up(&id, "r5", "s", &"x".repeat(MAX_TEXT + 1), &Choice::default()).await;
     assert!(matches!(&long, Delivery::Refused(why) if why.contains("too long")), "{long:?}");
-    assert!(matches!(cat.follow_up("someone", "r6", "s", "hi").await, Delivery::NotSent(_)));
+    assert!(matches!(cat.follow_up("someone", "r6", "s", "hi", &Choice::default()).await, Delivery::NotSent(_)));
     assert_eq!(app.0.lock().unwrap().len(), 2);
 
     // It lists only folders it named itself, and moves only what came from here.
@@ -970,7 +971,7 @@ async fn requests_reach_one_computer_once() {
     for folder in ["/work", "/work/shop/", "/work/shop/../blog", ""] {
         assert!(cat.files(&id, folder).await.unwrap_err().to_string().contains("not available"), "{folder}");
     }
-    assert_eq!(cat.follow_up(&id, "r8", "s", "next").await, Delivery::Done);
+    assert_eq!(cat.follow_up(&id, "r8", "s", "next", &Choice::default()).await, Delivery::Done);
     cat.move_follow_up(&id, "r8", Some("r1")).await.unwrap();
     assert_eq!(app.0.lock().unwrap().last().unwrap(), "cat moved queue-3 before Some(\"queue-1\")");
     assert!(cat.move_follow_up(&id, "r8", Some("unknown")).await.unwrap_err().to_string().contains("does not know"));
@@ -979,7 +980,7 @@ async fn requests_reach_one_computer_once() {
     assert!(!older.lists_and_moves && older.goes_on.is_empty() && older.refuses.is_empty());
 
     stop(a, running).await;
-    assert_eq!(cat.follow_up(&id, "r7", "s", "hi").await, Delivery::NotSent(Link::Offline));
+    assert_eq!(cat.follow_up(&id, "r7", "s", "hi", &Choice::default()).await, Delivery::NotSent(Link::Offline));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1044,7 +1045,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     write(&a, "later", 3).await;
     write(&x, "planted", 3).await;
     assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&a.id(), "r1", "s", "hi").await != Delivery::Done);
+    assert!(x.follow_up(&a.id(), "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
@@ -1056,7 +1057,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     assert!(x.id() != old && knows(&a, &x.id()).await && !knows(&a, &old).await, "it is a new computer now");
     x.sync_with(&a.id()).await.unwrap();
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (3, 3));
-    assert_eq!(x.follow_up(&a.id(), "r3", "s", "hi").await, Delivery::Done);
+    assert_eq!(x.follow_up(&a.id(), "r3", "s", "hi", &Choice::default()).await, Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1083,7 +1084,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     let running = tokio::spawn(b.clone().run());
     eventually("b to drop the removed computer", async || !knows(&b, &id).await).await;
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this computer"));
-    assert!(x.follow_up(&b_id, "r1", "s", "hi").await != Delivery::Done);
+    assert!(x.follow_up(&b_id, "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
     // Nor does it get anywhere by naming one computer as the target while calling another.
     assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
@@ -1157,7 +1158,7 @@ async fn a_computer_without_a_name_can_be_removed() {
     x.sync_with(&a.id()).await.unwrap();
     sql(&a, "DELETE FROM node WHERE kind = 'teammate'".into()).await;
     a.remove(&x.id()).await.unwrap();
-    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this").await != Delivery::Done);
+    assert!(!knows(&a, &x.id()).await && x.follow_up(&a.id(), "r", "s", "do this", &Choice::default()).await != Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1226,7 +1227,7 @@ async fn a_member_cannot_touch_what_others_wrote() {
     let session = anas(&b).await;
     let (computer, name, there) = b.db(move |s| Ok(s.owner(&session)?.unwrap())).await.unwrap();
     assert_eq!((computer.clone(), name.as_str()), (a.id(), "ana"));
-    assert_eq!(b.follow_up(&computer, "r", &there, "private plan").await, Delivery::Done);
+    assert_eq!(b.follow_up(&computer, "r", &there, "private plan", &Choice::default()).await, Delivery::Done);
     assert_eq!(*ana_app.0.lock().unwrap(), ["ben to one: private plan"]);
     assert!(eve_app.0.lock().unwrap().is_empty());
 }
@@ -1344,7 +1345,7 @@ async fn a_member_cannot_keep_a_computer_busy() {
     sql(&a, format!("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < {MAX_REQUESTS})
         INSERT INTO request(peer, id) SELECT '{}', i FROM c", e.id())).await;
     let peer = a.peer(&e.id()).await.unwrap().unwrap();
-    let ask = Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into() };
+    let ask = Ask::FollowUp { request: "new".into(), session: "s".into(), text: "hi".into(), choice: Choice::default() };
     assert!(a.carry_out(ask, peer).await.unwrap().unwrap_err().contains("too many requests"));
     assert!(e.id() != id);
 }
@@ -1359,8 +1360,14 @@ impl Handler for Models {
     fn models(&self, agent: &str) -> Result<Vec<Model>, String> {
         Ok(vec![Model { id: "opus".into(), name: format!("Opus of {agent}"), ..Model::default() }])
     }
+    fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
+        self.0.follow_up(session, text, choice, sender)
+    }
+    fn session_models(&self, session: &str) -> Result<Vec<Model>, String> {
+        Ok(vec![Model { id: "opus".into(), name: format!("Opus for {session}"), ..Model::default() }])
+    }
     fn live(&self) -> Live {
-        Live { chooses: self.1, ..self.0.live() }
+        Live { chooses: self.1, switches: self.1, ..self.0.live() }
     }
 }
 
@@ -1392,6 +1399,15 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     start(&ben, "r3", &Choice::default()).await.unwrap();
     assert_eq!(*old.0.lock().unwrap(), ["cat started claude in /work/shop: hi"]);
 
+    // The same with a follow-up.
+    assert_eq!(cat.session_models(&ana.id(), "s").await.unwrap()[0].name, "Opus for s");
+    assert!(cat.session_models(&ben.id(), "s").await.unwrap_err().to_string().contains("older AgentMind"));
+    assert_eq!(cat.follow_up(&ana.id(), "f1", "s", "hi", &opus).await, Delivery::Done);
+    assert!(matches!(cat.follow_up(&ben.id(), "f2", "s", "hi", &opus).await, Delivery::Refused(why) if why.starts_with("ben has an older AgentMind")));
+    let odd = Choice { model: Some("a b".into()), effort: None };
+    assert!(matches!(cat.follow_up(&ana.id(), "f3", "s", "hi", &odd).await, Delivery::Refused(_)));
+    assert_eq!((new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()), ("cat to s with opus: hi", 1));
+
     // A teammate that does not look at it first. This computer does.
     let odd = Choice { model: Some("--dangerous".into()), effort: None };
     assert_eq!(start(&ana, "r4", &odd).await.unwrap_err(), "That is not the name of a model.");
@@ -1405,7 +1421,10 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     // As an older AgentMind asks and answers.
     let task = r#"{"NewTask":{"request":"r","agent":"claude","folder":"/w","text":"hi"}}"#;
     assert!(matches!(serde_json::from_str(task).unwrap(), Ask::NewTask { choice, .. } if choice == Choice::default()));
-    assert!(!serde_json::from_str::<Live>(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap().chooses);
+    let follow_up = r#"{"FollowUp":{"request":"r","session":"s","text":"hi"}}"#;
+    assert!(matches!(serde_json::from_str(follow_up).unwrap(), Ask::FollowUp { choice, .. } if choice == Choice::default()));
+    let live: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
+    assert!(!live.chooses && !live.switches);
 }
 
 /// Starts tasks as slowly as Claude Code can, and fails to say what its sessions do when told to.
@@ -1416,7 +1435,7 @@ impl Handler for Busy {
         std::thread::sleep(Duration::from_secs(3));
         Ok("new".into())
     }
-    fn follow_up(&self, _: &str, _: &str, _: &Peer) -> Result<String, String> {
+    fn follow_up(&self, _: &str, _: &str, _: &Choice, _: &Peer) -> Result<String, String> {
         Ok("queue-1".into())
     }
     fn live(&self) -> Live {
@@ -1441,8 +1460,8 @@ async fn a_slow_task_holds_up_no_follow_up() {
     };
     let others = async {
         sleep(Duration::from_millis(300)).await;
-        assert_eq!(c.follow_up(&id, "r2", "s", "hi").await, Delivery::Done);
-        assert_eq!(b.follow_up(&id, "r3", "s", "hi").await, Delivery::Done);
+        assert_eq!(c.follow_up(&id, "r2", "s", "hi", &Choice::default()).await, Delivery::Done);
+        assert_eq!(b.follow_up(&id, "r3", "s", "hi", &Choice::default()).await, Delivery::Done);
         begun.elapsed()
     };
     let (task, others) = tokio::join!(task, others);
@@ -1523,12 +1542,13 @@ async fn what_may_have_arrived_is_never_done_twice() {
         eventually("the follow-up to arrive", async || app.0.lock().unwrap().len() == 1).await;
         stop(a, running).await;
     };
-    let (sent, ()) = tokio::join!(b.follow_up(&id, "r1", "s", "slow"), stopping);
+    let none = Choice::default();
+    let (sent, ()) = tokio::join!(b.follow_up(&id, "r1", "s", "slow", &none), stopping);
     assert_eq!(sent, Delivery::Unsure);
-    assert_eq!(b.follow_up(&id, "r1", "s", "slow").await, Delivery::NotSent(Link::Offline));
+    assert_eq!(b.follow_up(&id, "r1", "s", "slow", &Choice::default()).await, Delivery::NotSent(Link::Offline));
     let a = net.open("ana", app.clone()).await;
     tokio::spawn(a.clone().run());
-    let sent = b.follow_up(&id, "r1", "s", "slow").await;
+    let sent = b.follow_up(&id, "r1", "s", "slow", &Choice::default()).await;
     assert!(matches!(&sent, Delivery::Refused(why) if why.contains("may not have finished")), "{sent:?}");
     assert_eq!(app.0.lock().unwrap().len(), 1);
 }

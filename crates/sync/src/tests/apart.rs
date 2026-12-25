@@ -34,7 +34,7 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     // Neither side gets through, whoever begins.
     for (team, other) in [(&ana, &b), (&ben, &a)] {
         assert!(team.sync_with(other).await.unwrap_err().to_string().contains("is not connected"));
-        assert!(matches!(team.follow_up(other, "r1", "s", "hi").await, Delivery::NotSent(link) if link.apart()));
+        assert!(matches!(team.follow_up(other, "r1", "s", "hi", &Choice::default()).await, Delivery::NotSent(link) if link.apart()));
         assert!(team.new_task(other, "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
         assert!(team.changed_files(other, "s", Scope::Session).await.is_err());
         assert!(team.reconnect("nobody").await.is_err());
@@ -61,7 +61,7 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
     both_online(&ana, &ben).await;
     eventually("both to have the news", async || messages(&ana, "of ben").await == 3 && messages(&ben, "of ana").await == 3).await;
     assert_eq!((ana.id(), ben.id(), ana.peers().await.unwrap().len()), (a.clone(), b, 1), "no new key, and nobody is there twice");
-    assert_eq!(ben.follow_up(&a, "r3", "s", "hi").await, Delivery::Done);
+    assert_eq!(ben.follow_up(&a, "r3", "s", "hi", &Choice::default()).await, Delivery::Done);
 }
 
 #[tokio::test(flavor = "multi_thread")]

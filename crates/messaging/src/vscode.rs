@@ -7,6 +7,7 @@ pub use live::listen;
 
 use crate::local::{LIMIT, Limited, Timed, Until, connect, gone};
 use crate::{Agent, LiveSession, Res};
+use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -127,6 +128,20 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
     listed.take(1).flat_map(|listed| listed["items"].as_array().into_iter().flatten().filter_map(command).collect::<Vec<_>>()).collect()
 }
 
+/// Where a model keeps how hard it thinks (VS Code 1.151).
+const EFFORT: &str = "thinkingLevel";
+
+/// The models that the editor with this session offers for it.
+pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
+    let wanted = session.to_string();
+    let listed = ask(user_data, Instant::now() + LIMIT, move |host| {
+        let mut host = host.ok()?;
+        host.chat(&wanted)?;
+        Some(host.models().map_err(|e| e.to_string()))
+    });
+    Ok(listed.take(1).next().ok_or("Open this session in VS Code to choose another model.")??)
+}
+
 /// The last turn of the chat ended with an error that VS Code can repeat, such as used-up credit. Until somebody does
 /// that, it starts nothing that waits there, so nothing was sent.
 #[derive(Debug)]
@@ -142,9 +157,10 @@ impl std::fmt::Display for Failed {
 
 /// Queues a follow-up in the session's chat. The editor sends it as a new turn when the current one finishes, and at once
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
-/// `go_on` says that the person wants a failed turn repeated, which then goes first.
-pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool) -> Res<()> {
-    let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
+/// `go_on` says that the person wants a failed turn repeated, which then goes first. A `choice` belongs to the message, and
+/// the editor changes the model of the chat with the turn that it begins.
+pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, choice: &Choice) -> Res<()> {
+    let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
     let sent = Arc::new(AtomicBool::new(false));
     let first = sent.clone();
     // All of it on the thread of the question: on Windows nothing else ends a host that takes a request and stays silent.
@@ -162,6 +178,17 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
         if failed && !go_on {
             return Some(Ok(false));
         }
+        // The editor would quietly keep its model instead of one that it does not know.
+        if let Some(id) = &choice.model {
+            let models = match host.models() {
+                Ok(models) => models,
+                Err(e) => return Some(Err(e.to_string())),
+            };
+            let fits = |model: &Model| model.id == *id && choice.effort.as_ref().is_none_or(|effort| model.efforts.contains(effort));
+            if !models.iter().any(fits) {
+                return Some(Err("VS Code does not offer the chosen model or effort any more, so nothing was sent.".into()));
+            }
+        }
         // Two hosts can list the same session.
         if first.swap(true, Ordering::SeqCst) {
             return None;
@@ -171,6 +198,12 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
         let agent = if state["activeTurn"].is_null() { &last["message"]["agent"] } else { &state["activeTurn"]["message"]["agent"] };
         if !agent.is_null() {
             message["agent"] = agent.clone();
+        }
+        if let Some(id) = &choice.model {
+            message["model"] = json!({ "id": id });
+            if let Some(effort) = &choice.effort {
+                message["model"]["config"] = json!({ EFFORT: effort });
+            }
         }
         let kind = if now { "steering" } else { "queued" };
         let action = json!({ "type": "chat/pendingMessageSet", "kind": kind, "id": id, "message": message });
@@ -307,6 +340,21 @@ impl Host {
     fn chat(&mut self, session: &str) -> Option<String> {
         let known = held(&IDS).iter().find(|(key, id)| key[0] == self.name && *id == session).map(|(key, _)| key[1].clone());
         known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|(_, id, _)| id == session).map(|(_, _, chat)| chat))
+    }
+
+    /// What it offers for Copilot, in its own order.
+    fn models(&mut self) -> Res<Vec<Model>> {
+        let root = self.call("subscribe", json!({ "channel": "ahp-root://" }))?;
+        let agents = root["snapshot"]["state"]["agents"].as_array().ok_or("VS Code did not list its models in a form AgentMind can read.")?;
+        let copilot = agents.iter().find(|agent| agent["provider"] == "copilotcli");
+        let model = |row: &Value| {
+            let id = row["id"].as_str().filter(|id| is_id(id) && row["policyState"] != "disabled")?;
+            let effort = &row["configSchema"]["properties"][EFFORT];
+            let efforts: Vec<String> = effort["enum"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| is_id(id)).map(String::from).collect();
+            let usual = effort["default"].as_str().filter(|usual| efforts.iter().any(|known| known == usual)).map(String::from);
+            Some(Model { id: id.into(), name: models::name(id), efforts, effort: usual })
+        };
+        Ok(copilot.and_then(|agent| agent["models"].as_array()).into_iter().flatten().filter_map(model).collect())
     }
 
     /// The open Copilot sessions: what the host says about each, Copilot's own id for it and its chat. The host lists
@@ -536,6 +584,15 @@ mod tests {
                         }
                         "subscribe" => {
                             let chat = request["params"]["channel"].as_str().unwrap();
+                            if chat == "ahp-root://" {
+                                let effort = json!({ "properties": { EFFORT: { "enum": ["low", "high"], "default": "low" } } });
+                                let models = json!([
+                                    { "id": "gpt-6-sol", "configSchema": effort }, { "id": "glm-6" }, { "id": "off", "policyState": "disabled" }
+                                ]);
+                                let agents = json!([{ "provider": "claude", "models": [{ "id": "other" }] }, { "provider": "copilotcli", "models": models }]);
+                                write(&mut stream, &json!({ "id": id, "result": { "snapshot": { "state": { "agents": agents } } } }).to_string());
+                                continue;
+                            }
                             // The fifth has no answer yet.
                             let used = json!([{ "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": format!("{name}-{}", &chat[10..]) } } } }, {}]);
                             let mut state = json!({ "turns": if chat == "ahp-chat:/5" { json!([]) } else { used } });
@@ -609,16 +666,25 @@ mod tests {
 
         let offered: Vec<_> = commands(&dir, "sdk-1").into_iter().map(|c| (c.name, c.about)).collect();
         assert_eq!(offered, [("compact".into(), "Shorten".into()), ("notes".into(), String::new())]);
-        send(&dir, "sdk-1", "k1", "hello", false, false).unwrap();
-        assert!(send(&dir, "nope", "k2", "hello", false, false).unwrap_err().to_string().contains("not running"));
-        send(&dir, "sdk-2", "k3", "stop there", true, false).unwrap();
-        send(&dir, "sdk-6", "k4", "go on", false, false).unwrap();
+        send(&dir, "sdk-1", "k1", "hello", false, false, &Choice::default()).unwrap();
+        assert!(send(&dir, "nope", "k2", "hello", false, false, &Choice::default()).unwrap_err().to_string().contains("not running"));
+        send(&dir, "sdk-2", "k3", "stop there", true, false, &Choice::default()).unwrap();
+        send(&dir, "sdk-6", "k4", "go on", false, false, &Choice::default()).unwrap();
+        // A choice goes with the message, and only one that the editor offers.
+        let offered: Vec<_> = models(&dir, "sdk-1").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts.len(), m.effort)).collect();
+        assert_eq!(offered, [("gpt-6-sol".into(), "GPT 6 Sol".into(), 2, Some("low".into())), ("glm-6".into(), "GLM 6".into(), 0, None)]);
+        assert!(models(&dir, "nope").is_err());
+        send(&dir, "sdk-6", "k5", "think", false, false, &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
+        for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
+            assert!(send(&dir, "sdk-6", "k6", "never", false, false, &odd).unwrap_err().to_string().contains("nothing was sent"));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
 
         let calls = calls.lock().unwrap();
         assert!(calls.iter().all(|c| c["jsonrpc"] == "2.0"));
         let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").collect();
-        assert_eq!(actions.len(), 3, "only the known sessions get it");
+        assert_eq!(actions.len(), 4, "only the known sessions get it");
+        assert_eq!(actions[3]["params"]["action"]["message"]["model"], json!({ "id": "gpt-6-sol", "config": { "thinkingLevel": "high" } }));
         assert_eq!(actions[2]["params"]["channel"], "ahp-chat:/6");
         assert_eq!((&actions[1]["params"]["channel"], &actions[1]["params"]["action"]["kind"]), (&json!("ahp-chat:/2"), &json!("steering")));
         assert_eq!(actions[0]["params"]["channel"], "ahp-chat:/1");
@@ -687,12 +753,12 @@ mod tests {
         let mut found: Vec<_> = sessions(&dir, &[]).unwrap().into_iter().map(|s| s.session).collect();
         found.sort();
         assert_eq!(found, ["one-1", "one-2", "two-1", "two-2"]);
-        send(&dir, "two-1", "k", "hello", false, false).unwrap();
+        send(&dir, "two-1", "k", "hello", false, false, &Choice::default()).unwrap();
         let got = logs.map(|(_, calls)| calls.lock().unwrap().iter().filter(|c| c["method"] == "dispatchAction").count());
         assert_eq!(got, [0, 0, 1]);
-        let error = send(&dir, "two-1", "k", "lost", false, false).unwrap_err().to_string();
+        let error = send(&dir, "two-1", "k", "lost", false, false, &Choice::default()).unwrap_err().to_string();
         assert!(error.contains("may have arrived"), "{error}");
-        send(&dir, "two-1", "k", "lost there", false, false).unwrap(); // The chat shows it.
+        send(&dir, "two-1", "k", "lost there", false, false, &Choice::default()).unwrap(); // The chat shows it.
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -734,7 +800,7 @@ mod tests {
             std::fs::write(entries.join(format!("{n}.json")), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
         }
         let began = Instant::now();
-        send(&dir, "sdk-1", "k", "hello", false, false).unwrap();
+        send(&dir, "sdk-1", "k", "hello", false, false, &Choice::default()).unwrap();
         assert!(began.elapsed() < LIMIT, "the host that answers is enough");
         let (began, limit) = (Instant::now(), std::time::Duration::from_secs(2));
         assert_eq!(ask(&dir, began + limit, |host| host.ok()?.sessions(&[]).ok()).flatten().count(), 2);

@@ -2,6 +2,7 @@
 
 mod server;
 
+use server::switch;
 pub use server::{join, listen, note_joins};
 
 use crate::agents::{self, codex_exec, older};
@@ -129,18 +130,34 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// one goes on in the background as the same session, with the rights it had. Codex sees to it that only one program
 /// writes in a session: when somebody opens it at this moment, it says so and sends nothing.
 /// `may_start` says whether this follow-up may start a finished session.
-pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool) -> Res<()> {
+/// With a `choice` an open session changes its model first, and gets the text only after Codex accepted that.
+pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool, choice: &Choice) -> Res<()> {
     if !is_open(home, &session.session) {
         if !may_start {
             return Err(REFUSED.into());
         }
-        return go_on(goes_on(), session, text);
+        return go_on(home, goes_on(), session, text, choice);
+    }
+    queue(home, session, text, choice)
+}
+
+fn queue(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
+    if *choice != Choice::default() {
+        switch(home, &session.session, choice)?;
     }
     agents::send(session, text)
 }
 
+/// Whether a follow-up can choose a model for a session: a finished one that can go on, or one in Codex's shared server.
+pub fn can_choose(home: &Path, session: &str) -> Res<()> {
+    if is_open(home, session) {
+        return server::has(home, session);
+    }
+    if goes_on()? { Ok(()) } else { Err("AgentMind cannot go on with a finished Codex session on this computer.".into()) }
+}
+
 /// `can` is what `goes_on` says. A session can also close between the listing and the sending.
-fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<()> {
+fn go_on(home: &Path, can: Result<bool, Blocked>, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
     if !can.map_err(|why| why.to_string())? {
         return Err("Nothing was sent: AgentMind could not read the version of Codex, and an older one can forget what a session may do.".into());
     }
@@ -148,8 +165,8 @@ fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<(
     if !folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
-    match codex_exec(Some(("resume", &session.session)), folder, text, &Choice::default()) {
-        Err(e) if e.to_string().contains("already has an active writer") => agents::send(session, text),
+    match codex_exec(Some(("resume", &session.session)), folder, text, choice) {
+        Err(e) if e.to_string().contains("already has an active writer") => queue(home, session, text, choice),
         done => done.map(drop),
     }
 }
@@ -194,7 +211,7 @@ mod tests {
     fn a_codex_that_would_forget_the_rights_goes_on_with_nothing() {
         // The folder does not exist, so nothing can start here.
         let session = session("a".into(), "/no/such/folder".into(), None);
-        let error = |can| go_on(can, &session, "hi").unwrap_err().to_string();
+        let error = |can| go_on(Path::new("/none"), can, &session, "hi", &Choice::default()).unwrap_err().to_string();
         assert_eq!(error(Err(Blocked::UpdateCodex)), Blocked::UpdateCodex.to_string());
         assert!(error(Ok(false)).contains("version"));
         assert!(error(Ok(true)).contains("folder"));

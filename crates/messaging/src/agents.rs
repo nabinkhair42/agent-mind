@@ -306,10 +306,9 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
     if let Some(session) = from {
         args.extend(["--resume", session, "--fork-session"]);
     }
-    // Everything after `--` is the prompt, even if it looks like an option.
-    let chosen = [("model", &choice.model), ("effort", &choice.effort)];
-    let chosen: Vec<String> = chosen.iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect();
+    let chosen = claude_choice(choice);
     args.extend(chosen.iter().map(String::as_str));
+    // Everything after `--` is the prompt, even if it looks like an option.
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
     let short = short(&printed);
@@ -322,6 +321,11 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
         std::thread::sleep(Duration::from_millis(250));
     }
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
+}
+
+/// The options with which Claude Code starts a session, new or not, with a choice.
+pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
+    [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
 }
 
 pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";

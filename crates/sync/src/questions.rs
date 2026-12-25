@@ -53,6 +53,10 @@ pub struct Live {
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,
+    /// It tells which models a session can go on with, and takes the choice of one with a follow-up. An older AgentMind
+    /// would send the words without it.
+    #[serde(default)]
+    pub switches: bool,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
@@ -99,7 +103,7 @@ pub struct Changed {
 /// Called on a thread that may block. The defaults refuse everything.
 pub trait Handler: Send + Sync + 'static {
     /// Queues a follow-up and returns its queue id. Keep the sender's id with it, so that it ends with a removal.
-    fn follow_up(&self, _session: &str, _text: &str, _sender: &Peer) -> Result<String, String> {
+    fn follow_up(&self, _session: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts a task and returns the new session id. `folder` and `agent` are ones `live` listed.
@@ -108,6 +112,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The models that one of the agents `live` listed offers for a new task.
     fn models(&self, _agent: &str) -> Result<Vec<Model>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The models that a follow-up can choose from for one session, or why it can choose none.
+    fn session_models(&self, _session: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {
@@ -165,7 +173,14 @@ pub(crate) enum Ask {
     Live { about: Vec<String> },
     ChangedFiles { session: String, scope: Scope },
     Diff { session: String, scope: Scope, path: String },
-    FollowUp { request: String, session: String, text: String },
+    FollowUp {
+        request: String,
+        session: String,
+        text: String,
+        /// Only for a computer that `switches`, like `SessionModels`.
+        #[serde(default)]
+        choice: Choice,
+    },
     NewTask {
         request: String,
         agent: String,
@@ -176,6 +191,7 @@ pub(crate) enum Ask {
     },
     /// Only for a computer that `chooses`.
     Models { agent: String },
+    SessionModels { session: String },
     /// Only for a computer whose `Live` says `lists_and_moves`, like the next one.
     Files { folder: String },
     /// Both are requests of `FollowUp`.
@@ -202,8 +218,8 @@ impl Team {
     }
 
     /// Queues a follow-up on the computer that owns the session. With the same `request` it is queued only once.
-    pub async fn follow_up(&self, computer: &str, request: &str, session: &str, text: &str) -> Delivery {
-        let ask = Ask::FollowUp { request: request.into(), session: session.into(), text: text.into() };
+    pub async fn follow_up(&self, computer: &str, request: &str, session: &str, text: &str, choice: &Choice) -> Delivery {
+        let ask = Ask::FollowUp { request: request.into(), session: session.into(), text: text.into(), choice: choice.clone() };
         if let Err(e) = check(&ask) {
             return Delivery::Refused(e.to_string());
         }
@@ -211,6 +227,14 @@ impl Team {
             Ok(connected) => connected,
             Err(e) => return Delivery::NotSent(why_not(e)),
         };
+        if *choice != Choice::default() {
+            // An older one would leave the choice out without a word. Nothing has left yet.
+            match question::<News>(&conn, &peer, &Ask::Live { about: Vec::new() }).await {
+                Ok((live, ..)) if live.switches => {}
+                Ok(_) => return Delivery::Refused(format!("{} has an older AgentMind that cannot change the model. Update it there, or send this without choosing one.", peer.name)),
+                Err(e) => return Delivery::NotSent(why_not(e)),
+            }
+        }
         let answer = question::<String>(&conn, &peer, &ask).await;
         conn.close(VarInt::from_u32(0), b"");
         match answer {
@@ -238,6 +262,15 @@ impl Team {
             return Ok(Vec::new());
         }
         self.ask(computer, &Ask::Models { agent: agent.into() }).await
+    }
+
+    /// The models that a session on one computer can go on with. An error also says why there are none.
+    pub async fn session_models(&self, computer: &str, session: &str) -> Res<Vec<Model>> {
+        if !self.live(computer).await?.switches {
+            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            return Err(format!("{name} has an older AgentMind that cannot change the model.").into());
+        }
+        self.ask(computer, &Ask::SessionModels { session: session.into() }).await
     }
 
     /// The files a session changed, read on the computer that owns the session.
@@ -343,7 +376,7 @@ impl Team {
                 }
                 handler.new_task(agent, folder, text, choice, &peer)
             }
-            Ask::FollowUp { session, text, .. } => handler.follow_up(session, text, &peer),
+            Ask::FollowUp { session, text, choice, .. } => handler.follow_up(session, text, choice, &peer),
             _ => Err(NOT_ACCEPTED.into()),
         })
         .await?;
@@ -372,6 +405,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
         Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
+        Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -450,7 +484,7 @@ fn clean(message: &impl Serialize) -> Res<Value> {
 
 fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
-        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } => return Ok(()),
+        Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } => return Ok(()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
@@ -460,7 +494,10 @@ fn check(ask: &Ask) -> Res<()> {
                 _ => Ok(()),
             };
         }
-        Ask::FollowUp { request, session, text } => (request, text, session.len()),
+        Ask::FollowUp { request, session, text, choice } => {
+            choice.check()?;
+            (request, text, session.len())
+        }
         Ask::NewTask { request, agent, folder, text, choice } => {
             choice.check()?;
             (request, text, agent.len() + folder.len())

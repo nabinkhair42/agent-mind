@@ -470,17 +470,18 @@ impl App {
 
     /// A follow-up for a teammate's session waits here until that computer can be reached, for 7 days at most. It stays in
     /// the queue until that computer says that the agent has it, or why not. Returns its id in the queue.
-    pub fn send(&self, session: &str, message: &str) -> Reply<i64> {
+    /// From this one on the session works with the `choice`, one of `session_models`, or the follow-up fails.
+    pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
-            let id = messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message).map_err(text)?;
+            let id = messaging::enqueue_to(&self.graph()?.store(), session.trim_start_matches("session:"), message, choice).map_err(text)?;
             self.team.post();
             return Ok(id);
         }
         let command = self.is_command(session, message)?;
-        self.agents.send(&self.graph()?.store(), session, message, command).map_err(text)
+        self.agents.send(&self.graph()?.store(), session, message, command, choice).map_err(text)
     }
 
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
@@ -721,6 +722,14 @@ impl App {
             return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
         }
         Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+    }
+
+    /// The models that a session can go on with, or a sentence that says why it keeps its own. Can take ten seconds.
+    pub fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return Ok(their_models(self.team.ask(&computer, async |team| team.session_models(&computer, &there).await)?));
+        }
+        crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
 
     /// Can take half a minute: the agent has to start before it says which session it is.

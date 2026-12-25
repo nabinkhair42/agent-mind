@@ -7,6 +7,7 @@ pub use live::listen;
 
 use crate::local::{LIMIT, Timed, connect, gone};
 use crate::{Agent, LiveSession, Res};
+use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -119,13 +120,55 @@ impl std::fmt::Display for IdTaken {
 
 /// What the server runs in the folder of a session, the project's own commands included.
 pub fn commands(state: &Path, session: &str) -> Res<Vec<crate::Command>> {
+    let (_, listed) = offers(state, session, "command")?;
+    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
+    Ok(listed["data"].as_array().into_iter().flatten().filter_map(command).collect())
+}
+
+/// A session, and what the server offers in its folder.
+fn offers(state: &Path, session: &str, what: &str) -> Res<(Value, Value)> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
     let found = server.get(&format!("/api/session/{session}"))?;
     let folder = found["data"]["location"]["directory"].as_str().ok_or("OpenCode does not say where this session is")?;
     let folder: String = folder.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
-    let listed = server.get(&format!("/api/command?location%5Bdirectory%5D={folder}"))?;
-    let command = |row: &Value| Some(crate::Command { name: row["name"].as_str()?.into(), about: row["description"].as_str().unwrap_or_default().into() });
-    Ok(listed["data"].as_array().into_iter().flatten().filter_map(command).collect())
+    let listed = server.get(&format!("/api/{what}?location%5Bdirectory%5D={folder}"))?;
+    Ok((found, listed))
+}
+
+/// The models of a session's folder, as `provider/model`. Those of the provider that it uses now come first.
+pub fn models(state: &Path, session: &str) -> Res<Vec<Model>> {
+    let (found, listed) = offers(state, session, "model")?;
+    let model = |row: &Value| {
+        let (provider, id) = (row["providerID"].as_str()?, format!("{}/{}", row["providerID"].as_str()?, row["id"].as_str()?));
+        let usable = row["enabled"] != false && row["status"] != "deprecated" && is_id(&id) && !provider.contains('/');
+        let efforts: Vec<String> = row["variants"].as_array().into_iter().flatten().filter_map(|variant| variant["id"].as_str()).filter(|id| is_id(id)).map(String::from).collect();
+        let effort = row["experimental"]["defaultVariant"].as_str().filter(|id| efforts.iter().any(|known| known == id)).map(String::from);
+        usable.then(|| Model { name: models::name(&id), id, efforts, effort })
+    };
+    let mut models: Vec<Model> = listed["data"].as_array().ok_or("OpenCode did not list its models in a form AgentMind can read.")?.iter().filter_map(model).collect();
+    let own = format!("{}/", found["data"]["model"]["providerID"].as_str().unwrap_or_default());
+    models.sort_by_key(|model| !model.id.starts_with(&own));
+    // Two providers can offer the same one.
+    let names: Vec<String> = models.iter().map(|model| model.name.clone()).collect();
+    for model in models.iter_mut().filter(|model| names.iter().filter(|name| **name == model.name).count() > 1) {
+        model.name = format!("{} ({})", model.name, model.id.split('/').next().unwrap_or_default());
+    }
+    Ok(models)
+}
+
+/// Changes the model of a session from its next turn on, and waits until the server says so.
+fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
+    let (provider, id) = choice.model.as_deref().and_then(|model| model.split_once('/')).ok_or("That is not the name of a model.")?;
+    let mut model = json!({ "id": id, "providerID": provider });
+    if let Some(effort) = &choice.effort {
+        model["variant"] = effort.as_str().into();
+    }
+    let (status, answer) = post(state, &format!("/api/session/{session}/model"), json!({ "model": model }), crate::agents::start_opencode)?
+        .map_err(|e| format!("OpenCode did not say whether it changed the model, so nothing was sent: {e}"))?;
+    match status {
+        200..=299 => Ok(()),
+        _ => Err(format!("OpenCode did not change the model, so nothing was sent ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
 }
 
 /// Hands something to the server. When none runs, `start` starts one, which opens no window. An outer error says that
@@ -159,7 +202,11 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
 
 /// Queues a follow-up, or with `now` has the running turn read it after its present step; without one, that begins a turn
 /// too. OpenCode takes one message id only once, so the same `key` never arrives twice. Starts the server when none runs.
-pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool) -> Res<()> {
+/// With a `choice` the session changes its model first.
+pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool, choice: &Choice) -> Res<()> {
+    if *choice != Choice::default() {
+        switch(state, session, choice)?;
+    }
     // Here a command is a request of its own: in a prompt it would be plain text.
     if let Some((name, args)) = crate::command(text) {
         return run(state, session, name, args);
@@ -326,7 +373,7 @@ mod tests {
         let service = std::fs::read_to_string(dir.join("service.json")).unwrap();
         std::fs::write(dir.join("service.json"), service.replace("quokka-77", "wrong")).unwrap();
         assert!(sessions(&dir, &[]).is_err(), "a refused list is no list");
-        let error = send(&dir, "ses_a", "k", "hi", false).unwrap_err().to_string();
+        let error = send(&dir, "ses_a", "k", "hi", false, &Choice::default()).unwrap_err().to_string();
         assert!(error.contains("401") && !error.contains("wrong"), "{error}");
 
         std::fs::write(dir.join("service.json"), service).unwrap();
@@ -345,9 +392,9 @@ mod tests {
             ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
             ("ses_busy".into(), "/b".into(), Some(true), None),
         ]);
-        send(&dir, "ses_a", "k0", "stop there", true).unwrap();
-        send(&dir, "ses_a", "k1", "do this next", false).unwrap();
-        assert!(send(&dir, "ses_gone", "k2", "hi", false).unwrap_err().to_string().contains("does not know this session"));
+        send(&dir, "ses_a", "k0", "stop there", true, &Choice::default()).unwrap();
+        send(&dir, "ses_a", "k1", "do this next", false, &Choice::default()).unwrap();
+        assert!(send(&dir, "ses_gone", "k2", "hi", false, &Choice::default()).unwrap_err().to_string().contains("does not know this session"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let requests = requests.lock().unwrap();
@@ -374,15 +421,50 @@ mod tests {
         });
         let command = |name: &str, about: &str| crate::Command { name: name.into(), about: about.into() };
         assert_eq!(commands(&dir, "ses_a").unwrap(), [command("review", "Look"), command("notes", "")]);
-        send(&dir, "ses_a", "k", "/review the cart", false).unwrap();
-        assert!(send(&dir, "ses_a", "k", "/gone", false).unwrap_err().to_string().contains("(404): Command not found"));
-        let lost = send(&dir, "ses_a", "k", "/lost", false).unwrap_err().to_string();
+        send(&dir, "ses_a", "k", "/review the cart", false, &Choice::default()).unwrap();
+        assert!(send(&dir, "ses_a", "k", "/gone", false, &Choice::default()).unwrap_err().to_string().contains("(404): Command not found"));
+        let lost = send(&dir, "ses_a", "k", "/lost", false, &Choice::default()).unwrap_err().to_string();
         assert!(lost.contains("may have arrived") && !lost.contains("twice"), "{lost}");
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
         assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
         let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1 ").unwrap()).unwrap();
         assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
+    }
+
+    #[test]
+    fn a_session_changes_its_model_before_it_gets_the_text() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let dir = serve("model", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            Some(match () {
+                _ if line.starts_with("GET /api/session/ses_a ") => (200, json!({ "data": { "location": { "directory": "/w" }, "model": { "providerID": "near", "id": "glm-6" } } })),
+                _ if line.starts_with("GET /api/model?location%5Bdirectory%5D=%2Fw ") => (200, json!({ "data": [
+                    { "id": "gpt-6-sol", "providerID": "far", "variants": [{ "id": "low" }, { "id": "a b" }, { "id": "high" }], "experimental": { "defaultVariant": "low" } },
+                    { "id": "glm-6", "providerID": "far" }, { "id": "glm-6", "providerID": "near", "variants": [] },
+                    { "id": "gone", "providerID": "far", "enabled": false }, { "id": "--odd x", "providerID": "far" } ] })),
+                _ if body.contains("unknown") => (404, json!({ "message": "Model not found" })),
+                _ if line.contains("/model ") => (204, Value::Null),
+                _ => (200, json!({})),
+            })
+        });
+        let listed: Vec<_> = models(&dir, "ses_a").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts, m.effort)).collect();
+        let efforts = vec!["low".to_string(), "high".into()];
+        assert_eq!(listed, [
+            ("near/glm-6".into(), "GLM 6 (near)".into(), vec![], None),
+            ("far/gpt-6-sol".into(), "GPT 6 Sol".into(), efforts, Some("low".into())),
+            ("far/glm-6".into(), "GLM 6 (far)".into(), vec![], None),
+        ]);
+        requests.lock().unwrap().clear();
+        send(&dir, "ses_a", "k", "hi", false, &Choice::new(Some("far/gpt-6-sol"), Some("high"))).unwrap();
+        let refused = send(&dir, "ses_a", "k2", "never", false, &Choice::new(Some("far/unknown"), None)).unwrap_err().to_string();
+        assert!(refused.contains("nothing was sent (404): Model not found"), "{refused}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let requests = requests.lock().unwrap();
+        let model = requests[0].strip_prefix("POST /api/session/ses_a/model HTTP/1.1 ").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(model).unwrap(), json!({ "model": { "providerID": "far", "id": "gpt-6-sol", "variant": "high" } }));
+        assert!(requests[1].starts_with("POST /api/session/ses_a/prompt ") && requests.len() == 3, "{requests:?}");
     }
 
     #[test]
