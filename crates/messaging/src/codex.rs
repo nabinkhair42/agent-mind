@@ -148,7 +148,7 @@ fn go_on(can: Result<bool, Blocked>, session: &LiveSession, text: &str) -> Res<(
     if !folder.is_dir() {
         return Err(Blocked::FolderGone.into());
     }
-    match codex_exec(Some(&session.session), folder, text, &Choice::default()) {
+    match codex_exec(Some(("resume", &session.session)), folder, text, &Choice::default()) {
         Err(e) if e.to_string().contains("already has an active writer") => agents::send(session, text),
         done => done.map(drop),
     }

@@ -22,6 +22,11 @@ pub(crate) const SLOW: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(5);
 /// How long a list of models is good for. New ones come with an update of the agent, or a few times a year.
 const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
+/// To add the mod or take it away.
+const CHANGE: Duration = Duration::from_secs(60);
+const ADD_ON: &str = "agentmind@agentmind";
+/// The first Claude Code whose open sessions load a new add-on by themselves.
+const LOADS_ALONE: &str = "2.1.339";
 /// The first Claude Code that tells the mod whether its session is idle. The mod's plugin.json and README name it too.
 pub const CLAUDE_NEEDED: &str = "2.1.333";
 
@@ -63,13 +68,16 @@ pub fn send(session: &LiveSession, text: &str) -> Res<()> {
     Ok(())
 }
 
+type Last<T> = Mutex<Option<(Instant, T)>>;
+/// What each agent's program said. Its own lock for each, because one may take long to answer.
+static STATES: Mutex<BTreeMap<&str, Arc<Last<AgentState>>>> = Mutex::new(BTreeMap::new());
+/// Why Claude Code's sessions without a mod have none.
+static NO_MOD: Last<Blocked> = Mutex::new(None);
+
 /// Which version is here, and whether follow-ups can reach it. `restart` says that an open session cannot take them.
 /// Takes up to 10 seconds, so the answer is kept for a moment: a window that comes to the front asks each time.
 pub fn agent(agent: Agent, restart: bool) -> AgentState {
-    type Last = Arc<Mutex<Option<(Instant, AgentState)>>>;
-    static LAST: Mutex<BTreeMap<&str, Last>> = Mutex::new(BTreeMap::new());
-    // Its own lock for each, because one may take long to answer.
-    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
+    let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
         *last = None;
@@ -83,8 +91,8 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
-    if agent == Agent::Antigravity {
-        // Nothing says how to ask it for its version, and its sessions are only read.
+    if matches!(agent, Agent::Antigravity | Agent::Kiro) {
+        // Nothing says how to ask Antigravity for its version, `kiro` opens an editor, and their sessions are only read.
         return Ok(AgentState::NotFound);
     }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
@@ -112,18 +120,57 @@ fn claude_mod() -> Res<FollowUps> {
 
 fn mod_in(listed: &str) -> Res<FollowUps> {
     let plugins: Vec<Value> = serde_json::from_str(listed).map_err(|_| "Claude Code did not list its plugins in a form AgentMind can read.")?;
-    Ok(match plugins.iter().find(|p| p["id"] == "agentmind@agentmind") {
+    Ok(match plugins.iter().find(|p| p["id"] == ADD_ON) {
         Some(plugin) if plugin["enabled"] == true => FollowUps::Ready,
         Some(_) => FollowUps::ModOff,
         None => FollowUps::ModMissing,
     })
 }
 
+/// Whether the open sessions of this Claude Code start a new add-on by themselves. Before, a person has to say so in each.
+pub fn loads_alone(version: &str) -> bool {
+    !older(version, LOADS_ALONE)
+}
+
+/// Adds the mod to Claude Code, or switches it on. Changes the person's settings, so only after their click. `place` is the
+/// folder of the mod and the `agentmind` program, which Claude Code remembers. Doing it twice changes nothing.
+pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let done = match claude_mod()? {
+        FollowUps::ModOff => change(&["enable", ADD_ON]),
+        FollowUps::ModMissing => {
+            let paths = place.and_then(|(folder, program)| Some((folder.to_str()?, program.to_str()?)));
+            let (folder, program) = paths.ok_or("AgentMind cannot find its add-on. Install AgentMind on this computer first, then try again.")?;
+            change(&["install", "agentmind", "--marketplace", folder, "--config", &format!("program={program}")])
+        }
+        _ => Ok(()),
+    };
+    forget();
+    done
+}
+
+/// Takes the mod away again, with everything that `add_mod` wrote into Claude Code's settings.
+pub fn remove_mod() -> Res<()> {
+    let done = change(&["uninstall", ADD_ON]).and_then(|_| change(&["marketplace", "remove", "agentmind"]));
+    forget();
+    done
+}
+
+fn change(args: &[&str]) -> Res<()> {
+    run("claude", &[&["plugin"], args].concat(), None, CHANGE)?.checked().map(drop)
+}
+
+/// What Claude Code said about the mod before is no longer true.
+fn forget() {
+    STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(Agent::Claude.name());
+    *NO_MOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Why no plugin answers in an open session. Remembered for half a minute, because the dashboard asks for the live
 /// sessions every few seconds.
 fn no_plugin() -> Blocked {
-    static LAST: Mutex<Option<(Instant, Blocked)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = NO_MOD.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, why)) = *last
         && at.elapsed() < Duration::from_secs(30)
     {
@@ -131,8 +178,12 @@ fn no_plugin() -> Blocked {
     }
     let why = match ask_agent(Agent::Claude) {
         Ok(AgentState::Found { follow_ups: FollowUps::UpdateNeeded, .. }) => Blocked::UpdateClaude,
+        Ok(AgentState::Found { follow_ups: FollowUps::Ready, version }) if loads_alone(&version) => Blocked::Starting,
         Ok(AgentState::Found { follow_ups: FollowUps::Ready, .. }) => Blocked::RestartSession,
-        _ => Blocked::InstallPlugin,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModOff, .. }) => Blocked::ModOff,
+        Ok(AgentState::Found { follow_ups: FollowUps::ModMissing, .. }) => Blocked::InstallPlugin,
+        // It may be there, so nobody is told to add it.
+        _ => Blocked::NoAnswer,
     };
     *last = Some((Instant::now(), why));
     why
@@ -246,12 +297,16 @@ fn ask(program: &str, args: &[&str], questions: &[Value], answer: impl Fn(&Value
 
 /// Uses a background session: Claude Code itself keeps it running after AgentMind closes. When it needs a
 /// permission it waits, and `claude attach` answers it.
-pub fn start_claude(folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+/// `from` is the session that the new one goes on from, as a copy.
+pub fn start_claude(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     signed_in()?;
+    let mut args = vec!["--bg"];
+    if let Some(session) = from {
+        args.extend(["--resume", session, "--fork-session"]);
+    }
     // Everything after `--` is the prompt, even if it looks like an option.
     let chosen = [("model", &choice.model), ("effort", &choice.effort)];
     let chosen: Vec<String> = chosen.iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect();
-    let mut args = vec!["--bg"];
     args.extend(chosen.iter().map(String::as_str));
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
@@ -286,13 +341,13 @@ pub(crate) fn short(printed: &str) -> &str {
 /// Codex never asks for a permission in this mode: what the sandbox does not allow fails and the agent carries on.
 // shortcut: Codex's default here is a read-only sandbox unless the user's config.toml says otherwise, offer
 // workspace-write when the user can choose it on that computer.
-pub fn start_codex(folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    codex_exec(None, folder, text, choice)
+pub fn start_codex(folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+    codex_exec(from.map(|session| ("fork", session)), folder, text, choice)
 }
 
-/// Starts a new session, or lets a finished one go on. Returns once Codex says which session it is. It runs to its end
-/// without AgentMind, also when AgentMind closes.
-pub fn codex_exec(session: Option<&str>, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+/// Starts a new session, or does what `with` says to one that is there: `fork` or `resume`. Returns once Codex says which
+/// session it is. It runs to its end without AgentMind, also when AgentMind closes.
+pub fn codex_exec(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
     if !run("codex", &["login", "status"], None, QUICK)?.ok {
         return Err("Codex is not signed in on this computer. Run codex login there.".into());
     }
@@ -303,16 +358,16 @@ pub fn codex_exec(session: Option<&str>, folder: &Path, text: &str, choice: &Cho
     options.append(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(session, folder, text, choice, &log, file));
+    let id = options.open(&log).map_err(Into::into).and_then(|file| codex_thread(with, folder, text, choice, &log, file));
     let _ = std::fs::remove_file(&log); // It holds the agent's answers; Codex can still write to it once removed.
     id
 }
 
-fn codex_thread(session: Option<&str>, folder: &Path, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
+fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &Choice, log: &Path, file: File) -> Res<String> {
     let (out, err) = (file.try_clone()?, file);
     let mut child = launch("codex", &|command| {
         command.arg("exec");
-        if let Some(session) = session {
+        if let Some(("resume", session)) = with {
             // It goes on also where no repository is, as the session did.
             command.args(["resume", "--skip-git-repo-check", session]);
         }
@@ -323,6 +378,9 @@ fn codex_thread(session: Option<&str>, folder: &Path, text: &str, choice: &Choic
         if let Some(effort) = &choice.effort {
             // Codex has no option for it. In quotes it stays a text, and an id has none of its own.
             command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
+        }
+        if let Some(("fork", session)) = with {
+            command.args(["fork", session]);
         }
         command.arg("-").current_dir(folder).stdin(Stdio::piped());
         command.stdout(out.try_clone()?).stderr(err.try_clone()?);
@@ -347,7 +405,7 @@ fn codex_thread(session: Option<&str>, folder: &Path, text: &str, choice: &Choic
             return Ok(id);
         }
         if ended {
-            let what = if session.is_some() { "continue this session" } else { "start the task" };
+            let what = if with.is_some_and(|(what, _)| what == "resume") { "continue this session" } else { "start the task" };
             return Err(format!("Codex could not {what}: {}", printed.trim()).into());
         }
         if Instant::now() > deadline {

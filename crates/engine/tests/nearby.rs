@@ -19,6 +19,7 @@ fn open(root: &Path, name: &str) -> App {
         opencode_state: folder("opencode-state"),
         copilot: folder("copilot"),
         gemini: folder("gemini"),
+        kiro: folder("kiro"),
         vscode: folder("vscode"),
     };
     std::fs::create_dir_all(&folders.data).unwrap();
@@ -56,7 +57,7 @@ fn two_engines_find_and_join_each_other() {
         // No agent can be found.
         for name in [
             "PATH", "SHELL", "HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME", "XDG_STATE_HOME",
+            "XDG_DATA_HOME", "XDG_STATE_HOME", "KIRO_HOME",
         ] {
             std::env::set_var(name, root.join("home"));
         }

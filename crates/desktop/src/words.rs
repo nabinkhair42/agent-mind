@@ -1,8 +1,8 @@
 //! The words the window uses for sessions and times. They follow GLOSSARY.md.
 
-use crate::app::{Followup, Way};
+use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, CLAUDE_SILENT, Followup, Given, Way, shown_path, unsure};
 use crate::board::Column;
-use crate::graph::{Agent, Ended, Kind, Session, State, SubAgent, SubAgentState};
+use crate::graph::{Agent, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
@@ -12,6 +12,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
         Agent::OpenCode => "OpenCode",
         Agent::Copilot => "GitHub Copilot",
         Agent::Antigravity => "Antigravity",
+        Agent::Kiro => "Kiro",
     })
 }
 
@@ -23,6 +24,7 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
         Agent::OpenCode => "OpenCode",
         Agent::Copilot => "Copilot",
         Agent::Antigravity => "Antigravity",
+        Agent::Kiro => "Kiro",
     })
 }
 
@@ -69,66 +71,242 @@ pub fn matches(query: &str) -> impl Fn(&Session) -> bool + use<> {
     }
 }
 
-/// What will happen to a follow-up, or why it cannot be sent.
-pub fn sending(session: &Session) -> Result<Option<String>, String> {
-    match (session.state, &session.blocked) {
-        (State::Finished, _) => Err("This session is finished. Open it again to send a follow-up.".into()),
-        (_, Some(why)) => Err(why.clone()),
-        (State::Elsewhere, _) => Ok(Some(format!("{} is offline. It gets your follow-up when it is back within 7 days.", computer(session).unwrap_or("Its computer")))),
-        _ if session.needs_you.is_some() => Ok(Some(format!("{}. Answer it in the session.", asks(session).unwrap_or_default()))),
-        (State::Working, _) => Ok(Some("Working. It gets your follow-up when it finishes.".into())),
-        (State::Ready, _) => Ok(None),
-        (State::Open, _) => Ok(Some("It gets your follow-up as soon as it is free.".into())),
-        (State::Looking, _) => Ok(Some("Looking for this session. Your follow-up waits for it.".into())),
-        (State::Unknown, _) => Ok(Some("Its agent did not answer. Your follow-up waits until it does.".into())),
+/// The name of its program for the person, also when nobody knows the agent.
+fn program(session: &Session) -> &'static str {
+    agent(session.agent).unwrap_or("its agent")
+}
+
+/// The agent in a sentence. Nobody knows it for some sessions of a teammate.
+fn who(session: &Session) -> &'static str {
+    session.agent.map_or("the agent", |agent| speaker(Some(agent)))
+}
+
+/// "shop", from the folder that a session runs in.
+fn folder(session: &Session) -> Option<String> {
+    session.folder.as_ref()?.file_name().map(|name| shown_path(&name.to_string_lossy()))
+}
+
+/// Why no session of Kiro takes a follow-up, open or not.
+pub const KIRO_ONLY_READ: &str = "Kiro lets only one program use a session, so its sessions take no follow-ups yet.";
+
+/// Why a finished session takes no follow-up.
+fn closed(session: &Session) -> String {
+    let (who, there) = (program(session), computer(session).map_or(String::new(), |name| format!(" on {name}")));
+    match session.agent {
+        _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
+        Some(Agent::Antigravity) => "Antigravity takes no messages from outside yet. Type it there.".into(),
+        Some(Agent::Copilot) => format!("GitHub Copilot takes follow-ups only while the session is open in VS Code{there}."),
+        _ => format!("This session is closed. Open it in {who}{there} to send a follow-up."),
     }
 }
 
-/// The state of a session in the composer, in a few words. `sending` says the rest.
-pub fn brief(session: &Session) -> String {
-    match (session.state, &session.blocked) {
-        (State::Finished, _) => "Finished".into(),
-        (_, Some(_)) => "Cannot receive follow-ups".into(),
-        (State::Elsewhere, _) => "Offline".into(),
-        _ if session.needs_you.is_some() => format!("{}. Answer in the session", asks(session).unwrap_or_default()),
-        (State::Working, _) => "Working".into(),
-        (State::Ready | State::Open, _) => "Ready".into(),
-        (State::Looking, _) => "Looking".into(),
-        (State::Unknown, _) => "Unknown".into(),
+/// What can be done with AgentMind's add-on in Claude Code.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum AddOn {
+    Add,
+    SwitchOn,
+    Remove,
+}
+
+impl AddOn {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Add => "Add it",
+            Self::SwitchOn => "Switch it on",
+            Self::Remove => "Remove the add-on",
+        }
+    }
+
+    /// The same button while it happens.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Add => "Adding it…",
+            Self::SwitchOn => "Switching it on…",
+            Self::Remove => "Removing it…",
+        }
+    }
+}
+
+/// An open session here that only waits for the add-on: what a follow-up waits for, and what the person can click. Text is
+/// taken all the same.
+pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
+    let why = session.blocked.as_deref().filter(|_| session.computer.is_none() && !matches!(session.state, State::Finished | State::Elsewhere))?;
+    Some(match why {
+        ADD_ON_MISSING => ("until the add-on is there", Some(Step::AddOn(AddOn::Add))),
+        ADD_ON_OFF => ("until the add-on is on", Some(Step::AddOn(AddOn::SwitchOn))),
+        ADD_ON_RELOAD | ADD_ON_STARTING => ("until the add-on has started", None),
+        CLAUDE_SILENT => ("until Claude Code answers", None),
+        _ => return None,
+    })
+}
+
+/// What a session that goes on may do. Nobody can answer it when it asks for more.
+fn rights(rights: Rights) -> &'static str {
+    match rights {
+        Rights::Read => "It can only read files",
+        Rights::Write => "It can write in this folder",
+        Rights::Full => "It has full access to this computer",
+    }
+}
+
+/// What will happen to a follow-up, or why it cannot be sent.
+pub fn sending(session: &Session) -> Result<Option<String>, String> {
+    let who = who(session);
+    if session.agent == Some(Agent::Kiro) {
+        return Err(KIRO_ONLY_READ.into());
+    }
+    Ok(Some(match (session.state, &session.blocked) {
+        (State::Finished, _) if session.needs_app => "It goes on in VS Code. Your follow-up waits until VS Code is open.".into(),
+        (State::Finished, _) if session.goes_on => {
+            let place = folder(session).map_or(String::new(), |name| format!(" in {name}"));
+            let may = session.rights.map_or(String::new(), |may| format!(" {}, as before. What needs more is refused.", rights(may)));
+            format!("Closed. Your follow-up starts it again{place}.{may}")
+        }
+        (State::Finished, _) => return Err(closed(session)),
+        (_, Some(why)) if let Some((until, _)) = lacks(session) => {
+            let change = if why == ADD_ON_MISSING { " Adding it changes your Claude Code settings, and you can remove it in Settings." } else { "" };
+            format!("{why}{change} Your follow-up waits {until}.")
+        }
+        (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("Claude Code{} has no AgentMind add-on yet. It can be added there.", computer(session).map_or(String::new(), |name| format!(" on {name}")))),
+        (_, Some(why)) => return Err(why.clone()),
+        (State::Elsewhere, _) => format!("{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.", computer(session).unwrap_or("Its computer")),
+        _ if session.needs_you.is_some() => format!("{}. Answer it in the session.", asks(session).unwrap_or_default()),
+        (State::Working, _) => format!("{who} works. Your follow-up waits until it is done."),
+        _ if session.agents_working > 0 => format!("{who} waits for its agents. Your follow-up waits too."),
+        (State::Ready | State::Open, _) => return Ok(None),
+        (State::Looking, _) => "AgentMind looks for this session. Your follow-up waits until it is found.".into(),
+        (State::Unknown, _) => format!("{who} does not answer. Your follow-up waits until it does."),
+    }))
+}
+
+/// The one thing that the person can do about it, as a button.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    /// Lets the queue go on.
+    Continue,
+    /// Adds the add-on to Claude Code, or switches it on.
+    AddOn(AddOn),
+    /// Shows the folder of the session.
+    OpenIn,
+    /// Starts VS Code.
+    OpenCode,
+}
+
+/// What the person should know now, beside the agent.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Notice {
+    pub short: String,
+    /// All of it, for the pointer.
+    pub whole: String,
+    pub step: Option<Step>,
+}
+
+/// Only what happens to a message: the state itself stands above, beside the title. `waiting` are the
+/// follow-ups on the tray.
+pub fn notice(session: &Session, waiting: &[Followup], today: &str) -> Option<Notice> {
+    let say = |short: String, whole: String, step| Some(Notice { short, whole, step });
+    if let Some(what) = undelivered(session, waiting) {
+        return say(what.clone(), format!("{what}. Send again or remove what stands above."), None);
+    }
+    if let Some((_, step)) = lacks(session) {
+        let whole = sending(session).ok()??;
+        return say(whole.clone(), whole, step);
+    }
+    if waiting.iter().any(|f| f.failed.is_none())
+        && let Some(paused) = &session.paused
+        // Nothing goes on there before the session is open again.
+        && (session.state != State::Finished || session.goes_on)
+    {
+        let (what, step) = stopped(session, paused, today);
+        return say(what.clone(), what, step);
+    }
+    if session.state == State::Finished && session.needs_app {
+        return say("Waits until VS Code is open".into(), sending(session).ok()??, Some(Step::OpenCode));
+    }
+    if let Some((short, whole)) = held_back(session, waiting, today) {
+        return say(short, whole, None);
+    }
+    let whole = sending(session).ok()??;
+    let short = match session.state {
+        State::Finished => {
+            let place = folder(session).map_or("Goes on when you write".into(), |name| format!("Goes on in {name}"));
+            [Some(place), session.rights.map(|may| rights(may).into())].into_iter().flatten().collect::<Vec<String>>().join(" · ")
+        }
+        // Its name stands right before.
+        State::Elsewhere => "Waits until it is online".into(),
+        _ => holds(session),
+    };
+    say(short, whole, None)
+}
+
+/// Why the queue of a session waits although nothing runs there, and what ends that.
+fn stopped(session: &Session, paused: &Paused, today: &str) -> (String, Option<Step>) {
+    let who = who(session);
+    // Only the computer that the session is on can let it go on.
+    let go_on = computer(session).is_none().then_some(Step::Continue);
+    match paused {
+        Paused::Stopped if go_on.is_none() => (format!("{who} was stopped there. Your follow-ups wait."), None),
+        // These two take nothing in an open session before the person writes there.
+        Paused::Stopped if session.state != State::Finished && matches!(session.agent, Some(Agent::Claude | Agent::Codex)) => {
+            (format!("You stopped {}. Write in the session once, then this is sent.", program(session)), session.folder.is_some().then_some(Step::OpenIn))
+        }
+        Paused::Stopped => (format!("You stopped {who}. Your follow-ups wait."), go_on),
+        Paused::Error => (format!("{who} stopped with an error. Your follow-ups wait."), go_on),
+        Paused::Credit { until: Some(at) } => (format!("{who} is out of credit until {}. Your follow-ups wait.", clock(at, today)), None),
+        Paused::Credit { until: None } => (format!("{who} is out of credit. Your follow-ups wait."), go_on),
     }
 }
 
 /// Follow-ups that failed are why the board says that this session needs you, unless something else keeps it from going on.
-pub fn undelivered(session: &Session, queue: &[Followup]) -> Option<String> {
-    let (count, unsure) = queue.iter().filter_map(|f| f.failed.as_deref()).fold((0, false), |(n, any), why| (n + 1, any || unsure(why)));
-    let first = session.state != State::Finished && (session.blocked.is_none() || session.state == State::Elsewhere) && session.needs_you.is_none();
+fn undelivered(session: &Session, queue: &[Followup]) -> Option<String> {
+    let (count, unsure) = queue.iter().filter(|f| f.failed.is_some()).fold((0, false), |(n, any), f| (n + 1, any || f.unsure));
+    let first = (session.blocked.is_none() || session.state == State::Elsewhere) && session.needs_you.is_none();
     (first && count > 0).then(|| format!("{} {}", self::count(count, "follow-up"), if unsure { "may not have arrived" } else { "not delivered" }))
 }
 
-/// What happens to a follow-up that waits for a session in this state.
-pub fn waits(followup: &Followup, state: State, today: &str) -> String {
-    let online = state != State::Elsewhere;
-    match &followup.to {
-        None if followup.sending => "Being sent".into(),
-        None if state == State::Finished => "Waits until the session is open again".into(),
-        None => "Waits until the session is free".into(),
-        Some((name, Way::Here)) if online => format!("Goes to {name} in a moment"),
-        Some((name, Way::Here)) => match &followup.until {
-            Some(at) => format!("Waits for {name} to come online, until {}", clock(at, today)),
-            None => format!("Waits for {name} to come online"),
+/// What a follow-up waits for, or how far it got.
+pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
+    let (who, online) = (who(session), session.state != State::Elsewhere);
+    let says = match (followup.given, &followup.to) {
+        (Some(Given::NotStarted), _) => format!("{who} has it and has not started yet"),
+        (Some(Given::Now), _) => format!("{who} reads it after this step"),
+        (None, None) if followup.sending => format!("Sending to {who}"),
+        (None, None) => holds(session),
+        (None, Some((_, Way::There))) if online => holds(session),
+        (None, Some((name, Way::Here | Way::Leaving))) if online => format!("On its way to {name}"),
+        (None, Some((name, Way::Here))) => match &followup.until {
+            Some(at) => format!("Waits until {name} is online, but not longer than {}", clock(at, today)),
+            None => format!("Waits until {name} is online"),
         },
-        Some((name, Way::Leaving)) if online => format!("On its way to {name}"),
-        Some((name, Way::Leaving)) => format!("May have reached {name}. That is known when it is online again"),
-        Some((name, Way::There)) if state == State::Finished => format!("{name} has it, but the session is closed. Its agent gets it when the session is open again"),
-        Some((name, Way::There)) => format!("{name} has it. Its agent gets it when the session is open and free"),
+        (None, Some((name, Way::Leaving))) => format!("May have reached {name}. That is known when it is online again"),
+        (None, Some((name, Way::There))) => format!("{name} has it. {who} gets it there when the session is open and free"),
+    };
+    // A secret never goes to another computer.
+    if followup.hidden && followup.to.is_some() { format!("{says}. The secret in it is left out for {who}") } else { says }
+}
+
+/// What a session has to do or get before it takes the next follow-up.
+fn holds(session: &Session) -> String {
+    let who = who(session);
+    match session.state {
+        _ if let Some((until, _)) = lacks(session) => format!("Waits {until}"),
+        State::Finished if session.needs_app => "Waits until VS Code is open".into(),
+        State::Finished if !session.goes_on => "Waits until the session is open again".into(),
+        State::Looking => "Waits until AgentMind has found the session".into(),
+        State::Unknown => format!("Waits until {who} answers AgentMind"),
+        _ if session.needs_you.is_some() => format!("Waits until you answer {who}"),
+        _ if session.paused.is_some() => format!("Waits because {who} stopped"),
+        State::Working => format!("Waits until {who} is done"),
+        _ if session.agents_working > 0 => format!("Waits until the agents of {who} are done"),
+        _ => format!("Waits until {who} takes it"),
     }
 }
 
 /// Follow-ups that wait for more than a free session, for the line in the composer: in a few words beside the name of the
 /// computer, and all of it.
-pub fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(String, String)> {
+fn held_back(session: &Session, queue: &[Followup], today: &str) -> Option<(String, String)> {
     let waiting = queue.iter().filter(|f| f.failed.is_none()).count();
-    if session.state == State::Finished && waiting > 0 {
+    if session.state == State::Finished && !session.goes_on && waiting > 0 {
         let brief = format!("{} until the session is open again", if waiting == 1 { "1 follow-up waits".into() } else { format!("{waiting} follow-ups wait") });
         let what = computer(session).map_or("Open it, or remove what stands above.".into(), |name| format!("Open it on {name}, or remove there what is no longer needed."));
         return Some((brief.clone(), format!("{brief}. {what}")));
@@ -149,6 +327,7 @@ pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
         _ if followup.editable || followup.failed.is_some() => None,
         (Some((name, Way::Leaving)), _) => Some((format!("It may have reached {name} already, so it is too late to edit or remove it."), false)),
         (Some((name, Way::There)), _) => Some((format!("{name} has it, so it can only be removed there."), false)),
+        _ if followup.given.is_some() => Some(("Its agent has it already, so it is too late to edit or remove it.".into(), false)),
         // For a moment, and then it is gone.
         _ if followup.sending => None,
         // Without a reason a missing pencil looks like a fault.
@@ -157,9 +336,9 @@ pub fn fixed(followup: &Followup) -> Option<(String, bool)> {
     }
 }
 
-/// Whether a failed follow-up may be with its agent all the same. Every reason that leaves it open says so in these words.
-pub fn unsure(why: &str) -> bool {
-    agentmind_engine::app::unsure(why)
+/// Why the engine did not do something, without the words of its database.
+pub fn plainly(why: &str) -> String {
+    if why.contains("database is locked") { "AgentMind is still busy with something else. Try again in a moment.".into() } else { why.into() }
 }
 
 /// Why a follow-up was not delivered, as sentences. An agent's own words often begin with its command and end without a stop.
@@ -195,6 +374,13 @@ pub fn asks(session: &Session) -> Option<&str> {
         "" | "It needs you before it can continue." => "Waits for you",
         other => other,
     })
+}
+
+/// What a session is about, in the card beside its row: what it asks, or else its last message, and whether it asks.
+/// None when there is neither, so that the card has no empty line.
+pub fn gist(session: &Session) -> Option<(&str, bool)> {
+    let line = session.latest.line.trim();
+    asks(session).map(|asks| (asks, true)).or((!line.is_empty()).then_some((line, false)))
 }
 
 /// The file with the folder it is in.
@@ -240,12 +426,23 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
     if agent.state == SubAgentState::Working { ago(agent.started, now) } else { clock(&agent.last_on, today) }
 }
 
+/// What a person sees of it at once, beside its title.
 pub fn state(session: &Session) -> &'static str {
     match Column::of(session) {
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
-        Column::Finished if session.state == State::Looking => "Looking",
-        Column::Ready | Column::Finished if session.state == State::Unknown => "Unknown",
+        Column::Finished if session.state == State::Looking => "Looking for it",
+        Column::Ready | Column::Finished if session.state == State::Unknown => match session.agent {
+            Some(Agent::Claude) => "Claude does not answer",
+            Some(Agent::Codex) => "Codex does not answer",
+            Some(Agent::OpenCode) => "OpenCode does not answer",
+            Some(Agent::Copilot) => "Copilot does not answer",
+            Some(Agent::Antigravity) => "Antigravity does not answer",
+            Some(Agent::Kiro) => "Kiro does not answer",
+            None => "Its agent does not answer",
+        },
+        // It never says whether it is busy.
+        Column::Ready if session.state == State::Open => "Open",
         column => column.name(),
     }
 }
@@ -262,7 +459,7 @@ pub fn ago(at: i64, now: i64) -> String {
 }
 
 /// "40 s", "4 min" or "1 h 5 min".
-fn lasted(seconds: i64) -> String {
+pub fn lasts(seconds: i64) -> String {
     match (seconds / 3600, seconds % 3600 / 60) {
         (0, 0) => format!("{seconds} s"),
         (0, minutes) => format!("{minutes} min"),
@@ -275,14 +472,14 @@ fn lasted(seconds: i64) -> String {
 pub fn thinking(running: bool, ms: Option<i64>) -> String {
     match ms {
         _ if running => "Thinking".into(),
-        Some(ms) => format!("Thought for {}", lasted((ms.max(0) as u64).div_ceil(1000).max(1) as i64)),
+        Some(ms) => format!("Thought for {}", lasts((ms.max(0) as u64).div_ceil(1000).max(1) as i64)),
         None => "Thought".into(),
     }
 }
 
 /// The end of a turn: "14:05 · 4 min".
 pub fn ended(ended: &Ended, today: &str) -> String {
-    let took = ended.seconds.filter(|s| *s > 0).map(lasted);
+    let took = ended.seconds.filter(|s| *s > 0).map(lasts);
     [Some(clock(&ended.at, today)).filter(|at| !at.is_empty()), took].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
@@ -291,7 +488,7 @@ pub fn took(ms: Option<i64>) -> String {
     match ms.unwrap_or_default() / 1000 {
         0 => String::new(),
         s @ 60..600 if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
-        s => lasted(s),
+        s => lasts(s),
     }
 }
 
@@ -301,7 +498,7 @@ pub fn took(ms: Option<i64>) -> String {
 pub fn worked(seconds: Option<i64>, files: usize, commits: usize, steps: bool) -> Option<String> {
     let changed = files + commits > 0;
     let time = match seconds {
-        Some(s) if s >= 60 || (s > 0 && (changed || steps)) => Some(format!("Worked for {}", lasted(s))),
+        Some(s) if s >= 60 || (s > 0 && (changed || steps)) => Some(format!("Worked for {}", lasts(s))),
         _ => (steps && !changed).then(|| "Worked".into()),
     };
     let done = [(files, "file"), (commits, "commit")].into_iter().filter(|(n, _)| *n > 0).map(|(n, thing)| count(n, thing));
@@ -387,18 +584,20 @@ mod tests {
             at: None,
             until: (way == Way::Here).then(|| "2026-01-31 14:05".into()),
         };
-        let says = |way, state| waits(&away(way), state, "2026-01-30");
-        let (off, on) = (State::Elsewhere, State::Ready);
-        assert_eq!(says(Way::Here, off), "Waits for Ben to come online, until 31 Jan, 14:05");
-        assert_eq!([says(Way::Here, on), says(Way::Leaving, on)], ["Goes to Ben in a moment", "On its way to Ben"]);
+        let session = |state| Session { state, agent: Some(Agent::Claude), ..crate::kept::tests::session("a", 0, State::Ready) };
+        let says = |way, state| waits(&away(way), &session(state), "2026-01-30");
+        let (off, on) = (State::Elsewhere, State::Working);
+        assert_eq!(says(Way::Here, off), "Waits until Ben is online, but not longer than 31 Jan, 14:05");
+        assert_eq!([says(Way::Here, on), says(Way::Leaving, on), says(Way::There, on)], ["On its way to Ben", "On its way to Ben", "Waits until Claude is done"]);
         assert!(says(Way::Leaving, off).starts_with("May have reached Ben") && says(Way::There, off).starts_with("Ben has it. "));
-        assert!(says(Way::There, State::Finished).starts_with("Ben has it, but the session is closed."));
+        assert_eq!(says(Way::There, State::Finished), "Waits until the session is open again");
+        let hidden = Followup { hidden: true, ..away(Way::Leaving) };
+        assert_eq!(waits(&hidden, &session(on), ""), "On its way to Ben. The secret in it is left out for Claude");
         // The engine refuses to remove the last two.
         assert_eq!([Way::Here, Way::Leaving, Way::There].map(|way| fixed(&away(way)).map(|(_, remove)| remove)), [None, Some(false), Some(false)]);
         let secret = Followup { editable: false, ..away(Way::Here) };
         assert!(fixed(&secret).is_some_and(|(why, remove)| why.contains("secret") && remove));
 
-        let session = |state| Session { state, ..crate::kept::tests::session("a", 0, State::Ready) };
         let line = |state, queue: &[Followup]| held_back(&session(state), queue, "2026-01-31");
         let (one, whole) = line(State::Elsewhere, &[away(Way::There), away(Way::Here)]).unwrap();
         assert_eq!(one, "Waits for it to come online, until 14:05");
@@ -407,20 +606,82 @@ mod tests {
         assert_eq!([line(State::Ready, &[away(Way::Here)]), line(State::Elsewhere, &[away(Way::There)])], [None, None]);
         let (closed, _) = line(State::Finished, &[away(Way::There), away(Way::There)]).unwrap();
         assert_eq!(closed, "2 follow-ups wait until the session is open again");
-        let failed = |why: &str| Followup { failed: Some(why.into()), ..away(Way::Here) };
-        assert_eq!(undelivered(&session(State::Ready), &[failed("no"), failed("no"), away(Way::Here)]).unwrap(), "2 follow-ups not delivered");
-        assert_eq!(undelivered(&session(State::Ready), &[failed("It may have arrived.")]).unwrap(), "1 follow-up may not have arrived");
+        let failed = |unsure| Followup { failed: Some("no".into()), unsure, ..away(Way::Here) };
+        assert_eq!(undelivered(&session(State::Ready), &[failed(false), failed(false), away(Way::Here)]).unwrap(), "2 follow-ups not delivered");
+        assert_eq!(undelivered(&session(State::Ready), &[failed(true)]).unwrap(), "1 follow-up may not have arrived");
+    }
+
+    #[test]
+    fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
+        let session = |why: &str| Session { agent: Some(Agent::Claude), blocked: Some(why.into()), ..crate::kept::tests::session("a", 0, State::Working) };
+        let step = |session: &Session| notice(session, &[], "").and_then(|notice| notice.step);
+        let missing = session(ADD_ON_MISSING);
+        assert_eq!([step(&missing), step(&session(ADD_ON_OFF)), step(&session(ADD_ON_STARTING))], [Some(Step::AddOn(AddOn::Add)), Some(Step::AddOn(AddOn::SwitchOn)), None]);
+        assert!(sending(&missing).unwrap().unwrap().ends_with("Your follow-up waits until the add-on is there."));
+        // Only its own computer can add it, and a finished session needs none.
+        for (other, says) in [(Session { computer: Some("Ben".into()), ..missing.clone() }, "on Ben"), (Session { state: State::Finished, ..missing.clone() }, "")] {
+            assert!(sending(&other).unwrap_err().contains(says) && step(&other).is_none());
+        }
+        assert!(sending(&Session { goes_on: true, state: State::Finished, ..missing }).unwrap().unwrap().starts_with("Closed. "));
+        assert_eq!(sending(&session("Update it.")), Err("Update it.".into()));
+    }
+
+    #[test]
+    fn the_box_says_only_what_changes_what_happens_to_a_message() {
+        let session = |state| Session { state, agent: Some(Agent::Claude), folder: Some("/work/shop".into()), ..crate::kept::tests::session("a", 0, State::Ready) };
+        let waiting = Followup { id: 1, text: "hi".into(), from: None, failed: None, unsure: false, sending: false, given: None, hidden: false, editable: true, to: None, at: None, until: None };
+        let short = |session: &Session| notice(session, &[], "").map(|notice| notice.short);
+        assert_eq!([State::Ready, State::Open, State::Finished].map(|state| short(&session(state))), [None, None, None], "the page says it above");
+        assert_eq!([State::Working, State::Looking, State::Unknown].map(|state| short(&session(state)).unwrap()), ["Waits until Claude is done", "Waits until AgentMind has found the session", "Waits until Claude answers AgentMind"]);
+        assert_eq!([state(&session(State::Open)), state(&session(State::Ready))], ["Open", "Ready"]);
+
+        let on = Session { goes_on: true, rights: Some(Rights::Read), ..session(State::Finished) };
+        assert_eq!(short(&on).unwrap(), "Goes on in shop · It can only read files");
+        assert_eq!(sending(&on).unwrap().unwrap(), "Closed. Your follow-up starts it again in shop. It can only read files, as before. What needs more is refused.");
+        assert_eq!(waits(&waiting, &on, ""), "Waits until Claude takes it");
+        let app = Session { needs_app: true, ..on.clone() };
+        assert_eq!(notice(&app, &[], "").map(|n| (n.short, n.step)), Some(("Waits until VS Code is open".into(), Some(Step::OpenCode))));
+        let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
+        assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
+        assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
+
+        let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
+        let says = |session: &Session, waiting: &[Followup]| notice(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
+        let (claude, codex) = (paused(Agent::Claude, Paused::Stopped), Session { goes_on: true, state: State::Finished, ..paused(Agent::Codex, Paused::Stopped) });
+        let one = std::slice::from_ref(&waiting);
+        assert_eq!(says(&paused(Agent::Codex, Paused::Stopped), one), Some(("You stopped Codex. Write in the session once, then this is sent.".into(), Some(Step::OpenIn))));
+        assert_eq!(says(&Session { goes_on: false, ..codex.clone() }, one).unwrap().0, "1 follow-up waits until the session is open again");
+        assert_eq!(says(&claude, one), Some(("You stopped Claude Code. Write in the session once, then this is sent.".into(), Some(Step::OpenIn))));
+        assert_eq!(says(&codex, one), Some(("You stopped Codex. Your follow-ups wait.".into(), Some(Step::Continue))));
+        assert_eq!(says(&codex, &[]), Some(("Goes on in shop".into(), None)), "nothing waits");
+        let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
+        assert_eq!(says(&credit, one), Some(("Codex is out of credit until 14:05. Your follow-ups wait.".into(), None)));
+        let there = Session { computer: Some("Ben".into()), ..codex };
+        assert_eq!(says(&there, one), Some(("Codex was stopped there. Your follow-ups wait.".into(), None)));
     }
 
     #[test]
     fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
         let offline = Session { computer: Some("Ben".into()), ..crate::kept::tests::session("a", 0, State::Elsewhere) };
         assert!(sending(&offline).unwrap().unwrap().starts_with("Ben is offline."));
-        assert_eq!([brief(&offline), state(&offline).into()], ["Offline", "Offline"]);
+        assert_eq!([notice(&offline, &[], "").unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
         let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
         assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
+        let kiro = |state| sending(&Session { agent: Some(Agent::Kiro), ..crate::kept::tests::session("a", 0, state) });
+        assert_eq!([kiro(State::Finished), kiro(State::Elsewhere)], [Err(KIRO_ONLY_READ.into()), Err(KIRO_ONLY_READ.into())]);
         let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
         assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
+    }
+
+    #[test]
+    fn a_card_says_what_is_asked_before_the_last_message_and_nothing_when_there_is_neither() {
+        let mut session = crate::kept::tests::session("a", 0, State::Ready);
+        session.latest.line = " \n".into();
+        assert_eq!(gist(&session), None);
+        session.latest.line = "Done. ".into();
+        assert_eq!(gist(&session), Some(("Done.", false)));
+        session.needs_you = Some("It asked you a question.".into());
+        assert_eq!(gist(&session), Some(("Asks a question", true)));
     }
 
     #[test]

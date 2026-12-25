@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither was Kiro: its part comes from public source code. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -12,8 +12,11 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | OpenCode | `~/.local/share/opencode/opencode.db`, a SQLite database | the session's row |
 | GitHub Copilot, in the terminal and in VS Code | `~/.copilot/session-state/<id>/events.jsonl` | the folder's name |
 | Antigravity | `~/.gemini/<app>/brain/<id>/.system_generated/logs/`, where the app is `antigravity`, `antigravity-cli` or `antigravity-ide` | the folder below `brain` |
+| Kiro's editor, and version 3 of its command line | `~/.kiro/sessions/<hash>/sess_<id>/messages.jsonl` | the folder's name |
+| Kiro's sub-agents | `sub-executions/<id>.jsonl` in the folder of the session | the name of the session's folder |
+| Kiro's command line, version 2 | `~/.kiro/sessions/cli/<id>.jsonl` | the file name |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` and `COPILOT_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `KIRO_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
 
 Things that surprised us in real history:
 
@@ -68,10 +71,23 @@ Thoughts, steps and turns. AgentMind keeps only that there was a thought, its ti
 | OpenCode | A part of type `reasoning` with its times, tried. The end can be written late, so the start of what follows counts when it is earlier | A `tool` part with `state.status` and its times | A message of type `idle` |
 | GitHub Copilot | `reasoningText` of `assistant.message`, without a length, tried | `tool.execution_start` and `tool.execution_complete`, which has `success` | An `assistant.message` that asks for no tool, or `abort` |
 | Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
+| Kiro | An `assistant` row with the `operationType` `Reasoning`, from public source code only | `tool_call`, or `toolUse` in version 2. Whether one failed and how long it took is not used, because one source only names it | Not used, for the same reason |
 
 - Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
 - A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
 - A thread that Codex imported from Claude Code has the time of the import, so its turns have no length.
+
+Kiro, **not tried with a real Kiro**. Its maker documents no format. This is what the maker's own [Kiro Crew](https://github.com/kirodotdev/KiroCrew/tree/9700c37443b53ca9f913ddb15cedd02fc9efd279) shows, or what at least two of these readers agree on: [AWS Labs](https://github.com/awslabs/aidlc-workflows/tree/abc458999cd90147ebcefb9b8ea0dc492c2984be), [Atuin](https://github.com/atuinsh/atuin/tree/1c0ee691f91544d0debcaef1bf234ca9e5eb602d), [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), [AgentsView](https://github.com/kenn-io/agentsview/tree/20dafb61a0734a8b20341431232968546725da2d) and [Tokscale](https://github.com/junhoyeo/tokscale/tree/9dd21d06bfb09594d9b6a2235a2602f382d513fd).
+
+- The editor and version 3 write rows `{"timestamp", "payload": {"type", …}}`. AgentMind reads `user`, `assistant`, `tool_call` and `tool_result`. An `assistant` row with the `operationType` `Reasoning` is its thinking. `Summary` stands in for old messages and is left out.
+- Version 2 writes rows `{"kind", "data"}`: `Prompt`, `AssistantMessage` and `ToolResults`. Only a prompt has a time, so an answer in the graph carries the time of its prompt, and all files and commits of a turn stand above its first answer.
+- No row names the title or the folder. They are in `session.json` beside `messages.jsonl`, or in `<id>.json` for version 2. Kiro finds the title later, so a change of that file alone is read too.
+- The `id` of a row can repeat, so a message is known by its place in the file.
+- A `tool_call` row is written when the tool has ended. So its commits are looked for from the last message on.
+- What sub-agents say is not shown. Their edits and commits count for the session.
+- Kiro can cut a long text in the middle of a word ([report](https://github.com/kirodotdev/Kiro/issues/12763)).
+- Known from one source only, so not used: `denied` and `failed` as the `status` of a `tool_call` (a refused edit therefore counts as an edit), user rows that Kiro wrote itself, `pending_interaction` for a session that waits for its person, and `~/.kiro/session-leases/` for one that is open.
+- Not read: sessions of older editors in `globalStorage/kiro.kiroagent`, those of older command lines in `data.sqlite3`, and those in Kiro's cloud.
 
 ## Live states
 
@@ -81,13 +97,13 @@ Thoughts, steps and turns. AgentMind keeps only that there was a thought, its ti
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
-| Copilot in the terminal, Antigravity | nothing is read | they show as Finished |
+| Copilot in the terminal, Antigravity, Kiro | nothing is read | they show as Finished |
 
 The Codex lock folder is not documented. A lock file without a lock means nothing, because a crash leaves the file behind. A server keeps the lock for 60 seconds after the last window left the session, so a closed one shows as Ready until then.
 
 Copilot keeps files named `inuse.<process>.lock` beside a transcript it has open. They are not documented and AgentMind does not use them, but they could show a terminal session as open.
 
-OpenCode and VS Code never close a session: they can continue any of them. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule, and only for what is shown: [an older one takes follow-ups too](#a-finished-session).
+OpenCode and VS Code never close a session: they can continue any of them. VS Code only does so while it runs. AgentMind shows one as open while it works, and for a day after it last changed. That day is our own rule, and only for what is shown: [an older one takes follow-ups too](#a-finished-session).
 
 An agent that is asked and does not answer says nothing about its sessions. After the second time in a row they count as unknown, not as finished. One that has quit refuses the connection, and that is an answer. Every agent is asked by a thread of its own, because one that hangs takes ten seconds, and Claude Code up to thirty.
 
@@ -170,6 +186,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 | Agent | What starts it again |
 |---|---|
+| Claude Code | `claude --resume` in the background, [as below](#after-a-stop-an-error-or-used-up-credit) |
 | Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
@@ -200,6 +217,8 @@ The extension is the one to build, once Copilot no longer calls extensions exper
 **Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
 
 Claude Code has no stream of its own for a session that is open in a terminal, but the mod hears each piece in `turn.step` (`crates/messaging/src/claude/live.rs`). The page listens on a port of this computer and names it in `claude/<id>.live`, with two random words by which the page and the mod's child know each other. The child connects, and the mod passes thinking, words and tools on through it. A page that opens in the middle of an answer gets that answer from its beginning. The file goes when the page closes, and without a page nothing is passed on. Sub-agents are left out: for them only the transcript is read.
+
+**Kiro:** read only. Its documentation says that a session can be active in one process at a time, and a second one is refused ([report](https://github.com/kirodotdev/Kiro/issues/12853)). So an open session cannot be reached. `kiro-cli acp` can go on with a closed one and start new tasks. Neither is built.
 
 **Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
 
@@ -304,6 +323,24 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | OpenCode | Yes, the model and its variant: [`POST /api/session/<id>/model`](https://github.com/sst/opencode/blob/dev/packages/protocol/src/groups/session.ts), from the next request on. |
 | Copilot in VS Code | Yes, for each message: a message in `chat/pendingMessageSet` [can name its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts). AgentMind names none, and that leaves the model as it is: the protocol's text speaks of the host's default, but [the host of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) changes the model only when a message names one. Read in its source, not tried. |
 | Copilot in the terminal | Its SDK has `session.model.switchTo` and `session.model.setReasoningEffort`, but whether they reach a session that a person opened was not checked. |
+
+## Forking a session
+
+A fork is a new session that goes on from another one, which stays as it is. AgentMind makes one only when the person sends its first message, for every agent alike, so opening the page costs nothing. Everything here comes from documentation and source, and was run with stand-ins only.
+
+| Agent | How | Source |
+|---|---|---|
+| Claude Code | `claude --bg --resume <id> --fork-session -- <text>` in the session's folder. Only together with a prompt: `/fork` without one needs a person in the terminal | [command line](https://code.claude.com/docs/en/cli-reference), [background sessions](https://code.claude.com/docs/en/agent-view), [sessions](https://code.claude.com/docs/en/sessions) |
+| Codex | `codex exec --json fork <id> -` in the session's folder, with the text on stdin. `thread.started` names the copy | [command line](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli), [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/cli.rs) |
+| OpenCode | `POST /api/session/<id>/fork` with `{}` copies the session, and `data.id` is the copy. It asks no model. The text follows through the queue | [server](https://opencode.ai/docs/server/), [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts) |
+| Copilot | not offered: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
+| Antigravity | not offered: nothing is documented | |
+
+- Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
+- What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
+- Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses.
+- Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
+- OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
 
 ## On Windows
 

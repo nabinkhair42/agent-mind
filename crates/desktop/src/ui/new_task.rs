@@ -1,17 +1,21 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
-use super::composer::chooser::{Chooser, Target, add_button, whole, with_list};
+use super::composer::chooser::{Chooser, Target, add_button, with_list};
 use super::composer::{field, known, problem, send_button, shelf, writing};
 use super::agent_menu::AgentMenu;
 use super::picker::{Choice, Chosen, Picker};
-use super::{Shared, header, icons};
+use super::session_menu::{self, What};
+use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{Computer, HERE, RUNNING, Reply};
-use agentmind_desktop::graph::{Agent, Folder};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
+use agentmind_desktop::drafts::whole;
+use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The key of an unsent task among the drafts. No session has it.
@@ -42,6 +46,8 @@ pub struct NewTask {
     project: Entity<Picker>,
     reading: Task<()>,
     agent: Entity<AgentMenu>,
+    /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
+    from: task::Origin,
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
     stage: Stage,
@@ -59,11 +65,14 @@ impl NewTask {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Computer", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
-        let draft = shared.drafts.borrow().get(DRAFT).cloned().unwrap_or_default();
+        let draft = shared.drafts().text(DRAFT).to_string();
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true).default_value(draft)
+            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
+        // With the chips that it had.
+        let draft = chooser.read(cx).content(draft);
+        text.update(cx, |text, cx| text.set_value(draft, window, cx));
         let watch = vec![
             cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -71,7 +80,8 @@ impl NewTask {
                     if !text.is_empty() {
                         this.told = None;
                     }
-                    this.shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+                    this.shared.drafts().write(DRAFT, text);
+                    this.shared.save_drafts(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.start(window, cx),
@@ -91,11 +101,24 @@ impl NewTask {
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Forks this session with the next task, or starts anew.
+    pub fn go_on_from(&mut self, session: Option<Arc<Session>>) {
+        // What the start of a plain task had to say stays readable for whoever comes back to it.
+        if self.from.choose(session, self.stage != Stage::Writing) {
+            self.told = None;
+        }
+    }
+
+    /// Whether the text will go to a fork.
+    pub fn forks(&self) -> bool {
+        self.from.now.is_some()
     }
 
     /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
@@ -128,7 +151,7 @@ impl NewTask {
                 id: c.id.clone(),
                 name: c.name.clone().into(),
                 note: (!c.online).then(|| "Offline".into()),
-                icon: Icon::new(assets::IconName::Laptop),
+                icon: icons::computer(c.id == HERE),
                 disabled: !c.online,
             };
             let rows = computers.iter().map(row).collect::<Vec<_>>();
@@ -180,44 +203,63 @@ impl NewTask {
         self.computers.iter().find(|c| c.id == *chosen)
     }
 
-    fn with(&self, cx: &App) -> Agent {
-        self.agent.read(cx).agent()
+    fn with(&self, cx: &App) -> Option<Agent> {
+        self.from.now.as_ref().map_or(Some(self.agent.read(cx).agent()), |session| session.agent)
     }
 
     fn obstacle(&self, cx: &App) -> Option<String> {
+        if self.forks() {
+            return task::too_long(&self.text.read(cx).value());
+        }
         task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &self.text.read(cx).value())
     }
 
     fn ready(&self, cx: &App) -> bool {
         let written = !self.text.read(cx).value().trim().is_empty();
-        self.stage == Stage::Writing && written && self.folder(cx).is_some() && self.obstacle(cx).is_none()
+        self.stage == Stage::Writing && written && (self.forks() || self.folder(cx).is_some()) && self.obstacle(cx).is_none()
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) {
             return;
         }
-        let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };
-        let (agent, choice) = (self.with(cx), self.agent.read(cx).choice());
-        let (computer, folder, text) = (computer.id.clone(), folder.clone(), self.text.read(cx).value().to_string());
+        let Some(agent) = self.with(cx) else { return };
+        let text = self.text.read(cx).value().to_string();
+        type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
+        let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
+            (Some(session), ..) => {
+                let id = session.id.clone();
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
+            }
+            (None, Some(computer), Some(folder)) => {
+                let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
+                (folder.project, Box::new(move |backend, task| backend.start_task(&computer, agent, &folder.path, task, &choice)))
+            }
+            _ => return,
+        };
         (self.stage, self.told) = (Stage::Starting, None);
         cx.notify();
         let (shared, named) = (self.shared.clone(), self.chooser.read(cx).named(cx));
         // Not in the drafts while it starts, or a window that is closed and opened again would offer it a second time.
-        shared.drafts.borrow_mut().remove(DRAFT);
+        shared.drafts().write(DRAFT, String::new());
+        shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let (backend, path, task) = (shared.backend.clone(), folder.path, text.clone());
-            let started = cx.background_spawn(async move { backend.start_task(&computer, agent, &path, &whole(&backend, task, named)?, &choice) }).await;
+            let (backend, task) = (shared.backend.clone(), text.clone());
+            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| backend.mention(id))?) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if !runs {
-                shared.drafts.borrow_mut().insert(DRAFT.into(), text);
+                shared.drafts().write(DRAFT, text);
+                let _ = cx.update(|_, cx| shared.save_drafts(cx));
             }
             let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
             let ended = this.update_in(cx, |this, window, cx| {
                 match started {
                     Ok(_) => this.stage = stage,
                     Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
-                    Err(e) => (this.stage, this.told) = (stage, Some(Err(e))),
+                    Err(e) => {
+                        (this.stage, this.told) = (stage, Some(Err(e)));
+                        this.from.ended(false);
+                    }
                 }
                 cx.emit(Ended);
                 cx.notify();
@@ -227,7 +269,7 @@ impl NewTask {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.session() == Some(&id) {
-                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&folder.project));
+                    let (name, project) = (words::agent(Some(agent)).unwrap_or_default(), words::project(&project));
                     let told = format!("{name} started in {project}. The session comes to the board as soon as it says something.");
                     this.finish(Some(Ok(told)), window, cx);
                     cx.emit(Ended);
@@ -249,29 +291,64 @@ impl NewTask {
     /// The task runs and no longer belongs to this page.
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
         (self.stage, self.told) = (Stage::Writing, told);
+        self.from.ended(true);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         cx.notify();
     }
 
     /// What the person should know now, in the line of the agent.
     fn known(&self, cx: &App) -> Option<String> {
-        let agent = words::agent(Some(self.with(cx))).unwrap_or_default();
+        let agent = words::agent(self.with(cx)).unwrap_or_default();
+        let next = if self.from.next.is_some() { " Your fork comes next." } else { "" };
         match &self.stage {
             Stage::Writing => self.obstacle(cx),
             Stage::Starting => {
-                let there = self.at(cx).filter(|c| c.id != HERE).map(|c| format!(" on {}", c.name)).unwrap_or_default();
-                Some(format!("Starting {agent}{there}. This can take half a minute."))
+                let there = self.at(cx).filter(|c| c.id != HERE && !self.forks()).map(|c| format!(" on {}", c.name)).unwrap_or_default();
+                Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
             }
-            Stage::Started(_) => Some(format!("{agent} started. Its session opens in a moment.")),
+            Stage::Started(_) => Some(format!("{agent} started. Its session {}.{next}", if next.is_empty() { "opens in a moment" } else { "comes to the board" })),
         }
+    }
+
+    /// In place of the menus: the session that this one goes on from, and a way to start anew.
+    fn origin(&self, session: &Session, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let title = secret::line("from", &session.title, cx);
+        h_flex()
+            .h(theme::CHIP + theme::TIGHT * 2.)
+            .pl(theme::NEAR)
+            .pr(theme::TIGHT)
+            .gap(theme::CLOSE)
+            .text_size(theme::BODY)
+            .child(session_menu::face(What::Fork, &session.id, &self.shared).1.with_size(theme::SMALL_ICON).flex_none())
+            .child(div().flex_none().text_color(quiet).child("Fork of"))
+            .child(div().flex_1().min_w_0().child(title))
+            .child(
+                Button::new("no-fork")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .accessibility_label("Start a new task instead")
+                    .tooltip("Start a new task instead")
+                    .disabled(self.stage != Stage::Writing)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.go_on_from(None);
+                        this.focus(window, cx);
+                        cx.notify();
+                    })),
+            )
     }
 }
 
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let computer = self.computer.read(cx).chosen(cx).cloned();
-        let target = computer.zip(self.folder(cx)).map(|(computer, folder)| Target::Task { computer, project: words::project(&folder.project).into(), folder: folder.path.clone() });
-        self.chooser.update(cx, |chooser, cx| chooser.aim(target, cx));
+        let from = self.from.now.clone().map(|session| self.origin(&session, cx));
+        let target = match &self.from.now {
+            Some(session) => session.folder.as_ref().map(|folder| (HERE.to_string(), &session.project, folder.to_string_lossy().to_string())),
+            None => self.computer.read(cx).chosen(cx).cloned().zip(self.folder(cx)).map(|(computer, folder)| (computer, &folder.project, folder.path.clone())),
+        };
+        let target = target.map(|(computer, project, folder)| Target::Task { computer, project: words::project(project).into(), folder });
+        self.chooser.update(cx, |chooser, cx| chooser.aim(target, window, cx));
         let theme = cx.theme();
         let empty = match &self.folders {
             None => "Looking for projects",
@@ -285,7 +362,7 @@ impl Render for NewTask {
         let menus = h_flex()
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
-            .child(Picker::draw(&self.computer, "", Icon::new(assets::IconName::Laptop), None, busy, cx))
+            .child(Picker::draw(&self.computer, "", icons::computer(self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE)), None, busy, cx))
             .child(Picker::draw(&self.project, empty, Icon::new(IconName::Folder), path, busy, cx));
 
         let known_words = self.known(cx);
@@ -298,7 +375,14 @@ impl Render for NewTask {
             .w_full()
             .gap(theme::TIGHT)
             .child(add_button(&self.chooser, !busy, cx))
-            .child(AgentMenu::draw(&self.agent, busy, cx))
+            .child(match &from {
+                None => AgentMenu::draw(&self.agent, busy, cx).into_any_element(),
+                Some(_) => {
+                    let icon = icons::agent(self.with(cx)).with_size(theme::SMALL_ICON);
+                    let name = words::agent(self.with(cx)).unwrap_or_default();
+                    h_flex().flex_none().px(theme::CLOSE).gap(px(6.)).text_size(theme::SMALL).child(icon).child(name).into_any_element()
+                }
+            })
             .child(
                 div()
                     .flex_1()
@@ -337,7 +421,7 @@ impl Render for NewTask {
                     .justify_center()
                     .px(theme::BESIDE)
                     .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(menus)).child(with_list(&self.chooser, field))),
+                    .child(v_flex().w_full().max_w(theme::MEASURE).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
             )
     }
 }

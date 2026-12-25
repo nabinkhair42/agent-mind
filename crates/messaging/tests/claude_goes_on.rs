@@ -197,6 +197,15 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1, "the person's own was not held up");
     assert_eq!(started().unwrap()["args"], json!(["--resume", old, "--bg", "--", "two"]));
     again();
+    // The person stopped it, and nobody has read that yet.
+    let stopped = "77777777-0000-4000-8000-000000000007";
+    fs::write(transcript(stopped), row("acceptEdits", "Fix the cart")).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(stopped)).unwrap();
+    let stop = row("acceptEdits", "[Request interrupted by user]");
+    fs::File::options().append(true).open(transcript(stopped)).unwrap().write_all(stop.as_bytes()).unwrap();
+    enqueue_from(&store, stopped, &sam, "one").unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+    assert_eq!(last(&store, stopped).status, "waiting");
 
     write("off", "");
     enqueue(&store, IDS[3], "one").unwrap();

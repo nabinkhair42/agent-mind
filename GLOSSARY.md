@@ -31,11 +31,15 @@ How long a model thinks before it answers, in the agent's own words, such as `lo
 _Avoid_: Reasoning level, variant, thinking
 
 **Follow-up**:
-A message for a session that already exists. It waits until the session is free.
+A message for a session that already exists. It waits until the session is free, unless a person sends it now.
 _Avoid_: Reply, prompt, interrupt
 
 **Command**:
 A follow-up that begins with `/` and a name the session's agent lists, such as `/compact`. The agent runs it instead of reading it.
+
+**Add-on**:
+The small part of AgentMind that a person adds to Claude Code with one click, so that its open sessions take follow-ups. Its code calls it a mod, as Claude Code does.
+_Avoid_: Plugin, extension, mod
 
 **Mention**:
 A file or a session that a person names with `@` in a follow-up or a task. A session goes along as a short quote about it.
@@ -86,6 +90,9 @@ _Avoid_: Running, active
 The session is open and can take a follow-up now.
 _Avoid_: Idle, waiting
 
+**Open**:
+The session is open, but its agent does not say whether it works. It takes follow-ups.
+
 **Finished**:
 The session is no longer open.
 _Avoid_: Done, closed, archived
@@ -99,6 +106,14 @@ _Avoid_: Favorite, starred
 **Archived**:
 Taken out of the sidebar and the board by a person, on this computer. Nothing is deleted, and it comes back when something happens in it. A finished session is not archived by itself.
 _Avoid_: Deleted, hidden, closed
+
+**Unread**:
+Finished its work while it was not on screen or another app was in front, or marked so by a person, on this computer. Opening the session ends it.
+_Avoid_: New, unseen, notification
+
+**Fork**:
+A new session that goes on from another one with all it knows. The other one stays as it is.
+_Avoid_: Branch, duplicate
 
 ### Screens
 
@@ -135,6 +150,10 @@ _Avoid_: Organization, group
 **Invite**:
 A code that adds one computer to a team, once.
 _Avoid_: Link, key
+
+**Key**:
+What a computer proves with that it is the same one as before. One that comes back after it was removed gets a new key, so it counts as a new computer.
+_Avoid_: Identity, certificate
 
 **Look for computers**:
 To show this computer to everyone on the same network for ten minutes, and to find others that do the same.

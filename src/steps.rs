@@ -2,17 +2,18 @@
 //! conversation shows, in tables of this computer alone that no search reads. The rest stays in the agent's transcript
 //! and is read there when somebody opens the line.
 
-use crate::ingest::{Agent, can_commit, open, patched, unescape_patch};
+use crate::ingest::{Agent, Ingester, can_commit, open, patched, unescape_patch};
+use crate::kiro;
 use crate::opencode;
 use crate::secrets::clean;
-use crate::store::{clean_body, clip};
+use crate::store::{Store, clean_body, clip};
 use regex::Regex;
-use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -88,6 +89,10 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
         }
         // Google does not document this field. Several programs that read real transcripts name it.
         Agent::Antigravity if row["type"] == "PLANNER_RESPONSE" => Some((row["thinking"].as_str()?.trim().into(), None)),
+        Agent::Kiro => {
+            let p = &row["payload"];
+            (p["type"] == "assistant" && p["operationType"] == "Reasoning").then(|| (self::texts(&p["content"]).trim().into(), None))
+        }
         Agent::OpenCode if row["type"] == "reasoning" => {
             let time = &row["time"];
             // The second pair is version 1.
@@ -190,6 +195,8 @@ pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
 pub struct Stretch {
     agent: Agent,
     path: String,
+    /// The folder of the session.
+    cwd: String,
     /// Empty before the first message.
     from: String,
     to: String,
@@ -211,10 +218,20 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .query_row(params![owner, at, message], |r| r.get(0))
         .optional()?;
     let key = |id: &str| id.rsplit(':').next().unwrap_or_default().to_string();
+    let (path, helper) = transcript(conn, &owner)?;
+    let Some(path) = path else { return Ok(None) };
+    let cwd = conn.query_row("SELECT cwd FROM source WHERE path = ?1", [&path], |r| r.get(0))?;
+    let from = before.as_deref().map(key).unwrap_or_default();
+    Ok(Some(Stretch { agent: Agent::of_source(&path), path, cwd, from, to: key(&id), helper }))
+}
+
+/// The transcript of a session or a sub-agent as `source` names it, when it was read on this computer, and whether it is
+/// that of a sub-agent.
+fn transcript(conn: &Connection, owner: &str) -> Result<(Option<String>, bool)> {
     // A sub-agent is `<its session>/<its own id>`.
     let (lead, own) = match owner.strip_prefix("subagent:").and_then(|id| id.split_once('/')) {
         Some(ids) => ids,
-        None => ("", owner.strip_prefix("session:").unwrap_or(&owner)),
+        None => ("", owner.strip_prefix("session:").unwrap_or(owner)),
     };
     // The reader keeps the end of a long name, see `session_id`.
     let short = own.get(own.len().saturating_sub(36)..).unwrap_or(own);
@@ -223,7 +240,78 @@ pub fn stretch(conn: &Connection, message: i64) -> Result<Option<Stretch>> {
         .query_map([own, short], |r| r.get(0))?
         .collect::<Result<_>>()?;
     let path = paths.into_iter().find(|path| path.contains(lead) || path.ends_with(&format!("#{own}")));
-    Ok(path.map(|path| Stretch { agent: Agent::of_source(&path), path, from: before.as_deref().map(key).unwrap_or_default(), to: key(&id), helper: !lead.is_empty() }))
+    Ok((path, !lead.is_empty()))
+}
+
+/// The file of a transcript. Codex compresses old ones.
+fn file(path: &str) -> Option<PathBuf> {
+    [path.into(), format!("{path}.zst")].into_iter().map(PathBuf::from).find(|path| path.exists())
+}
+
+/// A transcript that was read before the graph noted thoughts, steps and turns.
+pub struct Unnoted {
+    path: String,
+    owner: String,
+}
+
+/// What is missing of a session or a sub-agent. None when nothing is, or when its transcript is not on this computer.
+pub fn unnoted(conn: &Connection, owner: &str) -> Result<Option<Unnoted>> {
+    let Some(path) = transcript(conn, owner)?.0 else { return Ok(None) };
+    let old = conn.prepare_cached("SELECT NOT noted FROM source WHERE path = ?1")?.query_row([&path], |r| r.get(0))?;
+    Ok(Some(Unnoted { path, owner: owner.into() }).filter(|_| old))
+}
+
+/// The notes of one transcript, in a graph of their own in memory.
+pub struct Notes(Unnoted, Store);
+
+impl Unnoted {
+    /// Reads the whole transcript with the usual reader, which can take a while. The real graph is not touched, so nothing
+    /// can be in it twice. None when the transcript is gone.
+    pub fn read(self) -> Res<Option<Notes>> {
+        let mut store = Store::open(Path::new(":memory:"))?;
+        let mut ingester = Ingester::new();
+        ingester.only_notes = true;
+        let agent = Agent::of_source(&self.path);
+        let found = if agent == Agent::OpenCode {
+            let Some((db, id)) = self.path.rsplit_once('#') else { return Ok(None) };
+            let Some(db) = opencode::Database::open(Path::new(db))? else { return Ok(None) };
+            match db.sessions.iter().find(|session| session.id == id) {
+                Some(session) => db.read(&mut ingester, &mut store, session)?,
+                None => false,
+            }
+        } else {
+            match file(&self.path) {
+                Some(file) => ingester.file(&mut store, agent, &file)?,
+                None => false,
+            }
+        };
+        Ok(found.then_some(Notes(self, store)))
+    }
+}
+
+impl Notes {
+    /// Puts them into the graph. False when the transcript was read there in the meantime: then the next try does it.
+    pub fn save(self, store: &mut Store) -> Result<bool> {
+        let Notes(Unnoted { path, owner }, notes) = self;
+        let read: i64 = notes.conn.query_row("SELECT offset FROM source", [], |r| r.get(0))?;
+        let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE source SET noted = 1 WHERE path = ?1 AND NOT noted AND offset <= ?2", params![path, read])? == 0 {
+            return Ok(false);
+        }
+        for (table, columns) in [("thought", "owner, key, at, title, ms, text"), ("worked", "owner, at"), ("turn_time", "owner, ended, ms, exact")] {
+            let count = columns.split(", ").count();
+            let marks = vec!["?"; count].join(", ");
+            let mut put = tx.prepare(&format!("INSERT OR REPLACE INTO {table}({columns}) VALUES ({marks})"))?;
+            let mut rows = notes.conn.prepare(&format!("SELECT {columns} FROM {table} WHERE owner = ?1"))?;
+            let mut rows = rows.query([&owner])?;
+            while let Some(row) = rows.next()? {
+                let values = (0..count).map(|ix| row.get::<_, SqlValue>(ix)).collect::<Result<Vec<_>>>()?;
+                put.execute(params_from_iter(values))?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
 }
 
 impl Stretch {
@@ -231,7 +319,14 @@ impl Stretch {
     pub fn steps(&self) -> Res<Option<Vec<Step>>> {
         let mut found = Found { helper: self.helper, ..Found::default() };
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
-        Ok(there.then(|| found.steps()))
+        let mut steps = found.steps();
+        // Agents name a file that they read by its whole path. One that they changed has the name that the graph knows.
+        for step in steps.iter_mut().filter(|step| step.kind == Kind::Read) {
+            if let Some(name) = step.text.strip_prefix(&self.cwd).and_then(|name| name.strip_prefix(['/', '\\'])).filter(|_| !self.cwd.is_empty()) {
+                step.text = name.into();
+            }
+        }
+        Ok(there.then_some(steps))
     }
 
     fn parts(&self, found: &mut Found) -> Res<bool> {
@@ -242,14 +337,12 @@ impl Stretch {
     }
 
     fn rows(&self, found: &mut Found) -> Res<bool> {
-        // Codex compresses old transcripts.
-        let packed = format!("{}.zst", self.path);
-        let Some(path) = [self.path.as_str(), &packed].into_iter().map(Path::new).find(|path| path.exists()) else { return Ok(false) };
+        let Some(path) = file(&self.path) else { return Ok(false) };
         // `<where the row starts>.<which text in it>`, except for Antigravity, whose steps have numbers.
         let start = |key: &str| key.split_once('.').and_then(|(row, _)| row.parse::<u64>().ok());
         let (from, to) = (start(&self.from), start(&self.to));
         let mut next = from.unwrap_or_default();
-        let (mut reader, mut line) = (open(path, next)?, Vec::new());
+        let (mut reader, mut line) = (open(&path, next)?, Vec::new());
         loop {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
@@ -285,7 +378,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let fields = parsed.as_ref().unwrap_or(input);
     let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
-        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" => {
+        "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand" | "executebash" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> = fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let text = match list[..] {
@@ -303,8 +396,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             let patch = ["patchText", "input", "patch"].iter().find_map(|name| fields[*name].as_str()).or(input.as_str()).unwrap_or_default();
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
-        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" => {
-            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path"]))
+        "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace" | "fswrite" | "fsappend" | "deletefile" => {
+            (Kind::Changed, field(&["file_path", "filePath", "path", "Path", "notebook_path", "targetFile"]))
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
         _ => (Kind::Used, String::new()),
@@ -364,6 +457,12 @@ impl Found {
                 for call in list(&row["tool_calls"]) {
                     let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object());
                     self.begin(&Value::Null, at, call["name"].as_str(), input.unwrap_or(&Value::Null));
+                }
+            }
+            // Whether one failed is known from a single source only, see `docs/agents.md`, and its row comes when it has ended.
+            Agent::Kiro => {
+                for (name, input) in kiro::tools(row) {
+                    self.begin(&Value::Null, at, Some(name), input);
                 }
             }
             Agent::OpenCode if row["type"] == "tool" => {
@@ -443,7 +542,10 @@ impl Found {
     fn think(&mut self, id: Option<&str>, more: String, ms: Option<i64>) {
         if let Some((range, _)) = id.and_then(|id| self.known.get(id)) {
             let step = &mut self.steps[range.start];
-            (step.more, step.ms) = (more, step.ms.or(ms));
+            step.ms = step.ms.or(ms);
+            if !more.is_empty() {
+                step.more = more;
+            }
         } else {
             let range = self.push(&Value::from(id), "", Kind::Thought, "");
             let step = &mut self.steps[range.start];
@@ -558,10 +660,7 @@ pub fn merge(mut steps: Vec<Step>, known: Vec<Step>, files: &[String]) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::Ingester;
-    use crate::store::Store;
     use serde_json::json;
-    use std::path::PathBuf;
 
     const A: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -659,7 +758,7 @@ mod tests {
         let steps = before(&store, "One test fails.").unwrap();
         let [thought, looked, failed] = &words(&steps)[..] else { panic!("{steps:?}") };
         assert!(thought.starts_with("Thought , 2810: Half a cent?") && !thought.contains("zebrafish1"), "{thought}");
-        assert_eq!(looked, "Read /none/shop/src/cart.rs, 1000");
+        assert_eq!(looked, "Read src/cart.rs, 1000");
         assert!(failed.starts_with("Ran cargo test \\ -p shop, 10000, failed: one\nleft: 1049\n") && !failed.contains("quokka77"), "{failed}");
         assert_eq!(before(&store, "You are welcome.").unwrap(), []);
 
@@ -676,6 +775,52 @@ mod tests {
         assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(9))]);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(before(&store, "Fine."), None, "the transcript is gone");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_graph_of_an_older_version_gets_what_it_lacks_once_and_nothing_twice() {
+        let (dir, mut store) = setup("old");
+        let row = |s, kind: &str, mut message: Value| {
+            message["stop_reason"] = json!("end_turn");
+            json!({"type":kind,"timestamp":at(s),"cwd":"/none/shop","origin":{"kind":"human"},"message":message})
+        };
+        let rows = |task: &str, answer: &str| {
+            let work = json!({"content":[{"type":"thinking","thinking":"In cents."},{"type":"tool_use","id":"a","name":"Edit","input":{"file_path":"/none/shop/a.rs"}}]});
+            [row(0, "user", json!({"content":task})), row(3, "assistant", work), row(9, "assistant", json!({"content":[{"type":"text","text":answer}]}))]
+        };
+        let project = dir.join("projects").join("shop");
+        let (path, helper) = (project.join(format!("{A}.jsonl")), project.join(A).join("subagents").join("agent-a1.jsonl"));
+        read(&mut store, Agent::Claude, &path, &rows("Count in cents", "Done."));
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(helper.with_extension("meta.json"), r#"{"description":"Check","agentType":"Explore"}"#).unwrap();
+        read(&mut store, Agent::Claude, &helper, &rows("Check it", "Checked."));
+        let notes = "SELECT owner || key || at || text FROM thought UNION ALL SELECT owner || at FROM worked UNION ALL SELECT owner || ended || ms FROM turn_time";
+        let fresh = column(&store, notes);
+        assert_eq!(fresh.len(), 6, "{fresh:?}");
+
+        // As the older version left it: its three tables are made empty when it opens.
+        store.conn.execute_batch("DELETE FROM thought; DELETE FROM worked; DELETE FROM turn_time; ALTER TABLE source DROP COLUMN noted").unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        // The session goes on before anybody opens it.
+        let mut more = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut more, format!("{}\n", row(60, "user", json!({"content":"Thanks"}))).as_bytes()).unwrap();
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+        assert_eq!(column(&store, notes), [""; 0]);
+
+        let graph = "SELECT id || label || body || at FROM node UNION ALL SELECT src || rel || dst || at FROM edge
+                     UNION ALL SELECT id || seq FROM change UNION ALL SELECT rowid || label || body FROM node_fts";
+        let before = column(&store, graph);
+        let owners = column(&store, "SELECT id FROM node WHERE kind IN ('session', 'subagent')");
+        assert_eq!(owners.len(), 2);
+        for owner in &owners {
+            assert!(unnoted(&store.conn, owner).unwrap().unwrap().read().unwrap().unwrap().save(&mut store).unwrap());
+            assert!(unnoted(&store.conn, owner).unwrap().is_none(), "only once");
+        }
+        assert_eq!(column(&store, notes), fresh);
+        assert_eq!(column(&store, graph), before, "nothing else changes, and nothing goes to teammates");
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -713,6 +858,9 @@ mod tests {
             ]
         );
         assert_eq!(column(&store, "SELECT title || ms || text FROM thought"), ["Counting money14001"]);
+        let mut found = Found::default();
+        [3, 2].iter().for_each(|&ix| found.take(Agent::Codex, &rows[ix]));
+        assert_eq!(words(&found.steps()), ["Thought Counting money, 1400: In cents."], "in the other order too");
         assert_eq!(column(&store, "SELECT ended || ' ' || ms FROM turn_time"), [format!("{} 9000", at(10))]);
         drop(store);
 
@@ -766,6 +914,37 @@ mod tests {
         let path = dir.join("antigravity-cli").join("brain").join(A).join(".system_generated").join("logs").join("transcript.jsonl");
         read(&mut store, Agent::Antigravity, &path, &[step(1, "USER_EXPLICIT", "USER_INPUT", "Test it"), plan, step(3, "MODEL", "PLANNER_RESPONSE", "It works.")]);
         assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test"]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kiro_steps_are_read_from_both_of_its_forms() {
+        let (dir, mut store) = setup("kiro");
+        let row = |s, payload: Value| json!({"timestamp":at(s),"payload":payload});
+        let call = |s, name: &str, args: Value| row(s, json!({"type":"tool_call","toolCallId":"a","toolName":name,"args":args}));
+        let path = dir.join("sessions").join("0a").join("sess_a").join("messages.jsonl");
+        let rows = [
+            row(1, json!({"type":"user","content":"Test it"})),
+            row(2, json!({"type":"assistant","operationType":"Reasoning","content":"The tests first."})),
+            call(4, "execute_bash", json!({"command":"cargo test"})),
+            call(5, "delete_file", json!({"targetFile":"src/old.rs"})),
+            row(6, json!({"type":"assistant","operationType":"Say","content":"It works."})),
+        ];
+        read(&mut store, Agent::Kiro, &path, &rows);
+        assert_eq!(words(&before(&store, "It works.").unwrap()), ["Thought : The tests first.", "Ran cargo test", "Changed src/old.rs"]);
+        assert_eq!(column(&store, "SELECT owner || ' ' || at FROM worked"), [format!("session:sess_a {}", at(4))]);
+        assert_eq!(column(&store, "SELECT owner || ' ' || at FROM thought"), [format!("session:sess_a {}", at(2))]);
+
+        let row = |kind: &str, content: Value| json!({"version":"v1","kind":kind,"data":{"content":content}});
+        let path = dir.join("sessions").join("cli").join("b.jsonl");
+        let rows = [
+            row("Prompt", json!([{"kind":"text","data":"Count it"}])),
+            row("AssistantMessage", json!([{"kind":"toolUse","data":{"toolUseId":"1","name":"write","input":{"command":"create","path":"src/a.rs"}}}])),
+            row("AssistantMessage", json!([{"kind":"text","data":"Counted."}])),
+        ];
+        read(&mut store, Agent::Kiro, &path, &rows);
+        assert_eq!(words(&before(&store, "Counted.").unwrap()), ["Changed src/a.rs"]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

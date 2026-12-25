@@ -6,6 +6,7 @@ use crate::theme;
 use crate::ui::picker::{floating, menu_row};
 use crate::ui::{Shared, icons, now, secret};
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
+use agentmind_desktop::drafts::{Named, Sessions};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::words;
@@ -16,7 +17,6 @@ use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -66,30 +66,6 @@ impl Target {
 /// So many of the files and of the sessions stand in the list while it has both. More letters find the others.
 const BOTH: [usize; 2] = [6, 5];
 
-/// What a chip in the sentence stands for.
-#[derive(Clone)]
-enum Named {
-    File(String),
-    /// Its id, its icon, and what is sent about it once the engine has said it.
-    Session(String, Icon, Option<String>),
-}
-
-/// The sessions that a text names: the words in the sentence, the id, and what is sent about it when that is known.
-pub type Sessions = Vec<(String, String, Option<String>)>;
-
-/// The text as the agent gets it: what the sessions in it are stands below the sentence. Asks the engine.
-pub fn whole(backend: &Backend, text: String, named: Sessions) -> Reply<String> {
-    named.into_iter().try_fold(text, |text, (name, id, about)| {
-        let about = about.map_or_else(|| backend.mention(&id), Ok)?;
-        Ok(text + &below(&name, &about))
-    })
-}
-
-/// How a session that the sentence names is told below it.
-fn below(name: &str, about: &str) -> String {
-    format!("\n\n{name}\n{about}")
-}
-
 /// What the list shows.
 #[derive(Clone, PartialEq)]
 enum Open {
@@ -130,6 +106,17 @@ impl Row {
     fn off(&self) -> bool {
         matches!(self, Self::Add(_, Some(_)))
     }
+
+    /// What it stands for, also after the list was read again.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Add(a, _), Self::Add(b, _)) => a == b,
+            (Self::File(a), Self::File(b)) => a.path == b.path,
+            (Self::Session(a), Self::Session(b)) => a.id == b.id,
+            (Self::Command(a), Self::Command(b)) => a.name == b.name,
+            _ => false,
+        }
+    }
 }
 
 pub struct Chooser {
@@ -148,8 +135,8 @@ pub struct Chooser {
     scroll: ScrollHandle,
     /// Escape closed the list for the word that begins here.
     closed: Option<usize>,
-    /// What was chosen, by its words in the sentence. A draft that comes back shows it as before.
-    chosen: BTreeMap<String, Named>,
+    /// The computer and the folder of a task that the files in its text are from.
+    from: Option<(String, String)>,
     /// The box and its buttons, where a click does not close the list.
     around: Bounds<Pixels>,
     _watch: [Subscription; 2],
@@ -179,38 +166,61 @@ impl Chooser {
             selected: 0,
             scroll: ScrollHandle::new(),
             closed: None,
-            chosen: BTreeMap::new(),
+            from: None,
             around: Bounds::default(),
             _watch: watch,
         }
     }
 
-    pub fn aim(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
-        if self.target != target {
-            (self.target, self.files, self.commands) = (target, None, None);
-            self.close(cx);
+    pub fn aim(&mut self, target: Option<Target>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.target == target {
+            return;
         }
+        (self.target, self.files, self.commands) = (target, None, None);
+        self.close(cx);
+        let Some(Target::Task { computer, folder, .. }) = &self.target else { return };
+        let from = Some((computer.clone(), folder.clone()));
+        if self.from.is_some() && self.from != from {
+            // Later, because this is called while the page is drawn.
+            cx.defer_in(window, |this, window, cx| this.forget_files(window, cx));
+        }
+        self.from = from;
+    }
+
+    /// Another project does not have the files that were chosen, so they are only words again.
+    fn forget_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text.read(cx);
+        let (words, caret) = (text.value().to_string(), text.selected_range());
+        let names: Vec<String> = text.tokens().iter().map(|token| token.token().id().to_string()).collect();
+        let before = names.len();
+        let files = {
+            let mut drafts = self.shared.drafts();
+            names.into_iter().filter(|name| matches!(drafts.named.get(name), Some(Named::File(_))) && drafts.named.remove(name).is_some()).count()
+        };
+        if before == 0 || files == 0 {
+            return;
+        }
+        let content = self.content(words);
+        self.text.update(cx, |text, cx| {
+            text.set_value(content, window, cx);
+            text.set_selected_range(caret, cx);
+        });
     }
 
     /// A text with its files and sessions as they were chosen.
     pub fn content(&self, text: String) -> InputContent {
         let plain = InputContent::new(text.clone());
-        mention::mentions(&text, &self.chosen).into_iter().fold(plain, |content, (range, name)| content.clone().with_token(range, self.token(name)).unwrap_or(content))
-    }
-
-    /// A text that was sent, without what stands below it about its sessions, so that changing it shows the sentence and its
-    /// chips. After a restart nothing is known about them, and all of the text stays.
-    pub fn sentence(&self, text: &str) -> String {
-        let known = self.chosen.iter().filter_map(|(name, what)| if let Named::Session(_, _, Some(about)) = what { Some(below(name, about)) } else { None });
-        known.fold(text.to_string(), |text, below| text.replacen(&below, "", 1))
+        let drafts = self.shared.drafts();
+        let named = mention::mentions(&text, &drafts.named).into_iter();
+        named.fold(plain, |content, (range, name)| content.clone().with_token(range, token(name, drafts.named.get(name))).unwrap_or(content))
     }
 
     /// The sessions that the text names now, each once.
     pub fn named(&self, cx: &App) -> Sessions {
-        let mut found = Sessions::new();
+        let (mut found, drafts) = (Sessions::new(), self.shared.drafts());
         for token in self.text.read(cx).tokens() {
             let name = token.token().id();
-            if let Some(Named::Session(id, _, about)) = self.chosen.get(name.as_ref())
+            if let Some(Named::Session { id, about }) = drafts.named.get(name.as_ref())
                 && !found.iter().any(|(_, known, _)| known == id)
             {
                 found.push((name.to_string(), id.clone(), about.clone()));
@@ -219,28 +229,25 @@ impl Chooser {
         found
     }
 
-    fn token(&self, name: &str) -> InlineToken {
-        let label = match self.chosen.get(name) {
-            Some(Named::File(path)) => path.trim_end_matches('/').rsplit('/').next().unwrap_or(path),
-            _ => name.trim_start_matches('@').trim_matches('"'),
-        };
-        InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())
-    }
-
     /// Remembers a session under its title, and reads what is sent about it, so that the person can see it before.
     fn name_session(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
         let title = hide(&mention::title(&session.title));
-        let taken = |name: &String| matches!(self.chosen.get(name), Some(Named::File(_))) || matches!(self.chosen.get(name), Some(Named::Session(id, ..)) if *id != session.id);
+        let mut drafts = self.shared.drafts();
+        let taken = |name: &String| match drafts.named.get(name) {
+            Some(Named::Session { id, .. }) => *id != session.id,
+            other => other.is_some(),
+        };
         // Two sessions can have one title.
         let mut names = std::iter::once(title.clone()).chain((2..).map(|n| format!("{title} {n}"))).map(|title| mention::mention(&title));
         let name = names.find(|name| !taken(name)).unwrap_or_default();
-        self.chosen.insert(name.clone(), Named::Session(session.id.clone(), icons::agent(session.agent), None));
+        drafts.named.insert(name.clone(), Named::Session { id: session.id.clone(), about: None });
+        drop(drafts);
         let (backend, id, key) = (self.shared.backend.clone(), session.id.clone(), name.clone());
         cx.spawn(async move |this, cx| {
             // Without an answer it is asked again when the text is sent, and an error is told there.
             let Ok(says) = cx.background_spawn(async move { backend.mention(&id) }).await else { return };
             let _ = this.update(cx, |this, cx| {
-                if let Some(Named::Session(_, _, about)) = this.chosen.get_mut(&key) {
+                if let Some(Named::Session { about, .. }) = this.shared.drafts().named.get_mut(&key) {
                     *about = Some(says);
                     cx.notify();
                 }
@@ -308,7 +315,13 @@ impl Chooser {
                 }
                 this.files = files.or_else(|| this.files.take());
                 this.commands = commands.or_else(|| this.commands.take());
+                // The lit row stays lit, or Enter would take another one than a moment before.
+                let lit = this.rows.get(this.selected).cloned();
                 this.fill(cx);
+                if let Some(ix) = lit.and_then(|lit| this.rows.iter().position(|row| row.same(&lit))) {
+                    this.selected = ix;
+                    this.show_lit();
+                }
             });
         });
     }
@@ -359,9 +372,12 @@ impl Chooser {
         self.shared.sessions.borrow().iter().filter(|session| session.id != here && fits(session)).take(mention::MOST).cloned().collect()
     }
 
-    /// The files are still being read.
+    /// What was asked for is still being read.
     fn waits(&self) -> bool {
-        self.files.is_none() && self.target.is_some() && self.only != Some(Add::Session)
+        match self.open {
+            Some(Open::Fitting(Asks::Command, _)) => self.commands.is_none() && matches!(self.target, Some(Target::Session { .. })),
+            _ => self.files.is_none() && self.target.is_some() && self.only != Some(Add::Session),
+        }
     }
 
     /// Why there is no command to choose.
@@ -376,8 +392,10 @@ impl Chooser {
 
     /// What stands in the list in place of the files, and whether that is an error.
     fn nothing(&self) -> Option<(SharedString, bool)> {
-        if !matches!(self.open, Some(Open::Fitting(Asks::File, _))) {
-            return None;
+        match self.open {
+            Some(Open::Fitting(Asks::File, _)) => {}
+            Some(Open::Fitting(Asks::Command, _)) if self.waits() => return Some(("Looking for commands".into(), false)),
+            _ => return None,
         }
         let empty = self.rows.is_empty();
         match &self.files {
@@ -407,11 +425,15 @@ impl Chooser {
                 break;
             }
         }
+        self.show_lit();
+        cx.notify();
+        true
+    }
+
+    fn show_lit(&self) {
         // The headings stand between the rows.
         let line = self.selected + self.heads(self.selected);
         self.scroll.scroll_to_item(if self.selected == 0 { 0 } else { line });
-        cx.notify();
-        true
     }
 
     /// Takes the lit row. True also while the files are still being read: Enter must not send half a name.
@@ -424,14 +446,12 @@ impl Chooser {
         self.close(cx);
         let token = match &row {
             Row::File(file) => {
-                let name = mention::mention(&file.path);
-                self.chosen.insert(name.clone(), Named::File(file.path.clone()));
-                Some(self.token(&name))
+                let (name, what) = (mention::mention(&file.path), Named::File(file.path.clone()));
+                let token = token(&name, Some(&what));
+                self.shared.drafts().named.insert(name, what);
+                Some(token)
             }
-            Row::Session(session) => {
-                let name = self.name_session(session, cx);
-                Some(self.token(&name))
-            }
+            Row::Session(session) => Some(token(&self.name_session(session, cx), None)),
             _ => None,
         };
         if let Row::Add(what, _) = row {
@@ -453,9 +473,11 @@ impl Chooser {
                         text.set_selected_range(range, cx);
                         text.replace(format!("/{} ", command.name), window, cx);
                     }
-                    (Row::Add(Add::File | Add::Session, _), _) => {
+                    (Row::Add(what @ (Add::File | Add::Session), _), _) => {
                         let glued = text.value()[..text.selected_range().start].ends_with(|c: char| !c.is_whitespace());
-                        text.replace(if glued { " @" } else { "@" }, window, cx);
+                        // In quotes, so that more than one word of a title can be typed.
+                        let begin = if what == Add::Session { "@\"" } else { "@" };
+                        text.replace(format!("{}{begin}", if glued { " " } else { "" }), window, cx);
                     }
                     (Row::Add(Add::Command, _), _) => {
                         // A command stands at the very start, and what was written becomes what it is told.
@@ -528,7 +550,7 @@ impl Chooser {
         };
         let key = key.map(|key| h_flex().flex_none().size(theme::KEY).justify_center().rounded(theme::SMALL_RADIUS).bg(theme.list_active).text_size(theme::SMALL).text_color(quiet).child(key));
         let off = row.off();
-        menu_row(h_flex(), cx)
+        menu_row(h_flex())
             .id(("choice", ix))
             .role(Role::ListBoxOption)
             .aria_label(format!("{name} {about}"))
@@ -677,15 +699,28 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     text.token(move |token, _, cx| {
         let name = token.token().id().clone();
         // The pointer shows what is sent.
-        let (icon, whole) = match chooser.read(cx).chosen.get(name.as_ref()) {
+        let shared = &chooser.read(cx).shared;
+        let (icon, whole) = match shared.drafts().named.get(name.as_ref()) {
             Some(Named::File(path)) => (icon(path), path.clone().into()),
-            Some(Named::Session(_, icon, about)) => (icon.clone(), about.as_ref().map_or(name.clone(), |about| format!("Your text ends with:\n{about}").into())),
+            Some(Named::Session { id, about }) => {
+                let agent = shared.sessions.borrow().iter().find(|session| session.id == *id).and_then(|session| session.agent);
+                (icons::agent(agent), about.as_ref().map_or(name.clone(), |about| format!("Your text ends with:\n{about}").into()))
+            }
             None => (Icon::new(Lucide::File), name.clone()),
         };
         let chip = InputToken::new(token).icon(icon.text_color(cx.theme().muted_foreground)).h(theme::FILE_CHIP).border_0().rounded(theme::ROW_RADIUS).text_size(theme::BODY);
         let chip = if token.is_selected() { chip } else { chip.bg(theme::idle(cx.theme())) };
         div().id("named").h(token.line_height()).flex().items_center().child(chip).tooltip(hint(whole))
     })
+}
+
+/// A chip for these words of the sentence.
+fn token(name: &str, what: Option<&Named>) -> InlineToken {
+    let label = match what {
+        Some(Named::File(path)) => path.trim_end_matches('/').rsplit('/').next().unwrap_or(path),
+        _ => name.trim_start_matches('@').trim_matches('"'),
+    };
+    InlineToken::new(name.to_string(), name.to_string()).with_label(label.to_string())
 }
 
 fn icon(path: &str) -> Icon {

@@ -7,11 +7,13 @@ mod local;
 mod opencode;
 mod vscode;
 
-pub use agents::{CLAUDE_NEEDED, RUNNING, agent, models};
+pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 pub use claude::follow as claude_follow;
 
+use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::Choice;
+use agentmind::opencode::Database;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
 use agentmind::turns::{self, Rights, Why};
@@ -70,10 +72,17 @@ pub struct LiveSession {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Blocked {
     InstallPlugin,
+    /// The mod is there but switched off.
+    ModOff,
     UpdateClaude,
+    /// The mod is on, but this session has not loaded it: with an older Claude Code the person has to say so.
     RestartSession,
+    /// The same with one that loads it by itself.
+    Starting,
+    /// Claude Code did not say whether it has the mod.
+    NoAnswer,
     UpdateCodex,
-    /// The others are about a finished Claude Code session that cannot go on: its folder does not exist any more.
+    /// The others are about a finished session that cannot go on: its folder does not exist any more.
     FolderGone,
     FolderNotTrusted,
     OpenElsewhere,
@@ -106,13 +115,23 @@ pub enum FollowUps {
     UpdateNeeded,
 }
 
+/// What `Blocked` says where the mod is what is missing. A follow-up can be written all the same, and waits.
+pub const ADD_ON_MISSING: &str = "Claude Code needs the AgentMind add-on to take what you write here.";
+pub const ADD_ON_OFF: &str = "The AgentMind add-on is switched off in Claude Code.";
+pub const ADD_ON_RELOAD: &str = "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
+pub const ADD_ON_STARTING: &str = "The AgentMind add-on has not started in this session yet. If that stays so, restart the session.";
+pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the AgentMind add-on.";
+
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 12] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
+        Self::ModOff,
+        Self::Starting,
+        Self::NoAnswer,
         Self::UpdateCodex,
         Self::FolderGone,
         Self::FolderNotTrusted,
@@ -132,9 +151,12 @@ impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Self::UpdateClaude => return write!(f, "Update Claude Code to version {CLAUDE_NEEDED} or later and restart this session to send follow-ups here."),
-            Self::InstallPlugin => "Install the AgentMind plugin in Claude Code to send follow-ups here.",
+            Self::InstallPlugin => ADD_ON_MISSING,
+            Self::ModOff => ADD_ON_OFF,
+            Self::RestartSession => ADD_ON_RELOAD,
+            Self::Starting => ADD_ON_STARTING,
+            Self::NoAnswer => CLAUDE_SILENT,
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
-            Self::RestartSession => "Type /reload-plugins in this session, or restart it, to load the AgentMind plugin.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
@@ -296,7 +318,7 @@ pub fn live_sessions(store: &Store, homes: &Homes, agent: Agent) -> Res<Vec<Live
         }
         Agent::OpenCode => opencode::sessions(&homes.opencode, &[]),
         Agent::Copilot => vscode::sessions(&homes.vscode, &[]),
-        Agent::Antigravity => Ok(Vec::new()),
+        Agent::Antigravity | Agent::Kiro => Ok(Vec::new()),
     }
 }
 
@@ -458,7 +480,7 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
         // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
-        Agent::Codex | Agent::Antigravity => Vec::new(),
+        Agent::Codex | Agent::Antigravity | Agent::Kiro => Vec::new(),
     }
 }
 
@@ -630,8 +652,7 @@ fn insert(store: &Store, session: &str, text: &str, sender: Option<&str>) -> Res
 
 /// The id becomes part of a file name and can come from another device.
 fn check_session(session: &str) -> Res<()> {
-    let plain = !session.is_empty() && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if plain { Ok(()) } else { Err("That session does not exist.".into()) }
+    if is_id(session) { Ok(()) } else { Err("That session does not exist.".into()) }
 }
 
 /// Every follow-up for one session, in the order in which they go.
@@ -730,20 +751,25 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         late.retain(|(_, session)| wanted.iter().any(|(known, _)| known == session) || live.iter().any(|open| open.session == *session));
         give_up(store, &live, &late)?;
         for (session, _) in refused.iter().filter(|(session, _)| live.iter().all(|open| open.session != *session)) {
+            // What it wrote down since the last reading can name its rights.
+            if !caught_up(store, session) || may_start(store, agent, session)? {
+                continue;
+            }
             let sql = "UPDATE follow_up SET status = ?2 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND sender IS NOT NULL";
             change(store, session, |db| db.execute(sql, params![session, format!("failed: {REFUSED}")]))?;
         }
     }
-    match agent {
-        Agent::Claude => return claude::deliver(store, homes),
-        Agent::Codex if any => {
-            let finished = codex::finished(store, &live)?;
-            // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
-            live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
-            live.extend(finished);
-        }
-        _ => {}
+    if agent == Agent::Claude {
+        return claude::deliver(store, homes);
     }
+    // After the agent gave its state, so that a stop until then is seen.
+    let finished = if agent == Agent::Codex && any { codex::finished(store, &live)? } else { Vec::new() };
+    live.retain(|s| caught_up(store, &s.session));
+    if agent == Agent::Codex {
+        // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
+        live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
+    }
+    live.extend(finished.into_iter().filter(|s| caught_up(store, &s.session)));
     deliver_to(store, &live, |session, followup @ Claimed { key, text, now, .. }| match session.agent {
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
         Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?),
@@ -754,7 +780,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
                 _ => vscode::send(&homes.vscode, &session.session, key, text, *now, turns::went_on(&store.conn, &session.session)?),
             }
         }
-        Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
+        Agent::Claude | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
 
@@ -779,8 +805,8 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str, choice: &Choice
     choice.check()?;
     let folder = known_project(store, cwd)?;
     match agent {
-        Agent::Claude => agents::start_claude(&folder, text, choice),
-        Agent::Codex => agents::start_codex(&folder, text, choice),
+        Agent::Claude => agents::start_claude(&folder, None, text, choice),
+        Agent::Codex => agents::start_codex(&folder, None, text, choice),
         _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
     }
 }
@@ -788,6 +814,34 @@ pub fn start(store: &Store, agent: Agent, cwd: &str, text: &str, choice: &Choice
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
 pub fn start_from(store: &Store, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
     start(store, agent, cwd, &signed("Task", sender, text)?, choice)
+}
+
+/// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.
+pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str) -> Res<String> {
+    check(text)?;
+    let mut stmt = store.conn.prepare("SELECT cwd, path FROM source WHERE session = ?1 AND cwd <> ''")?;
+    let found = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let (cwd, _) = found.first().filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    // Claude Code deletes its transcripts after some weeks, and the task would then begin without them.
+    if agent == Agent::Claude && !found.iter().any(|(_, path)| Path::new(path).file_stem().is_some_and(|name| name == session) && Path::new(path).exists()) {
+        return Err("Claude Code no longer has this session, so nothing can go on from it.".into());
+    }
+    match agent {
+        Agent::Claude => agents::start_claude(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::OpenCode => {
+            let copy = opencode::fork(&homes.opencode, session)?;
+            // Through the queue, so an answer that gets lost makes no second copy.
+            enqueue(store, &copy, text)?;
+            Ok(copy)
+        }
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro => Err("AgentMind cannot fork a session of this agent.".into()),
+    }
+}
+
+/// Such an id can be part of a file name, a web address and a command. It is never read as an option.
+fn is_id(session: &str) -> bool {
+    session.starts_with(|c: char| c.is_ascii_alphanumeric()) && session.len() <= 64 && session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The folder the graph is in. None for a graph in memory.
@@ -803,6 +857,10 @@ fn check(text: &str) -> Res<()> {
     }
     if start.starts_with(['/', '!']) {
         return Err("This cannot start with / or !, because an agent can read that as a command. Put a word before it.".into());
+    }
+    // No program can be started with one in its arguments, and a failed follow-up would pause those behind it.
+    if text.contains('\0') {
+        return Err("This contains a character that no agent can take. Type it again instead of pasting it.".into());
     }
     if text.len() > MAX_BYTES {
         return Err("This is too long. Keep it under 30,000 characters.".into());
@@ -838,6 +896,46 @@ fn waiting(store: &Store) -> Res<Vec<String>> {
 fn source(store: &Store, session: &str) -> Res<Option<(String, String)>> {
     let mut stmt = store.conn.prepare_cached("SELECT path, cwd FROM source WHERE session = ?1 LIMIT 1")?;
     Ok(stmt.query_row([session], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+}
+
+/// Reads what a session wrote down until now, if it has a follow-up that would go. The reader can be behind, most of all
+/// right after the start, and a stop that it has not seen yet would not hold the follow-up back.
+fn catch_up(store: &Store, session: &str) -> Res<()> {
+    spoke(store, session)?;
+    let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
+    if !goes(&store.conn, session)? {
+        return Ok(());
+    }
+    let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
+    let paths = stmt.query_map([session], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+    let (mut own, mut ingester) = (Store::open(Path::new(graph))?, Ingester::new());
+    for path in &paths {
+        let agent = Agent::of_source(path);
+        if let (Agent::OpenCode, Some((db, id))) = (agent, path.rsplit_once('#')) {
+            let Some(db) = Database::open(Path::new(db))? else { continue };
+            if let Some(session) = db.sessions.iter().find(|s| s.id == id) {
+                db.read(&mut ingester, &mut own, session)?;
+            }
+        } else if Path::new(path).exists() {
+            ingester.file(&mut own, agent, Path::new(path))?;
+        }
+    }
+    spoke(store, session)
+}
+
+/// `catch_up`, or false when a follow-up has to wait because the session could not be read.
+fn caught_up(store: &Store, session: &str) -> bool {
+    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, session))).unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
+    read.inspect_err(|e| eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}")).is_ok()
+}
+
+/// New words end a pause also when the stop before them was read only after them. Like `turns::speaks`.
+fn spoke(store: &Store, session: &str) -> Res<()> {
+    let sql = "UPDATE turn SET go_on = said.at FROM (SELECT max(at) AS at FROM follow_up
+                 WHERE session = ?1 AND status = 'waiting' AND computer IS NULL AND (sender IS NULL OR again IS NOT NULL)) AS said
+               WHERE session = ?1 AND coalesce(why, '') <> 'credit' AND said.at > max(unixepoch(paused), coalesce(go_on, 0))";
+    store.conn.prepare_cached(sql)?.execute([session])?;
+    Ok(())
 }
 
 /// Claude sessions are left out: the plugin running inside each one collects its own messages. Each session gets one,
@@ -1153,6 +1251,31 @@ pub(crate) mod tests {
 
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
         LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
+    }
+
+    #[test]
+    fn a_transcript_is_read_before_its_follow_up_goes() {
+        let dir = std::env::temp_dir().join(format!("agentmind-messaging-behind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "22222222-2222-2222-2222-222222222222";
+        let file = dir.join(format!("rollout-2026-12-24T01-02-03-{id}.jsonl"));
+        let write = |kinds: &[&str]| {
+            let row = |kind: &&str| serde_json::json!({ "timestamp": "2099-01-01T00:00:00.000Z", "type": "event_msg", "payload": { "type": kind, "reason": "interrupted" } });
+            std::fs::write(&file, kinds.iter().map(|kind| format!("{}\n", row(kind))).collect::<String>()).unwrap();
+        };
+        write(&["task_started"]);
+        let mut store = Store::open(&dir.join("graph.db")).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        agentmind::ingest::Ingester::new().file(&mut store, Agent::Codex, &file).unwrap();
+        write(&["task_started", "turn_aborted"]);
+        assert!(catch_up(&store, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
+        enqueue(&store, id, "hi").unwrap();
+        catch_up(&store, id).unwrap();
+        assert!(turns::stopped(&store.conn, id).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        assert!(catch_up(&store, id).is_ok(), "one that is gone says nothing more");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn statuses(store: &Store, session: &str) -> Vec<String> {
@@ -1634,7 +1757,10 @@ pub(crate) mod tests {
     #[test]
     fn empty_oversized_and_command_like_text_is_refused() {
         let store = memory();
-        for text in ["/clear", " \u{feff}/clear", "\n!ls"] {
+        for id in ["-x", "--resume", "../x", ""] {
+            assert!(enqueue(&store, id, "hi").is_err(), "{id:?} would be read as an option or a path");
+        }
+        for text in ["/clear", " \u{feff}/clear", "\n!ls", "one\0two"] {
             assert!(enqueue(&store, "a", text).is_err() && enqueue_from(&store, "a", &sam("Sam"), text).is_err());
         }
         assert!(enqueue(&store, "a", " \n").is_err());

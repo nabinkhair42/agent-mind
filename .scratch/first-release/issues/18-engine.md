@@ -21,6 +21,17 @@ Still open:
 
 - **Closed window:** works on macOS. On Windows and Linux closing quits, because GPUI has no tray icon and no event that could bring the window back.
 
+**Proposal for the closed window on Windows and Linux. Not built.** Do as Codex does: go on in the tray where there is one, and quit as today where there is none.
+
+- **Codex on Windows** stays in the tray after its last window closes ([changelog](https://developers.openai.com/codex/changelog), April 2026). A person reports that there is no setting for it, and that Ctrl+Q really quits ([issue 45851](https://github.com/openai/codex/issues/45851)).
+- **Codex on Linux** does the same, by the report of one person on Fedora ([issue 63257](https://github.com/openai/codex/issues/63257)). OpenAI's own words on it were not found.
+- **A tray icon** with "Open AgentMind" and "Quit AgentMind". The crate `tray-icon` (MIT or Apache-2.0) has Windows, and Linux without GTK through its feature `ksni`. It was not tried together with GPUI.
+- **Quit or go on:** the app may go on without a window only while its icon really shows. Else nobody could open or quit it. KDE shows such icons. GNOME as it comes does not, so there closing goes on to quit.
+- **A second start** opens the window of the first in place of "already running". It needs a small signal between the two starts, and is useful without a tray too.
+- **Words:** "Closing the window" in Settings, General, says what is true on this computer.
+
+A background service is not proposed: decision 0005 is against it, for the protocol and the installers it needs.
+
 Tried failures: a transcript that cannot be read, a panic, an agent that hangs, a locked database, a teammate that goes away, and a network that fails each time it is opened. Git and the login shell have a time limit; a transcript whose git was cut off is read again later, so no commit is lost.
 
 Measured on a Mac in a release build, with 300 made-up sessions of 537 MB:

@@ -9,7 +9,7 @@ mod live;
 pub use live::listen;
 
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
-use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, REFUSED, Res, UNSURE, claim, command, offered, plugin_alive, set_status, signal};
+use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::store::{Store, held};
 use agentmind::turns::PAUSED;
@@ -80,6 +80,9 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
     for quiet in quiet {
         let mut rows = rows.iter().filter(|row| row["sessionId"] == quiet.session.as_str());
         if rows.clone().any(|row| row["pid"].is_u64()) {
+            continue;
+        }
+        if !caught_up(store, &quiet.session) {
             continue;
         }
         let Some(followup) = claim(store, &quiet.session)? else { continue };

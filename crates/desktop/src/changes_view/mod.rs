@@ -80,6 +80,9 @@ pub struct Arranged {
     pub file_list: bool,
 }
 
+/// The person wants the commits of the session instead.
+pub struct ShowCommits;
+
 /// Where the last key press went. While nothing else moves the lines, the next one goes on from there: near the end of
 /// the list the lines cannot move further, but the files and changes below still have their turn.
 struct Jump {
@@ -96,6 +99,9 @@ type Reads = Option<Result<usize, SharedString>>;
 pub struct Changes {
     backend: Arc<app::App>,
     source: Option<Source>,
+    /// The session is known to have edited files, and to have committed. Git may still find no changes.
+    edited: bool,
+    committed: bool,
     compare: Compare,
     /// None until the first answer.
     shown: Option<Result<Rc<Shown>, SharedString>>,
@@ -141,6 +147,7 @@ pub struct Changes {
 }
 
 impl EventEmitter<Arranged> for Changes {}
+impl EventEmitter<ShowCommits> for Changes {}
 
 impl Focusable for Changes {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -171,6 +178,8 @@ impl Changes {
         Self {
             backend,
             source: None,
+            edited: false,
+            committed: false,
             compare: Compare::Session,
             shown: None,
             failed: None,
@@ -199,6 +208,14 @@ impl Changes {
             wrap: layout.wrap,
             width: px(0.),
             _watch: watch,
+        }
+    }
+
+    /// What is known of the session, for when git finds nothing. Say it before `show`.
+    pub fn remember(&mut self, edited: bool, committed: bool, cx: &mut Context<Self>) {
+        if (self.edited, self.committed) != (edited, committed) {
+            (self.edited, self.committed) = (edited, committed);
+            cx.notify();
         }
     }
 
@@ -927,10 +944,23 @@ impl Changes {
         match &self.shown {
             _ if self.reading && self.late() => Some(loading(cx).into_any_element()),
             None => Some(div().into_any_element()),
-            Some(Err(why)) => Some(failure(why.clone(), cx)),
-            Some(Ok(shown)) if shown.files.is_empty() => Some(note(Some("No changes"), words::no_files(&self.compare), cx).into_any_element()),
+            Some(Err(why)) => {
+                let retry = Button::new("retry").outline().small().label("Try again").on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+                let buttons = h_flex().mt(theme::CLOSE).gap(theme::NEAR).child(retry).children(self.to_commits(cx));
+                Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
+            }
+            Some(Ok(shown)) if shown.files.is_empty() => {
+                let (title, words) = words::no_files(&self.compare, self.edited, self.committed);
+                Some(note(Some(title), words, cx).children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE))).into_any_element())
+            }
             Some(Ok(_)) => None,
         }
+    }
+
+    /// The way to the commits, when they can say what git cannot find.
+    fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let useful = self.compare == Compare::Session && self.committed;
+        useful.then(|| Button::new("to-commits").outline().small().label("Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits))))
     }
 }
 
@@ -1021,11 +1051,6 @@ pub fn note(title: Option<&'static str>, text: impl Into<SharedString>, cx: &App
         .text_center()
         .children(title.map(|title| div().font_weight(FontWeight::MEDIUM).child(title)))
         .child(text.max_w(theme::MENU_WIDTH))
-}
-
-fn failure(why: SharedString, cx: &mut Context<Changes>) -> AnyElement {
-    let retry = Button::new("retry").outline().small().label("Try again").on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
-    note(Some("The changes cannot be read"), why, cx).child(retry.mt(theme::CLOSE)).into_any_element()
 }
 
 /// One quiet line above the content it is about.

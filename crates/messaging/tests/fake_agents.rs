@@ -1,11 +1,12 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, enqueue_from, listen, live_sessions, models, queued, send_now, start, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, fork, listen, live_sessions, models, queued, remove_mod, send_now, start, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,16 @@ fn agent(name: &str, args: &[String]) {
         ("shell", _) => print!("welcome\n{}", file("bin").display()),
         ("service", _) => std::thread::sleep(Duration::from_secs(2)),
         ("claude", "auth") | ("codex", "login") => exit(file("signed-out").exists() as i32),
-        ("claude", "plugin") => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "plugin") if args[1] == "list" => print!("{}", fs::read_to_string(file("plugins")).unwrap()),
+        ("claude", "plugin") => {
+            fs::File::options().append(true).create(true).open(file("changed")).unwrap().write_all(format!("{got}\n").as_bytes()).unwrap();
+            let now = match args[1].as_str() {
+                "uninstall" => "[]",
+                "marketplace" => return,
+                _ => r#"[{"id":"agentmind@agentmind","enabled":true}]"#,
+            };
+            fs::write(file("plugins"), now).unwrap();
+        }
         ("claude", "--version") => {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{} (Claude Code)", fs::read_to_string(file("version")).unwrap());
@@ -210,6 +220,21 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(state_of(Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
+    // The folder can have spaces, and is one argument all the same.
+    let place = Some((Path::new("/my apps/claude-mod"), Path::new("/my apps/agentmind")));
+    add_mod(place).unwrap();
+    assert!(!root.join("changed").exists(), "it is there already");
+    remove_mod().unwrap();
+    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::ModMissing), "what was known before is forgotten");
+    assert!(add_mod(None).unwrap_err().to_string().contains("cannot find its add-on"));
+    add_mod(place).unwrap();
+    assert_eq!(state_of(Agent::Claude, false), found("2.1.352", FollowUps::Ready));
+    fs::write(root.join("plugins"), r#"[{"id":"agentmind@agentmind","enabled":false}]"#).unwrap();
+    add_mod(None).unwrap();
+    let changes = "plugin|uninstall|agentmind@agentmind|\nplugin|marketplace|remove|agentmind|\n\
+        plugin|install|agentmind|--marketplace|/my apps/claude-mod|--config|program=/my apps/agentmind|\nplugin|enable|agentmind@agentmind|\n";
+    assert_eq!(read("changed"), changes);
+
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
     let none = Choice::default();
@@ -228,6 +253,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("claude-start"), format!("{here}|--bg|--|{text}|"));
     assert_eq!(start(&store, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
+
+    // OpenCode and VS Code are not running: their folders are empty.
+    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let go_on = |agent, id: &str| fork(&store, &homes, agent, id, text).map_err(|e| e.to_string());
+    let transcript = root.join("old-1.jsonl");
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'old-1', ?2, '', 0)", [transcript.to_str().unwrap(), cwd]).unwrap();
+    assert!(go_on(Agent::Claude, "old-1").unwrap_err().contains("no longer has"));
+    fs::write(&transcript, "").unwrap();
+    assert_eq!(go_on(Agent::Claude, "old-1").unwrap(), "7c5dcf5d-full");
+    assert_eq!(read("claude-start"), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
+    assert_eq!(go_on(Agent::Codex, "old-1").unwrap(), "new-thread");
+    assert_eq!(read("codex-start"), format!("{here}|exec|--json|fork|old-1|-|{text}"));
+    assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("cannot fork"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
@@ -271,7 +309,6 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     enqueue(&store, id, &long).unwrap();
     enqueue(&store, "7c5dcf5d-full", "for the plugin to collect").unwrap();
     // OpenCode and VS Code are not running: their folders are empty.
-    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let blocked = || ASKED.iter().flat_map(|agent| live_sessions(&store, &homes, *agent).unwrap()).map(|s| s.blocked).collect::<Vec<_>>();
     let deliver = || ASKED.map(|agent| deliver(&store, &homes, agent).unwrap()).iter().sum::<usize>();
     fs::write(root.join("version"), "2.1.332").unwrap();
@@ -372,6 +409,24 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         let first = queued(&store, &id).unwrap().remove(0);
         assert_eq!((first.status == refused, read("codex-start").ends_with("from Sam")), (rights != Some("write"), rights == Some("write")), "{rights:?}");
         assert!(read("codex-start").contains(&id) && turns::paused(&store.conn).unwrap().get(&id).is_none());
+    }
+
+    // What a finished one wrote down since the last reading counts: a stop, and the rights of its last turn.
+    let rights = |kind: &str| json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": kind } } });
+    let stopped = json!({ "type": "event_msg", "timestamp": "2099-01-01T00:00:00.000Z", "payload": { "type": "turn_aborted", "reason": "interrupted" } });
+    let (write, full) = (rights("workspace-write"), rights("danger-full-access"));
+    for (n, before, since, status) in [(8, &write, stopped, "waiting"), (9, &write, full.clone(), refused), (3, &full, write.clone(), "started")] {
+        let id = format!("00000000-0000-7000-8000-00000000000{n}");
+        let file = codex_home.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{id}.jsonl"));
+        let meta = json!({ "type": "session_meta", "payload": { "cwd": cwd, "source": "cli" } });
+        fs::write(&file, format!("{meta}\n{before}\n")).unwrap();
+        Ingester::new().file(&mut Store::open(&root.join("graph.db")).unwrap(), Agent::Codex, &file).unwrap();
+        fs::write(&file, format!("{meta}\n{before}\n{since}\n")).unwrap();
+        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        let goes = status == "started";
+        assert_eq!((deliver(), read("codex-start").contains(&id)), (goes as usize, goes), "{since}");
+        let now = queued(&store, &id).unwrap().remove(0);
+        assert!(if goes { now.given.is_some() } else { now.status == status && now.given.is_none() }, "{now:?}");
     }
 
     fs::write(root.join("broken"), "").unwrap();

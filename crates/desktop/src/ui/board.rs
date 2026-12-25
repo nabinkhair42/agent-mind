@@ -2,13 +2,13 @@
 
 use super::icons::mark;
 use super::session_menu::{self, Asked};
-use super::{Down, Left, Open, OpenSession, Right, Shared, Up, now, panel, secret};
+use super::{Down, Left, Open, OpenSession, Right, Shared, Up, folded, now, panel, secret};
 use crate::theme;
 use agentmind_desktop::app::Size as Changed;
 use agentmind_desktop::board::{COLUMNS, Column, columns, difference, keep_place};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
@@ -27,6 +27,8 @@ pub struct Board {
     columns: [Vec<Arc<Session>>; 4],
     lists: [ListState; 4],
     selected: Option<String>,
+    /// In the selected card.
+    chosen: FocusHandle,
     /// The mouse is down. Cards wait to move until it is up, so a click always lands on the card it started on.
     pressed: bool,
     /// How much each session changed, with the time of its last activity when Git was asked.
@@ -34,6 +36,8 @@ pub struct Board {
     /// Sessions that wait for Git, the last one first.
     unmeasured: Vec<Arc<Session>>,
     measuring: Option<Task<()>>,
+    /// How far the board is scrolled to the side, where its columns do not all fit.
+    sideways: ScrollHandle,
 }
 
 impl EventEmitter<OpenSession> for Board {}
@@ -55,10 +59,12 @@ impl Board {
             columns: Default::default(),
             lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, theme::CARDS_AHEAD)),
             selected: None,
+            chosen: cx.focus_handle(),
             pressed: false,
             sizes: HashMap::new(),
             unmeasured: Vec::new(),
             measuring: None,
+            sideways: ScrollHandle::new(),
         }
     }
 
@@ -120,6 +126,13 @@ impl Board {
         if !list.bounds_for_item(row).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()) {
             list.scroll_to_reveal_item(row);
         }
+        // The whole column, with the space beside it. The drawing keeps this within the board.
+        let page = self.sideways.bounds().size.width;
+        let width = column_width(page);
+        let left = (width + theme::COLUMN_GAP) * column as f32;
+        let right = left + width + theme::PAGE * 2.;
+        let from = (-self.sideways.offset().x).min(left).max(right - page);
+        self.sideways.set_offset(point(-from, px(0.)));
         cx.notify();
     }
 
@@ -184,7 +197,7 @@ impl Board {
         }));
     }
 
-    fn column(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn column(&self, ix: usize, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (column, count) = (COLUMNS[ix], self.columns[ix].len());
         let theme = cx.theme();
         let cards = list(self.lists[ix].clone(), cx.processor(move |this, row, window, cx| this.row(ix, row, window, cx))).size_full();
@@ -194,7 +207,7 @@ impl Board {
             .role(Role::List)
             .aria_label(format!("{}, {count}", column.name()))
             .flex_1()
-            .min_w(theme::COLUMN_WIDTH)
+            .min_w(width)
             .h_full()
             .child(
                 h_flex()
@@ -226,6 +239,7 @@ impl Board {
     fn row(&mut self, column: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let session = self.columns[column][row].clone();
         let selected = self.selected.as_ref() == Some(&session.id) && self.focus.is_focused(window);
+        let unread = self.shared.kept().unread.contains(&session.id);
         let id = session.id.clone();
         let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.selected = Some(id.clone());
@@ -233,19 +247,20 @@ impl Board {
         });
         if column == FINISHED {
             let (first, last) = (row == 0, row + 1 == self.columns[column].len());
-            let row = finished(&session, self.place_name(&session), selected, first, last, cx).on_click(click);
-            return self.with_menu(row, &session, cx);
+            let row = finished(&session, self.place_name(&session), unread, selected, first, last, cx).on_click(click);
+            return self.with_menu(row, &session, selected, cx);
         }
         if COLUMNS[column] == Column::Ready && session.latest.files > 0 {
             self.measure(&session, cx);
         }
         let size = self.sizes.get(&session.id).and_then(|(_, size)| *size);
-        let card = card(&session, self.place_name(&session), COLUMNS[column], size, selected, cx).on_click(click);
-        div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, cx)).into_any_element()
+        let card = card(&session, self.place_name(&session), COLUMNS[column], size, unread, selected, cx).on_click(click);
+        div().w_full().pb(theme::NEAR).child(self.with_menu(card, &session, selected, cx)).into_any_element()
     }
 
-    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, cx: &mut Context<Self>) -> AnyElement {
+    fn with_menu(&self, card: Stateful<Div>, session: &Arc<Session>, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let (board, session, shared) = (cx.entity(), session.clone(), self.shared.clone());
+        let card = card.when(selected, |d| d.child(session_menu::chosen(&self.chosen)));
         session_menu::letters(card, &board, &session).test_support().context_menu(move |menu, window, cx| session_menu::menu(menu, &board, &session, &shared, window, cx)).into_any_element()
     }
 }
@@ -267,12 +282,12 @@ fn pressable(session: &Session, more: &[&str]) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-fn card(session: &Session, place: String, column: Column, size: Option<Changed>, selected: bool, cx: &App) -> Stateful<Div> {
+fn card(session: &Session, place: String, column: Column, size: Option<Changed>, unread: bool, selected: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
     let latest = &session.latest;
     let followup = session.followup.as_deref().unwrap_or_default();
-    let small = || h_flex().px(px(10.)).gap(px(7.)).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
+    let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
 
     let (said, lines, color) = match column {
         Column::NeedsYou if session.needs_you.is_none() => (followup, 3, theme.foreground),
@@ -336,7 +351,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
     // Inside the card, because the column cuts off what is beside it.
     let ring = || div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(theme.ring);
     let asks = words::asks(session).unwrap_or_default();
-    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks]).child(
+    pressable(session, &[doing.as_deref().unwrap_or(said), &agents.unwrap_or_default(), asks, if unread { "Unread" } else { "" }]).child(
         panel::tray(cx)
             .relative()
             .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
@@ -353,6 +368,7 @@ fn card(session: &Session, place: String, column: Column, size: Option<Changed>,
                             .child(name_of(place, session))
                             .children(computer(session, cx)),
                     )
+                    .children(unread.then(|| new(cx)))
                     .child(div().flex_none().font_features(theme::numbers()).child(words::ago(session.at, now()))),
             )
             .child(
@@ -389,7 +405,7 @@ fn computer(session: &Session, cx: &App) -> Option<impl IntoElement + use<>> {
     Some(h_flex().min_w_0().gap(theme::TIGHT).child(icon.flex_none()).child(div().min_w_0().truncate().child(name)))
 }
 
-fn finished(session: &Session, place: String, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
+fn finished(session: &Session, place: String, unread: bool, selected: bool, first: bool, last: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let commits = match session.latest.commits {
         // Nobody else says that it waits for a session that is closed or offline.
@@ -400,13 +416,13 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
         n => words::count(n, "commit"),
     };
     let waiting = if session.queued > 0 { "Follow-ups" } else { "" };
-    pressable(session, &[waiting, &commits])
+    pressable(session, &[waiting, &commits, if unread { "Unread" } else { "" }])
         .h(theme::FINISHED_ROW)
         .relative()
         .px(theme::NEAR)
         .flex()
         .pt(px(9.))
-        .gap(px(9.))
+        .gap(theme::CLOSE)
         // The first and the last row follow the corners of the surface, which does not cut them off.
         .when(first, |d| d.rounded_t(theme::SURFACE_RADIUS))
         .when(last, |d| d.rounded_b(theme::SURFACE_RADIUS))
@@ -424,6 +440,7 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
                         .text_size(theme::BODY)
                         .line_height(px(20.))
                         .child(div().flex_1().min_w_0().child(secret::line("title", &session.title, cx)))
+                        .children(unread.then(|| new(cx)))
                         .child(quiet(words::ago(session.at, now()), cx)),
                 )
                 .child(
@@ -439,12 +456,18 @@ fn finished(session: &Session, place: String, selected: bool, first: bool, last:
         )
 }
 
+/// The dot has its word beside it only under the pointer; a card has no room for more.
+fn new(cx: &App) -> Stateful<Div> {
+    session_menu::unread(cx).id("unread").tooltip(|window, cx| Tooltip::new("Unread").build(window, cx))
+}
+
 fn quiet(text: String, cx: &App) -> Div {
     div().flex_none().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(text)
 }
 
 impl Render for Board {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = column_width(page_width(&self.shared, window));
         div()
             .id("board")
             .key_context("Cards")
@@ -458,27 +481,44 @@ impl Render for Board {
                     cx.emit(OpenSession { id, message: None });
                 }
             }))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.chosen.dispatch_action(&ShowContextMenu, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.pressed = event.button == MouseButton::Left))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.released(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.released(cx)))
             .size_full()
             .overflow_x_scroll()
+            .track_scroll(&self.sideways)
             .child(
                 div()
                     .flex()
                     .items_stretch()
                     .h_full()
-                    .min_w(theme::COLUMN_WIDTH * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2.)
+                    .min_w(width * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2.)
                     .px(theme::PAGE)
                     .gap(theme::COLUMN_GAP)
-                    .children((0..COLUMNS.len()).map(|ix| self.column(ix, cx))),
+                    .children((0..COLUMNS.len()).map(|ix| self.column(ix, width, cx))),
             )
     }
 }
 
+fn page_width(shared: &Shared, window: &Window) -> Pixels {
+    window.viewport_size().width - if folded(shared, window) { px(0.) } else { theme::SIDEBAR }
+}
+
+/// The least width of a column on a page this wide. Where they do not all fit, a piece of the next one always shows.
+fn column_width(page: Pixels) -> Pixels {
+    let (step, room) = (theme::COLUMN_WIDTH + theme::COLUMN_GAP, page - theme::PAGE);
+    // A column that is hardly cut off looks like a whole one, so it counts as one.
+    let whole = ((room + theme::COLUMN_GAP + theme::PEEK) / step).floor();
+    if whole >= 4. {
+        return ((room - theme::PAGE - theme::COLUMN_GAP * 3.) / 4.).floor().min(theme::COLUMN_WIDTH);
+    }
+    if room - step * whole >= theme::PEEK { theme::COLUMN_WIDTH } else { ((room - theme::PEEK) / whole - theme::COLUMN_GAP).floor() }
+}
+
 /// The board's own shape while the first reading takes place.
-pub fn loading(cx: &App) -> impl IntoElement + use<> {
-    let quiet = cx.theme().muted;
+pub fn loading(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let (quiet, width) = (cx.theme().muted, column_width(page_width(shared, window)));
     h_flex()
         .id("loading")
         .role(Role::Status)
@@ -491,16 +531,35 @@ pub fn loading(cx: &App) -> impl IntoElement + use<> {
         .children(COLUMNS.map(|column| {
             v_flex()
                 .flex_1()
-                .min_w(theme::COLUMN_WIDTH)
-                .gap(theme::NEAR)
+                .min_w(width)
                 .child(
                     h_flex()
                         .h(theme::COLUMN_HEADER)
-                        .pl(theme::MARKER)
+                        .pt(theme::TIGHT)
+                        .px(theme::TIGHT)
                         .text_size(theme::BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .child(column.name()),
                 )
-                .children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet)))
+                .child(v_flex().gap(theme::NEAR).children((0..2).map(|_| div().h(theme::CARD_GUESS).rounded(theme::TRAY_RADIUS).bg(quiet))))
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_board_shows_that_it_goes_on() {
+        for page in (560..1400).map(|page| px(page as f32)) {
+            let width = column_width(page);
+            assert!(width >= px(210.) && width <= theme::COLUMN_WIDTH, "{width} on {page}");
+            if width * 4. + theme::COLUMN_GAP * 3. + theme::PAGE * 2. > page {
+                let piece = (page - theme::PAGE) % (width + theme::COLUMN_GAP);
+                assert!(piece >= theme::PEEK && piece <= width - theme::PEEK, "{piece} of {width} on {page}");
+            }
+        }
+    }
 }

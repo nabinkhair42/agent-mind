@@ -175,6 +175,19 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool) -> Re
     }
 }
 
+/// Copies a session with all it holds and returns the copy's id. No model is asked.
+pub fn fork(state: &Path, session: &str) -> Res<String> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    let (status, answer) = server
+        .request("POST", &format!("/api/session/{session}/fork"), Some("{}"))
+        .map_err(|e| format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text."))?;
+    match status {
+        200 => Ok(answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?.into()),
+        404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
+        _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
 impl Server {
     fn get(&self, path: &str) -> Res<Value> {
         let (status, answer) = self.request("GET", path, None)?;
@@ -373,6 +386,35 @@ mod tests {
     }
 
     #[test]
+    fn a_fork_is_a_copy_and_its_first_message_waits_in_the_queue() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let dir = serve("fork", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            Some(match () {
+                _ if line.starts_with("POST /api/session/ses_a/fork ") => (200, json!({ "data": { "id": "ses_copy" } })),
+                _ if line.starts_with("POST /api/session/ses_odd/fork ") => (200, json!({ "data": { "id": "../x" } })),
+                _ => (404, json!({})),
+            })
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        for id in ["ses_a", "ses_odd", "ses_gone", "--x"] {
+            store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?1, '/w', '', 0)", [id]).unwrap();
+        }
+        let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
+        let fork = |id: &str, text| crate::fork(&store, &homes, Agent::OpenCode, id, text).map_err(|e| e.to_string());
+        assert_eq!(fork("ses_a", "try the other way").unwrap(), "ses_copy");
+        assert_eq!(crate::queued(&store, "ses_copy").unwrap()[0].text, "try the other way");
+        assert!(fork("ses_a", " ").is_err() && fork("ses_odd", "x").unwrap_err().contains("which session"));
+        assert!(fork("ses_gone", "x").unwrap_err().contains("does not know"));
+        assert!(fork("ses_unknown", "x").unwrap_err().contains("not on this computer") && fork("--x", "x").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
+        assert_eq!(requests.len(), 3, "nothing is asked without text, for an unknown session or a strange id");
+    }
+
+    #[test]
     fn a_state_that_nobody_gives_is_unknown_and_not_idle() {
         let dir = serve("active", |line, _| Some(if line.contains("/active") { (500, json!({})) } else { (200, one("ses_a")) }));
         assert_eq!(sessions(&dir, &[]).unwrap()[0].busy, None);
@@ -481,6 +523,55 @@ mod tests {
         assert_eq!(deliver(), 1);
         let ids = ids.lock().unwrap();
         assert!(ids[0].as_str().unwrap().starts_with("msg_") && ids[0] == ids[1] && ids[1] != ids[2], "{ids:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stop_that_the_reader_has_not_seen_yet_holds_the_follow_up_back() {
+        let ids = ["ses_done", "ses_stopped", "ses_failed", "ses_credit", "ses_spoke"];
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let dir = serve("behind", move |line, _| match () {
+            _ if line.contains("/active") => Some((200, json!({ "data": {} }))),
+            _ if line.starts_with("POST") => {
+                log.lock().unwrap().push(line.split('/').nth(3).unwrap().to_string());
+                Some((200, json!({})))
+            }
+            _ => Some((200, json!({ "data": ids.map(|id| one(id)["data"][0].clone()) }))),
+        });
+        let theirs = dir.join("opencode.db");
+        let db = rusqlite::Connection::open(&theirs).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);",
+        )
+        .unwrap();
+        let row = |id: &str, seq: i64, kind: &str, data: Value| {
+            // The last one stopped long before the follow-ups were written, the others after it.
+            let at = seq + if id == "ses_spoke" { 1700000000000 } else { 4102444800000 };
+            db.execute("INSERT INTO session_message VALUES (?1 || ?2, ?1, ?3, ?2, ?4, ?4, ?5)", rusqlite::params![id, seq, kind, at, data.to_string()]).unwrap();
+            db.execute("INSERT OR REPLACE INTO session_v2 VALUES (?1, NULL, '/w', 'Coupons', 1, ?2)", rusqlite::params![id, at]).unwrap();
+        };
+        let mut store = agentmind::store::Store::open(&dir.join("graph.db")).unwrap();
+        for id in ids {
+            row(id, 1, "user", json!({ "text": "Add coupons" }));
+        }
+        agentmind::opencode::read(&mut agentmind::ingest::Ingester::new(), &mut store, &theirs).unwrap();
+        for id in ids {
+            crate::enqueue(&store, id, "and expiry dates").unwrap();
+        }
+        // AgentMind is closed, and the turns end.
+        row("ses_done", 2, "idle", json!({ "outcome": "succeeded" }));
+        row("ses_stopped", 2, "idle", json!({ "outcome": "interrupted" }));
+        row("ses_failed", 2, "idle", json!({ "outcome": "failed", "error": { "type": "provider.transport", "message": "made up" } }));
+        row("ses_credit", 2, "idle", json!({ "outcome": "failed", "error": { "type": "provider.quota", "message": "made up" } }));
+        row("ses_spoke", 2, "idle", json!({ "outcome": "interrupted" }));
+        let homes = crate::Homes { data: dir.join("no"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+        assert_eq!(crate::deliver(&store, &homes, Agent::OpenCode).unwrap(), 2);
+        assert_eq!(*sent.lock().unwrap(), ["ses_done", "ses_spoke"]);
+        assert_eq!(agentmind::turns::paused(&store.conn).unwrap().values().filter(|pause| !pause.over).count(), 3);
+        drop((store, db));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
