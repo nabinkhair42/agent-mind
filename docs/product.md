@@ -47,7 +47,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A calmer look, with Codex as the reference | Built on macOS; the owner still judges the details |
 | The window opens where it was and as large as it was, also when its screen is gone | Built; tried on macOS with one screen. On Linux with Wayland the desktop chooses the place |
 | Settings: the team's computers, the agents, the look, what was imported, and where the data is | Built |
-| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one computer of the team | Built. Looked at on macOS with made-up numbers |
+| Usage in Settings: the tokens of the past 24 hours, 7, 30 and 90 days, as a chart by hour or day, by type, agent and model, for one agent or one device of the team | Built. Looked at on macOS with made-up numbers |
 
 ### Session view
 

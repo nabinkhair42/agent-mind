@@ -198,7 +198,7 @@ pub const SETTING_ROW: Pixels = px(60.);
 pub const SETTING_TITLE: Pixels = px(30.);
 pub const FIELD: Pixels = px(240.);
 /// The page Usage is wider than the others: its column, the total at the left of its chart, and the chart with the room for
-/// the numbers beside it and for a time below it.
+/// the numbers beside it and for a time below it. All of it still fits in 263 px.
 pub const USAGE: Pixels = px(960.);
 pub const USAGE_TOTAL: Pixels = px(260.);
 pub const TOTAL: Pixels = px(40.);
@@ -212,8 +212,8 @@ pub const CHART_NAME: Pixels = px(80.);
 pub const KINDS: Pixels = px(10.);
 pub const LEAST_KIND: Pixels = px(3.);
 pub const KIND: Pixels = px(120.);
-pub const PLACE: Pixels = px(36.);
-pub const NUMBER: Pixels = px(88.);
+pub const PLACE: Pixels = px(28.);
+pub const NUMBER: Pixels = px(56.);
 /// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
 /// apart, and those beside each other differ the most.
 const KIND_GREYS: [[u32; 4]; 2] = [[0x6a6a6a, 0x929292, 0x474747, 0x1c1c1c], [0x8e8e8e, 0x676767, 0xb9b9b9, 0xededed]];

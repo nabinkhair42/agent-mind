@@ -3,18 +3,16 @@
 
 mod chart;
 
-use super::super::model_menu;
-use super::super::session_menu::roomy;
-use super::super::{Shared, icons, parts, picker};
+use super::super::picker::{Chosen, Picker};
+use super::super::{Shared, icons, parts};
+use super::archived::offer;
 use super::{Page, choice, heading, say, still_loading};
 use crate::theme;
-use agentmind_desktop::app::{Past, Reply, Used, Sums};
+use agentmind_desktop::app::{HERE, Past, Reply, Sums, Used};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::words;
 use agentmind_engine::models;
-use gpui_kit::base::Side;
-use gpui_kit::component::button::{Button, Toggle, ToggleGroup};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -42,9 +40,8 @@ pub struct Usage {
     /// Which of them the person chose, and which one the page shows until that is read.
     chosen: usize,
     shown: usize,
-    /// All of them for None.
-    agent: Option<String>,
-    computer: Option<i64>,
+    agent: Entity<Picker>,
+    computer: Entity<Picker>,
     /// What `shown`, `agent` and `computer` leave.
     sums: Sums,
     /// The table has the hours or days, not the models.
@@ -52,22 +49,26 @@ pub struct Usage {
     failed: Option<String>,
     turning: bool,
     reading: Task<()>,
+    _watch: [Subscription; 2],
 }
 
 impl Usage {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
+    pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let [agent, computer] = ["Agent", "Device"].map(|name| cx.new(|cx| Picker::new(name, None, Vec::new(), None, window, cx).at_top()));
+        let watch = [&agent, &computer].map(|picker| cx.subscribe(picker, |this, _, _: &Chosen, cx| this.add_up(cx)));
         let mut this = Self {
             shared,
             read: Default::default(),
             chosen: 0,
             shown: 0,
-            agent: None,
-            computer: None,
+            agent,
+            computer,
             sums: Sums::default(),
             by_time: false,
             failed: None,
             turning: false,
             reading: Task::ready(()),
+            _watch: watch,
         };
         this.look(cx);
         this
@@ -106,10 +107,6 @@ impl Usage {
                 if self.shown == ix && self.failed.is_none() && self.read[ix].as_ref() == Some(&read) {
                     return;
                 }
-                // A computer that left the team.
-                if self.computer.is_some_and(|n| !read.1.iter().any(|(one, _)| *one == n)) {
-                    self.computer = None;
-                }
                 (self.read[ix], self.shown, self.failed) = (Some(read), ix, None);
             }
             // What is there already stays.
@@ -119,8 +116,16 @@ impl Usage {
     }
 
     fn add_up(&mut self, cx: &mut Context<Self>) {
-        if let Some((used, _)) = &self.read[self.shown] {
-            self.sums = used.sums(self.agent.as_deref(), self.computer);
+        if let Some((used, computers)) = &self.read[self.shown] {
+            // The chosen agent stays when it did nothing in this time.
+            let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
+            let all = used.sums(None, None).agents;
+            let agent = offer(&self.agent, "All agents", all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()), agent_row, cx);
+            let ids: Vec<_> = computers.iter().enumerate().map(|(ix, (n, name))| (if ix == 0 { HERE.into() } else { n.to_string() }, *n, name)).collect();
+            let find = |id: &str| ids.iter().find(|(one, ..)| one == id);
+            let row = |id: &str| (find(id).map(|(.., name)| (*name).clone()).unwrap_or_default().into(), icons::computer(id == HERE));
+            let computer = offer(&self.computer, "All devices", ids.iter().map(|(id, ..)| id.as_str()), row, cx);
+            self.sums = used.sums(agent.as_deref(), computer.and_then(|id| find(&id).map(|(_, n, _)| *n)));
         }
         cx.notify();
     }
@@ -144,23 +149,16 @@ impl Usage {
             }));
         let again = parts::icon("refresh", assets::IconName::RefreshCw, "Refresh").loading(self.turning).mr(-theme::CLOSE);
         let again = again.when(self.turning, |b| b.icon(parts::spinner(theme::ICON, cx.theme().muted_foreground))).on_click(cx.listener(|this, _, _, cx| this.look(cx)));
-        let menus = self.read[self.shown].as_ref().map(|(used, computers)| {
-            let agent = |name: &str| (Some(name.to_string()), SharedString::from(words::agent(Agent::named(name)).unwrap_or("Unknown agent")), icons::agent(Agent::named(name)));
-            let mut agents: Vec<_> = used.sums(None, None).agents.iter().map(|(name, ..)| agent(name)).collect();
-            if let Some(name) = self.agent.as_ref().filter(|name| !agents.iter().any(|(one, ..)| one.as_ref() == Some(name))) {
-                agents.push(agent(name));
-            }
-            agents.insert(0, (None, "All agents".into(), Icon::new(assets::IconName::Bot)));
-            let mut from: Vec<_> = computers.iter().map(|(n, name)| (Some(*n), name.clone().into(), icons::computer(*n == computers[0].0))).collect();
-            from.insert(0, (None, "All computers".into(), Icon::new(assets::IconName::Monitor)));
-            let agents = menu("Agents", agents, self.agent.clone(), |this, agent| this.agent = agent, cx);
+        let menus = self.read[self.shown].as_ref().map(|(_, computers)| {
+            let agent = self.agent.read(cx).chosen(cx).map_or("", String::as_str);
+            let here = self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE);
             // Without a team there is nothing to choose.
-            let from = (computers.len() > 1).then(|| menu("Computers", from, self.computer, |this, computer| this.computer = computer, cx));
-            h_flex().min_w_0().gap(theme::TIGHT).child(agents).children(from)
+            let from = (computers.len() > 1).then(|| Picker::draw(&self.computer, "", icons::computer(here), None, false, cx));
+            h_flex().min_w_0().gap(theme::TIGHT).child(Picker::draw(&self.agent, "", agent_row(agent).1, None, false, cx)).children(from)
         });
-        let left = h_flex().min_w_0().gap(theme::NEAR).child(heading(Page::Usage, cx).p_0()).children(menus);
-        let right = h_flex().flex_none().gap(theme::CLOSE).child(choice(times, cx)).child(again);
-        h_flex().flex_wrap().justify_between().gap_x(theme::NEAR).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE).child(left).child(right)
+        // In a narrow window the times go below the rest.
+        let left = h_flex().flex_grow(1.).min_w_0().flex_wrap().gap_x(theme::APART).gap_y(theme::CLOSE).child(heading(Page::Usage, cx).p_0()).children(menus).child(div().ml_auto().child(again));
+        h_flex().flex_wrap().gap_x(theme::CLOSE).gap_y(theme::CLOSE).pt(theme::NEAR).pb(theme::WIDE).child(left).child(choice(times, cx))
     }
 
     /// The total with the part of each agent, and beside it the chart.
@@ -178,10 +176,10 @@ impl Usage {
                 .child(h_flex().justify_between().gap(theme::NEAR).child(name).child(number(("agent", ix), tokens.total())))
                 .child(div().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(share))
         });
-        let left = v_flex().flex_none().w(theme::USAGE_TOTAL).child(h_flex().child(total)).child(below).child(v_flex().pt(theme::WIDE).gap(theme::APART).children(agents));
+        let left = v_flex().flex_basis(theme::USAGE_TOTAL).min_w_0().child(h_flex().child(total)).child(below).child(v_flex().pt(theme::WIDE).gap(theme::APART).children(agents));
         let values: Vec<i64> = sums.times.iter().map(|tokens| tokens.total()).collect();
         let name = title("chart-title", format!("Tokens by {}", self.each()));
-        let right = v_flex().flex_1().min_w(theme::LEAST_CHART).gap(theme::APART).child(name).child(chart::draw(&used.times, &values, cx));
+        let right = v_flex().flex_grow(1.).flex_basis(theme::LEAST_CHART).min_w_0().gap(theme::APART).child(name).child(chart::draw(&used.times, &values, cx));
         h_flex().flex_wrap().items_start().gap_x(theme::WIDE * 2.).gap_y(theme::WIDE).child(left).child(right)
     }
 
@@ -196,7 +194,10 @@ impl Usage {
             let n = number(name, n).text_size(theme::SUM).font_weight(FontWeight::MEDIUM);
             v_flex().flex_1().min_w(theme::KIND).gap(px(2.)).child(div().text_color(cx.theme().muted_foreground).child(name)).child(h_flex().child(n))
         });
-        section(title("totals-title", "Totals"), h_flex().flex_wrap().gap(theme::APART).children(columns))
+        // Two pairs, so that a narrow window has two and two.
+        let [one, two, three, four] = columns;
+        let pairs = [[one, two], [three, four]].map(|pair| h_flex().flex_1().min_w(theme::KIND * 2. + theme::APART).gap(theme::APART).children(pair));
+        section(title("totals-title", "Totals"), h_flex().flex_wrap().gap(theme::APART).children(pairs))
     }
 
     /// One bar of four greys. The words below it say the same, in the same order.
@@ -255,29 +256,10 @@ impl Usage {
     }
 }
 
-/// A quiet button that says what is chosen, and its menu.
-fn menu<T: Clone + PartialEq + 'static>(
-    name: &'static str,
-    all: Vec<(Option<T>, SharedString, Icon)>,
-    now: Option<T>,
-    take: fn(&mut Usage, Option<T>),
-    cx: &Context<Usage>,
-) -> impl IntoElement + use<T> {
-    let (_, words, icon) = all.iter().find(|(id, ..)| *id == now).unwrap_or(&all[0]).clone();
-    let button: Button = picker::button(name, icon, model_menu::label(words.clone(), None, cx), true, false, false, false, cx).accessibility_label(format!("{name}: {words}"));
-    let this = cx.entity();
-    button.dropdown_menu(move |menu, _, _| {
-        let menu = menu.accessibility_label(name).min_w(theme::SMALL_MENU).check_side(Side::Right);
-        all.iter().cloned().fold(menu, |menu, (id, words, icon)| {
-            let (this, checked) = (this.clone(), id == now);
-            menu.item(PopupMenuItem::new(words).icon(roomy(icon)).checked(checked).on_click(move |_, _, cx| {
-                this.update(cx, |this, cx| {
-                    take(this, id.clone());
-                    this.add_up(cx);
-                })
-            }))
-        })
-    })
+/// The name and the icon of an agent in the menu, and the icon for all of them.
+fn agent_row(name: &str) -> (SharedString, Icon) {
+    let agent = Agent::named(name);
+    (words::agent(agent).unwrap_or("Unknown agent").into(), if name.is_empty() { Icon::new(assets::IconName::Bot) } else { icons::agent(agent) })
 }
 
 fn sign(agent: Option<Agent>, cx: &App) -> impl IntoElement + use<> {

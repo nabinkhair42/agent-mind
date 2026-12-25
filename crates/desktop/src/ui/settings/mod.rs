@@ -123,7 +123,7 @@ impl Settings {
             Page::Computers => View::Computers(cx.new(|cx| Computers::new(self.shared.clone(), window, cx))),
             Page::Agents => View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx))),
             Page::General => View::General,
-            Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), cx))),
+            Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), window, cx))),
             Page::Import => View::Import(cx.new(|cx| Imports::new(self.shared.clone(), cx))),
             Page::Archived => {
                 let archived = cx.new(|cx| Archived::new(self.shared.clone(), self.sessions.clone(), window, cx));
