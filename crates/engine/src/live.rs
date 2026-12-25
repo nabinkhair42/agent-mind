@@ -73,6 +73,8 @@ impl App {
     }
 }
 
+type Stream = (Receiver<(Did, i64)>, Arc<()>);
+
 struct Page {
     id: String,
     /// The session it belongs to, which is the page itself for a session.
@@ -84,7 +86,7 @@ struct Page {
     began: Option<i64>,
     file: Turn,
     /// What an agent's own stream tells, and a sign for its thread that somebody still wants it.
-    stream: Option<(Receiver<(Did, i64)>, Arc<()>)>,
+    stream: Option<Stream>,
     /// What the stream told, once it told something.
     streamed: Option<Turn>,
     ask_again: Instant,
