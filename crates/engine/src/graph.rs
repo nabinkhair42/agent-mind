@@ -30,7 +30,7 @@ pub struct Graph {
     stop_search: InterruptHandle,
     latest_search: AtomicU64,
     /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
-    latest: Mutex<HashMap<String, (i64, Latest)>>,
+    latest: Mutex<HashMap<String, (String, Latest)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -305,7 +305,7 @@ impl Graph {
             projects.entry(session).or_default().push(project);
         }
         let mut stmt = store.conn.prepare_cached(
-            "SELECT id, label, coalesce(unixepoch(at), 0), body FROM node INDEXED BY node_session_list
+            "SELECT id, label, coalesce(unixepoch(at), 0), body, at FROM node INDEXED BY node_session_list
              WHERE kind = 'session' ORDER BY at DESC, id",
         )?;
         let mut rows = stmt.query([])?;
@@ -315,14 +315,14 @@ impl Graph {
         while let Some(row) = rows.next()? {
             let (id, title, at): (String, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let (open, source) = (live.get(&id), sources.get(&id));
-            let body: String = row.get(3)?;
+            let (body, exact): (String, String) = (row.get(3)?, row.get(4)?);
             let used = Choice::from_body(&body);
             let Some(in_projects) = projects.get(&id) else { continue };
             let latest = match known.get(&id) {
-                Some((read, latest)) if *read == at => latest.clone(),
+                Some((read, latest)) if *read == exact => latest.clone(),
                 _ => {
                     let latest = latest(&store.conn, &id)?;
-                    known.insert(id.clone(), (at, latest.clone()));
+                    known.insert(id.clone(), (exact, latest.clone()));
                     latest
                 }
             };
@@ -988,14 +988,17 @@ mod tests {
         assert_eq!(sessions[1].latest.line, "note 149 about coupons");
         assert_eq!(projects(&graph.store().conn).unwrap(), ["me/new", "me/old", "me/empty"]);
 
-        let mut store = graph.store();
-        let tx = store.conn.transaction().unwrap();
-        put_node(&tx, "message:a:new", "message", "user", "## Newer", "2026-02-02").unwrap();
-        put_edge(&tx, "message:a:new", "said_in", "session:a", "2026-02-02").unwrap();
-        put_node(&tx, "session:a", "session", "Title a", "", "2026-02-02").unwrap();
-        tx.commit().unwrap();
-        drop(store);
-        assert_eq!(graph.sessions(&live).unwrap()[1].latest.line, "Newer");
+        // The second one comes within the same second.
+        for (at, line) in [("2026-02-02T10:00:00.100Z", "Newer"), ("2026-02-02T10:00:00.900Z", "Newest")] {
+            let mut store = graph.store();
+            let tx = store.conn.transaction().unwrap();
+            put_node(&tx, &format!("message:a:{line}"), "message", "user", &format!("## {line}"), at).unwrap();
+            put_edge(&tx, &format!("message:a:{line}"), "said_in", "session:a", at).unwrap();
+            put_node(&tx, "session:a", "session", "Title a", "", at).unwrap();
+            tx.commit().unwrap();
+            drop(store);
+            assert_eq!(graph.sessions(&live).unwrap()[1].latest.line, line);
+        }
     }
 
     /// The queries as they were before they were made faster for a large graph.

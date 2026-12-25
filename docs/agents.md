@@ -41,7 +41,7 @@ OpenCode:
 - The same database holds login tokens, in `account`, `credential` and `control_account`. AgentMind opens it read-only and never names those tables.
 - Version 2 has `session_v2`, `session_message` and `session_part`. Version 1 has `session`, `message` and `part`, and version 2 copies them when it first starts. AgentMind reads version 2 when its tables exist, otherwise version 1. Version 1 was checked against OpenCode's source, not by running it.
 - Version 1 can change a part without moving its session, so the reader looks at every part. With 3,000 sessions that takes a fifth of a second. The slower the answer, the longer the engine rests before it asks again, up to half a minute.
-- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished.
+- A message's time is when the agent began to write it. A command in it can run much later, so its commits are looked for up to the time the tool finished. Its words grow for as long: its session takes the time at which the message was completed, so the board looks at the last line again.
 - A message that changes twice in the same millisecond, or while the clock is set back, can be missed until it changes again.
 - Reading can leave `opencode.db-shm` and `opencode.db-wal` beside the database. SQLite needs them for a database of this kind, OpenCode uses the same two, and the database itself is not changed.
 - A message's parts can be in `session_part`, in the message itself, or in both.
