@@ -1,6 +1,7 @@
 //! Reads the transcripts agents already write to disk and turns them into graph nodes.
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
+use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL, Turn};
 use crate::models::Choice;
 use crate::secrets::clean;
@@ -30,6 +31,7 @@ pub enum Agent {
     OpenCode,
     Copilot,
     Antigravity,
+    Kiro,
 }
 
 impl Agent {
@@ -41,19 +43,21 @@ impl Agent {
             Self::OpenCode => "opencode",
             Self::Copilot => "copilot",
             Self::Antigravity => "antigravity",
+            Self::Kiro => "kiro",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity].into_iter().find(|agent| agent.name() == name)
+        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro].into_iter().find(|agent| agent.name() == name)
     }
 
-    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`; the others have
-    /// one file name each, and OpenCode's rows name its database.
+    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro is known by its
+    /// folders, the others have one file name each, and OpenCode's rows name its database.
     pub fn of_source(path: &str) -> Self {
         let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
         match file {
             _ if file.starts_with("rollout-") => Self::Codex,
+            _ if kiro::owns(path) => Self::Kiro,
             "events.jsonl" => Self::Copilot,
             "transcript.jsonl" | "transcript_full.jsonl" => Self::Antigravity,
             _ if file.starts_with("opencode.db") => Self::OpenCode,
@@ -80,6 +84,7 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
                     collect(&home.join(app).join("brain"), agent, 0, &mut found);
                 }
             }
+            Agent::Kiro => collect(&home.join("sessions"), agent, 0, &mut found),
             Agent::OpenCode => {} // A database, read by `crate::opencode`.
         }
     }
@@ -88,10 +93,12 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
 }
 
 fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>) {
+    // Kiro keeps copies of files and long outputs further down, which would only cost time.
+    let deepest = if agent == Agent::Kiro { 3 } else { 8 };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth < 8 {
+            if depth < deepest {
                 collect(&path, agent, depth + 1, out);
             }
         } else if wanted_file(agent, &path, depth) && (entry.file_type().is_ok_and(|t| t.is_file()) || path.exists()) {
@@ -115,6 +122,7 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
             depth == 3
                 && (name == "transcript_full.jsonl" || (name == "transcript.jsonl" && !path.with_file_name("transcript_full.jsonl").exists()))
         }
+        Agent::Kiro => kiro::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
 }
@@ -189,6 +197,8 @@ pub(crate) struct Pass {
     key: Option<String>,
     /// It is noted that the agent used a tool since the last message.
     worked: bool,
+    /// Set for Kiro, whose rows do not say everything.
+    beside: Option<kiro::Beside>,
 }
 
 impl Pass {
@@ -243,6 +253,8 @@ pub struct Ingester {
     tail: Vec<u8>,
     /// What each sub-agent that works does, by its node. It comes from the rows that are read anyway, and is never stored.
     pub(crate) turns: HashMap<String, Turn>,
+    /// Looks only for thoughts, steps and turns, see `steps::Unnoted`. No git, and no words of a message.
+    pub(crate) only_notes: bool,
 }
 
 impl Ingester {
@@ -262,10 +274,15 @@ impl Ingester {
         let meta = path.metadata()?;
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
         let (plain, mut state) = (plain(path), (meta.len(), modified));
-        if agent == Agent::Claude && parent_session(path).is_some() {
+        let beside = match agent {
             // Claude Code writes in the file beside it that a sub-agent ended, after its last row. The 1 has a graph that
             // knew no sub-agents read them again.
-            let about = path.with_extension("meta.json").metadata();
+            Agent::Claude if parent_session(path).is_some() => Some(path.with_extension("meta.json")),
+            // Kiro finds a title after the first turn.
+            Agent::Kiro if kiro::parent(path).is_none() => Some(kiro::header(path)),
+            _ => None,
+        };
+        if let Some(about) = beside.map(|beside| beside.metadata()) {
             let changed = about.as_ref().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
             state = (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
         }
@@ -297,8 +314,12 @@ impl Ingester {
         let from = src.offset.saturating_sub(TAIL as u64);
         let mut reader = open(path, from)?;
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
-        let parent = parent_session(path).filter(|_| agent == Agent::Claude);
-        let mut subagent = parent.as_ref().and_then(|session| Subagent::claude(plain, session));
+        let parent = match agent {
+            Agent::Claude => parent_session(path),
+            Agent::Kiro => kiro::parent(path),
+            _ => None,
+        };
+        let mut subagent = parent.as_ref().filter(|_| agent == Agent::Claude).and_then(|session| Subagent::claude(plain, session));
         let unknown = match &mut subagent {
             Some(agent) => !agent.load(&tx)?,
             None => false,
@@ -325,7 +346,8 @@ impl Ingester {
         }
         if rewritten && !pass.subagent {
             // Forgetting the subagents' files has them read again, so their edits come back.
-            let below = format!("{}{}", plain.with_extension("").to_string_lossy(), std::path::MAIN_SEPARATOR);
+            let below = if agent == Agent::Kiro { kiro::helpers(plain) } else { plain.with_extension("") };
+            let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
             self.seen.clear();
         }
@@ -337,6 +359,9 @@ impl Ingester {
             }
             used
         });
+        if agent == Agent::Kiro {
+            pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
+        }
         index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
@@ -370,6 +395,7 @@ impl Ingester {
                 Agent::Codex => codex_events(&row, &mut pass),
                 Agent::Copilot => copilot_events(&row, &mut pass),
                 Agent::Antigravity => antigravity_events(&row, &mut pass),
+                Agent::Kiro => kiro::events(&row),
                 Agent::OpenCode => Vec::new(),
             };
             if events.is_empty() {
@@ -383,8 +409,12 @@ impl Ingester {
             if agent == Agent::Antigravity {
                 at = iso(&tx, &row["created_at"])?;
             }
+            if let Some(beside) = &mut pass.beside {
+                at = beside.time(&tx, &row)?;
+            }
             for (i, event) in events.into_iter().enumerate() {
                 match event {
+                    Event::Called(_) | Event::Returned(..) | Event::Edited(_) | Event::Ran(..) if self.only_notes => {}
                     Event::Called(id) => {
                         rows.insert(row_start, line.clone());
                         pass.src.calls.push((id, row_start));
@@ -415,7 +445,7 @@ impl Ingester {
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
                         pass.worked = false;
-                        said_in(&tx, &mut pass, who, &text, &at, &key)?
+                        said_in(&tx, &mut pass, who, if self.only_notes { "" } else { &text }, &at, &key)?
                     }
                     Event::Worked => {
                         if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
@@ -440,7 +470,11 @@ impl Ingester {
                 last_at = last_at.max(at.clone());
             }
         }
-        if !last_at.is_empty() && !pass.subagent {
+        let writes = tx.total_changes();
+        if let Some(beside) = pass.beside.as_ref().filter(|_| !pass.subagent) {
+            last_at = beside.latest(&tx, &pass.session, last_at)?;
+        }
+        if !last_at.is_empty() && !pass.subagent && !self.only_notes {
             let (session, project) = (pass.session.clone(), self.project(&tx, &pass.src.cwd)?);
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
@@ -452,7 +486,6 @@ impl Ingester {
                 tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
             }
         }
-        let writes = tx.total_changes();
         if let Some(agent) = &pass.agent {
             agent.save(&tx, &pass.src.title)?;
         }
@@ -460,6 +493,7 @@ impl Ingester {
             tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
         }
         pass.src.used = Some(used);
+        pass.src.noted |= start == 0;
         let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
         index_now(&tx)?;
@@ -498,8 +532,13 @@ impl Ingester {
     fn commits(&mut self, tx: &Transaction, pass: &mut Pass, row: &[u8], id: &str, output: &str, at: &str) -> Res<()> {
         let row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
         let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else { return Ok(()) };
-        let cwd = row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string();
-        let from = seconds(tx, row["timestamp"].as_str().unwrap_or_default())?;
+        let cwd = match row["payload"]["args"]["cwd"].as_str() {
+            Some(folder) => join(&pass.src.cwd, folder), // Kiro's.
+            None => row["cwd"].as_str().unwrap_or(&pass.src.cwd).to_string(),
+        };
+        // Kiro writes this row when the command has ended, or without a time. It began after the last message.
+        let began = pass.beside.as_ref().map(|beside| beside.said.as_str()).filter(|said| !said.is_empty());
+        let from = seconds(tx, began.or(row["timestamp"].as_str()).unwrap_or_default())?;
         self.commits_of(tx, pass, Run { command: &command, cwd: &cwd, from, output }, at)
     }
 
@@ -619,7 +658,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, worked: false, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, stale: HashSet::new(), key: None, worked: false, beside: None, src }
     }
 }
 
@@ -782,6 +821,7 @@ fn wanted(agent: Agent, line: &[u8]) -> bool {
         Agent::Codex => CODEX.is_match(line),
         Agent::Copilot => COPILOT.is_match(line),
         Agent::Antigravity => true,
+        Agent::Kiro => kiro::wanted(line),
         Agent::OpenCode => false,
     }
 }
@@ -834,6 +874,7 @@ fn session_id(agent: Agent, plain: &Path) -> String {
         Agent::Copilot => folder(1),
         // `brain/<id>/.system_generated/logs/transcript.jsonl`
         Agent::Antigravity => folder(3),
+        Agent::Kiro => kiro::session_id(plain),
         _ => {
             let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
             // Codex names files rollout-<time>-<uuid>; Claude uses the bare uuid.
@@ -843,13 +884,13 @@ fn session_id(agent: Agent, plain: &Path) -> String {
 }
 
 /// The commands in one row that can commit, with their ids.
-fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
+pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
     let claude = row["message"]["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "tool_use");
     let claude = claude.filter_map(|p| Some((p["id"].as_str()?, p["input"]["command"].as_str()?)));
     let p = &row["payload"];
     let codex = p["call_id"].as_str().zip(p["input"].as_str().or(p["arguments"].as_str()));
     let copilot = row["data"]["toolCallId"].as_str().zip(row["data"]["arguments"]["command"].as_str());
-    claude.chain(codex).chain(copilot).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
+    claude.chain(codex).chain(copilot).chain(kiro::commands(row)).filter(|(_, command)| can_commit(command)).map(|(id, command)| (id, command.to_string()))
 }
 
 /// The text of a message or a tool's output, which is either a string or a list of parts.
@@ -1081,7 +1122,7 @@ pub(crate) fn unescape_patch(input: &str) -> String {
     text
 }
 
-fn returned(id: &Value, output: &Value) -> Option<Event> {
+pub(crate) fn returned(id: &Value, output: &Value) -> Option<Event> {
     Some(Event::Returned(id.as_str()?.to_string(), texts(output).collect::<Vec<_>>().join("\n")))
 }
 
@@ -1590,6 +1631,7 @@ mod tests {
                 Agent::Antigravity => (dir.join(A).join("x/logs/transcript.jsonl"), &|text| {
                     json!({"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":at,"content":text})
                 }),
+                Agent::Kiro => (dir.join("sess_a").join("messages.jsonl"), &|text| json!({"timestamp":at,"payload":{"type":"user","content":text}})),
                 _ => (dir.join(format!("{A}.jsonl")), &|text| user(&at, text)),
             };
             store.conn.execute_batch("DELETE FROM source; DELETE FROM node; DELETE FROM edge;").unwrap();
@@ -1602,7 +1644,7 @@ mod tests {
         let new = |what: &str, words: &str| format!("{NOT_TYPED}{what} from \"Ana (8ef6 0283 990a 053e){BELOW}{words}");
         for form in [&from as &dyn Fn(&str, &str) -> String, &new] {
             let (task, more) = (form("Task", "\nAdd a picture\nand a caption"), form("Follow-up", "Make it wider"));
-            for agent in [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::Antigravity] {
+            for agent in [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::Antigravity, Agent::Kiro] {
                 assert_eq!(title(agent, &[&task, &more]), "Add a picture");
                 assert_eq!(title(agent, &[&more, "Check the page"]), "Check the page");
             }

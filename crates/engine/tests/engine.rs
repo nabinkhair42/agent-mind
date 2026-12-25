@@ -1,6 +1,7 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
 #![cfg(unix)]
 
+use agentmind::store::{Store, put_edge, put_node};
 use agentmind_engine::app::{AgentState, App, Command as Run, Compare, FollowUps, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::graph::{Agent, Place, Session, State, SubAgentState};
@@ -115,7 +116,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // SAFETY: this is the only test in this program and no thread is running yet.
     unsafe {
         std::env::set_var("FAKE", &root);
-        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+        for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             std::env::set_var(var, root.join("home"));
         }
         std::env::set_var("SHELL", bin.join("shell"));
@@ -210,6 +211,26 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(app.size(&asks).unwrap().added, 1);
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
+    // It is committed and pushed, so the default branch has all of it.
+    let git = |args: &str| {
+        let out = Command::new("git").args(args.split(' ')).current_dir(&shop).output().unwrap();
+        assert!(out.status.success(), "git {args}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git("add cart.rs");
+    git("-c user.name=a -c user.email=a -c commit.gpgsign=false commit -q -m cents");
+    git("update-ref refs/remotes/origin/main HEAD");
+    let mut store = Store::open(&folders.data.join("graph.db")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    put_node(&tx, "commit:local/shop:1", "commit", &format!("{} cents", git("rev-parse --short=7 HEAD")), "", "2026-01-02T03:05:06Z").unwrap();
+    put_edge(&tx, &asks, "committed", "commit:local/shop:1", "2026-01-02T03:05:06Z").unwrap();
+    tx.commit().unwrap();
+    drop(store);
+    assert!(app.changed_files(&asks, &Compare::Branch).unwrap().is_empty());
+    let files = app.changed_files(&asks, &Compare::Session).unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
+    assert!(app.diffs(&asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
+
     // An agent that does not answer holds up neither the other one nor the reader.
     fs::write(root.join("hang"), "").unwrap();
     fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:06:05", "And the logout")).unwrap();
@@ -255,7 +276,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(mod_file("commands"), r#"[{"name":"compact","description":"Shorten it","source":"builtin"}]"#).unwrap();
     until(60, &|find| {
         fs::write(mod_file("alive"), "").unwrap();
-        find(ASKS).is_some_and(|s| s.blocked.is_none())
+        find(ASKS).is_some_and(|s| s.blocked.is_none() && s.needs_you.is_some())
     });
     assert_eq!(app.commands(&asks).unwrap(), [Run { name: "compact".into(), about: "Shorten it".into() }]);
     app.send(&asks, "/compact now").unwrap();
@@ -342,7 +363,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let text = diff(&Compare::Uncommitted, file);
     assert!(text.lines().count() == 11 && !text.contains("Made"), "{text}");
 
-    assert_eq!(app.files(&team[1].id, cwd).unwrap(), ["key.pem", "post.md"].map(|name| name.to_string()));
+    let mut files = app.files(&team[1].id, cwd).unwrap();
+    files.sort();
+    assert_eq!(files, ["key.pem", "post.md"]);
     for folder in [root.to_str().unwrap(), &format!("{cwd}/../shop"), shop.to_str().unwrap(), "/"] {
         assert!(app.files(&team[1].id, folder).unwrap_err().contains("not available there"), "{folder}");
     }

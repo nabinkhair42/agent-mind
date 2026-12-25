@@ -143,6 +143,19 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     }
 }
 
+/// Copies a session with all it holds and returns the copy's id. No model is asked.
+pub fn fork(state: &Path, session: &str) -> Res<String> {
+    let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
+    let (status, answer) = server
+        .request("POST", &format!("/api/session/{session}/fork"), Some("{}"))
+        .map_err(|e| format!("OpenCode did not answer: {e}. It may have made the copy all the same, without your text."))?;
+    match status {
+        200 => Ok(answer["data"]["id"].as_str().filter(|id| crate::is_id(id)).ok_or("OpenCode did not say which session the copy is.")?.into()),
+        404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
+        _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
 impl Server {
     fn get(&self, path: &str) -> Res<Value> {
         let (status, answer) = self.request("GET", path, None)?;
@@ -328,6 +341,35 @@ mod tests {
         assert!(requests[1].starts_with("GET /api/command?location%5Bdirectory%5D=%2Fmy%20shop%2F%C3%A9 "), "{}", requests[1]);
         let body: Value = serde_json::from_str(requests[2].strip_prefix("POST /api/session/ses_a/command HTTP/1.1\r\n ").unwrap()).unwrap();
         assert_eq!(body, json!({ "name": "review", "text": "the cart", "delivery": "queue" }));
+    }
+
+    #[test]
+    fn a_fork_is_a_copy_and_its_first_message_waits_in_the_queue() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let dir = serve("fork", move |line, body| {
+            log.lock().unwrap().push(format!("{line} {body}"));
+            Some(match () {
+                _ if line.starts_with("POST /api/session/ses_a/fork ") => (200, json!({ "data": { "id": "ses_copy" } })),
+                _ if line.starts_with("POST /api/session/ses_odd/fork ") => (200, json!({ "data": { "id": "../x" } })),
+                _ => (404, json!({})),
+            })
+        });
+        let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+        for id in ["ses_a", "ses_odd", "ses_gone", "--x"] {
+            store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?1, '/w', '', 0)", [id]).unwrap();
+        }
+        let homes = crate::Homes { opencode: dir.clone(), ..Default::default() };
+        let fork = |id: &str, text| crate::fork(&store, &homes, Agent::OpenCode, id, text).map_err(|e| e.to_string());
+        assert_eq!(fork("ses_a", "try the other way").unwrap(), "ses_copy");
+        assert_eq!(crate::queued(&store, "ses_copy").unwrap()[0].text, "try the other way");
+        assert!(fork("ses_a", " ").is_err() && fork("ses_odd", "x").unwrap_err().contains("which session"));
+        assert!(fork("ses_gone", "x").unwrap_err().contains("does not know"));
+        assert!(fork("ses_unknown", "x").unwrap_err().contains("not on this computer") && fork("--x", "x").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests[0], "POST /api/session/ses_a/fork HTTP/1.1 {}");
+        assert_eq!(requests.len(), 3, "nothing is asked without text, for an unknown session or a strange id");
     }
 
     #[test]

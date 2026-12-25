@@ -164,9 +164,9 @@ impl Page {
         if self.source.is_none() && self.look_again <= Instant::now() {
             self.look_again = Instant::now() + REST;
             self.began = asked(app, &self.id);
-            let found = app.graph().ok().and_then(|graph| transcript(&graph.store().conn, &self.id).ok().flatten());
+            let found = app.graph().ok().and_then(|graph| transcript(&graph.store().conn, &self.id).ok()).and_then(|(path, helper)| Some((path?, helper)));
             self.file = Turn::since(self.began);
-            self.source = found.map(|(agent, path, helper)| (agent, (agent != Agent::OpenCode).then(|| Tail::new(path.into(), helper))));
+            self.source = found.map(|(path, helper)| (Agent::of_source(&path), path, helper)).map(|(agent, path, helper)| (agent, (agent != Agent::OpenCode).then(|| Tail::new(path.into(), helper))));
         }
         let Some((agent, Some(tail))) = &mut self.source else { return };
         let (anew, rows) = tail.rows();

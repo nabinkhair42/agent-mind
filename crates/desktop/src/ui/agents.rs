@@ -78,7 +78,7 @@ impl Agents {
             (self.session, self.speaker) = (session.id.clone(), words::speaker(session.agent));
             (self.found, self.lines, self.folds) = (unread(), Vec::new(), HashMap::new());
             (self.selected, self.open, self.scroll) = (0, None, UniformListScrollHandle::new());
-            self.follow(false, cx);
+            self.watch(false, cx);
             cx.notify();
         }
         self.no_end = if session.state == State::Elsewhere { ELSEWHERE } else { NO_END };
@@ -162,14 +162,14 @@ impl Agents {
     }
 
     /// Whether somebody sees the conversation of the open agent.
-    pub fn follow(&mut self, seen: bool, cx: &mut Context<Self>) {
+    pub fn watch(&mut self, seen: bool, cx: &mut Context<Self>) {
         let seen = seen && self.open.is_some();
-        self.transcript.update(cx, |transcript, cx| transcript.follow(seen, cx));
+        self.transcript.update(cx, |transcript, cx| transcript.watch(seen, cx));
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
-            self.follow(false, cx);
+            self.watch(false, cx);
             self.focus.focus(window, cx);
             cx.notify();
         }
@@ -190,6 +190,7 @@ impl Agents {
                 .border_1()
                 .border_color(if lit && ringed { cx.theme().ring } else { transparent_black() })
                 .when(lit, |d| d.bg(cx.theme().sidebar_accent))
+                .cursor_pointer()
                 // One lit row for the pointer and the arrow keys together.
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.selected != ix || !this.pointed {

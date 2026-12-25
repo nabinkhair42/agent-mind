@@ -24,7 +24,7 @@ const JUST: Duration = Duration::from_secs(2);
 /// What is drawn, prepared in the background.
 #[derive(Clone, Default, PartialEq)]
 pub struct Picture {
-    line: Option<SharedString>,
+    pub line: Option<SharedString>,
     asks: bool,
     thought: SharedString,
     /// As the bodies of messages are.
@@ -156,7 +156,7 @@ impl Following {
     fn time(&self) -> Option<String> {
         let end = self.over.map_or_else(now, |(_, at)| at);
         let seconds = end - self.picture.since? - self.picture.waited;
-        (seconds > 0 && !self.picture.asks).then(|| words::lasted(seconds))
+        (seconds > 0 && !self.picture.asks).then(|| words::lasts(seconds))
     }
 
     pub fn line(&self, view: &Entity<Transcript>, cx: &App) -> Option<Div> {

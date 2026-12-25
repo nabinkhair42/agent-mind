@@ -75,7 +75,7 @@ impl ListDelegate for Choices {
             .child(div().min_w_0().truncate().child(choice.name.clone()))
             .child(div().flex_1().min_w_0().truncate().text_size(theme::SMALL).text_color(quiet).children(choice.note.clone()))
             .children(tick);
-        Some(menu_row(ListItem::new(at), cx).disabled(choice.disabled).selected(self.lit == Some(at)).child(content))
+        Some(menu_row(ListItem::new(at)).disabled(choice.disabled).selected(self.lit == Some(at)).child(content))
     }
 
     fn item_accessibility_label(&self, at: IndexPath, _: &App) -> Option<SharedString> {
@@ -216,11 +216,11 @@ pub fn button(name: &'static str, icon: Icon, words: Div, bright: bool, small: b
 /// What every menu and list that floats looks like: the kit's own menus have the same grey, hairline and rows.
 pub fn floating(cx: &App) -> Div {
     let theme = cx.theme();
-    v_flex().occlude().bg(theme.popover).text_color(theme.popover_foreground).border_1().border_color(theme.foreground.opacity(0.1)).rounded(theme.radius).shadow_lg()
+    v_flex().occlude().bg(theme.popover).text_color(theme.popover_foreground).border_1().border_color(theme.foreground.opacity(0.1)).rounded(theme::MENU_RADIUS).shadow_lg()
 }
 
 /// A row in one of them.
-pub fn menu_row<T: Styled>(row: T, cx: &App) -> T {
+pub fn menu_row<T: Styled>(row: T) -> T {
     // The corners of the row and of the menu share their center.
-    row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(cx.theme().radius - theme::TIGHT)
+    row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(theme::MENU_ROW_RADIUS)
 }

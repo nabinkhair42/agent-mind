@@ -1,5 +1,7 @@
 # Work for other sessions
 
+> Finished on 24 December 2026 and kept for the record. What is in work now stands in the [to-do list](todo.md).
+
 Each section below is one task for one session. Every session works in its own copy of the code, so that several can run at the same time.
 
 ## Rules for every task

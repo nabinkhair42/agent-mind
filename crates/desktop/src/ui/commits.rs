@@ -105,6 +105,7 @@ impl Commits {
             .rounded(theme::ROW_RADIUS)
             .border_1()
             .border_color(if selected { theme.ring } else { transparent_black() })
+            .cursor_pointer()
             .hover(|d| d.bg(theme.list_hover))
             .child(div().text_size(theme::BODY).child(secret::line("commit", &message, cx)))
             .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).font_features(theme::numbers()).child(facts))

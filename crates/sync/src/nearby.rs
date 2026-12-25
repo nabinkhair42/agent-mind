@@ -53,7 +53,7 @@ pub(crate) struct Times {
     pub(crate) join: Duration,
 }
 
-const TIMES: Times = Times { visible: Duration::from_secs(10 * 60), person: Duration::from_secs(2 * 60), join: Duration::from_secs(75) };
+const TIMES: Times = Times { visible: Duration::from_secs(10 * 60), person: Duration::from_secs(2 * 60), join: Duration::from_secs(90) };
 
 /// What a person sees while looking for computers on the same network.
 #[derive(Debug, Default, Clone, PartialEq)]

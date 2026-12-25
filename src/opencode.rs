@@ -211,7 +211,9 @@ impl Database {
                                 if let Some(owner) = pass.owner() {
                                     put_worked(&tx, &owner, &at)?;
                                 }
-                                tool(ingester, &tx, &mut pass, part, &at)?
+                                if !ingester.only_notes {
+                                    tool(ingester, &tx, &mut pass, part, &at)?
+                                }
                             }
                             Some("reasoning") => {
                                 if let (Some((text, ms)), Some(owner)) = (thought(Agent::OpenCode, part), pass.owner())
@@ -242,7 +244,7 @@ impl Database {
             last_at = last_at.max(at);
         }
         drop(rows);
-        if !pass.subagent && (!last_at.is_empty() || first) {
+        if !pass.subagent && !ingester.only_notes && (!last_at.is_empty() || first) {
             let at = if last_at.is_empty() { iso(&tx, &Value::from(session.updated))? } else { last_at.clone() };
             let project = ingester.project(&tx, &pass.src.cwd)?;
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
@@ -263,6 +265,7 @@ impl Database {
         pass.src.used = Some(used);
         let changed = first || !last_at.is_empty() || tx.total_changes() > writes;
         pass.src.modified = session.updated;
+        pass.src.noted |= first;
         save_source(&tx, &key(&session.id), &pass.src)?;
         index_now(&tx)?;
         tx.commit()?;
@@ -458,6 +461,13 @@ mod tests {
         let steps = stretch(&store.conn, answer).unwrap().unwrap().steps().unwrap().unwrap();
         let seen: Vec<_> = steps.iter().map(|step| (step.kind, step.text.as_str(), step.more.as_str(), step.ms, step.failed)).collect();
         assert_eq!(seen, [(Kind::Thought, "Counting", "In cents.", Some(2000), false), (Kind::Ran, "cargo test", "left: 1049", Some(5000), true)]);
+
+        // A graph from before it noted these gets them when somebody opens the session.
+        store.conn.execute_batch("DELETE FROM thought; DELETE FROM worked; UPDATE source SET noted = 0").unwrap();
+        let old = crate::steps::unnoted(&store.conn, "session:ses_1").unwrap().unwrap();
+        assert!(old.read().unwrap().unwrap().save(&mut store).unwrap());
+        assert_eq!(column(&store, "SELECT title || ms || text FROM thought UNION ALL SELECT owner FROM worked"), ["Counting20001", "session:ses_1"]);
+        assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'message' ORDER BY id"), ["Count in cents", "One test fails."]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -153,12 +153,14 @@ impl Turn {
     }
 
     fn write(&mut self, id: String, what: What, text: String, more: bool, at: i64) {
+        // The end of a turn can come before the end of its last words, and a finished text can be said again.
+        let (runs, words) = (self.runs, what == What::Words);
+        let again = |part: &Part| !more && part.done.is_some() && !id.is_empty() && text.starts_with(&part.text);
+        if let Some(part) = self.parts.iter_mut().find(|part| words && part.what == What::Words && part.id == id && (!runs || again(part))) {
+            part.text = text;
+            return;
+        }
         if !self.runs {
-            // The end of a turn can come before the end of its last words.
-            if let Some(part) = self.parts.iter_mut().find(|part| part.id == id && part.what == What::Words && what == What::Words) {
-                part.text = text;
-                return;
-            }
             // It goes on by itself, or its beginning was missed.
             (self.runs, self.since) = (true, self.since.or(Some(at)));
         }
@@ -411,6 +413,8 @@ mod tests {
         turn.take(says("w", " three.", true), 14);
         turn.take(Did::Ends("w".into()), 14);
         assert_eq!((turn.said, turn.live(18).words), (1, vec!["There are three.".to_string()]));
+        turn.take(says("w", "There are three.", false), 18);
+        assert_eq!((turn.said, turn.live(18).words), (1, vec!["There are three.".to_string()]), "it is said again");
         assert!(turn.live(14 + KEPT).words.is_empty(), "by then the conversation has it, or never gets it");
         // The time in which it waits for the person is not its own.
         turn.take(uses("q", "AskUserQuestion", json!({})), 20);

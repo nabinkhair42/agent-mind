@@ -93,6 +93,7 @@ fn folders(root: &Path) -> Folders {
         opencode_state: at("state/opencode"),
         copilot: at("copilot"),
         gemini: at(".gemini"),
+        kiro: at("kiro"),
         vscode: at("config/Code"),
     }
 }
@@ -272,7 +273,7 @@ impl Runs {
         let to = folders(&member.home);
         command.env("PATH", format!("{}:/usr/bin:/bin", member.bin.display())).env("SHELL", member.bin.join("shell")).env("HOME", &member.home);
         command.env("AGENTMIND_HOME", to.data).env("CLAUDE_CONFIG_DIR", to.claude).env("CODEX_HOME", to.codex);
-        command.env("COPILOT_HOME", to.copilot).env("XDG_DATA_HOME", member.home.join("share"));
+        command.env("COPILOT_HOME", to.copilot).env("KIRO_HOME", to.kiro).env("XDG_DATA_HOME", member.home.join("share"));
         command.env("XDG_STATE_HOME", member.home.join("state")).env("XDG_CONFIG_HOME", member.home.join("config"));
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (ask, lines, say) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines(), self.say.clone());
