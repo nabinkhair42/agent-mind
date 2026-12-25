@@ -60,6 +60,9 @@ pub struct LiveSession {
     /// Why its follow-ups wait although it is free. An older AgentMind does not say.
     #[serde(default)]
     pub paused: Option<Paused>,
+    /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
+    #[serde(skip)]
+    pub joins: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -292,6 +292,12 @@ impl Agents {
         Ok(())
     }
 
+    pub fn send_now(&self, store: &Store, session: &str, id: i64) -> Res<()> {
+        messaging::send_now(store, bare(session), id)?;
+        self.wake();
+        Ok(())
+    }
+
     pub fn hold_followup(&self, store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
         messaging::hold(store, bare(session), id, held)?;
         if !held {
@@ -532,7 +538,7 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
 /// In the form that also travels between computers.
 fn shared(s: messaging::LiveSession) -> LiveSession {
     let (agent, blocked) = (s.agent.name().into(), s.blocked.map(|b| b.to_string()));
-    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None }
+    LiveSession { agent, session: s.session, busy: s.busy, started_at: s.started_at, needs_you: s.needs_you, can_send: s.can_send, blocked, paused: None, joins: s.joins }
 }
 
 fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {

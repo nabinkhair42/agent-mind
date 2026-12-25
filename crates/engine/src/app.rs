@@ -393,8 +393,11 @@ impl App {
 
     /// Sends one waiting follow-up into the running turn: the agent reads it after its present step, and nothing is cut
     /// off. When the turn has ended meanwhile it goes as a normal one. Either way it goes once.
-    pub fn send_now(&self, _session: &str, _id: i64) -> Reply<()> {
-        Err("AgentMind cannot send this now yet. It waits until the session is free.".into())
+    pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can send it now.".into());
+        }
+        self.agents.send_now(&self.graph()?.store(), session, id).map_err(text)
     }
 
     /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last

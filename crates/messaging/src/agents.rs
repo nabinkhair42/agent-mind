@@ -231,6 +231,7 @@ fn claude_session(row: &Value) -> Option<LiveSession> {
         needs_you: needs_you(row),
         can_send: false,
         blocked: Some(Blocked::InstallPlugin),
+        joins: false,
     })
 }
 
@@ -279,6 +280,7 @@ pub fn codex_sessions(home: &Path) -> Vec<LiveSession> {
                 needs_you: None,
                 can_send: terminal,
                 blocked: (!terminal).then_some(Blocked::TerminalOnly),
+                joins: false,
                 session: id,
             }
         })

@@ -58,6 +58,8 @@ pub struct LiveSession {
     pub can_send: bool,
     /// Why `can_send` is false. `to_string()` gives a sentence for the user.
     pub blocked: Option<Blocked>,
+    /// Its agent can take a follow-up into the turn that runs.
+    pub joins: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -471,6 +473,26 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
 
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
+/// Marks a follow-up that waits here to go into the running turn, before the others. When the turn has ended by the time
+/// it is delivered, it goes as a normal one. One that has left already is fine too: it never goes twice.
+pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT text, status, sender IS NULL AND computer IS NULL FROM follow_up WHERE id = ?1 AND session = ?2";
+    let row = store.conn.query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    let (text, status, mine): (String, String, bool) = row.ok_or("It was removed.")?;
+    if !mine {
+        return Err("Only what you wrote for a session on this computer can be sent now.".into());
+    }
+    if status.starts_with("failed") {
+        return Err("It was not delivered. Send it again first.".into());
+    }
+    if command(&text).is_some() {
+        return Err("A command is a turn of its own, so it cannot go into the running one.".into());
+    }
+    change(store, session, |db| db.execute("UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND status = 'waiting'", [id]))?;
+    Ok(())
+}
+
 /// Removes a follow-up that waits or failed, whoever wrote it.
 pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
@@ -533,12 +555,13 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL, computer, at,
-           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again
+           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now
          FROM follow_up {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;
-        let (given, there) = ((status == "given").then_some(Given::NotStarted), status == "there");
+        let now = if r.get::<_, Option<bool>>(9)? == Some(true) { Given::Now } else { Given::NotStarted };
+        let (given, there) = ((status == "given").then_some(now), status == "there");
         let sending = status == "sending" || given.is_some();
         let status = if sending || there { "waiting".into() } else { status };
         Ok(Queued { id: r.get(0)?, session: r.get(1)?, text: r.get(2)?, status, sending, given, theirs: r.get(4)?, computer: r.get(5)?, there, at: r.get(6)?, until: r.get(7)?, again: r.get(8)? })
@@ -603,10 +626,10 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         // After a stop, an open one keeps what it gets, and starts it only when the person wrote there.
         live.retain(|s| !turns::stopped(&store.conn, &s.session).unwrap_or(true));
     }
-    deliver_to(store, &live, |session, Claimed { key, text, .. }| match session.agent {
+    deliver_to(store, &live, |session, Claimed { key, text, now, .. }| match session.agent {
         Agent::Codex => agents::send(session, text),
-        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text),
-        Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text),
+        Agent::OpenCode => opencode::send(&homes.opencode, &session.session, key, text, *now),
+        Agent::Copilot => vscode::send(&homes.vscode, &session.session, key, text, *now, turns::went_on(&store.conn, &session.session)?),
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
 }
@@ -684,15 +707,22 @@ fn may_be(store: &Store, session: &str, agent: Agent) -> bool {
 fn deliver_to(store: &Store, live: &[LiveSession], send: impl Fn(&LiveSession, &Claimed) -> Res<()>) -> Res<usize> {
     let mut given = 0;
     for session in live.iter().filter(|s| s.agent != Agent::Claude && s.can_send) {
-        if !free(store, session)? {
-            continue;
-        }
-        let Some(followup) = claim(store, &session.session)? else { continue };
+        let next = match session.busy {
+            _ if free(store, session)? => claim(store, &session.session)?,
+            Some(true) if session.joins && session.needs_you.is_none() => claim_now(store, &session.session)?,
+            _ => None,
+        };
+        let Some(followup) = next else { continue };
         // A panic must not keep the follow-ups to other agents waiting.
         let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
         let status = match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".to_string(),
             Ok(()) => "given".into(),
+            // Nothing was sent. The person says when it goes on.
+            Err(e) if e.is::<vscode::Failed>() => {
+                change(store, &session.session, |db| turns::stops(db, &session.session, Why::Error))?;
+                "waiting".into()
+            }
             Err(e) => format!("failed: {e}"),
         };
         if result.as_ref().is_err_and(|e| e.is::<opencode::IdTaken>()) {
@@ -853,14 +883,17 @@ fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
 fn next() -> String {
     let paused = turns::PAUSED;
     format!(
-        "SELECT id FROM (SELECT id, held FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY coalesce(place, id) LIMIT 1)
+        "SELECT id FROM (SELECT id, held FROM follow_up WHERE session = ?1 AND status = 'waiting' ORDER BY now IS NULL, coalesce(place, id) LIMIT 1)
          WHERE coalesce(held, 0) <= unixepoch() AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})"
     )
 }
 
+/// The one that the person wants in the running turn.
+const NEXT_NOW: &str = "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND now = 1 ORDER BY coalesce(place, id) LIMIT 1";
+
 /// Whether the Claude Code mod in a session has something to do: one that can go, or one that it is sending.
 fn goes(db: &Connection, session: &str) -> rusqlite::Result<bool> {
-    let sql = format!("SELECT EXISTS ({}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')", next());
+    let sql = format!("SELECT EXISTS ({}) OR EXISTS ({NEXT_NOW}) OR EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'sending')", next());
     db.prepare_cached(&sql)?.query_row([session], |r| r.get(0))
 }
 
@@ -909,24 +942,31 @@ struct Claimed {
     sender: Option<String>,
     /// Tells an agent that it already has this message.
     key: String,
+    /// It goes into the running turn, and not behind it.
+    now: bool,
 }
 
 /// Takes the session's first waiting row, unless its queue is paused. One statement, so only one process can win it; a
 /// session whose agent has not started on the last one is skipped, so a later message never overtakes an earlier one.
 fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
-    Ok(store
-        .conn
-        .query_row(
-            &format!(
-                "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-                 WHERE id = ({}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('sending', 'given'))
-                 RETURNING id, text, sender, key",
-                next()
-            ),
-            [session],
-            |r| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)? }),
-        )
-        .optional()?)
+    let next = take(store, session, &next(), "'sending', 'given'")?;
+    // The turn that the person meant is over.
+    store.conn.execute("UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1", [session])?;
+    Ok(next.map(|next| Claimed { now: false, ..next }))
+}
+
+/// The same for a session that works: only one that `send_now` marked. It does not wait for the one that began the turn.
+fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
+    take(store, session, NEXT_NOW, "'sending'")
+}
+
+fn take(store: &Store, session: &str, next: &str, no_other: &str) -> Res<Option<Claimed>> {
+    let sql = format!(
+        "UPDATE follow_up SET status = 'sending', claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, sender, key"
+    );
+    let row = |r: &rusqlite::Row| Ok(Claimed { id: r.get(0)?, text: r.get(1)?, sender: r.get(2)?, key: r.get(3)?, now: true });
+    Ok(store.conn.query_row(&sql, [session], row).optional()?)
 }
 
 const UNSURE: &str = "Sending was interrupted, so this may have arrived. Check the session before you send it again.";
@@ -972,7 +1012,7 @@ pub(crate) mod tests {
     }
 
     fn live(session: &str, busy: Option<bool>) -> LiveSession {
-        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None }
+        LiveSession { agent: Agent::Codex, session: session.into(), cwd: String::new(), busy, started_at: None, needs_you: None, can_send: true, blocked: None, joins: false }
     }
 
     fn statuses(store: &Store, session: &str) -> Vec<String> {
@@ -1310,6 +1350,43 @@ pub(crate) mod tests {
         assert_eq!(next_for(&store, "ben").unwrap(), None);
         hold(&store, "@1/s", id, false).unwrap();
         assert!(next_for(&store, "ben").unwrap().is_some());
+    }
+
+    #[test]
+    fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
+        let mut store = memory();
+        let deliver = |store: &Store, busy, joins| {
+            let went = RefCell::new(None);
+            let send = |_: &LiveSession, followup: &Claimed| {
+                *went.borrow_mut() = Some((followup.id, followup.now));
+                Ok(())
+            };
+            deliver_to(store, &[LiveSession { agent: Agent::OpenCode, joins, ..live("a", Some(busy)) }], send).unwrap();
+            went.into_inner()
+        };
+        let given = |store: &Store| queued(store, "a").unwrap().iter().filter_map(|q| q.given).collect::<Vec<_>>();
+        let ids = ["one", "two", "three", "four"].map(|text| enqueue(&store, "a", text).unwrap());
+        assert_eq!(deliver(&store, true, true), None, "nobody asked for it");
+        assert_eq!(deliver(&store, false, true), Some((ids[0], false)));
+        send_now(&store, "a", ids[0]).unwrap(); // It has left already, and does not go twice.
+        send_now(&store, "a", ids[2]).unwrap();
+        assert_eq!(deliver(&store, true, false), None, "its agent cannot do that");
+        assert_eq!((deliver(&store, true, true), deliver(&store, true, true)), (Some((ids[2], true)), None));
+        assert_eq!(given(&store), [Given::NotStarted, Given::Now]);
+
+        // The turn ends before the last one is delivered. What the agent has it reads meanwhile.
+        send_now(&store, "a", ids[3]).unwrap();
+        ["one", "three"].iter().for_each(|text| arrive(&store, "a", text));
+        confirm(&store).unwrap();
+        assert_eq!((deliver(&store, false, true), given(&store)), (Some((ids[3], false)), vec![Given::NotStarted]));
+        assert_eq!(statuses(&store, "a"), ["sent", "waiting", "sent", "waiting"]);
+
+        store.update_team(&["sam".into()], &[]).unwrap();
+        let theirs = enqueue_from(&store, "a", &sam("Sam"), "hi").unwrap();
+        let command = enqueue_command(&store, "a", "/compact").unwrap();
+        for id in [theirs, command, 99] {
+            assert!(send_now(&store, "a", id).is_err());
+        }
     }
 
     #[test]

@@ -291,7 +291,7 @@ impl Graph {
                     was_open: false,
                     goes_on: false,
                     needs_app: false,
-                    joinable: false,
+                    joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
                 });
             }
@@ -726,9 +726,11 @@ mod tests {
                 can_send: true,
                 blocked: None,
                 paused: None,
+                joins: true,
             },
         )]);
         let sessions = graph.sessions(&live).unwrap();
+        assert!(!sessions[0].joinable, "it waits for the person");
         let got: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.project.as_str(), s.state, s.agent)).collect();
         assert_eq!(
             got,

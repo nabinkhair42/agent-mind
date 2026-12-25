@@ -83,6 +83,7 @@ pub fn sessions(state: &Path) -> Res<Vec<LiveSession>> {
                 needs_you,
                 can_send: true,
                 blocked: None,
+                joins: true,
             })
         })
         .collect();
@@ -123,15 +124,15 @@ fn run(server: &Server, session: &str, name: &str, args: &str) -> Res<()> {
     }
 }
 
-/// Queues a follow-up. `delivery: queue` is always set, because the default joins the running turn. OpenCode takes one
-/// message id only once, so the same `key` never arrives twice.
-pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
+/// Queues a follow-up, or with `now` has the running turn read it after its present step; without one, that begins a turn
+/// too. OpenCode takes one message id only once, so the same `key` never arrives twice.
+pub fn send(state: &Path, session: &str, key: &str, text: &str, now: bool) -> Res<()> {
     let server = server(state).ok_or("OpenCode's background server is not running on this computer.")?;
     // Here a command is a request of its own: in a prompt it would be plain text.
     if let Some((name, args)) = crate::command(text) {
         return run(&server, session, name, args);
     }
-    let body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": "queue" });
+    let body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
     let (status, answer) = server
         .request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))
         .map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."))?;
@@ -275,7 +276,7 @@ mod tests {
         let service = std::fs::read_to_string(dir.join("service.json")).unwrap();
         std::fs::write(dir.join("service.json"), service.replace("quokka-77", "wrong")).unwrap();
         assert!(sessions(&dir).is_err(), "a refused list is no list");
-        let error = send(&dir, "ses_a", "k", "hi").unwrap_err().to_string();
+        let error = send(&dir, "ses_a", "k", "hi", false).unwrap_err().to_string();
         assert!(error.contains("401") && !error.contains("wrong"), "{error}");
 
         std::fs::write(dir.join("service.json"), service).unwrap();
@@ -286,14 +287,16 @@ mod tests {
             ("ses_asks".into(), "/q".into(), Some(true), Some("It asked you a question.".into())),
             ("ses_busy".into(), "/b".into(), Some(true), None),
         ]);
-        send(&dir, "ses_a", "k1", "do this next").unwrap();
-        assert!(send(&dir, "ses_gone", "k2", "hi").unwrap_err().to_string().contains("does not know this session"));
+        send(&dir, "ses_a", "k0", "stop there", true).unwrap();
+        send(&dir, "ses_a", "k1", "do this next", false).unwrap();
+        assert!(send(&dir, "ses_gone", "k2", "hi", false).unwrap_err().to_string().contains("does not know this session"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         let requests = requests.lock().unwrap();
         let sent = requests.iter().rfind(|r| r.starts_with("POST /api/session/ses_a/prompt")).unwrap();
         let body: Value = serde_json::from_str(sent.splitn(4, ' ').nth(3).unwrap()).unwrap();
         assert_eq!(body, json!({ "id": "msg_k1", "text": "do this next", "delivery": "queue" }));
+        assert!(requests.iter().any(|r| r.contains("msg_k0") && r.contains(r#""delivery":"steer""#)));
         assert!(requests.iter().all(|r| !r.contains("quokka-77")), "the password is only in the header, never in a path");
     }
 
@@ -313,9 +316,9 @@ mod tests {
         });
         let command = |name: &str, about: &str| crate::Command { name: name.into(), about: about.into() };
         assert_eq!(commands(&dir, "ses_a").unwrap(), [command("review", "Look"), command("notes", "")]);
-        send(&dir, "ses_a", "k", "/review the cart").unwrap();
-        assert!(send(&dir, "ses_a", "k", "/gone").unwrap_err().to_string().contains("(404): Command not found"));
-        let lost = send(&dir, "ses_a", "k", "/lost").unwrap_err().to_string();
+        send(&dir, "ses_a", "k", "/review the cart", false).unwrap();
+        assert!(send(&dir, "ses_a", "k", "/gone", false).unwrap_err().to_string().contains("(404): Command not found"));
+        let lost = send(&dir, "ses_a", "k", "/lost", false).unwrap_err().to_string();
         assert!(lost.contains("may have arrived") && !lost.contains("twice"), "{lost}");
         std::fs::remove_dir_all(&dir).unwrap();
         let requests = requests.lock().unwrap();
