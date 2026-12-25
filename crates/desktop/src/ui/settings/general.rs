@@ -47,7 +47,6 @@ fn versions(shared: Shared, cx: &App) -> Div {
         _ if now.waiting().is_some() => {
             Some(parts::small(parts::main("restart", "Restart to update")).on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx)))
         }
-        _ if !now.can_look() => None,
         State::Checking => Some(look("Check for updates", true)),
         State::Loading(..) => Some(look("Update", true)),
         State::Found(new) if !new.by_hand() => {

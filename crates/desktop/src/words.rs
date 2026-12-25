@@ -456,15 +456,6 @@ pub fn count(n: usize, thing: &str) -> String {
     format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })
 }
 
-/// How many of the other computers can be reached now.
-pub fn team(all: usize, online: usize) -> String {
-    match (all, online) {
-        (0, _) => "No other computer is connected".into(),
-        (_, 0) => "No other computer is online".into(),
-        _ => format!("{} online", count(online, "other computer")),
-    }
-}
-
 /// "2 agents working". None when none does.
 pub fn agents_working(session: &Session) -> Option<String> {
     (session.agents_working > 0).then(|| format!("{} working", count(session.agents_working, "agent")))
