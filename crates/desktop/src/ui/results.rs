@@ -334,13 +334,13 @@ pub fn palette(search: &Entity<InputState>, results: &Entity<Results>, window: &
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use agentmind_desktop::graph::State;
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
 
-    fn session(id: &str, title: &str) -> Arc<Session> {
+    pub fn session(id: &str, title: &str) -> Arc<Session> {
         Arc::new(Session {
             id: id.into(),
             title: title.into(),

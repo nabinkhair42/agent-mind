@@ -9,7 +9,7 @@ use super::links::Rich;
 use super::marks::Marks;
 use super::parts::{self, Tone};
 use super::session_menu::{self, Asked};
-use super::transcript::{OpenFile, Transcript};
+use super::transcript::{Edited, OpenFile, Transcript};
 use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source, note};
 use crate::files_view::FilesView;
@@ -101,6 +101,8 @@ impl SessionView {
             cx.subscribe_in(&changes, window, Self::show_commits),
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
+            cx.subscribe(&transcript, |_, _, asked: &Asked, cx| cx.emit(asked.clone())),
+            cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&rich.files, window, Self::read_file),

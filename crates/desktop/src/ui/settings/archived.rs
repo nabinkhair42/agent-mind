@@ -107,7 +107,7 @@ impl Archived {
 
     fn unarchive(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((session, _)) = self.rows.get(ix) else { return };
-        cx.emit(Asked { id: session.id.clone(), what: What::Archive });
+        cx.emit(Asked { id: session.id.clone(), what: What::Archive, at: None });
         self.cursor = ix;
         // The button goes away with its row.
         self.focus.focus(window, cx);

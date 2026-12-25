@@ -406,7 +406,7 @@ impl Board {
         let (id, quiet) = (session.id.clone(), cx.theme().muted_foreground);
         let (name, _) = session_menu::face(What::HandOver, &id, &self.shared);
         let button = parts::quiet("hand-over", name).xsmall().h(px(20.)).px(theme::TIGHT).rounded(theme::MENU_ROW_RADIUS).text_color(quiet);
-        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver })));
+        let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked { id: id.clone(), what: What::HandOver, at: None })));
         // A click here is not one on the card.
         let button = div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(button);
         // Its words begin where those above them do. A line of its own, because a card has no room for both in one.

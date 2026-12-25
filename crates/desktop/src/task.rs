@@ -63,22 +63,29 @@ pub fn go_on_with(name: &str, held: &str, before: Option<&str>) -> String {
     if held.starts_with(&words(name)) { held.into() } else { format!("{} \n\n{held}", words(name)) }
 }
 
-/// The session that the next task goes on from. None for a plain task.
+/// A session, up to and with one of its messages by the agent's own id, or all of it.
+#[derive(Clone)]
+pub struct Source {
+    pub session: Arc<Session>,
+    pub at: Option<String>,
+}
+
+/// What the next task goes on from. None for a plain task.
 #[derive(Default)]
 pub struct Origin {
-    pub now: Option<Arc<Session>>,
+    pub now: Option<Source>,
     /// Chosen while a task starts, which keeps its own until that has ended.
-    pub next: Option<Arc<Session>>,
+    pub next: Option<Source>,
 }
 
 impl Origin {
     /// Says whether the page is about something else now.
-    pub fn choose(&mut self, session: Option<Arc<Session>>, starting: bool) -> bool {
+    pub fn choose(&mut self, from: Option<Source>, starting: bool) -> bool {
         if starting {
-            self.next = session;
+            self.next = from;
             return false;
         }
-        let was = std::mem::replace(&mut self.now, session);
+        let was = std::mem::replace(&mut self.now, from);
         was.is_some() || self.now.is_some()
     }
 
@@ -287,8 +294,8 @@ mod tests {
 
     #[test]
     fn a_fork_waits_for_the_task_that_starts_and_new_task_makes_it_plain() {
-        let fork = |id| Some(Arc::new(crate::kept::tests::session(id, 1, State::Ready)));
-        let id = |origin: &Origin| origin.now.as_ref().map(|s| s.id.clone());
+        let fork = |id| Some(Source { session: Arc::new(crate::kept::tests::session(id, 1, State::Ready)), at: None });
+        let id = |origin: &Origin| origin.now.as_ref().map(|from| from.session.id.clone());
         for runs in [true, false] {
             let mut origin = Origin::default();
             assert!(origin.choose(fork("a"), false));

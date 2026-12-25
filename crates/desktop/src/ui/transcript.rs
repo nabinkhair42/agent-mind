@@ -1,11 +1,17 @@
 //! The conversation of one session, newest message at the bottom.
 
+mod actions;
+
 use super::live::{Following, Picture};
 use super::files::{PictureRead, chip, in_line, leads, sent_pictures};
 use super::links::Rich;
 use super::preview::on_rest;
+use super::session_menu::Asked;
 use super::{Backend, OpenSession, Shared, icons, parts, secret};
 use crate::{changes_view, theme};
+pub use actions::Edited;
+use actions::EditBox;
+use agentmind_desktop::BODY;
 use agentmind_desktop::app::{Output, Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
@@ -61,6 +67,10 @@ pub struct Row {
     moment: SharedString,
     /// The message as it was read, so after the secret filter. This is what Copy gives.
     copy: Option<SharedString>,
+    /// The agent's own id of the message, by which a session is cut or copied there.
+    at: Option<String>,
+    /// All that the person sent, with the quotes below it. None when the graph has only the beginning.
+    asked: Option<SharedString>,
     /// The words that the person sent, to know them again.
     plain: Option<Arc<str>>,
     /// The time and length of the turn that ended with this message.
@@ -208,12 +218,22 @@ pub struct Transcript {
     texts: HashMap<(i64, usize), Ready>,
     /// New messages were announced while a page was being read.
     again: bool,
+    /// This session as it is now. None for a sub-agent.
+    now: Option<Arc<Session>>,
+    /// Why the person's messages cannot be edited now.
+    fixed: Option<&'static str>,
+    /// The key of the message with the box in its place.
+    editing: Option<(i64, Entity<EditBox>, Subscription)>,
+    /// The key of the answer whose menu is open.
+    menu: Option<i64>,
     _watch: [Subscription; 3],
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
 impl EventEmitter<OpenSession> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
+impl EventEmitter<Asked> for Transcript {}
+impl EventEmitter<Edited> for Transcript {}
 
 impl Transcript {
     /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
@@ -244,6 +264,10 @@ impl Transcript {
             lives: false,
             texts: HashMap::new(),
             again: false,
+            now: None,
+            fixed: None,
+            editing: None,
+            menu: None,
             _watch: [watch, files, pictures],
         }
     }
@@ -253,6 +277,7 @@ impl Transcript {
         (self.session, self.agent, self.lives) = (Some(session), agent, false);
         (self.rows, self.answer, self.again) = (Rc::default(), None, false);
         (self.older, self.newer) = (false, false);
+        (self.fixed, self.editing, self.menu) = (None, None, None);
         self.texts.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
         *self.drawn.borrow_mut() = Drawn::default();
@@ -360,13 +385,13 @@ impl Transcript {
         let (Some(session), backend) = (self.session.clone(), self.shared.backend.clone()) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let (engine, id) = (backend.clone(), session.clone());
-            let (page, theirs) = cx.background_spawn(async move {
-                let page = engine.messages(&id, place);
+            let (page, theirs, fixed) = cx.background_spawn(async move {
+                let (page, fixed) = (engine.messages(&id, place), engine.keeps_messages(&id));
                 let theirs = page.as_ref().ok().filter(|_| id.contains(":@")).cloned();
-                (page.map(rows), theirs)
+                (page.map(rows), theirs, fixed)
             }).await;
             let _ = this.update(cx, |this, cx| {
-                this.task = None;
+                (this.task, this.fixed) = (None, fixed);
                 if let Some(page) = theirs {
                     this.ask_there(session, page, cx);
                 }
@@ -720,6 +745,7 @@ fn rows(page: Page) -> Rows {
         // Not the quotes that AgentMind put below it.
         let copy = Some(if you { mention::sentence(words) } else { words }).filter(|words| !words.is_empty()).map(|words| words.to_string().into());
         let plain = you.then(|| plain(words));
+        let asked = Some(words).filter(|_| you && m.body.chars().count() <= BODY).map(|words| words.to_string().into());
         let body = if you { shown(words) } else { secret::markdown(&m.body).into() };
         let (files, commits) = (m.files.len(), m.commits.len());
         let worked = words::worked(m.after.filter(|_| !you), files, commits, m.worked).map(|label| (label, m.worked || files + commits > 0, false));
@@ -734,7 +760,7 @@ fn rows(page: Page) -> Rows {
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }
@@ -1159,6 +1185,9 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();
+    if let Some(edit) = this.edit_of(row) {
+        return div().w_full().flex().justify_center().child(div().w_full().max_w(theme::MEASURE).pb(below).child(edit)).into_any_element();
+    }
     let name = if row.you { lead.unwrap_or("You") } else { agent };
     let text = text_of(row, view, cx);
     let text = div().min_w_0().text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text);
@@ -1189,17 +1218,21 @@ fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'static str>),
     let ended = row.ended.clone().map(|ended| quiet(below - theme::COPY).child(dated("ended", ended)));
     let hidden = !window.last_input_was_keyboard();
     // One that is on its way has words about it there.
+    let seen = |always: bool, part: AnyElement| div().child(part).when(!always && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)));
+    let change = actions::pencil(row, view, cx).map(|button| seen(false, button.into_any_element()));
+    let more = copy.filter(|_| !row.you).and_then(|_| actions::more(row, view, cx));
+    let open = more.as_ref().is_some_and(|(_, open)| *open);
     let copy = copy.map(|text| {
         let name = if row.you { "Copy the message" } else { "Copy the answer" };
         let button = Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label(name);
-        div().child(button.when(row.you, |button| button.xsmall())).when((row.you || !last) && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)))
+        seen(!row.you && last || open, button.when(row.you, |button| button.xsmall()).into_any_element())
     });
     let (mine, copy) = if row.you { (copy, None) } else { (None, copy) };
     // The time keeps its place at the edge of the bubble when Copy comes beside it.
-    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).gap(theme::TIGHT).children(mine).child(dated("said-at", row.time.clone().into())));
+    let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| quiet(below - theme::AFTER_YOU).gap(theme::TIGHT).children(mine).children(change).child(dated("said-at", row.time.clone().into())));
     let copy = copy.map(|button| {
         // One quiet line in the free space below the answer. The icon stands below the first letter of the text.
-        h_flex().absolute().left(-theme::COPY_SIDE).bottom(below - theme::COPY).gap(theme::TIGHT).child(button)
+        h_flex().absolute().left(-theme::COPY_SIDE).bottom(below - theme::COPY).gap(theme::TIGHT).child(button).children(more.map(|(button, _)| seen(last || open, button)))
     });
     // Who speaks shows in the shape. Screen readers get it in words, with the time.
     let said = div().id("said").test_support().group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));
@@ -1261,6 +1294,7 @@ impl Render for Transcript {
         if matches!(self.answer, Some(Ok(()))) {
             self.fill(cx);
         }
+        self.now = self.shared.sessions.borrow().iter().find(|session| Some(&session.id) == self.session.as_ref()).cloned();
         self.prepare(cx);
         let (rows, view, agent, partial) = (self.rows.clone(), cx.entity(), self.agent, self.newer);
         // With only a part of the conversation, this is not its end.
@@ -1357,7 +1391,7 @@ mod tests {
         assert_eq!(drawn.look(&[], px(500.), false).now, Some(90));
     }
 
-    fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::graph::Message {
+    pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::graph::Message {
         agentmind_desktop::graph::Message {
             key,
             who: who.into(),
@@ -1372,7 +1406,7 @@ mod tests {
         }
     }
 
-    fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
+    pub(super) fn page(messages: Vec<agentmind_desktop::graph::Message>) -> Vec<Row> {
         rows(Page { messages, older: false, newer: false, today: "2026-01-31".into() }).0
     }
 
@@ -1512,7 +1546,7 @@ mod tests {
     }
 
     /// A made-up conversation that ends with a question, in a window that nobody sees.
-    fn window<'a>(name: &str, live: Live, cx: &'a mut TestAppContext) -> (Entity<Transcript>, &'a mut VisualTestContext) {
+    pub(super) fn window<'a>(name: &str, live: Live, cx: &'a mut TestAppContext) -> (Entity<Transcript>, &'a mut VisualTestContext) {
         let root = std::env::temp_dir().join(format!("agentmind-window-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let folders = agentmind_engine::Folders { data: root, ..Default::default() };

@@ -38,6 +38,8 @@ pub enum What {
 pub struct Asked {
     pub id: String,
     pub what: What,
+    /// The message up to and with which `What::Fork` copies it, by the agent's own id. None: all of it.
+    pub at: Option<String>,
 }
 
 /// The name and the icon, which say what a click does now.
@@ -61,7 +63,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
 }
 
 fn ask<T: EventEmitter<Asked>>(from: &Entity<T>, id: &str, what: What, cx: &mut App) {
-    from.update(cx, |_, cx| cx.emit(Asked { id: id.into(), what }));
+    from.update(cx, |_, cx| cx.emit(Asked { id: id.into(), what, at: None }));
 }
 
 pub fn menu<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Session, shared: &Shared, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
@@ -142,7 +144,7 @@ pub fn roomy(icon: Icon) -> Icon {
 }
 
 /// A row with its letter at the right, or why it is not possible now.
-fn row((name, icon): (&'static str, Icon), letter: &'static str, why: Option<&'static str>, color: Option<Hsla>) -> PopupMenuItem {
+pub fn row((name, icon): (&'static str, Icon), letter: &'static str, why: Option<&'static str>, color: Option<Hsla>) -> PopupMenuItem {
     let color = color.filter(|_| why.is_none());
     let icon = color.map_or(icon.clone(), |color| icon.text_color(color));
     let words = move |_: &mut Window, cx: &mut App| {

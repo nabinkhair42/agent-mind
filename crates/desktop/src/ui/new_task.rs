@@ -146,11 +146,11 @@ impl NewTask {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
-    /// Forks this session with the next task, or starts anew.
-    pub fn go_on_from(&mut self, session: Option<Arc<Session>>) {
+    /// Copies this session with the next task, or starts anew.
+    pub fn go_on_from(&mut self, from: Option<task::Source>) {
         self.over = None;
         // What the start of a plain task had to say stays readable for whoever comes back to it.
-        if self.from.choose(session, self.stage != Stage::Writing) {
+        if self.from.choose(from, self.stage != Stage::Writing) {
             self.told = None;
         }
     }
@@ -191,7 +191,7 @@ impl NewTask {
 
     /// What waits for the start that goes on now to end, for the line of the agent.
     pub fn next(&self) -> Option<&'static str> {
-        if self.over.is_some() { Some(" The session you continue comes next.") } else { self.from.next.as_ref().map(|_| " Your fork comes next.") }
+        if self.over.is_some() { Some(" The session you continue comes next.") } else { self.from.next.as_ref().map(|from| if from.at.is_some() { " Your branch comes next." } else { " Your fork comes next." }) }
     }
 
     /// Whether the text goes to a fork.
@@ -375,7 +375,7 @@ impl NewTask {
     }
 
     fn with(&self, cx: &App) -> Option<Agent> {
-        self.from.now.as_ref().map_or(Some(self.agent.read(cx).agent()), |session| session.agent)
+        self.from.now.as_ref().map_or(Some(self.agent.read(cx).agent()), |from| from.session.agent)
     }
 
     fn obstacle(&self, cx: &App) -> Option<String> {
@@ -401,9 +401,9 @@ impl NewTask {
         let text = self.chooser.read(cx).whole(cx);
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
         let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
-            (Some(session), ..) => {
-                let id = session.id.clone();
-                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
+            (Some(task::Source { session, at }), ..) => {
+                let (id, at) = (session.id.clone(), at.clone());
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
             }
             (None, Some(computer), Some(folder)) => {
                 let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
@@ -502,7 +502,7 @@ impl NewTask {
     }
 
     /// In place of the menus: the session that this one goes on from, and a way to start anew.
-    fn origin(&self, session: &Session, cx: &mut Context<Self>) -> Div {
+    fn origin(&self, task::Source { session, at }: &task::Source, cx: &mut Context<Self>) -> Div {
         let quiet = cx.theme().muted_foreground;
         let title = secret::line("from", &session.title, cx);
         h_flex()
@@ -512,7 +512,7 @@ impl NewTask {
             .gap(theme::CLOSE)
             .text_size(theme::BODY)
             .child(session_menu::face(What::Fork, &session.id, &self.shared).1.with_size(theme::SMALL_ICON).flex_none())
-            .child(div().flex_none().text_color(quiet).child("Fork of"))
+            .child(div().flex_none().text_color(quiet).child(if at.is_some() { "Branch of" } else { "Fork of" }))
             .child(div().flex_1().min_w_0().child(title))
             .child(
                 parts::icon("no-fork", IconName::Close, "Start a new task instead")
@@ -528,9 +528,9 @@ impl NewTask {
 
 impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let from = self.from.now.clone().map(|session| self.origin(&session, cx));
+        let from = self.from.now.clone().map(|from| self.origin(&from, cx));
         let target = match &self.from.now {
-            Some(session) => session.folder.as_ref().map(|folder| (HERE.to_string(), &session.project, folder.to_string_lossy().to_string())),
+            Some(task::Source { session, .. }) => session.folder.as_ref().map(|folder| (HERE.to_string(), &session.project, folder.to_string_lossy().to_string())),
             None => self.computer.read(cx).chosen(cx).cloned().zip(self.folder(cx)).map(|(computer, folder)| (computer, &folder.project, folder.path.clone())),
         };
         let target = target.map(|(computer, project, folder)| Target::Task { computer, project: words::project(project).into(), folder });

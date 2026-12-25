@@ -18,7 +18,7 @@ use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place};
 use agentmind_desktop::settings::look;
-use agentmind_desktop::task::STARTS;
+use agentmind_desktop::task::{STARTS, Source};
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -312,7 +312,7 @@ impl Shell {
         self.board.update(cx, |board, cx| board.show(sessions, project, today, cx));
     }
 
-    fn asked(&mut self, Asked { id, what }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
+    fn asked(&mut self, Asked { id, what, at }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(&project_pin("")) {
             self.shared.kept().pin(id);
             return self.sort(true, window, cx);
@@ -325,7 +325,7 @@ impl Shell {
             What::Remove => return self.remove_worktree(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
-                self.task.update(cx, |task, _| task.go_on_from(Some(named)));
+                self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));
                 return self.new_task(window, cx);
             }
             What::HandOver => {
@@ -360,7 +360,7 @@ impl Shell {
             return Toast::close(&key, window, cx);
         }
         let title = self.sessions.iter().find(|s| s.id == id).map_or(String::new(), |s| s.title.clone());
-        let (this, asked) = (cx.weak_entity(), Asked { id: id.into(), what: What::Archive });
+        let (this, asked) = (cx.weak_entity(), Asked { id: id.into(), what: What::Archive, at: None });
         let undo = move |window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 // It comes back by itself when its agent works again.
