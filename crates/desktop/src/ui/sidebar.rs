@@ -471,7 +471,7 @@ fn card(session: &Session, here: String, window: &Window, cx: &App) -> Div {
                 .px(px(14.))
                 .py(px(6.))
                 .border_t_1()
-                .border_color(theme.border)
+                .border_color(theme.sidebar_accent)
                 .text_color(quiet)
                 .child(fact(Icon::new(IconName::Folder), words::project(&session.project)))
                 .child(computer)
@@ -517,6 +517,21 @@ fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
         Column::Working => Some(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::MARK).color(theme::label(theme)).into_any_element()),
         _ => unread.then(|| session_menu::unread(cx).into_any_element()),
     }
+}
+
+/// A fine line above and below the rows, only where some are scrolled away. Painted after the list, which knows its place only then.
+fn edges(list: ListState) -> impl IntoElement {
+    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        let (above, all) = (-list.scroll_px_offset_for_scrollbar().y, list.max_offset_for_scrollbar().y);
+        let mut line = |y| window.paint_quad(fill(Bounds::new(point(area.left(), y), size(area.size.width, px(1.))), cx.theme().sidebar_accent));
+        if above > px(0.) {
+            line(area.top());
+        }
+        if all - above >= px(1.) {
+            line(area.bottom() - px(1.));
+        }
+    };
+    canvas(|_, _, _| (), paint).absolute().inset_0()
 }
 
 fn shortcut(key: &str) -> String {
@@ -596,6 +611,7 @@ impl Render for Sidebar {
                     .flex_1()
                     .min_h_0()
                     .child(rows)
+                    .child(edges(self.list.clone()))
                     .child(Scrollbar::vertical(&self.list)),
             )
             .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(window, cx)))

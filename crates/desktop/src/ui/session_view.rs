@@ -3,11 +3,11 @@
 use super::agents::Agents;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
-use super::icons::mark;
+use super::icons::{self, mark};
 use super::marks::Marks;
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, now, secret, still, window_buttons};
+use super::{Shared, ToggleChanges, folded, header, header_side, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::Detail;
@@ -269,8 +269,26 @@ impl SessionView {
 
     /// There is room for the conversation or for the changes, not for both.
     fn narrow(&self, window: &Window) -> bool {
-        let sidebar = if folded(&self.shared, window) { px(0.) } else { theme::SIDEBAR };
-        window.viewport_size().width - sidebar < theme::NARROW
+        self.page_width(window) < theme::NARROW
+    }
+
+    fn page_width(&self, window: &Window) -> Pixels {
+        window.viewport_size().width - if folded(&self.shared, window) { px(0.) } else { theme::SIDEBAR }
+    }
+
+    /// The state beside the title. Where the title needs the room, only the agent's icon, and the words under the pointer.
+    fn state(&self, window: &Window, cx: &App) -> AnyElement {
+        let (session, theme) = (&self.session, cx.theme());
+        let beside = self.changes_seen(window) && !self.narrow(window) && !self.whole;
+        let changes = px(if beside { self.shared.layout.get().changes_width } else { 0. });
+        let room = (self.page_width(window) - changes).max(theme::SMALLEST_CONVERSATION) - header_side(&self.shared, window, cx) - theme::NEAR;
+        let badge = h_flex().flex_none().gap(theme::CLOSE).px(px(7.)).py(px(2.)).rounded(px(6.)).bg(theme.muted).text_color(theme.muted_foreground);
+        if room >= theme::WITH_STATE {
+            return badge.child(mark(session.agent, cx)).child(words::state(session)).into_any_element();
+        }
+        let words = SharedString::from(format!("{} · {}", words::agent(session.agent).unwrap_or("Unknown agent"), words::state(session)));
+        let badge = badge.h(px(24.)).id("state").role(Role::Image).aria_label(words.clone());
+        badge.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)).child(icons::agent(session.agent).with_size(theme::MARK)).into_any_element()
     }
 
     fn changes_seen(&self, window: &Window) -> bool {
@@ -354,25 +372,13 @@ impl SessionView {
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let session = &self.session;
         let content = h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(10.))
             .text_size(theme::SMALL)
             .child(self.title(window, cx))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(theme::CLOSE)
-                    .px(px(7.))
-                    .py(px(2.))
-                    .rounded(px(6.))
-                    .bg(cx.theme().muted)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(mark(session.agent, cx))
-                    .child(words::state(session)),
-            )
+            .child(self.state(window, cx))
             .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(self.toggle(window, cx)))
             // The title is cut before the tabs are.
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE).flex_grow(1.).flex_shrink_0()));

@@ -3,7 +3,7 @@
 
 use crate::agents::{Agents, Folders};
 use crate::import::{self, Import};
-use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Place, Question, Session, State, SubAgent};
+use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Place, Question, Session, State, SubAgent};
 pub use agentmind::secrets::clean as hide;
 use crate::team::{Others, last_open_on};
 use agentmind::steps;
@@ -11,6 +11,7 @@ pub use agentmind::store::QUOTED;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
+use agentmind::turns;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
@@ -18,7 +19,7 @@ pub use agentmind_changes::{FileChange, Kind};
 use agentmind::models::is_id;
 pub use agentmind::models::{Choice, Model};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{AgentState, CLAUDE_NEEDED, Command, FollowUps, MAX_BYTES, RUNNING, unsure};
+pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, RUNNING, loads_alone, unsure};
 use agentmind_sync::{self as sync, Changed, Near, Network};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::HashMap;
@@ -67,18 +68,10 @@ pub struct Followup {
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
-    /// While it is `Way::Here`: the local time at which it is given up, as `2026-01-31 14:05`.
+    /// While it waits on this computer: the local time at which it is given up, as `2026-01-31 14:05`.
     pub until: Option<String>,
 }
 
-/// How far a follow-up got with an agent that took it. That ends when the agent's own record shows it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Given {
-    /// The agent has not started on it.
-    NotStarted,
-    /// It was sent into the running turn, and the agent has not read it.
-    Now,
-}
 
 /// How far a follow-up for another computer got.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -214,14 +207,19 @@ impl App {
 
     pub fn overview(&self) -> Reply<Overview> {
         let graph = self.graph()?;
+        let silent = self.agents.silent();
         let (live, near) = self.live()?;
         let mut sessions = graph.sessions(&live).map_err(text)?;
         let store = graph.store();
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         let mut queues = self.agents.queues(&store).map_err(text)?;
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
         for session in &mut sessions {
+            let theirs = live.get(&session.id).and_then(|open| open.paused.as_ref()).and_then(|p| Some((turns::Why::named(&p.why)?, p.until)));
+            let pause = paused.get(&session.id).map(|p| (p.why, p.until)).or(theirs);
+            session.paused = pause.map(|(why, until)| Paused::new(&store.conn, why, until)).transpose().map_err(text)?;
             session.agents_working = agents_working.get(&session.id).copied().unwrap_or(0);
             if let Some((computer, name)) = from_computer(&session.id).and_then(|n| computers.get(&n)) {
                 let link = near.iter().find(|near| near.peer.id == *computer).map(|near| &near.link);
@@ -241,6 +239,14 @@ impl App {
                     };
                 }
                 session.computer = Some(name.clone());
+            } else if session.state == State::Finished
+                && let Some(last) = session.agent.and_then(|agent| silent.get(agent.name()))
+            {
+                session.state = if last.is_some() { State::Unknown } else { State::Looking };
+                session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
+            } else if session.state == State::Finished && matches!(session.agent, Some(Agent::OpenCode | Agent::Copilot)) {
+                session.goes_on = messaging::starts_again(&store, session.id.trim_start_matches("session:")).map_err(text)?;
+                session.needs_app = session.goes_on && session.agent == Some(Agent::Copilot) && !self.agents.vscode_runs();
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
@@ -437,19 +443,36 @@ impl App {
 
     /// Sends one waiting follow-up into the running turn: the agent reads it after its present step, and nothing is cut
     /// off. When the turn has ended meanwhile it goes as a normal one. Either way it goes once.
-    pub fn send_now(&self, _session: &str, _id: i64) -> Reply<()> {
-        Err("AgentMind cannot send this now yet. It waits until the session is free.".into())
+    pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can send it now.".into());
+        }
+        self.agents.send_now(&self.graph()?.store(), session, id).map_err(text)
     }
 
     /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last
     /// call, so the window has to repeat it.
-    pub fn hold_followup(&self, _session: &str, _id: i64, _held: bool) -> Reply<()> {
-        Err("AgentMind cannot hold a follow-up yet. It can go out while you edit it.".into())
+    /// It fails when the follow-up has left already.
+    pub fn hold_followup(&self, session: &str, id: i64, held: bool) -> Reply<()> {
+        self.agents.hold_followup(&self.graph()?.store(), session, id, held).map_err(text)
     }
 
-    /// Lets the queue of a session go on that is `paused`.
-    pub fn go_on(&self, _session: &str) -> Reply<()> {
-        Err("AgentMind cannot continue these follow-ups yet. Write in the session itself.".into())
+    /// Lets the queue of a session go on that is `paused`. The first one goes when the session can take it. Two agents take
+    /// nothing after a stop, so it fails for their open sessions, and so it does for a teammate's.
+    pub fn go_on(&self, session: &str) -> Reply<()> {
+        if self.elsewhere(session)?.is_some() {
+            return Err("Only the person at that computer can continue these follow-ups.".into());
+        }
+        let (live, store) = (self.agents.live(), self.graph()?.store());
+        let paused = self.agents.paused(&store, &live).map_err(text)?;
+        if let Some((open, pause)) = live.get(session).zip(paused.get(session)).filter(|(_, pause)| pause.why == turns::Why::Stopped) {
+            let agent = Agent::named(&open.agent);
+            // Opened again since the stop, Claude Code takes them.
+            if agent == Some(Agent::Codex) || agent == Some(Agent::Claude) && open.started_at.is_none_or(|opened| opened <= pause.since) {
+                return Err("You stopped this session, so its agent takes nothing until you write in the session itself.".into());
+            }
+        }
+        self.agents.go_on(&store, session).map_err(text)
     }
 
     /// The files in a project's folder on a computer, for the list after `@`: paths relative to it, with `/`. `folder` is
@@ -565,6 +588,26 @@ impl App {
             AgentState::Failed(why) => AgentState::Failed(hide(&why)),
             state => state,
         }
+    }
+
+    /// Adds AgentMind's add-on to Claude Code, or switches it on. Only after the person's click, because it changes their
+    /// settings. `place` is as in `messaging::add_mod`. Returns when the open sessions have it, or after 15 seconds.
+    pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {
+        messaging::add_mod(place).map_err(|e| hide(&text(e)))?;
+        for _ in 0..10 {
+            self.agents.wake();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if !self.agents.live().values().any(|s| s.agent == Agent::Claude.name() && !s.can_send) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_claude_mod(&self) -> Reply<()> {
+        let done = messaging::remove_mod().map_err(|e| hide(&text(e)));
+        self.agents.wake();
+        done
     }
 
     /// The name teammates see for this computer.

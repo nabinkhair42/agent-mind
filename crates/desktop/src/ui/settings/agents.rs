@@ -5,11 +5,11 @@ use super::{Page, card, heading, quiet_button};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
-use agentmind_desktop::settings::{Standing, absent, install_command, standing};
-use agentmind_desktop::words;
+use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
+use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -20,9 +20,10 @@ pub struct Agents {
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
     found: [Option<AgentState>; 6],
-    /// Installs the mod, when this app came with it.
-    install: Option<String>,
     checking: bool,
+    /// The add-on is being added or removed, and why that did not work the last time.
+    changing: bool,
+    failed: Option<String>,
     _watch: Subscription,
 }
 
@@ -34,7 +35,7 @@ impl Agents {
                 this.check(cx);
             }
         });
-        let mut this = Self { shared, sessions, found: Default::default(), install: None, checking: false, _watch: watch };
+        let mut this = Self { shared, sessions, found: Default::default(), checking: false, changing: false, failed: None, _watch: watch };
         this.check(cx);
         this
     }
@@ -55,10 +56,7 @@ impl Agents {
             let backend = self.shared.backend.clone();
             cx.background_spawn(async move { backend.agent(agent) })
         });
-        let install = cx.background_spawn(async { std::env::current_exe().ok().and_then(|app| install_command(&app)) });
         cx.spawn(async move |this, cx| {
-            let install = install.await;
-            let _ = this.update(cx, |this, _| this.install = install);
             for (ix, answer) in ask.into_iter().enumerate() {
                 let answer = answer.await;
                 let _ = this.update(cx, |this, cx| {
@@ -74,8 +72,22 @@ impl Agents {
         .detach();
     }
 
+    fn change(&mut self, change: AddOn, cx: &mut Context<Self>) {
+        (self.changing, self.failed) = (true, None);
+        cx.notify();
+        let backend = self.shared.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { change_add_on(&backend, change) }).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.changing, this.failed) = (false, done.err());
+                this.check(cx);
+            });
+        })
+        .detach();
+    }
+
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
-        quiet_button(("again", ix), "Check again", cx).xsmall().px(theme::CLOSE).loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        quiet_button(("again", ix), "Check again", cx).small().loading(self.checking).on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
@@ -86,7 +98,7 @@ impl Agents {
         };
         let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
         let name = named(agent, cx).child(version);
-        let Standing { needs, line, step, command } = self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions, self.install.as_deref())).unwrap_or_default();
+        let Standing { needs, line, step, command, add_on } = self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| {
@@ -106,7 +118,14 @@ impl Agents {
         let state = h_flex().flex_none().gap(theme::NEAR).children(broken.then(|| self.again(ix, cx))).children(needs);
         let line = div().id(("agent", ix)).role(Role::Status).child(line);
         let step = step.map(|step| div().text_color(cx.theme().muted_foreground).child(step));
-        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(line).children(step).children(command);
+        let add_on = add_on.map(|change| {
+            let words = if self.changing { change.doing() } else { change.name() };
+            let button = quiet_button("add-on", words, cx).small().disabled(self.changing);
+            h_flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.change(change, cx))))
+        });
+        let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
+        let failed = failed.map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
+        let said = v_flex().py(theme::NEAR).gap(theme::CLOSE).child(line).children(step).children(command).children(failed).children(add_on);
         card(name, Some(state.into_any_element()), [said.into_any_element()], None, cx)
     }
 }

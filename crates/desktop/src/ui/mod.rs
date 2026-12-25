@@ -162,6 +162,11 @@ fn toggle_at(window: &Window, cx: &App) -> Pixels {
     if on_mac(window) { theme::TRAFFIC_LIGHTS_WIDTH } else { theme::CLOSE + shell::WINDOW_BUTTON * window_buttons(window, cx)[0].len() as f32 }
 }
 
+/// Where the content of a page's header starts.
+fn header_side(shared: &Shared, window: &Window, cx: &App) -> Pixels {
+    if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE }
+}
+
 /// Whether the Mac's three window buttons lie in the top left corner of the page.
 fn on_mac(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
@@ -169,7 +174,7 @@ fn on_mac(window: &Window) -> bool {
 
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.
 fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
-    let left = if folded(shared, window) { toggle_at(window, cx) + theme::TOGGLE + theme::CLOSE } else { theme::PAGE };
+    let left = header_side(shared, window, cx);
     // The kit would draw the left ones here, so then the right ones are drawn here too.
     let [at_left, at_right] = window_buttons(window, cx);
     let ours = (!at_left.is_empty()).then(|| h_flex().flex_none().children(at_right.into_iter().map(|button| shell::window_button(button, window, cx))));

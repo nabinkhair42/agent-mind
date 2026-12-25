@@ -124,8 +124,9 @@ impl Composer {
         let again = followup.failed.is_some().then(|| {
             small_button("again", "Send again", cx).disabled(self.is_busy()).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
         });
-        // Into the running turn. A teammate's always waits.
-        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && followup.from.is_none() && followup.to.is_none();
+        // Into the running turn. A teammate's always waits, and a command is a turn of its own.
+        let own = followup.from.is_none() && followup.to.is_none() && !followup.text.trim_start().starts_with('/');
+        let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && own;
         let join = joins.then(|| {
             let button = small_button("send-now", "Send now", cx).disabled(self.is_busy());
             let button = button.tooltip_with_action("The agent reads it after this step. For the text in the box:", &SendNow, Some("Prompt"));

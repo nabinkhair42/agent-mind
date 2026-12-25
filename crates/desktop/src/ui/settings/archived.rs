@@ -134,7 +134,7 @@ impl Archived {
             }
         };
         let last = ix + 1 >= self.rows.len();
-        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().border)).when(!last, |d| d.rounded_b(px(0.)));
+        let surface = panel::surface(cx).when(ix > 0, |d| d.rounded_t(px(0.)).border_t_1().border_color(cx.theme().sidebar_accent)).when(!last, |d| d.rounded_b(px(0.)));
         let tray = panel::tray(cx).w_full().pt_0().rounded_t(px(0.)).when(!last, |d| d.pb_0().rounded_b(px(0.)));
         column(tray.child(surface.child(row))).into_any_element()
     }
