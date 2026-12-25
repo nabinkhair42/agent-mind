@@ -145,7 +145,8 @@ impl Composer {
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
         // What can be chosen depends on whether it is open.
-        let ask = other || self.session.as_ref().is_some_and(|s| (s.state == State::Finished) != (session.state == State::Finished));
+        let failed = matches!(self.models, Some(Err(_)));
+        let ask = other || self.session.as_ref().is_some_and(|s| (s.state == State::Finished) != (session.state == State::Finished) || failed && (s.state != session.state || s.needs_app != session.needs_app));
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {

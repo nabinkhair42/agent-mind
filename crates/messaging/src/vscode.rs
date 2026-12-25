@@ -159,6 +159,7 @@ impl std::fmt::Display for Failed {
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
 /// `go_on` says that the person wants a failed turn repeated, which then goes first. A `choice` belongs to the message, and
 /// the editor changes the model of the chat with the turn that it begins.
+#[allow(clippy::too_many_arguments)]
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
     let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
     let attached: Vec<Value> = pictures.iter().map(|(mime, data)| json!({ "type": "embeddedResource", "label": "Picture", "displayKind": "image", "contentType": mime, "data": data })).collect();

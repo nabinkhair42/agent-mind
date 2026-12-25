@@ -1,4 +1,5 @@
 pub mod ingest;
+mod cursor;
 mod kiro;
 pub mod live;
 pub mod mcp;

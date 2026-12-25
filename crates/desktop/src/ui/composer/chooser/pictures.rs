@@ -33,8 +33,10 @@ pub enum Source {
 #[derive(Default)]
 pub(super) struct Pictures {
     held: Vec<Held>,
-    /// So many times something is being copied.
-    adding: usize,
+    /// The box of each session that something is being copied for, and None for a new task.
+    adding: Vec<Option<String>>,
+    /// So many times the text tells a change that nobody typed.
+    pub(super) untyped: usize,
     note: Option<SharedString>,
     quiet: Option<Task<()>>,
 }
@@ -79,7 +81,7 @@ impl Chooser {
 
     /// Something is still being copied, and would be missing.
     pub fn adding(&self) -> bool {
-        self.pictures.adding > 0
+        self.pictures.adding.contains(&self.session())
     }
 
     /// Why something was not added a moment ago.
@@ -100,7 +102,8 @@ impl Chooser {
     }
 
     /// The page of the box saves the draft and draws itself anew, as after typing.
-    fn changed(&self, cx: &mut Context<Self>) {
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.pictures.untyped += 1;
         self.text.update(cx, |_, cx| cx.emit(InputEvent::Change));
         cx.notify();
     }
@@ -175,7 +178,7 @@ impl Chooser {
             None => None,
         };
         let (backend, to) = (self.shared.backend.clone(), self.session());
-        self.pictures.adding += 1;
+        self.pictures.adding.push(to.clone());
         cx.spawn_in(window, async move |this, cx| {
             let added = cx.background_spawn(async move { sources.into_iter().map(|source| add(&backend, source, folder.as_deref().map(Path::new))).collect::<Vec<_>>() }).await;
             let _ = this.update_in(cx, |this, window, cx| this.added(added, to, window, cx));
@@ -184,7 +187,9 @@ impl Chooser {
     }
 
     fn added(&mut self, added: Vec<Result<Added, String>>, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.pictures.adding -= 1;
+        if let Some(ix) = self.pictures.adding.iter().position(|of| *of == to) {
+            self.pictures.adding.remove(ix);
+        }
         let (mut held, mut files, mut why) = (Vec::new(), Vec::new(), None);
         for one in added {
             match one {
@@ -196,9 +201,9 @@ impl Chooser {
         let names: Vec<String> = files.iter().map(|path| mention::mention(path)).collect();
         self.shared.drafts().named.extend(names.iter().cloned().zip(files.into_iter().map(Named::File)));
         if let Some(to) = to.filter(|to| self.session().as_ref() != Some(to)) {
-            // Another session is in the box now, so they wait in the draft of theirs.
+            // Another session is in the box now, so they wait in the box of theirs.
             let paths: Vec<String> = held.into_iter().map(|held| held.path).collect();
-            self.shared.drafts().give_back(&to, &with(&names.join(" "), &paths));
+            self.shared.drafts().add_later(&to, &with(&names.join(" "), &paths));
             return self.shared.save_drafts(cx);
         }
         let room = MOST.saturating_sub(self.pictures.held.len());

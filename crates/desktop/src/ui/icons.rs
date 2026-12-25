@@ -75,6 +75,7 @@ pub fn agent(agent: Option<Agent>) -> Icon {
         Some(Agent::Copilot) => Icon::empty().path("agents/githubcopilot.svg"),
         Some(Agent::Antigravity) => Icon::empty().path("agents/antigravity.svg"),
         Some(Agent::Kiro) => Icon::empty().path("agents/kiro.svg"),
+        Some(Agent::Cursor) => Icon::empty().path("agents/cursor.svg"),
         None => Icon::new(IconName::SquareTerminal),
     }
 }

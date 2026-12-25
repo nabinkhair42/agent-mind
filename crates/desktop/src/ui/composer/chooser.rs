@@ -185,7 +185,9 @@ impl Chooser {
             cx.subscribe_in(text, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
                     this.looks = looks::color(&this.text, cx);
-                    this.follow(true, cx)
+                    let typed = this.pictures.untyped == 0;
+                    this.pictures.untyped = this.pictures.untyped.saturating_sub(1);
+                    this.follow(typed, cx)
                 }
                 InputEvent::Blur => drop(this.close(cx)),
                 _ => {}

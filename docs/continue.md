@@ -4,13 +4,16 @@ Everything needed to carry on is in this repository, so a new person or a new ag
 
 ## Read first
 
-1. [Product](product.md): what AgentMind is, and what exists.
-2. [Glossary](../GLOSSARY.md): the words to use.
-3. [How it is built](architecture.md) and the [decisions](adr/).
-4. [Working with the agents](agents.md), before touching the reader or follow-ups.
-5. [The rules for changing code](../AGENTS.md).
+1. [Vision](vision.md): what the owner wants it to be. Check every plan against it.
+2. [Product](product.md): what AgentMind is, and what exists.
+3. [Glossary](../GLOSSARY.md): the words to use.
+4. [How it is built](architecture.md) and the [decisions](adr/).
+5. [Working with the agents](agents.md), before touching the reader or follow-ups.
+6. [The rules for changing code](../AGENTS.md).
 
-Then read the [to-do list](../.scratch/first-release/todo.md): what is in work, on which branch, what waits for the owner, and how work gets into `main`. Keep it true with every merge.
+The to-do list and the issues are notes in `.scratch/`. They are not in git: they stay on the owner's Mac, so take that folder along when you work on another computer.
+
+With them, read the to-do list (`.scratch/first-release/todo.md`): what is in work, on which branch, what waits for the owner, and how work gets into `main`. Keep it true with every merge.
 
 Then open `.scratch/first-release/issues/` and take the lowest issue that is ready. An issue marked `claimed` may have been left behind: run `git status` and look at the branches to see how far it came.
 
@@ -37,7 +40,7 @@ Then open `.scratch/first-release/issues/` and take the lowest issue that is rea
 
 ## Joining the parts
 
-Several parts are often written at the same time, each on a branch of its own. The [to-do list](../.scratch/first-release/todo.md) names each branch, how far it is, and how it gets into `main`; the session that keeps that list also talks with the owner. Issue 06 joined the first parts.
+Several parts are often written at the same time, each on a branch of its own. The to-do list names each branch, how far it is, and how it gets into `main`; the session that keeps that list also talks with the owner. Issue 06 joined the first parts.
 
 1. **Try a team on two real computers**, also through a relay (issue 05). [The first test](first-team-test.md) is ready for a Mac and a Windows PC.
 2. **Run all tests together**, then apply one formatting style in a commit of its own.

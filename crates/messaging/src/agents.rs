@@ -79,6 +79,11 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
     let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
+        #[cfg(unix)]
+        if matches!(last.take(), Some((_, AgentState::NotFound))) {
+            // It may have been installed since, into a folder that the shell only names now.
+            SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(at, _)| at.elapsed() > KEPT);
+        }
         *last = None;
         let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
         *last = Some((Instant::now(), state));
@@ -90,8 +95,8 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
-    if matches!(agent, Agent::Antigravity | Agent::Kiro) {
-        // Nothing says how to ask Antigravity for its version, `kiro` opens an editor, and their sessions are only read.
+    if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor) {
+        // Nothing says how to ask Antigravity for its version, `kiro` and `cursor` open an editor, and their sessions are only read.
         return Ok(AgentState::NotFound);
     }
     let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
@@ -562,10 +567,13 @@ pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     })
 }
 
+/// The PATH of the user's shell, and when it was asked.
+#[cfg(unix)]
+static SHELL_PATH: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
 /// An app opened from the Dock or a launcher does not get the PATH from the user's shell, so ask the shell.
 #[cfg(unix)]
 fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
-    static SHELL_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let mut command = Command::new(program);
     setup(&mut command)?;
     // Its own group, so stopping AgentMind from a terminal stops neither a task nor a message on its way.
@@ -574,18 +582,23 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,
     }
-    if SHELL_PATH.get().is_none() {
+    let known = || SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, path)| path.clone());
+    let path = if let Some(path) = known() {
+        path
+    } else {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         // A shell that hangs is asked again next time; any other answer is kept.
         match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
             Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
             out => {
                 let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
-                let _ = SHELL_PATH.set(path.unwrap_or_default());
+                let path = path.unwrap_or_default();
+                *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.clone()));
+                path
             }
         }
-    }
-    command.env("PATH", SHELL_PATH.get().unwrap()).spawn()
+    };
+    command.env("PATH", path).spawn()
 }
 
 /// npm installs an agent as a `.cmd` file. That goes through cmd.exe, which refuses line breaks, cuts long text and

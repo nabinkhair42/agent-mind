@@ -94,6 +94,8 @@ fn folders(root: &Path) -> Folders {
         copilot: at("copilot"),
         gemini: at(".gemini"),
         kiro: at("kiro"),
+        cursor: at(".cursor"),
+        cursor_editor: at("config/Cursor/User/globalStorage/state.vscdb"),
         vscode: at("config/Code"),
     }
 }

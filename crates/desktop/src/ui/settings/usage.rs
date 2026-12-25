@@ -68,7 +68,7 @@ impl Usage {
             let cached = (sum.total.cached > 0).then(|| format!("{} from the cache", words::tokens(sum.total.cached)));
             row(("time", ix), div().child(*name), cached.unwrap_or_default(), &sum.total, cx)
         });
-        let foot = "Counted from what the agents write down. AgentMind cannot read it for Antigravity and Kiro.";
+        let foot = "Counted from what the agents write down. AgentMind cannot read it for Antigravity, Kiro and Cursor.";
         let tokens = card("Tokens", state, times, Some(foot), cx);
 
         let (sum, chosen) = (&all[self.chosen], self.chosen);

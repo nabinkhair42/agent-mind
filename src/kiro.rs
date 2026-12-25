@@ -19,7 +19,7 @@ const HELPERS: &str = "sub-executions";
 const CLI: &str = "cli";
 
 /// The name of a file, or of the folder `n` above it.
-fn name(path: &Path, n: usize) -> String {
+pub(crate) fn name(path: &Path, n: usize) -> String {
     path.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()
 }
 
@@ -67,6 +67,7 @@ pub(crate) fn header(path: &Path) -> PathBuf {
 }
 
 /// What the file beside a transcript says, and the times it stands in for: version 2 only notes when a prompt was sent.
+/// Cursor's transcripts lack the same, see `crate::cursor`.
 pub(crate) struct Beside {
     /// When the last message was said.
     pub said: String,
@@ -76,7 +77,9 @@ pub(crate) struct Beside {
     /// When each turn of version 2 ended.
     ends: Vec<String>,
     /// When the transcript last changed.
-    changed: String,
+    pub changed: String,
+    /// Up to when a command can have made its commits, where that is not the time of the row that shows its end.
+    pub until: Option<String>,
 }
 
 impl Beside {
@@ -84,6 +87,10 @@ impl Beside {
     pub fn read(tx: &Transaction, path: &Path, modified: i64, pass: &mut Pass) -> Result<Self> {
         // It is written anew each time, so it can be caught half written. Then what is known stays.
         let about: Value = std::fs::read(header(path)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        Self::of(tx, &about, modified, pass)
+    }
+
+    pub fn of(tx: &Transaction, about: &Value, modified: i64, pass: &mut Pass) -> Result<Self> {
         let title = clean(about["title"].as_str().unwrap_or_default());
         if let Some(line) = title.lines().map(str::trim).find(|line| !line.is_empty()) {
             pass.src.title = clip(line, 80);
@@ -100,10 +107,11 @@ impl Beside {
         };
         Ok(Self {
             said,
-            created: about["createdAt"].as_str().or(about["created_at"].as_str()).unwrap_or_default().into(),
-            updated: about["updated_at"].as_str().unwrap_or_default().into(),
+            created: iso(tx, about.get("createdAt").unwrap_or(&about["created_at"]))?,
+            updated: iso(tx, &about["updated_at"])?,
             ends: turns.as_array().into_iter().flatten().map(|turn| iso(tx, &turn["end_timestamp"])).collect::<Result<_>>()?,
             changed: iso(tx, &Value::from(modified / 1_000_000))?,
+            until: None,
         })
     }
 

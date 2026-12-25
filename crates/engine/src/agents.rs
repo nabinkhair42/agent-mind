@@ -49,6 +49,9 @@ pub struct Folders {
     /// Google's folder, where Antigravity keeps its conversations.
     pub gemini: PathBuf,
     pub kiro: PathBuf,
+    pub cursor: PathBuf,
+    /// The database of Cursor's editor.
+    pub cursor_editor: PathBuf,
     /// VS Code's user data folder.
     pub vscode: PathBuf,
 }
@@ -65,10 +68,10 @@ impl Folders {
         };
         // shortcut: OpenCode on Windows is assumed to use the same folders as on Linux, check on a Windows PC.
         let xdg = |var: &str, default: &str| folder(var, default).map(|path| path.join("opencode"));
-        let vscode = match std::env::consts::OS {
-            "macos" => home.join("Library").join("Application Support").join("Code"),
-            "windows" => folder("APPDATA", r"AppData\Roaming")?.join("Code"),
-            _ => folder("XDG_CONFIG_HOME", ".config")?.join("Code"),
+        let editors = match std::env::consts::OS {
+            "macos" => home.join("Library").join("Application Support"),
+            "windows" => folder("APPDATA", r"AppData\Roaming")?,
+            _ => folder("XDG_CONFIG_HOME", ".config")?,
         };
         let found = Self {
             data: folder("AGENTMIND_HOME", ".agentmind")?,
@@ -79,7 +82,9 @@ impl Folders {
             copilot: folder("COPILOT_HOME", ".copilot")?,
             gemini: home.join(".gemini"),
             kiro: folder("KIRO_HOME", ".kiro")?,
-            vscode,
+            cursor: home.join(".cursor"),
+            cursor_editor: editors.join("Cursor").join("User").join("globalStorage").join("state.vscdb"),
+            vscode: editors.join("Code"),
         };
         create_private(&found.data)?;
         std::fs::create_dir_all(found.data.join("claude"))?; // The Claude Code mod writes here before the first follow-up.
@@ -94,7 +99,14 @@ impl Folders {
             (Agent::Copilot, &self.copilot),
             (Agent::Antigravity, &self.gemini),
             (Agent::Kiro, &self.kiro),
+            (Agent::Cursor, &self.cursor),
         ])
+    }
+
+    pub fn reader(&self) -> Ingester {
+        let mut reader = Ingester::new();
+        reader.cursor = self.cursor_editor.clone();
+        reader
     }
 
     pub fn homes(&self) -> messaging::Homes {
@@ -440,10 +452,10 @@ enum Source<'a> {
 /// `worked` hears which agents did something.
 fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let mut store = Store::open(&folders.graph())?;
-    let (mut ingester, mut new) = (Ingester::new(), HashSet::new());
+    let (mut ingester, mut new) = (folders.reader(), HashSet::new());
     if let Err(e) = safely(|| ingester.move_quiet(&mut store)) {
         eprintln!("agentmind: sessions stay under the old names of their projects until the next start: {e}");
-        ingester = Ingester::new();
+        ingester = folders.reader();
     }
     let (mut ask_opencode, mut seen) = (Instant::now(), messaging::signs(&folders.data));
     let mut uncounted = true;
@@ -452,7 +464,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
         if held(&agents.reading).asked {
             let before = import::sessions(&store.conn)?;
             import::forget_looks(&store.conn)?;
-            ingester = Ingester::new(); // It remembers the same in memory.
+            ingester = folders.reader(); // It remembers the same in memory.
             ask_opencode = last;
             let mut reading = held(&agents.reading);
             (reading.asked, reading.before) = (false, Some(before));
@@ -521,7 +533,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
                 })
             });
             if done.is_err() {
-                ingester = Ingester::new(); // It may be left half changed by the panic.
+                ingester = folders.reader(); // It may be left half changed by the panic.
             }
             match done.and_then(|done| done) {
                 Ok(some) => {
@@ -767,7 +779,7 @@ mod tests {
         let all = || import::agents(&store.conn).unwrap();
         let kept = || store.conn.query_row("SELECT (SELECT count(*) FROM node), (SELECT count(*) FROM edge)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
         let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
-        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false)]);
+        assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false), (0, false)]);
 
         // One look at which nothing is new, after which the reader knows the files from memory.
         agents.wake();
@@ -782,7 +794,7 @@ mod tests {
         assert_eq!((second.found, second.unread, kept()), (Some(0), first.unread, before));
         let size = "SELECT size FROM source WHERE path LIKE '%a.jsonl'";
         assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
-        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None)]);
+        assert_eq!(all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(), [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None), (0, None)]);
 
         std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();
         std::fs::write(project.join("d.jsonl"), said("Remove the cart")).unwrap();
