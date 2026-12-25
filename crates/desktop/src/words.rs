@@ -2,6 +2,7 @@
 
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, shown_path, unsure};
 use crate::board::Column;
+use crate::worktrees::Left;
 use crate::graph::{Agent, Doing, Ended, Kind, Paused, Rights, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
@@ -54,6 +55,29 @@ pub fn worktree(session: &Session) -> Option<String> {
         Some(branch) => format!("Worktree on {branch}"),
         None => "Worktree without a branch".into(),
     })
+}
+
+/// The name of a branch, from its full name in git.
+pub fn branch(name: &str) -> String {
+    let short = ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| name.strip_prefix(kind));
+    if name == "HEAD" { "This commit".into() } else { shown_path(short.unwrap_or(name)) }
+}
+
+/// What the person should know before a worktree goes.
+pub fn removing(left: &Left) -> String {
+    let files = (left.files > 0).then(|| {
+        let (are, they) = if left.files == 1 { ("is", "it") } else { ("are", "they") };
+        format!("{} in it {are} not committed, and {they} will be lost. ", count(left.files, "file"))
+    });
+    let commits = (left.commits > 0).then(|| {
+        let (are, they) = if left.commits == 1 { ("is", "It") } else { ("are", "They") };
+        match &left.branch {
+            Some(branch) => format!("{} {are} on no other branch. {they} will stay on {branch}. ", count(left.commits, "commit")),
+            None => format!("{} {are} on no branch, and will be lost. ", count(left.commits, "commit")),
+        }
+    });
+    let kept = (files.is_none() && commits.is_none()).then(|| "All work in it is committed and on another branch. ".to_string());
+    format!("{}This deletes its folder, with the files that git ignores. The session stays.", [files, commits, kept].into_iter().flatten().collect::<String>())
 }
 
 /// Who worked on it and where, as far as that is known and worth saying.
@@ -615,6 +639,15 @@ pub fn clock(at: &str, today: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_loses_work_with_a_worktree_unasked() {
+        let words = |files, commits, branch: Option<&str>| removing(&Left { files, commits, branch: branch.map(String::from) });
+        let after = "This deletes its folder, with the files that git ignores. The session stays.";
+        assert_eq!(words(0, 0, Some("me/a")), format!("All work in it is committed and on another branch. {after}"));
+        assert_eq!(words(1, 2, Some("me/a")), format!("1 file in it is not committed, and it will be lost. 2 commits are on no other branch. They will stay on me/a. {after}"));
+        assert_eq!(words(0, 1, None), format!("1 commit is on no branch, and will be lost. {after}"));
+    }
 
     #[test]
     fn a_refusal_reads_as_sentences() {

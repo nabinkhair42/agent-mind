@@ -13,13 +13,23 @@ use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The key of an unsent task among the drafts. No session has it.
 const DRAFT: &str = "new-task";
+
+/// The choices of where to work.
+const FOLDER: &str = "folder";
+const WORKTREE: &str = "worktree";
+
+const WHAT: &str = "A copy of the project with a branch of its own, so the agent does not work in your files. Your changes that are not committed come along when it begins at the branch you are on.";
+
+/// How long the branches of a project are taken to be the same.
+const SAME: Duration = Duration::from_secs(10);
 
 /// How long to wait for the first words of a session that has started. Another computer sends them a little later.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -45,6 +55,13 @@ pub struct NewTask {
     folders: Option<Reply<Vec<Folder>>>,
     project: Entity<Picker>,
     reading: Task<()>,
+    /// Whether the task runs in the project's folder or in a new worktree.
+    place: Entity<Picker>,
+    /// The branch that a new worktree begins on.
+    start: Entity<Picker>,
+    /// The project whose branches were read last, and when. There are none for one without git.
+    branches: Option<(String, Instant, Vec<String>)>,
+    looking: Task<()>,
     agent: Entity<AgentMenu>,
     /// The session that the task goes on from, as a copy. Its folder and its agent take the place of the menus.
     from: task::Origin,
@@ -65,6 +82,10 @@ impl NewTask {
         let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
         let computer = cx.new(|cx| Picker::new("Computer", None, Vec::new(), None, window, cx));
         let project = cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx));
+        let places = [(FOLDER, "This folder", IconName::Folder.into()), (WORKTREE, "New worktree", Icon::new(assets::IconName::FolderGit2))];
+        let places = places.map(|(id, name, icon)| Choice { id: id.into(), name: name.into(), note: None, icon, disabled: false });
+        let place = cx.new(|cx| Picker::new("Work in", None, places.to_vec(), Some(FOLDER.into()), window, cx));
+        let start = cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx));
         let draft = shared.drafts().text(DRAFT).to_string();
         let text = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
@@ -97,11 +118,13 @@ impl NewTask {
                 this.chose(window, cx);
             }),
             cx.subscribe_in(&project, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
+            cx.subscribe_in(&place, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
+            cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&agent, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
-        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
+        Self { shared, computers: Vec::new(), computer, folders: None, project, reading, place, start, branches: None, looking: Task::ready(()), agent, from: task::Origin::default(), text, chooser, stage: Stage::Writing, told: None, ringed: false, _watch: watch }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -132,6 +155,8 @@ impl NewTask {
             }
         }
         let keep = last.clone();
+        drop(last);
+        self.read_branches(cx);
         cx.background_spawn(async move { keep.save() }).detach();
         // Later, because the menu takes the cursor first when it closes.
         cx.defer_in(window, |this, window, cx| this.focus(window, cx));
@@ -174,7 +199,7 @@ impl NewTask {
             let folders = cx.background_spawn(async move { backend.folders(&asked) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.folders.as_ref() == Some(&folders) {
-                    return;
+                    return this.read_branches(cx);
                 }
                 let found = folders.as_deref().unwrap_or_default();
                 let name = |f: &Folder| words::project(&f.project).to_string();
@@ -188,9 +213,56 @@ impl NewTask {
                 let chosen = task::recall(found, last.as_ref()).map(|f| f.path.clone());
                 this.project.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
                 this.folders = Some(folders);
+                this.read_branches(cx);
                 cx.notify();
             });
         });
+    }
+
+    /// Asks git which branches the chosen project has, when it is on this computer.
+    fn read_branches(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder(cx).filter(|_| self.computer.read(cx).chosen(cx).is_some_and(|id| id == HERE)).map(|f| f.path.clone());
+        let Some(folder) = folder else {
+            (self.branches, self.looking) = (None, Task::ready(()));
+            return;
+        };
+        let same = self.branches.as_ref().filter(|(of, ..)| *of == folder);
+        if same.is_some_and(|(_, at, _)| at.elapsed() < SAME) {
+            return;
+        }
+        if same.is_none() {
+            self.branches = None;
+        }
+        let backend = self.shared.backend.clone();
+        self.looking = cx.spawn(async move |this, cx| {
+            let asked = folder.clone();
+            let found = cx.background_spawn(async move { backend.starts(&asked) }).await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                let again = this.branches.as_ref().is_some_and(|(of, ..)| *of == folder);
+                let kept = this.start.read(cx).chosen(cx).filter(|name| again && found.contains(name)).cloned();
+                let row = |(ix, name): (usize, &String)| Choice {
+                    id: name.clone(),
+                    name: words::branch(name).into(),
+                    note: (ix == 0).then(|| "checked out".into()),
+                    icon: Icon::new(assets::IconName::GitBranch),
+                    disabled: false,
+                };
+                let (rows, chosen) = (found.iter().enumerate().map(row).collect(), kept.or_else(|| found.first().cloned()));
+                this.start.update(cx, |menu, cx| menu.offer(rows, chosen, cx));
+                this.branches = Some((folder, Instant::now(), found));
+                cx.notify();
+            });
+        });
+    }
+
+    /// The branch that the task's own worktree begins on. None when it runs in the project's folder.
+    fn starts_at<'a>(&self, cx: &'a App) -> Option<&'a String> {
+        let apart = self.place.read(cx).chosen(cx).is_some_and(|place| place == WORKTREE) && self.has_branches();
+        self.start.read(cx).chosen(cx).filter(|_| apart)
+    }
+
+    fn has_branches(&self) -> bool {
+        self.branches.as_ref().is_some_and(|(_, _, found)| !found.is_empty())
     }
 
     fn folder(&self, cx: &App) -> Option<&Folder> {
@@ -233,7 +305,11 @@ impl NewTask {
             }
             (None, Some(computer), Some(folder)) => {
                 let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());
-                (folder.project, Box::new(move |backend, task| backend.start_task(&computer, agent, &folder.path, task, &choice)))
+                let start = self.starts_at(cx).cloned();
+                (folder.project, Box::new(move |backend, task| match start {
+                    Some(start) => backend.start_in_worktree(agent, &folder.path, &start, task, &choice),
+                    None => backend.start_task(&computer, agent, &folder.path, task, &choice),
+                }))
             }
             _ => return,
         };
@@ -363,7 +439,14 @@ impl Render for NewTask {
             .p(theme::TIGHT)
             .gap(theme::TIGHT)
             .child(Picker::draw(&self.computer, "", icons::computer(self.computer.read(cx).chosen(cx).is_none_or(|id| id == HERE)), None, busy, cx))
-            .child(Picker::draw(&self.project, empty, Icon::new(IconName::Folder), path, busy, cx));
+            .child(Picker::draw(&self.project, empty, Icon::new(IconName::Folder), path, busy, cx))
+            // Last in the row, so nothing moves when git has answered.
+            .when(self.has_branches(), |d| {
+                let apart = self.starts_at(cx);
+                let icon = if apart.is_some() { Icon::new(assets::IconName::FolderGit2) } else { Icon::new(IconName::FolderOpen) };
+                d.child(Picker::draw(&self.place, "", icon, apart.map(|_| WHAT.into()), busy, cx))
+                    .when(apart.is_some(), |d| d.child(Picker::draw(&self.start, "Branch", Icon::new(assets::IconName::GitBranch), None, busy, cx)))
+            });
 
         let known_words = self.known(cx);
         let label = known_words.as_ref().map_or("Task".to_string(), |words| format!("Task. {words}"));

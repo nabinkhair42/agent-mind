@@ -302,6 +302,8 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 | Claude Code | `claude --bg --plugin-dir <copy of the mod> --settings <where agentmind is> [--model=…] [--effort=…] -- <text>`, so that it takes follow-ups also where the mod is not installed | stops at a permission question until someone runs `claude attach` |
 | Codex | `codex exec --json [--model=…] [-c model_reasoning_effort="…"] -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
 
+**In a worktree.** A task that begins in a linked worktree stays there. `claude --bg` otherwise moves into one below `.claude/worktrees/` before its first edit, [by its documentation](https://code.claude.com/docs/en/agent-view.md); AgentMind then shows that worktree, but goes on from the folder where the session began, because Claude Code finds it only there. Claude Code trusts a worktree when its main checkout is trusted. Codex is expected to do the same, which was not tried: else a task in a new worktree can only read.
+
 ## Models and efforts
 
 **Which ones a new task can have.** The list comes from the agent's own program on the computer where the task will run, so it fits that version and account. Both programs were asked with a home of their own and a stand-in server: they answered in one to three seconds, sent no request to a model, and left no transcript. The answer is kept for ten minutes.

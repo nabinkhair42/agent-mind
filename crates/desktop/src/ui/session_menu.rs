@@ -3,7 +3,7 @@
 use super::{Archive, Mark, Pin, Rename, Shared, folder};
 use crate::theme;
 use agentmind_desktop::app::{hide, shown_path};
-use agentmind_desktop::graph::Session;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::kept::stays;
 use agentmind_desktop::task::forks;
 use gpui_kit::assets::IconName;
@@ -25,6 +25,10 @@ pub enum What {
     Fork,
     /// Archives it, or brings it back.
     Archive,
+    /// Brings the work of its worktree into the main checkout.
+    BringBack,
+    /// Removes its worktree.
+    Remove,
 }
 
 /// What the person chose for a session. The shell does it.
@@ -47,6 +51,8 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
         What::Archive => ("Archive", IconName::Archive),
+        What::BringBack => ("Bring work back", IconName::FolderDown),
+        What::Remove => ("Remove worktree", IconName::Trash),
     };
     (name, Icon::new(icon))
 }
@@ -95,6 +101,13 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
     let menu = match session.folder.clone().filter(|_| there) {
         None => menu,
         Some(path) => menu.when(forks(session), |menu| menu.separator().item(item(What::Fork, "", None))).separator().submenu_with_icon(icon(IconName::ArrowUpRight), "Open in", window, cx, move |menu, _, _| places(menu, &path)),
+    };
+    let menu = match session.worktree.as_ref().filter(|tree| there && tree.main.is_some()) {
+        None => menu,
+        Some(tree) => {
+            let open = !matches!(session.state, State::Finished | State::Unknown);
+            menu.item(item(What::BringBack, "", None)).when(tree.ours, |menu| menu.item(item(What::Remove, "", open.then_some("It is open"))))
+        }
     };
     menu.separator().item(item(What::Archive, "A", stays(session).filter(|_| !archived)))
 }

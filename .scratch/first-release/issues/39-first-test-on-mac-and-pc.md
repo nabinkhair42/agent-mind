@@ -43,7 +43,7 @@ The list comes from a call, so single words can be misheard. Where a point is un
 ## Prompt box and worktrees (`worktrees`)
 
 - [x] Notices such as "The AgentMind add-on has not started in this session yet…" do not stand in the prompt box
-- [ ] Worktrees: work out from Codex what is missing, then build it
+- [x] Worktrees: work out from Codex what is missing, then build it. Left out: copying what `.worktreeinclude` lists, setup scripts, a mark on teammates' sessions
 
 ## The title of an open session (`next`)
 

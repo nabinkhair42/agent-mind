@@ -9,7 +9,7 @@ use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, now, still, toggle_at};
 use crate::theme;
-use agentmind_desktop::app::Overview;
+use agentmind_desktop::app::{Overview, Reply, shown_path};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::layout::Look;
@@ -217,6 +217,8 @@ impl Shell {
         let Some(session) = overview.sessions.iter().find(|s| s.id == *id).cloned() else { return };
         match what {
             What::Rename => return self.rename(session, window, cx),
+            What::BringBack => return self.bring_back(session, window, cx),
+            What::Remove => return self.remove_worktree(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 self.task.update(cx, |task, _| task.go_on_from(Some(named)));
@@ -262,6 +264,47 @@ impl Shell {
                 true
             })
         });
+    }
+
+    fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
+        let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (backend, session, name) = (backend.clone(), session.clone(), name.clone());
+            let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
+            alert.title("Bring work back").description(what).confirm().ok_text("Bring back").on_ok(move |_, window, cx| {
+                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
+                let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
+                report(work, "Work brought back", "The work was not brought back", window, cx);
+                true
+            })
+        });
+    }
+
+    /// First looks at what would be lost, and removes only that.
+    fn remove_worktree(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, id) = (self.shared.backend.clone(), session.id.clone());
+        let looking = cx.background_spawn(async move { backend.left(&id) });
+        cx.spawn_in(window, async move |this, cx| {
+            let left = looking.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let left = match left {
+                    Ok(left) => left,
+                    Err(why) => return window.push_notification(Notification::error(why).title("The worktree was not removed"), cx),
+                };
+                let backend = this.shared.backend.clone();
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let (backend, id, left) = (backend.clone(), session.id.clone(), left.clone());
+                    alert.title("Remove worktree").description(words::removing(&left)).confirm().ok_text("Remove").on_ok(move |_, window, cx| {
+                        let (backend, id, left) = (backend.clone(), id.clone(), left.clone());
+                        let work = move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
+                        report(work, "Worktree removed", "The worktree was not removed", window, cx);
+                        true
+                    })
+                });
+            });
+        })
+        .detach();
     }
 
     fn find(&mut self, cx: &mut Context<Self>) {
@@ -562,6 +605,19 @@ impl Shell {
 pub const WINDOW_BUTTON: Pixels = px(34.);
 
 /// The window's buttons at the left and at the right that are in the page itself on Linux, where people choose the side. Both are empty when the desktop draws them, and on other systems.
+/// Works away from the window's thread, and says how it ended.
+fn report(work: impl FnOnce() -> Reply<String> + Send + 'static, good: &'static str, bad: &'static str, window: &mut Window, cx: &mut App) {
+    let working = cx.background_spawn(async move { work() });
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let note = match working.await {
+            Ok(words) => Notification::success(words).title(good),
+            Err(why) => Notification::error(why).title(bad),
+        };
+        let _ = cx.update(|window, cx| window.push_notification(note, cx));
+    };
+    window.spawn(cx, told).detach();
+}
+
 pub fn window_buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
     let ours = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
     cx.button_layout().filter(|_| ours).map(|layout| possible(layout, window.window_controls())).unwrap_or_default()

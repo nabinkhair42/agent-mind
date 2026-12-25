@@ -18,6 +18,18 @@ _Avoid_: Chat, thread, run
 The code that sessions work on. Copies of the same repository on different computers are one project.
 _Avoid_: Repo, workspace, folder
 
+**Worktree**:
+A second checkout of a project with a branch of its own, where an agent works beside the person and not in their files. Its sessions stand under the project. AgentMind makes one for a task when asked, and agents make their own.
+_Avoid_: Copy, clone, sandbox
+
+**Main checkout**:
+The folder with the project itself, which its worktrees belong to.
+_Avoid_: Local, root
+
+**Bring back**:
+To put the work of a worktree into the main checkout, as changes that are not committed there.
+_Avoid_: Merge, handoff, apply
+
 **Task**:
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
