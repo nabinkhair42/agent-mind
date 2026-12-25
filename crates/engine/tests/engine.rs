@@ -3,7 +3,7 @@
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
-use agentmind_engine::app::{AgentState, App, Blocked, Command as Run, Compare, FollowUps, GONE, HERE, Link, Way};
+use agentmind_engine::app::{AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Link, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::live::Doing;
 use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
@@ -272,12 +272,12 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::write(root.join("hang"), "").unwrap();
     fs::write(&rollout, fs::read_to_string(&rollout).unwrap() + &said("03:06:05", "And the logout")).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.latest.line == "And the logout"));
-    app.send(&open, "use password=zebrafish1").unwrap();
+    app.send(&open, "use password=zebrafish1", &Choice::default()).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), format!("queue|--thread|{OPEN}|--message=use password=zebrafish1|"));
 
     fs::write(root.join("refuse"), "").unwrap();
-    app.send(&open, "one more").unwrap();
+    app.send(&open, "one more", &Choice::default()).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.failed.is_some()));
     let queue = app.detail(&open).unwrap().queue;
     assert_eq!(queue[0].failed.as_deref(), Some("codex refused: made-up reason"));
@@ -287,8 +287,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(8, &|find| find(OPEN).is_some_and(|s| s.failed.is_none() && s.queued == 0));
 
     // The one that asks takes nothing yet, so what waits there can be changed and removed.
-    app.send(&asks, "first").unwrap();
-    app.send(&asks, "use password=zebrafish1").unwrap();
+    app.send(&asks, "first", &Choice::default()).unwrap();
+    app.send(&asks, "use password=zebrafish1", &Choice::default()).unwrap();
     let queue = app.detail(&asks).unwrap().queue;
     assert_eq!(queue.iter().map(|f| f.editable).collect::<Vec<_>>(), [true, false]);
     app.reword(&asks, queue[0].id, &queue[0].text, "second thoughts").unwrap();
@@ -400,7 +400,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // Commands go only to an agent that says it runs them.
     assert_eq!(app.commands(&open).unwrap(), [], "Codex reads them as text");
-    assert!(app.send(&open, "/compact").is_err() && app.send(&asks, "/compact").is_err());
+    assert!(app.send(&open, "/compact", &Choice::default()).is_err() && app.send(&asks, "/compact", &Choice::default()).is_err());
     let mod_file = |name: &str| folders.data.join("claude").join(format!("{ASKS}.{name}"));
     fs::create_dir_all(folders.data.join("claude")).unwrap();
     fs::write(mod_file("commands"), r#"[{"name":"compact","description":"Shorten it","source":"builtin"}]"#).unwrap();
@@ -409,8 +409,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         find(ASKS).is_some_and(|s| s.blocked.is_none() && s.needs_you.is_some())
     });
     assert_eq!(app.commands(&asks).unwrap(), [Run { name: "compact".into(), about: "Shorten it".into() }]);
-    app.send(&asks, "/compact now").unwrap();
-    assert!(app.send(&asks, "/login").is_err());
+    app.send(&asks, "/compact now", &Choice::default()).unwrap();
+    assert!(app.send(&asks, "/login", &Choice::default()).is_err());
     let queue = app.detail(&asks).unwrap().queue;
     assert_eq!((queue.len(), queue[0].text.as_str(), queue[0].editable), (1, "/compact now", true));
     app.remove_followup(&asks, queue[0].id).unwrap();
@@ -457,7 +457,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let team = app.computers();
     assert!(team.len() == 2 && team[0].id == HERE && team[1].name == "ben" && team[1].online, "{team:?}");
 
-    app.send(&there, "Shorter please, password=zebrafish1").unwrap();
+    app.send(&there, "Shorter please, password=zebrafish1", &Choice::default()).unwrap();
     let begun = Instant::now();
     while !got().contains("Shorter please") {
         assert!(begun.elapsed() < Duration::from_secs(10), "{}", got());
@@ -469,7 +469,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     // The agent there refuses one, long after that computer took it.
     fs::write(root.join("refuse"), "").unwrap();
-    app.send(&there, "Shorter still").unwrap();
+    app.send(&there, "Shorter still", &Choice::default()).unwrap();
     until(15, &|find| find(&theirs).is_some_and(|s| s.failed.is_some()));
     let queue = app.detail(&there).unwrap().queue;
     assert_eq!((queue.len(), queue[0].failed.as_deref()), (1, Some("ben: codex refused: made-up reason")));
@@ -507,13 +507,13 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(app.mention(&asks).unwrap().contains(&format!("\n> session: {asks}\n")));
     assert!(app.mention("session:gone").is_err());
 
-    assert!(app.commands(&there).unwrap().is_empty() && app.send(&there, "/compact").is_err());
+    assert!(app.commands(&there).unwrap().is_empty() && app.send(&there, "/compact", &Choice::default()).is_err());
 
     // Ids that are not a session of that computer.
     for id in [ASKS, &format!("@1/{OPEN}"), "../x", ""] {
         let forged = format!("session:@1/{id}");
         let refused = |app: &App| app.detail(&forged).unwrap().queue.first().is_some_and(|f| f.failed.as_deref().is_some_and(|why| why.contains("not on this computer")));
-        assert!(app.send(&forged, "hello").is_err() || until_true(10, &|| refused(&app)), "{id}");
+        assert!(app.send(&forged, "hello", &Choice::default()).is_err() || until_true(10, &|| refused(&app)), "{id}");
         assert!(app.changed_files(&forged, &Compare::Uncommitted).is_err(), "{id}");
     }
 
@@ -535,7 +535,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(begun.elapsed() < Duration::from_secs(3), "the engine stops quickly with a team too");
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere && s.blocked.is_none()));
     let begun = Instant::now();
-    app.send(&there, "Are you there?").unwrap();
+    app.send(&there, "Are you there?", &Choice::default()).unwrap();
     let queue = app.detail(&there).unwrap().queue;
     assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
     assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default()).is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
@@ -544,7 +544,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert_eq!(app.steps(said_there).unwrap().note.as_deref(), Some("ben is offline. Try again when AgentMind is open there."));
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");
-    app.send(&open, "Go on alone").unwrap();
+    app.send(&open, "Go on alone", &Choice::default()).unwrap();
     until(8, &|find| find(OPEN).is_some_and(|s| s.queued == 0 && s.failed.is_none()));
     assert!(got().ends_with(&format!("--thread|{OPEN}|--message=Go on alone|")));
 
@@ -556,7 +556,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // Its session is closed before it comes back the next time. The follow-up starts it again.
     drop((other, their_changes));
     until(40, &|find| find(&theirs).is_some_and(|s| s.state == State::Elsewhere));
-    app.send(&there, "Too late?").unwrap();
+    app.send(&there, "Too late?", &Choice::default()).unwrap();
     their_lock.unlock().unwrap();
     let (other, their_changes) = start();
     // The page shows what it does from this first turn on, although nobody listed it as open yet.
@@ -649,7 +649,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(5, &|find| find(&theirs).is_none());
     let ana = other.computers()[1].id.clone();
     assert!(until_true(10, &|| other.link(&ana) == Link::Removed));
-    assert!(app.send(&there, "hello").is_err() && other.send(&format!("session:{mine}"), "hello").is_err());
+    assert!(app.send(&there, "hello", &Choice::default()).is_err() && other.send(&format!("session:{mine}"), "hello", &Choice::default()).is_err());
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_none());
     assert!(!got().contains("hello"));
     drop(other);
@@ -657,7 +657,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // A network that fails again and again stops only team sync.
     let other = App::open_on(ben, Arc::new(|_| panic!("made up"))).unwrap();
     other.start(|| {});
-    other.send(&format!("session:{THEIRS}"), "Without a network").unwrap();
+    other.send(&format!("session:{THEIRS}"), "Without a network", &Choice::default()).unwrap();
     let begun = Instant::now();
     while !got().contains("Without a network") {
         assert!(begun.elapsed() < Duration::from_secs(20));
@@ -692,7 +692,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.stop();
     assert!(begun.elapsed() < Duration::from_secs(5), "an agent that does not answer does not hold up the end");
     let got = fs::read_to_string(root.join("codex-got")).unwrap();
-    app.send(&open, "after the end").unwrap();
+    app.send(&open, "after the end", &Choice::default()).unwrap();
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(fs::read_to_string(root.join("codex-got")).unwrap(), got, "a stopped engine sends nothing");
     drop(app);

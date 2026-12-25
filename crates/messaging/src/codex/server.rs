@@ -7,6 +7,7 @@ use crate::local::{LIMIT, Until, wait};
 use crate::vscode::Host;
 use crate::{LiveSession, Res, Tell};
 use agentmind::live::{Did, now, uses};
+use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -91,6 +92,25 @@ fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     let read = host.call("thread/read", json!({ "threadId": session, "includeTurns": false }));
     let open = |read: Value| matches!(read["thread"]["status"]["type"].as_str(), Some("idle" | "active" | "systemError"));
     Ok(read.is_ok_and(open).then_some(host))
+}
+
+const ELSEWHERE: &str = "This session is open in a program that keeps its model. Change it there.";
+
+pub fn has(home: &Path, session: &str) -> Res<()> {
+    with(home, session)?.map(drop).ok_or(ELSEWHERE.into())
+}
+
+/// Changes the model and the effort of an open session for its next turns. Codex answers after it accepted that, and what
+/// is not named stays: the folder, the sandbox and what needs approval.
+pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
+    let mut host = with(home, session)?.ok_or(ELSEWHERE)?;
+    let mut settings = json!({ "threadId": session });
+    for (name, id) in [("model", &choice.model), ("effort", &choice.effort)] {
+        if let Some(id) = id {
+            settings[name] = id.as_str().into();
+        }
+    }
+    host.call("thread/settings/update", settings).map(drop)
 }
 
 /// Notes which open sessions are in this server, and so take words into a running turn.

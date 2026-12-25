@@ -79,6 +79,11 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
     let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.name()).or_default().clone();
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_none_or(|(at, _)| at.elapsed() > KEPT) {
+        #[cfg(unix)]
+        if matches!(last.take(), Some((_, AgentState::NotFound))) {
+            // It may have been installed since, into a folder that the shell only names now.
+            SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(at, _)| at.elapsed() > KEPT);
+        }
         *last = None;
         let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
         *last = Some((Instant::now(), state));
@@ -306,10 +311,9 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
     if let Some(session) = from {
         args.extend(["--resume", session, "--fork-session"]);
     }
-    // Everything after `--` is the prompt, even if it looks like an option.
-    let chosen = [("model", &choice.model), ("effort", &choice.effort)];
-    let chosen: Vec<String> = chosen.iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect();
+    let chosen = claude_choice(choice);
     args.extend(chosen.iter().map(String::as_str));
+    // Everything after `--` is the prompt, even if it looks like an option.
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
     let short = short(&printed);
@@ -322,6 +326,11 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, text: &str, 
         std::thread::sleep(Duration::from_millis(250));
     }
     Err(format!("{RUNNING} Claude Code did not say which session it is; run claude agents on that computer to find it.").into())
+}
+
+/// The options with which Claude Code starts a session, new or not, with a choice.
+pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
+    [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
 }
 
 pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
@@ -558,10 +567,13 @@ pub fn launch(program: &str, setup: Setup) -> Res<Child> {
     })
 }
 
+/// The PATH of the user's shell, and when it was asked.
+#[cfg(unix)]
+static SHELL_PATH: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
 /// An app opened from the Dock or a launcher does not get the PATH from the user's shell, so ask the shell.
 #[cfg(unix)]
 fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
-    static SHELL_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let mut command = Command::new(program);
     setup(&mut command)?;
     // Its own group, so stopping AgentMind from a terminal stops neither a task nor a message on its way.
@@ -570,18 +582,23 @@ fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,
     }
-    if SHELL_PATH.get().is_none() {
+    let known = || SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, path)| path.clone());
+    let path = if let Some(path) = known() {
+        path
+    } else {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         // A shell that hangs is asked again next time; any other answer is kept.
         match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
             Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
             out => {
                 let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
-                let _ = SHELL_PATH.set(path.unwrap_or_default());
+                let path = path.unwrap_or_default();
+                *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.clone()));
+                path
             }
         }
-    }
-    command.env("PATH", SHELL_PATH.get().unwrap()).spawn()
+    };
+    command.env("PATH", path).spawn()
 }
 
 /// npm installs an agent as a `.cmd` file. That goes through cmd.exe, which refuses line breaks, cuts long text and

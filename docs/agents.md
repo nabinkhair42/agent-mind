@@ -163,7 +163,7 @@ An agent that is asked and does not answer says nothing about its sessions. Afte
 
 ## Sending a follow-up
 
-**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS; the details are in [the research](../.scratch/first-release/follow-ups-research/codex.md).
+**Codex:** `codex queue --thread <id> --message=<text>`. Codex starts the message when the current turn ends. All of the following was tried with 0.178.0 and a stand-in model on macOS.
 
 - It works for every open session, also those of the Codex app, which look into the queue every 10 seconds. `source` in the first row says nothing about it: a terminal now runs its sessions in a shared background server and saves them as `vscode`.
 - After a person stops a turn, waiting messages stay without a word, although `codex queue` reports success. At a used-up limit all waiting messages are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
@@ -254,9 +254,9 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
-**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn. The links are in [the research](../.scratch/first-release/follow-ups-research/antigravity-kiro-replit-protocols.md).
+**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn.
 
-**Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing. The order of the events, with examples, is in [the research](../.scratch/first-release/follow-ups-research/opencode-and-copilot.md).
+**Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing.
 
 Claude Code has no stream of its own for a session that is open in a terminal, but the mod hears each piece in `turn.step` (`crates/messaging/src/claude/live.rs`). The page listens on a port of this computer and names it in `claude/<id>.live`, with two random words by which the page and the mod's child know each other. The child connects, and the mod passes thinking, words and tools on through it. A page that opens in the middle of an answer gets that answer from its beginning. The file goes when the page closes, and without a page nothing is passed on. Sub-agents are left out: for them only the transcript is read.
 
@@ -278,7 +278,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - **The mod comes along for the next follow-up.** The session is open then, in the background, and without the mod the only ways in are a made-up terminal, or a stop and a new start, which cuts off work in the background. `--plugin-dir` makes Claude Code write into the folder of the mod, so it gets a copy in AgentMind's data folder, never the one inside the signed app. When the mod is installed as well, only the one given this way runs.
 - It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/lib.rs` has a value for each reason.
 
-Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`. More is in [the research](../.scratch/first-release/follow-ups-research/claude-code.md).
+Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.
 
 ### Commands
 
@@ -375,15 +375,29 @@ Two other routes were turned down, for the reasons in [decision 0003](adr/0003-q
 - The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
 - A graph from before this looks once at the last megabyte of each transcript. A session whose last turn is longer than that shows its model after its next turn.
 
-**Changing the model of a session that already runs**, from the documentation only. Nothing of this is built or tried.
+**Changing the model of a session that exists.** The choice goes with the next follow-up. Built from documentation and public source, and run with stand-ins only: no real session was changed.
 
-| Agent | From outside |
-|---|---|
-| Claude Code | No command does it for an open session. The mod could [send single requests to another model](https://code.claude.com/docs/en/plugins/mods/events.md) in `turn.step`, but the session would still show the old one. It could also run `/model` with `$.command.run`, but a typed `/model <name>` [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view). |
-| Codex | Not with `codex queue`: its help says that queued messages use the thread's model. The app server's `turn/start` takes `model` and `effort` for that turn and all later ones, but a session that is open in a terminal is locked by that program, so a second server should not write to it. |
-| OpenCode | Yes, the model and its variant: [`POST /api/session/<id>/model`](https://github.com/sst/opencode/blob/dev/packages/protocol/src/groups/session.ts), from the next request on. |
-| Copilot in VS Code | Yes, for each message: a message in `chat/pendingMessageSet` [can name its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts). AgentMind names none, and that leaves the model as it is: the protocol's text speaks of the host's default, but [the host of 1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) changes the model only when a message names one. Read in its source, not tried. |
-| Copilot in the terminal | Its SDK has `session.model.switchTo` and `session.model.setReasoningEffort`, but whether they reach a session that a person opened was not checked. |
+| Agent | When | How |
+|---|---|---|
+| Claude Code | A finished session that never ran in the background | `--model=<id> --effort=<effort>` beside `--resume <id> --bg`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
+| Codex | A finished session | `codex exec resume` with `--model=<id>` and `-c model_reasoning_effort="<effort>"` |
+| Codex | Open in Codex's shared server | [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `model` and `effort`, and `codex queue` only after its answer. It is marked experimental |
+| OpenCode 2 | Free, while its server runs | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
+| Copilot in VS Code | Open in the editor | The queued message [names its model](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/state.ts), with the effort in `config.thinkingLevel`. The list is in the state of `ahp-root://` |
+
+Not possible, and the window says so:
+
+- **An open Claude Code session.** No command changes it. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), and the mod can otherwise only read the model.
+- **A Claude Code session that ran in the background before**, so also one that AgentMind continued once: any option beside `--resume` [makes a copy of it](https://code.claude.com/docs/en/agent-view) instead of going on.
+- **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
+- **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
+
+What surprised:
+
+- [VS Code's host](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) keeps the old model without a word when a message names one it does not offer. AgentMind compares the id and the effort with the host's own list right before it sends, and refuses.
+- The change in Codex and in OpenCode counts for everything that follows in that session, also for what the person writes there. Folder, sandbox and permissions are not named in the request and stay.
+- A follow-up with a choice never goes into a running turn, because that turn keeps its model.
+- Claude Code asks for its next follow-up itself and has no place for a model. If a waiting one was chosen for another model than the one before it, it fails with the reason instead of going out with the wrong one. A `/model` that a person types between two follow-ups with the same choice is not noticed.
 
 ## Tokens
 

@@ -35,7 +35,7 @@ The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
 **Model**:
-The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent.
+The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent, and where the agent allows it another one for the next follow-up.
 _Avoid_: Engine, agent, provider
 
 **Effort**:

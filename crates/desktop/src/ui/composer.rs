@@ -6,15 +6,17 @@ pub mod chooser;
 mod looks;
 mod queue;
 
+use super::model_menu::{self, Opener, Row};
 use super::parts::{self, Tone};
-use super::{SendNow, Shared, StopEditing, folder, icons, now, session_menu};
+use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_menu};
 use chooser::{Chooser, Target};
 use queue::Lift;
 use crate::theme;
-use agentmind_desktop::app::{Followup, Usage};
+use agentmind_desktop::app::{Followup, Model, Reply, Usage};
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
-use agentmind_desktop::graph::Session;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::settings::change_add_on;
+use agentmind_desktop::task::{Picked, works_with};
 use agentmind_desktop::words::{self, AddOn, Step};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -24,6 +26,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, I
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,6 +66,10 @@ pub struct Composer {
     said: SharedString,
     input: Entity<TextareaState>,
     chooser: Entity<Chooser>,
+    /// The models that this session can go on with, or why it keeps its own. None until its agent has said it.
+    models: Option<Reply<Vec<Model>>>,
+    asking: Task<()>,
+    opener: Entity<Opener>,
     /// The follow-up that is being dragged to another place.
     lift: Option<Lift>,
     /// The sessions with a follow-up that is being changed, moved or removed.
@@ -119,6 +126,9 @@ impl Composer {
             said: SharedString::default(),
             input,
             chooser,
+            models: None,
+            asking: Task::ready(()),
+            opener: cx.new(Opener::new),
             lift: None,
             busy: Vec::new(),
             pressed: -1,
@@ -134,6 +144,9 @@ impl Composer {
 
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.as_ref().is_none_or(|s| s.id != session.id);
+        // What can be chosen depends on whether it is open.
+        let failed = matches!(self.models, Some(Err(_)));
+        let ask = other || self.session.as_ref().is_some_and(|s| (s.state == State::Finished) != (session.state == State::Finished) || failed && (s.state != session.state || s.needs_app != session.needs_app));
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {
@@ -142,8 +155,29 @@ impl Composer {
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
             self.hold(cx);
+            self.models = None;
+        }
+        if ask {
+            self.ask_models(cx);
         }
         cx.notify();
+    }
+
+    fn ask_models(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let backend = self.shared.backend.clone();
+        self.asking = cx.spawn(async move |this, cx| {
+            let models = cx.background_spawn(async move { backend.session_models(&id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.models = Some(models);
+                cx.notify();
+            });
+        });
+    }
+
+    /// The model that the person chose and that the session does not show yet.
+    fn picked(&self) -> Option<Picked> {
+        self.shared.drafts().chosen(&self.session.as_ref()?.id, self.models.as_ref())
     }
 
     fn id(&self) -> Option<String> {
@@ -310,7 +344,8 @@ impl Composer {
             }
             return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
         }
-        let first = self.shared.drafts().leave(&id, text, named, at_once, now());
+        let choice = self.picked().unwrap_or_default().choice();
+        let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);
         self.shared.save_drafts(cx);
         cx.emit(Did::Left);
@@ -325,12 +360,12 @@ impl Composer {
         let shared = self.shared.clone();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Some((text, named, at_once)) = shared.drafts().next(&id) else { return };
+                let Some((text, named, at_once, choice)) = shared.drafts().next(&id) else { return };
                 let (backend, to) = (shared.backend.clone(), id.clone());
                 let answer = cx
                     .background_spawn(async move {
                         let whole = whole(&text, &named, |id| backend.mention(id))?;
-                        let queued = backend.send(&to, &whole)?;
+                        let queued = backend.send(&to, &whole, &choice)?;
                         // It is safe in the queue now. What cannot go at once waits like any other.
                         let late = if at_once { backend.send_now(&to, queued).err() } else { None };
                         Ok::<_, String>((queued, whole, late))
@@ -519,6 +554,21 @@ impl Composer {
             }
         })
     }
+}
+
+fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
+    let composer = this.read(cx);
+    let (Some(session), Some(Ok(models))) = (composer.session.clone(), composer.models.clone()) else { return Vec::new() };
+    let now = composer.picked().unwrap_or_else(|| works_with(&session, &models));
+    let this = this.clone();
+    let pick = move |picked: Picked, cx: &mut App| {
+        this.update(cx, |this, cx| {
+            this.shared.drafts().choose(&session, picked);
+            this.shared.save_drafts(cx);
+            cx.notify();
+        });
+    };
+    model_menu::models(&models, &now, Rc::new(pick))
 }
 
 /// Where the drafts keep why the add-on could not be added. It is old once something else is missing, or nothing.
@@ -722,6 +772,30 @@ impl Render for Composer {
             let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
             chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
+        let picked = self.picked();
+        let doer = match &self.models {
+            Some(Ok(models)) if open && !editing && !models.is_empty() => {
+                let shown = picked.unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
+                let name = shown.model.map(|model| model.name).or(session.model.clone());
+                let name = name.as_deref().map_or("Model", words::model).to_string();
+                let effort = shown.effort.as_deref().map(words::effort);
+                let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
+                let words = model_menu::label(name, effort, cx);
+                let button = picker::button("Model", icons::agent(session.agent), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
+                Some(div().min_w_0().ml(-theme::CLOSE).child(Opener::draw(&self.opener, "Model", &cx.entity(), rows, button, cx)).into_any_element())
+            }
+            models => {
+                let shown = picked.map_or_else(|| session.clone(), |picked| Arc::new(Session { model: picked.model.map(|model| model.name), effort: picked.effort, ..(*session).clone() }));
+                // Nobody knows the agent of some sessions of a teammate.
+                Some(words::doer(&shown)).filter(|doer| !doer.is_empty()).map(|doer| {
+                    let why = models.as_ref().filter(|_| open && !editing).and_then(|models| models.as_ref().err());
+                    let whole = why.map_or(doer.clone(), |why| format!("{doer}. {}", words::plainly(why)));
+                    let more = why.is_some() || doer.chars().count() > 30;
+                    let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| d.tooltip(outside(whole.into())));
+                    chip().child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element()
+                })
+            }
+        };
         let line = line.map(|(short, whole, _)| {
             let words = match self.narrow && note.is_none() {
                 // Cut words would say less than none.
@@ -737,11 +811,14 @@ impl Render for Composer {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
+            // The icon of the model's button stands where that of the words does, and its left edge is not cut off.
+            .ml(-theme::CLOSE)
+            .pl(theme::CLOSE)
             .gap(theme::APART)
             .text_size(theme::SMALL)
             .text_color(theme.muted_foreground)
             // Nobody knows the agent of some sessions of a teammate.
-            .children(Some(words::doer(&session)).filter(|doer| !doer.is_empty()).map(|doer| chip().child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(named("doer", doer.into(), 30))))
+            .children(doer)
             .children(computer)
             .children(line);
         // Whoever comes here with a screen reader hears at once what the line below says.

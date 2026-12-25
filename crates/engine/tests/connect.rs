@@ -1,7 +1,7 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
 
-use agentmind_engine::app::{App, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
+use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
@@ -114,7 +114,7 @@ impl Computer {
     }
 
     fn send(&self, n: u8, text: &str) {
-        self.app.send(&format!("session:@1/{}", session(n)), text).unwrap();
+        self.app.send(&format!("session:@1/{}", session(n)), text, &Choice::default()).unwrap();
     }
 }
 
@@ -289,10 +289,10 @@ fn a_broken_connection(root: &Path) {
     until("the lists on the other computer follow", 3, || ben.link() == Some(Link::DisconnectedThere) && ben.lists(1) == [false; 2]);
     assert_eq!(why_not(&ana, &there), "Ben is not connected.");
     assert_eq!(why_not(&ben, &format!("session:@1/{}", session(1))), "Ana is not connected. Press Reconnect there.");
-    for refused in [ana.app.changed_files(&there, &Compare::Session).err(), ana.app.send(&there, "no").err(), ana.app.files(&id, "/made/up").err()] {
+    for refused in [ana.app.changed_files(&there, &Compare::Session).err(), ana.app.send(&there, "no", &Choice::default()).err(), ana.app.files(&id, "/made/up").err()] {
         assert_eq!(refused.as_deref(), Some("Ben is not connected."));
     }
-    assert!(ben.app.send(&format!("session:@1/{}", session(1)), "no").is_err());
+    assert!(ben.app.send(&format!("session:@1/{}", session(1)), "no", &Choice::default()).is_err());
     work(&ben.folders, 4, 1);
     std::thread::sleep(Duration::from_secs(4));
     assert!(!ana.sees(4, 0) && ana.sees(2, 3), "nothing new comes, and what was there stays");
@@ -370,7 +370,7 @@ fn follow_ups_wait(root: &Path) {
     }
     ana.app.remove(&ana.app.computers()[1].id.clone()).unwrap();
     assert!(ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
-    assert!(ana.app.send(&there, "six").unwrap_err().contains("no longer in the team"));
+    assert!(ana.app.send(&there, "six", &Choice::default()).unwrap_err().contains("no longer in the team"));
 
     // Ben removes her as well. They connect again when both want it, and nothing from before goes out once more.
     let others = |one: &Computer| one.app.computers().into_iter().filter(|c| c.id != HERE).collect::<Vec<_>>();

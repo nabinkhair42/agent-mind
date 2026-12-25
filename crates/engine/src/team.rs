@@ -293,7 +293,7 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, computer: String, ch
             Err(e) => return eprintln!("agentmind: a follow-up for another computer cannot be read: {e}"),
         };
         changed();
-        let outcome = outcome(team.follow_up(&computer, &sent.request, &sent.session, &sent.text).await, sent.again);
+        let outcome = outcome(team.follow_up(&computer, &sent.request, &sent.session, &sent.text, &sent.choice).await, sent.again);
         if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {
             // It stays marked as being sent, and goes again with the same request.
             return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
@@ -328,7 +328,7 @@ struct Offer {
 const OFFER: Duration = Duration::from_secs(10 * 60);
 
 impl Handler for Here {
-    fn follow_up(&self, session: &str, text: &str, sender: &Peer) -> Reply<String> {
+    fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
         let store = held(&self.store);
         let sources = graph::sources(&store.conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
@@ -337,7 +337,7 @@ impl Handler for Here {
         {
             return Err(why.to_string());
         }
-        let id = messaging::enqueue_from(&store, session, sender, text).map_err(app::text)?;
+        let id = messaging::enqueue_from(&store, session, sender, text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id.to_string())
     }
@@ -353,6 +353,10 @@ impl Handler for Here {
 
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
         messaging::models(Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
+    }
+
+    fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
+        session_models(&self.folders, session)
     }
 
     fn live(&self) -> Live {
@@ -374,7 +378,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -466,6 +470,12 @@ impl Handler for Here {
     fn diff(&self, changed: &Changed, file: &FileChange) -> Reply<Diff> {
         changes::diff(&changed.folder, &changed.scope, file).map_err(text)
     }
+}
+
+/// With its own connection, because the agent can take ten seconds. What it printed can stand in the error.
+pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

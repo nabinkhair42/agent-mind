@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, fork, listen, live_sessions, models, queued, remove_mod, send_now, start, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, queued, remove_mod, send_now, session_models, start, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -155,6 +155,14 @@ fn shared_server(file: &dyn Fn(&str) -> PathBuf) {
             }
             "thread/turns/list" => json!({ "data": [turn] }),
             "thread/resume" => json!({ "initialTurnsPage": { "data": [turn] } }),
+            "thread/settings/update" if params["model"] == "refused" => {
+                say(json!({ "id": got["id"], "error": { "code": -32600, "message": "made up" } }));
+                continue;
+            }
+            "thread/settings/update" => {
+                fs::write(file("settings"), params.to_string()).unwrap();
+                json!({})
+            }
             "turn/steer" => {
                 assert_eq!(params["expectedTurnId"], "turn-1");
                 fs::write(file("steered"), params["input"][0]["text"].as_str().unwrap()).unwrap();
@@ -377,8 +385,27 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(root.join("no-turns"), "").unwrap();
     assert_eq!((now("not this way"), read("steered")), (1, "only the first one".into()));
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{id}|--message=not this way|")));
+    // Another model is chosen before the words go, and without a yes they stay.
+    let offered = || session_models(&store, &homes, id).map_err(|e| e.to_string());
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)", [&format!("rollout-2026-01-02T03-04-05-{id}.jsonl"), id]).unwrap();
+    assert_eq!(offered().unwrap()[0].id, "gpt-6-sol");
+    let with = |model: &str, text: &str| {
+        store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE status = 'given'", []).unwrap();
+        store.conn.execute("UPDATE turn SET ended = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE session = ?1", [id]).unwrap();
+        enqueue_with(&store, id, text, &Choice::new(Some(model), Some("low"))).unwrap();
+        (deliver(), queued(&store, id).unwrap().pop().unwrap().status)
+    };
+    let before = read("codex-queue");
+    let refused = with("refused", "never");
+    assert!(refused.0 == 0 && refused.1.contains("Codex refused thread/settings/update: made up"), "{refused:?}");
+    assert_eq!(read("codex-queue"), before);
+    assert_eq!(with("gpt-6-sol", "think").0, 1);
+    assert_eq!(serde_json::from_str::<Value>(&read("settings")).unwrap(), json!({ "threadId": id, "model": "gpt-6-sol", "effort": "low" }));
+    assert_eq!(read("codex-queue"), format!("{before}queue|--thread|{id}|--message=think|"));
     fs::remove_file(&socket).unwrap();
     assert_eq!(listened(id), (false, vec![]));
+    assert!(offered().unwrap_err().contains("Change it there"), "another program has it open");
+    assert!(with("gpt-6-sol", "never").1.contains("Change it there"));
 
     // A finished session goes on by itself, also when it was stopped before the follow-up was written.
     let finished = "00000000-0000-7000-8000-000000000002";
@@ -402,6 +429,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(read("codex-queue").ends_with(&format!("queue|--thread|{finished}|--message=the next|")));
     fs::remove_file(root.join("opened")).unwrap();
 
+    let other = "00000000-0000-7000-8000-00000000000a";
+    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{other}.jsonl"), other, cwd]).unwrap();
+    enqueue_with(&store, other, text, &Choice::new(Some("gpt-6-sol"), Some("low"))).unwrap();
+    assert_eq!(deliver(), 1);
+    assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{other}|--json|--model=gpt-6-sol|-c|model_reasoning_effort=\"low\"|-|{text}"));
+
     // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let refused = "failed: Only the person at that computer can go on with this session.";
@@ -411,7 +444,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         if let Some(rights) = rights {
             store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, ?2)", [&id, rights]).unwrap();
         }
-        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        enqueue_from(&store, &id, &sam, "from Sam", &Choice::default()).unwrap();
         enqueue(&store, &id, "from here").unwrap();
         assert_eq!(deliver(), 1);
         let first = queued(&store, &id).unwrap().remove(0);
@@ -430,7 +463,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         fs::write(&file, format!("{meta}\n{before}\n")).unwrap();
         Ingester::new().file(&mut Store::open(&root.join("graph.db")).unwrap(), Agent::Codex, &file).unwrap();
         fs::write(&file, format!("{meta}\n{before}\n{since}\n")).unwrap();
-        enqueue_from(&store, &id, &sam, "from Sam").unwrap();
+        enqueue_from(&store, &id, &sam, "from Sam", &Choice::default()).unwrap();
         let goes = status == "started";
         assert_eq!((deliver(), read("codex-start").contains(&id)), (goes as usize, goes), "{since}");
         let now = queued(&store, &id).unwrap().remove(0);

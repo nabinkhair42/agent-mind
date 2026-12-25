@@ -54,7 +54,7 @@ A computer that has a team can invite only computers without one. Uniting two te
 
 - **While a computer joins another one, it lets nobody in.** Otherwise it could bring two teams together, because each one saw it without a team. When the answer is lost, the other one has stored it already. So both sides count again at the next try.
 
-To move a team into another one, its computers leave it one by one. The design of [connecting nearby](../../.scratch/first-release/nearby-design.md#decisions-for-the-owner) has the steps.
+To move a team into another one, its computers leave it one by one.
 
 ## Two that removed each other
 

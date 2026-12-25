@@ -43,7 +43,7 @@ A native app, in Rust, that shows every coding agent session on a team's compute
 
 ### Issue tracker
 
-Issues are Markdown files in `.scratch/`. See `docs/agents/issue-tracker.md`.
+Issues are Markdown files in `.scratch/`, which git ignores. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

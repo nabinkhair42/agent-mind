@@ -8,9 +8,10 @@ mod live;
 
 pub use live::listen;
 
-use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
-use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
+use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
+use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
+use agentmind::models::Choice;
 use agentmind::pictures;
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
@@ -91,7 +92,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
         // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
         set_status(store, &quiet.session, followup.id, "given")?;
-        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.is_some());
+        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.is_some(), &followup.choice);
         match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
             Ok(()) => {}
@@ -140,8 +141,25 @@ fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
         .collect()
 }
 
+const KEEPS_MODEL: &str = "Claude Code keeps the model of a session that ran in the background before. Open it there to change it.";
+
+/// Whether a follow-up can choose a model for a session, which only the start of a finished one can.
+pub fn can_choose(data: &Path, session: &str) -> Res<()> {
+    if plugin_alive(data, session) {
+        return Err(CLAUDE_KEEPS.into());
+    }
+    if let Err(why) = goes_on() {
+        return Err(why.into());
+    }
+    match claude_rows(&["--all"])?.iter().filter(|row| row["sessionId"] == session).map(|row| row["pid"].is_u64()).max() {
+        Some(true) => Err(CLAUDE_KEEPS.into()),
+        Some(false) => Err(KEEPS_MODEL.into()),
+        None => Ok(()),
+    }
+}
+
 /// `row` is what Claude Code keeps of a session that ran in the background before. `theirs` is a teammate's follow-up.
-fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bool) -> Res<()> {
+fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bool, choice: &Choice) -> Res<()> {
     // No mod says here what the session has besides.
     offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
     if !quiet.folder.is_dir() {
@@ -160,12 +178,13 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
         "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
         mode => mode,
     };
-    let with_mod = with_mod(data, text)?;
+    let (with_mod, chosen) = (with_mod(data, text)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
+        Some(_) if !chosen.is_empty() => return Err(KEEPS_MODEL.into()),
         // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
         // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
-        None => args.extend([MODE, mode].into_iter().chain(with_mod.iter().map(String::as_str))),
+        None => args.extend([MODE, mode].into_iter().chain(with_mod.iter().chain(&chosen).map(String::as_str))),
         // With any option it would start a copy, so it has to go on with those it was started with.
         Some(row) => {
             let kept = kept(&quiet.transcript, row).filter(|kept| keeps(kept, &modes, mode)).ok_or(Blocked::OtherRights)?;

@@ -109,6 +109,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
+| Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a finished Claude Code session that never ran in the background; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
@@ -189,7 +190,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 
 These are targets. The window has not been measured against them.
 
-A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. [Issue 05](../.scratch/first-release/issues/05-team-sync.md) has all numbers.
+A new message should show on every computer of a team within 2 seconds. With ten engines on one Mac the longest took 1.7 seconds, and with two 1.9. Real networks were not measured. Issue 05 has all numbers.
 
 The engine meets these targets with 9,000 sessions and 900,000 messages from five computers, measured on one Mac:
 

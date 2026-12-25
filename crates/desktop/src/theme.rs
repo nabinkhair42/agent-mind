@@ -207,6 +207,9 @@ pub const SEND: Pixels = px(28.);
 pub const CHIP: Pixels = px(28.);
 pub const MENU: Pixels = px(280.);
 pub const SMALL_MENU: Pixels = px(200.);
+/// The strengths of a model, and the most that a menu of models is high.
+pub const STRENGTHS_MENU: Pixels = px(150.);
+pub const MODELS_MENU: Pixels = px(420.);
 /// The menu below the title of a session.
 pub const SESSION_MENU: Pixels = px(220.);
 /// What the text in the composer needs besides the space the kit gives it, to start where the line below it starts.

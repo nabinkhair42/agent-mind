@@ -15,7 +15,7 @@
 
 use agentmind::ingest::Ingester;
 use agentmind::store::Store;
-use agentmind_engine::app::{App, HERE};
+use agentmind_engine::app::{App, Choice, HERE};
 use agentmind_engine::graph::Place;
 use agentmind_engine::{Folders, Network};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
@@ -602,7 +602,7 @@ fn engine(how: &str, port: u16, home: &Path) {
                 let sessions = app.overview().unwrap().sessions;
                 let session = sessions.iter().find(|s| s.computer.as_deref() == Some(words[1])).unwrap();
                 let begun = now();
-                app.send(&session.id, words[2]).unwrap();
+                app.send(&session.id, words[2], &Choice::default()).unwrap();
                 println!("sent\t{begun}");
             }
             _ => {}
