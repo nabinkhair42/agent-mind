@@ -14,7 +14,7 @@ use agentmind::live::Did;
 use agentmind::models::Choice;
 use agentmind::store::{Store, clean_body};
 use agentmind::team::{BELOW, NOT_TYPED, Peer, sent_by};
-use agentmind::turns::{self, Why};
+use agentmind::turns::{self, Rights, Why};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -708,8 +708,8 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         }
         _ => {}
     }
-    deliver_to(store, &live, |session, Claimed { key, text, now, .. }| match session.agent {
-        Agent::Codex => codex::send(&homes.codex, session, text),
+    deliver_to(store, &live, |session, followup @ Claimed { key, text, now, .. }| match session.agent {
+        Agent::Codex => codex::send(&homes.codex, session, text, may_start(store, &session.session, followup)),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
             match session.agent {
@@ -719,6 +719,15 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
         }
         Agent::Claude | Agent::Antigravity => Err("AgentMind cannot send follow-ups to this agent.".into()),
     })
+}
+
+/// Whether a follow-up may start a finished session again. With full access nobody is asked before anything runs, and a
+/// teammate does not see that. An open session has its person beside it.
+fn may_start(store: &Store, session: &str, followup: &Claimed) -> Res<()> {
+    if followup.sender.is_some() && turns::rights(&store.conn)?.get(session) == Some(&Rights::Full) {
+        return Err("This session has full access. Only the person at that computer can go on with it.".into());
+    }
+    Ok(())
 }
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already

@@ -2,18 +2,20 @@
 
 use agentmind::ingest::Ingester;
 use agentmind::store::Store;
-use agentmind_messaging::{Agent, Blocked, Homes, deliver, enqueue, enqueue_command, queued};
+use agentmind::team::Peer;
+use agentmind_messaging::{Agent, Blocked, Homes, claude_next, deliver, enqueue, enqueue_command, enqueue_from, queued};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 use std::process::exit;
 use std::{env, fs};
 
-const IDS: [&str; 4] = [
+const IDS: [&str; 5] = [
     "11111111-0000-4000-8000-000000000001",
     "22222222-0000-4000-8000-000000000002",
     "33333333-0000-4000-8000-000000000003",
     "44444444-0000-4000-8000-000000000004",
+    "55555555-0000-4000-8000-000000000005",
 ];
 
 fn main() {
@@ -49,10 +51,14 @@ fn claude(args: &[String]) {
             fs::File::options().append(true).create(true).open(file("asked")).unwrap().write_all(b"x").unwrap();
             println!("{}", fs::read_to_string(file("rows")).unwrap());
         }
+        "stop" if file("stays").exists() => fails("made up"),
         "stop" => fs::write(file("stopped"), &args[1]).unwrap(),
         "--resume" => {
             let here = env::current_dir().unwrap();
             fs::write(file("started"), json!({ "in": here, "args": args }).to_string()).unwrap();
+            // The mod in the session that starts asks for something to do before this program has ended.
+            let store = Store::open(&file("data/graph.db")).unwrap();
+            assert_eq!([true, false].map(|busy| claude_next(&store, &args[1], busy).unwrap()), [None, None]);
             match fs::read_to_string(file("answer")).unwrap_or_default().as_str() {
                 "untrusted" => fails("Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry."),
                 "copy" => println!("backgrounded · 99999999\n  claude agents"),
@@ -130,6 +136,10 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue(&store, IDS[1], "one").unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 0);
     assert_eq!((why(&store, IDS[1]), fs::read_to_string(root.join("stopped")).unwrap().as_str()), (Some(Blocked::OpenElsewhere), "99999999"));
+    write("stays", "");
+    enqueue(&store, IDS[1], "it may work on this").unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert!(agentmind_messaging::unsure(&last(&store, IDS[1]).status), "the copy could not be stopped");
     write("answer", "untrusted");
     enqueue(&store, IDS[1], "two").unwrap();
     deliver(&store, &homes, Agent::Claude).unwrap();
@@ -160,6 +170,19 @@ fn a_finished_session_goes_on_once_as_itself() {
     again();
     enqueue_command(&store, IDS[3], "/made-up").unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+
+    // A teammate does not start a session with full access, and the person does. The reader never says that of Claude Code,
+    // because such a session goes on in the mode that asks.
+    store.conn.execute("UPDATE turn SET rights = 'full' WHERE session = ?1", [IDS[4]]).unwrap();
+    store.update_team(&["sam".into()], &[]).unwrap();
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    enqueue_from(&store, IDS[4], &sam, "one").unwrap();
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
+    assert_eq!(last(&store, IDS[4]).status, "failed: This session has full access. Only the person at that computer can go on with it.");
+    enqueue(&store, IDS[4], "two").unwrap();
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    assert_eq!(started().unwrap()["args"][1], IDS[4]);
+    again();
 
     write("off", "");
     enqueue(&store, IDS[3], "one").unwrap();

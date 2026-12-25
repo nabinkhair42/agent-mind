@@ -9,7 +9,7 @@ mod live;
 pub use live::listen;
 
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_rows, run, signed_in};
-use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, Res, UNSURE, claim, command, offered, plugin_alive, set_status, signal};
+use crate::{Agent, AgentState, Blocked, Command, FollowUps, Homes, Res, UNSURE, claim, command, may_start, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::store::{Store, held};
 use agentmind::turns::PAUSED;
@@ -82,13 +82,15 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
             continue;
         }
         let Some(followup) = claim(store, &quiet.session)? else { continue };
-        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text);
-        let status = match &result {
-            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => "sent".into(), // It leaves no words.
-            Ok(()) => "given".into(), // The transcript has the last word, see `confirm`.
-            Err(e) => format!("failed: {e}"),
-        };
-        set_status(store, &quiet.session, followup.id, &status)?;
+        // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
+        // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
+        set_status(store, &quiet.session, followup.id, "given")?;
+        let result = may_start(store, &quiet.session, &followup).and_then(|()| go_on(&homes.data, &quiet, rows.next(), &followup.text));
+        match &result {
+            Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
+            Ok(()) => {}
+            Err(e) => set_status(store, &quiet.session, followup.id, &format!("failed: {e}"))?,
+        }
         given += result.is_ok() as usize;
     }
     Ok(given)
@@ -161,10 +163,10 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str) -> Res<()>
     match crate::agents::short(&done.out) {
         "" => Err(UNSURE.into()),
         short if quiet.session.starts_with(short) => Ok(()),
-        copy => {
-            let _ = run("claude", &["stop", copy], None, QUICK);
-            Err(Blocked::OpenElsewhere.into())
-        }
+        copy => match run("claude", &["stop", copy], None, QUICK) {
+            Ok(done) if done.ok => Err(Blocked::OpenElsewhere.into()),
+            _ => Err(UNSURE.into()), // The copy may go on working with the words.
+        },
     }
 }
 
@@ -195,7 +197,8 @@ fn modes(transcript: &Path) -> Res<Vec<Mode>> {
             continue;
         }
         let row: Value = serde_json::from_slice(&line).unwrap_or_default();
-        if let Some(name) = row["permissionMode"].as_str() {
+        // A helper can have a mode of its own.
+        if let Some(name) = row["permissionMode"].as_str().filter(|_| row["isSidechain"] != true) {
             modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user" });
         }
     }
@@ -216,8 +219,10 @@ fn mode(modes: &[Mode]) -> &str {
 fn keeps(transcript: &Path, row: &Value, modes: &[Mode], mode: &str) -> bool {
     let folder = transcript.ancestors().nth(3).unwrap_or(Path::new("")); // `<folder>/projects/<project>/<id>.jsonl`
     let state = folder.join("jobs").join(row["id"].as_str().unwrap_or_default()).join("state.json");
-    let state: Value = std::fs::read(state).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-    let kept: Vec<&str> = state["respawnFlags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let Some(state) = std::fs::read(state).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) else { return false };
+    // Empty when there were none (tried with 2.1.352).
+    let Some(kept) = state["respawnFlags"].as_array() else { return false };
+    let kept: Vec<&str> = kept.iter().filter_map(Value::as_str).collect();
     if kept.iter().any(|flag| flag.contains("skip-permissions")) {
         return false;
     }
@@ -321,7 +326,9 @@ mod tests {
         // Chosen after the last prompt. What a person writes about modes is not one.
         let chosen = json!({ "type": "permission-mode", "permissionMode": "plan" });
         let said = json!({ "type": "assistant", "message": { "content": r#"{"permissionMode":"auto"}"# } });
-        assert_eq!(mode(&read(&[prompt("auto", None), chosen, said])), "plan");
+        let mut helper = prompt("auto", None);
+        helper["isSidechain"] = json!(true);
+        assert_eq!(mode(&read(&[prompt("auto", None), chosen, said, helper])), "plan");
         for other in ["bypassPermissions", "somethingNew"] {
             assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
         }
@@ -368,6 +375,13 @@ mod tests {
         assert!(wakes(json!([]), &[prompt("auto", bg), prompt("auto", bg)]));
         assert!(!wakes(json!([]), &[prompt("default", None), prompt("default", bg)]));
         assert!(!wakes(json!([]), &[prompt("auto", bg), prompt("default", bg)]) && !wakes(json!([]), &[]));
+        let began_so = read(&[prompt("auto", bg)]);
+        for text in ["{", "{}"] {
+            std::fs::write(home.join("jobs/short/state.json"), text).unwrap();
+            assert!(!keeps(&transcript, &row, &began_so, "auto"), "what cannot be read says nothing");
+        }
+        std::fs::remove_file(home.join("jobs/short/state.json")).unwrap();
+        assert!(!keeps(&transcript, &row, &began_so, "auto"));
         std::fs::remove_dir_all(home).unwrap();
     }
 }

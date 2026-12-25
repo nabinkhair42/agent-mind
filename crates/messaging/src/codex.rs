@@ -118,8 +118,10 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// An open session gets the text through Codex's own queue, and the program that has it open does the writing. A finished
 /// one goes on in the background as the same session, with the rights it had. Codex sees to it that only one program
 /// writes in a session: when somebody opens it at this moment, it says so and sends nothing.
-pub fn send(home: &Path, session: &LiveSession, text: &str) -> Res<()> {
+/// `may_start` is an error when this follow-up may not start a finished session.
+pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: Res<()>) -> Res<()> {
     if !is_open(home, &session.session) {
+        may_start?;
         let folder = Path::new(&session.cwd);
         if !folder.is_dir() {
             return Err("The folder of this session does not exist any more, so Codex cannot go on in it.".into());

@@ -2,8 +2,9 @@
 
 use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
+use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, live_sessions, models, queued, start};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, agent as state_of, deliver, enqueue, enqueue_from, live_sessions, models, queued, start};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -144,7 +145,8 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(state_of(Agent::Claude, true), found("2.1.352", FollowUps::RestartNeeded));
     assert_eq!(read("asked"), "x", "asking again at once starts no program");
 
-    let store = Store::open(&root.join("graph.db")).unwrap();
+    let mut store = Store::open(&root.join("graph.db")).unwrap();
+    store.update_team(&["sam".into()], &[]).unwrap();
     let none = Choice::default();
     let error = |agent, cwd: &str| start(&store, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
@@ -229,7 +231,15 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     let finished = "00000000-0000-7000-8000-000000000002";
     let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)";
     store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{finished}.jsonl"), finished, cwd]).unwrap();
-    store.conn.execute("INSERT INTO turn(session, paused, why) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped')", [finished]).unwrap();
+    store.conn.execute("INSERT INTO turn(session, paused, why, rights) VALUES (?1, '2026-01-02T03:04:05.000Z', 'stopped', 'full')", [finished]).unwrap();
+    // One with full access goes on for the person here, and not for a teammate.
+    let full = "00000000-0000-7000-8000-000000000003";
+    store.conn.execute(source, [&format!("rollout-2026-01-02T03-04-05-{full}.jsonl"), full, cwd]).unwrap();
+    store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, 'full')", [full]).unwrap();
+    let before = read("codex-start");
+    enqueue_from(&store, full, &Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() }, "one").unwrap();
+    assert_eq!((deliver(), read("codex-start")), (0, before));
+    assert_eq!(queued(&store, full).unwrap()[0].status, "failed: This session has full access. Only the person at that computer can go on with it.");
     fs::remove_file(root.join("finished")).unwrap();
     enqueue(&store, finished, text).unwrap();
     assert_eq!(deliver(), 1);
