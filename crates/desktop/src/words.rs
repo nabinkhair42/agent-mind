@@ -108,6 +108,11 @@ fn program(session: &Session) -> &'static str {
     agent(session.agent).unwrap_or("its agent")
 }
 
+/// " on Ben's Mac". Empty for this computer.
+fn there(session: &Session) -> String {
+    computer(session).map_or(String::new(), |name| format!(" on {name}"))
+}
+
 /// The agent in a sentence. Nobody knows it for some sessions of a teammate.
 fn who(session: &Session) -> &'static str {
     session.agent.map_or("the agent", |agent| speaker(Some(agent)))
@@ -123,7 +128,7 @@ pub const KIRO_ONLY_READ: &str = "Kiro takes no follow-ups yet. It lets only one
 
 /// Why a finished session takes no follow-up.
 fn closed(session: &Session) -> String {
-    let (who, there) = (program(session), computer(session).map_or(String::new(), |name| format!(" on {name}")));
+    let (who, there) = (program(session), there(session));
     match session.agent {
         _ if session.blocked.is_some() => session.blocked.clone().unwrap_or_default(),
         Some(Agent::Antigravity) => "Antigravity takes no messages from here. Type it there.".into(),
@@ -195,7 +200,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (_, Some(why)) if why == ADD_ON_MISSING => return Err(format!("The add-on is missing on {}. It can be added to Claude Code there.", computer(session).unwrap_or("that computer"))),
         (_, Some(why)) => return Err(why.clone()),
         (State::Elsewhere, _) => format!("{} is offline. Your follow-up waits here for up to 7 days, until AgentMind and the session are open there.", computer(session).unwrap_or("Its computer")),
-        _ if session.needs_you.is_some() => format!("{}. Answer it in the session.", asks(session).unwrap_or_default()),
+        _ if session.needs_you.is_some() => format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), program(session), there(session)),
         (State::Working, _) => format!("{who} works. Your follow-up waits until it is done."),
         _ if session.agents_working > 0 => format!("{who} waits for its agents. Your follow-up waits too."),
         (State::Ready | State::Open, _) => return Ok(None),
@@ -248,6 +253,8 @@ pub fn notice(session: &Session) -> Option<Notice> {
         }
         // Its name stands right before.
         State::Elsewhere => ("Waits until it is online".into(), None),
+        // What it asks stands beside the title.
+        _ if session.needs_you.is_some() => (format!("Answer it in {}{}", program(session), there(session)), None),
         _ => return None,
     };
     Some(Notice { short, whole, step })
@@ -483,8 +490,9 @@ pub fn agent_time(agent: &SubAgent, today: &str, now: i64) -> String {
 }
 
 /// What a person sees of it at once, beside its title.
-pub fn state(session: &Session) -> &'static str {
+pub fn state(session: &Session) -> &str {
     match Column::of(session) {
+        Column::NeedsYou => asks(session).unwrap_or(Column::NeedsYou.name()),
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
         Column::Finished if session.state == State::Looking => "Looking for it",
@@ -748,6 +756,11 @@ mod tests {
         let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
         assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
         assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
+
+        let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::Working) };
+        assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
+        let away = Session { computer: Some("Ben".into()), ..asked };
+        assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
 
         let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
         let says = |session: &Session, waiting: &[Followup]| held(session, waiting, "2026-01-31").map(|n| (n.short, n.step));
