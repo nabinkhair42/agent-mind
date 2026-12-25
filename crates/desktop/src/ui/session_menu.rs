@@ -115,21 +115,16 @@ fn fill<T: EventEmitter<Asked>>(menu: PopupMenu, from: &Entity<T>, session: &Ses
 /// Where a folder can be opened.
 pub fn places(menu: PopupMenu, path: &Path) -> PopupMenu {
     let (files, code) = (path.to_path_buf(), path.to_path_buf());
-    let menu = menu.item(plain(folder::FILES).on_click(move |_, _, cx| folder::show(files.clone(), cx)));
+    let menu = menu.item(plain(folder::FILES).on_click(move |_, window, cx| folder::show(files.clone(), window, cx)));
     if !folder::has_code() {
         return menu;
     }
-    menu.item(plain("VS Code").on_click(move |_, _, _| folder::open_in_code(code.clone())))
+    menu.item(plain("VS Code").on_click(move |_, window, cx| folder::open_in_code(code.clone(), window, cx)))
 }
 
 /// Something of the chosen row or card that the keyboard's way to its menu can name. It has no size, so no click reaches it.
 pub fn chosen(focus: &FocusHandle) -> Div {
     div().absolute().track_focus(focus)
-}
-
-/// The blue dot of a session that the person has not looked at since it finished, or marked as unread.
-pub fn unread(cx: &App) -> Div {
-    div().flex_none().size(theme::DOT).rounded_full().bg(cx.theme().link)
 }
 
 /// The kit has one height for the rows of a menu. The space around the icon makes them higher, and sets the words apart.

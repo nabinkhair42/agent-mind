@@ -13,6 +13,7 @@ mod live;
 mod marks;
 mod new_task;
 pub mod panel;
+pub mod parts;
 mod picker;
 mod results;
 pub mod secret;

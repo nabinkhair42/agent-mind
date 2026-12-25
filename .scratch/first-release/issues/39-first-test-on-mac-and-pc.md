@@ -30,10 +30,10 @@ The list comes from a call, so single words can be misheard. Where a point is un
 
 ## Parts of the window (`parts`)
 
-- [ ] Every button that starts something shows that it runs, that it is done or that it failed. "Import again" shows nothing
-- [ ] Buttons, badges and their colors follow Tallwatch
-- [ ] Toasts: running, done, failed, and an action where one helps
-- [ ] Skeletons where something loads
+- [x] Every button that starts something shows that it runs, that it is done or that it failed. "Import again" showed nothing
+- [x] Buttons, badges and their colors follow Tallwatch
+- [x] Toasts: running, done, failed, and an action where one helps
+- [x] Skeletons where something loads
 
 ## The app itself (`app-menu`)
 

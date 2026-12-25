@@ -3,6 +3,7 @@
 use super::composer::chooser::{Chooser, Target, add_button, with_list};
 use super::composer::{field, known, problem, send_button, shelf, writing};
 use super::agent_menu::AgentMenu;
+use super::parts;
 use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
 use super::{Shared, header, icons, secret};
@@ -11,7 +12,7 @@ use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -355,6 +356,10 @@ impl NewTask {
         .detach();
     }
 
+    pub fn starts(&self) -> bool {
+        self.stage != Stage::Writing
+    }
+
     /// The session of the task that just started.
     pub fn session(&self) -> Option<&str> {
         if let Stage::Started(id) = &self.stage { Some(id) } else { None }
@@ -400,12 +405,7 @@ impl NewTask {
             .child(div().flex_none().text_color(quiet).child("Fork of"))
             .child(div().flex_1().min_w_0().child(title))
             .child(
-                Button::new("no-fork")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .accessibility_label("Start a new task instead")
-                    .tooltip("Start a new task instead")
+                parts::icon("no-fork", IconName::Close, "Start a new task instead")
                     .disabled(self.stage != Stage::Writing)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.go_on_from(None);
@@ -506,7 +506,7 @@ impl Render for NewTask {
                     .justify_center()
                     .px(theme::BESIDE)
                     .pb(theme::APART)
-                    .child(v_flex().w_full().max_w(theme::MEASURE).children(told).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
+                    .child(v_flex().w_full().max_w(theme::MEASURE).on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx)).children(told).child(shelf(cx).child(from.unwrap_or(menus))).child(with_list(&self.chooser, field))),
             )
     }
 }

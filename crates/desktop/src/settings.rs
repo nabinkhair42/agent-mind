@@ -70,13 +70,13 @@ pub fn since(what: &str, at: i64, now: i64) -> String {
     }
 }
 
-/// How far the reading is, or what the last look that was asked for found. `asked` says that this page saw it begin.
-pub fn look(import: &Import, asked: bool) -> Option<String> {
+/// How far the reading is, or what it found. `seen` says that this page saw it run.
+pub fn look(import: &Import, seen: bool) -> Option<String> {
     match (import.progress, import.found) {
         (Some((checked, all)), _) if import.reading && all > 0 => Some(format!("{} of {}", words::number(checked), count(all, "file"))),
         _ if import.reading => Some("Reading…".into()),
-        (_, Some(0)) if asked => Some("Everything was imported already".into()),
-        (_, Some(new)) if asked => Some(count(new, "new session")),
+        (_, Some(0)) if seen => Some("Everything was imported already".into()),
+        (_, Some(new)) if seen => Some(count(new, "new session")),
         _ => None,
     }
 }

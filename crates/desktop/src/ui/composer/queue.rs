@@ -2,14 +2,13 @@
 
 use super::{Composer, Did, hint, problem, shelf, small_button};
 use crate::theme;
-use crate::ui::{MoveEarlier, MoveLater, SendNow, secret};
+use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{queue, words};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::live_region::LiveRegion;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -74,7 +73,7 @@ impl Composer {
         let (says, icon) = match &followup.failed {
             Some(_) => (if followup.unsure { "May not have arrived" } else { "Not delivered" }.to_string(), Icon::new(IconName::CircleAlert).text_color(theme::danger(theme)).into_any_element()),
             // What may have reached an offline computer can stay like that for days.
-            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), Spinner::new().icon(IconName::LoaderCircle).with_size(theme::SMALL_ICON).color(quiet).into_any_element()),
+            None if followup.sending && (state != State::Elsewhere || followup.to.is_none()) => (waits.clone(), parts::spinner(theme::SMALL_ICON, quiet).into_any_element()),
             None => (waits.clone(), Icon::new(assets::IconName::ListEnd).text_color(quiet).into_any_element()),
         };
         let group = SharedString::from(format!("followup-{id}"));
@@ -124,13 +123,13 @@ impl Composer {
             Button::new(name).ghost().size(theme::WIDE).p_0().icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet)).accessibility_label(words).tooltip(words)
         };
         let again = followup.failed.is_some().then(|| {
-            small_button("again", "Send again", cx).disabled(self.is_busy()).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
+            parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id)).disabled(self.is_busy() && !self.runs(id)).on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
         });
         // Into the running turn. A teammate's always waits, and a command is a turn of its own.
         let own = followup.from.is_none() && followup.to.is_none() && !followup.text.trim_start().starts_with('/');
         let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && own;
         let join = joins.then(|| {
-            let button = small_button("send-now", "Send now", cx).disabled(self.is_busy());
+            let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
             let button = button.tooltip_with_action("The agent reads it after this step. For the text in the box:", &SendNow, Some("Prompt"));
             button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)))
         });

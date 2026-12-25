@@ -98,14 +98,14 @@ impl Files {
         .detach();
     }
 
-    fn go(&mut self, named: &Named, cx: &mut Context<Self>) {
+    fn go(&mut self, named: &Named, window: &Window, cx: &mut Context<Self>) {
         if let Some(path) = self.changes_of(&named.path).cloned() {
             return cx.emit(ShowChanged(path));
         }
         let (Some(folder), path, line) = (self.folder.clone(), named.path.clone(), named.line) else { return };
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |_, cx| {
             if let Some(file) = cx.background_spawn(async move { files::find(&folder, &path) }).await {
-                cx.update(|cx| folder::open_file(file, line, cx));
+                let _ = cx.update(|window, cx| folder::open_file(file, line, window, cx));
             }
         })
         .detach();
@@ -255,7 +255,7 @@ impl MarkdownPlugin for InFile {
             .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(theme.sidebar_accent.blend(theme.list_hover))))
             .on_hover(move |on, _, cx| if *on { look.update(cx, |files, cx| files.look(path.clone(), cx)) })
             .tooltip(tip(whole, move |cx| says.read(cx).says(&asked)))
-            .on_click(move |_, _, cx| go.update(cx, |files, cx| files.go(&named, cx)))
+            .on_click(move |_, window, cx| go.update(cx, |files, cx| files.go(&named, window, cx)))
             .test_support();
         in_line(at, chip)
     }

@@ -2,6 +2,7 @@
 
 use super::session_menu::{self, Asked, What};
 use super::settings::Page;
+use super::parts::{Tone, sign};
 use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_menu, now, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
@@ -13,7 +14,6 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -433,10 +433,10 @@ fn card(session: &Session, here: String, window: &Window, cx: &App) -> Div {
         if !asks {
             return div().text_color(quiet).child(text);
         }
-        let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
+        let tone = Tone::of(session);
         // The dot stands beside the first line.
-        let dot = div().flex_none().h(px(18.)).flex().items_center().child(div().size(theme::DOT).rounded_full().bg(color));
-        div().flex().gap(px(7.)).text_color(color).child(dot).child(div().min_w_0().child(text))
+        let dot = div().flex_none().h(px(18.)).flex().items_center().child(sign(tone, cx));
+        div().flex().gap(px(7.)).text_color(tone.color(theme)).child(dot).child(div().min_w_0().child(text))
     });
     let fact = |icon: Icon, name: &str| {
         let icon = icon.with_size(theme::SMALL_ICON).flex_none();
@@ -513,14 +513,9 @@ fn buttons(session: &Session) -> &'static [What] {
 
 /// A dot when it needs the person or is unread, a ring while it works.
 fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
-    let theme = cx.theme();
     match Column::of(session) {
-        Column::NeedsYou => {
-            let color = if session.needs_you.is_some() { theme.link } else { theme::danger(theme) };
-            Some(div().size(theme::DOT).rounded_full().bg(color).into_any_element())
-        }
-        Column::Working => Some(Spinner::new().icon(IconName::LoaderCircle).with_size(theme::MARK).color(theme::label(theme)).into_any_element()),
-        _ => unread.then(|| session_menu::unread(cx).into_any_element()),
+        Column::NeedsYou | Column::Working => Some(sign(Tone::of(session), cx)),
+        _ => unread.then(|| sign(Tone::You, cx)),
     }
 }
 

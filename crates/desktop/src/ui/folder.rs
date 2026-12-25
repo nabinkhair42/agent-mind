@@ -1,5 +1,6 @@
 //! Opens a folder outside AgentMind. Its path comes from a transcript, so it is only ever shown, never run.
 
+use super::parts::{Toast, Tone};
 use gpui_kit::*;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -23,13 +24,15 @@ pub fn is_there(folder: &Path) -> bool {
 }
 
 /// Marks a folder in the file manager. On a Mac a folder can be a program, which opening it would start.
-pub fn show(folder: PathBuf, cx: &App) {
-    cx.spawn(async move |cx| {
+pub fn show(folder: PathBuf, window: &Window, cx: &App) {
+    window.spawn(cx, async move |cx| {
         let asked = folder.clone();
-        if cx.background_spawn(async move { is_there(&asked) }).await {
+        if !cx.background_spawn(async move { is_there(&asked) }).await {
+            failed("The folder cannot be opened", GONE.into(), cx);
+        } else {
             // Windows finds nothing by a path with `/` in it.
             let folder: PathBuf = folder.components().collect();
-            cx.update(|cx| match folder.parent() {
+            let _ = cx.update(|_, cx| match folder.parent() {
                 Some(_) => cx.reveal_path(&folder),
                 // The top of a drive or a network share lies in no folder to mark it in, and is never a program.
                 None => cx.open_with_system(&folder),
@@ -37,6 +40,12 @@ pub fn show(folder: PathBuf, cx: &App) {
         }
     })
     .detach();
+}
+
+const GONE: &str = "The folder was moved or deleted.";
+
+fn failed(title: &'static str, why: String, cx: &mut AsyncWindowContext) {
+    let _ = cx.update(|window, cx| Toast::new("folder", Tone::Bad, title).about(why).show(window, cx));
 }
 
 /// Looks for VS Code. Reads the disk, so not on the window's thread.
@@ -63,13 +72,13 @@ pub fn has_code() -> bool {
 }
 
 /// With the folder as one argument, and in a window of its own: a setting of VS Code can make a folder replace the last one.
-pub fn open_in_code(folder: PathBuf) {
-    start_code(move || is_there(&folder).then(|| ["--new-window".into(), folder.into()]));
+pub fn open_in_code(folder: PathBuf, window: &Window, cx: &App) {
+    start_code(move || is_there(&folder).then(|| ["--new-window".into(), folder.into()]), window, cx);
 }
 
 /// Opens a file in VS Code at a line, or marks it in the file manager. Never with the program it belongs to, which could
 /// run it. Whether it may be opened was decided before.
-pub fn open_file(file: PathBuf, line: Option<u32>, cx: &App) {
+pub fn open_file(file: PathBuf, line: Option<u32>, window: &Window, cx: &App) {
     // Windows wants its own separators.
     let file: PathBuf = file.components().collect();
     if !has_code() {
@@ -77,18 +86,27 @@ pub fn open_file(file: PathBuf, line: Option<u32>, cx: &App) {
     }
     let mut place = file.into_os_string();
     place.push(format!(":{}", line.unwrap_or(1)));
-    start_code(move || Some(["--goto".into(), place]));
+    start_code(move || Some(["--goto".into(), place]), window, cx);
 }
 
-/// `with` can read the disk.
-fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static) {
+/// `with` can read the disk, and finds nothing when the folder is gone.
+fn start_code(with: impl FnOnce() -> Option<[OsString; 2]> + Send + 'static, window: &Window, cx: &App) {
     let Some(Some(code)) = CODE.get() else { return };
+    let (tell, told) = async_channel::bounded(1);
     // A thread of its own, because it waits until the program has ended.
     std::thread::spawn(move || {
-        let Some(with) = with() else { return };
-        // Set by a VS Code that started AgentMind, it makes the next one run what it is given as a program.
-        if let Err(e) = Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status() {
-            eprintln!("agentmind: could not start VS Code: {e}");
-        }
+        let why = match with() {
+            // Set by a VS Code that started AgentMind, it makes the next one run what it is given as a program.
+            Some(with) => Command::new(code).args(with).env_remove("ELECTRON_RUN_AS_NODE").status().err().map(|e| e.to_string()),
+            None => Some(GONE.into()),
+        };
+        why.map(|why| tell.send_blocking(why))
     });
+    window
+        .spawn(cx, async move |cx| {
+            if let Ok(why) = told.recv().await {
+                failed("VS Code did not open", why, cx);
+            }
+        })
+        .detach();
 }

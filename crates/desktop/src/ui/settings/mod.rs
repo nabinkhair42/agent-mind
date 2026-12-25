@@ -8,16 +8,16 @@ mod import;
 
 use super::session_menu::Asked;
 use super::sidebar::Go;
+use super::parts::{self, Toast, Tone};
 use super::{Shared, folded, header, panel};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
 use archived::Archived;
 use computers::Computers;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::notification::Notification;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use import::Imports;
@@ -146,9 +146,9 @@ impl Settings {
 impl Settings {
     /// The way around Settings when the sidebar is not there to show it.
     fn ways(&self, cx: &mut Context<Self>) -> Div {
-        let way = |button: Button, go: Go, cx: &mut Context<Self>| button.ghost().small().on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
-        let back = Button::new("back").icon(IconName::ArrowLeft).accessibility_label("Back to app").tooltip("Back to app");
-        let pages = Page::ALL.map(|page| way(Button::new(page.name()).label(page.name()).selected(page == self.page), Go::Settings(page), cx));
+        let way = |button: Button, go: Go, cx: &mut Context<Self>| button.on_click(cx.listener(move |_, _, _, cx| cx.emit(go.clone())));
+        let back = parts::icon("back", IconName::ArrowLeft, "Back to app");
+        let pages = Page::ALL.map(|page| way(parts::quiet(page.name(), page.name()).selected(page == self.page), Go::Settings(page), cx));
         h_flex().gap(theme::TIGHT).child(way(back, Go::Back, cx)).children(pages)
     }
 }
@@ -226,9 +226,18 @@ fn say(about: impl Into<ElementId>, note: Note, cx: &App) -> Stateful<Div> {
     div().id(about).role(role).text_color(color).child(note.unwrap_or_else(|why| why))
 }
 
-/// Every button but the main one. Its grey is see-through, as in the composer, so it is a button on any surface.
-fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    Button::new(id).secondary().label(label).bg(theme::idle(cx.theme()))
+fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>, _: &App) -> Button {
+    parts::normal(id, label)
+}
+
+/// The rows of a panel that are still being read, and for a screen reader what is.
+fn still_loading(id: &'static str, words: &'static str, window: &mut Window, cx: &mut App) -> AnyElement {
+    let rows = v_flex().id(id).role(Role::Status).aria_label(words);
+    let shape = parts::shape(id, window, cx, |cx| {
+        let row = |width: f32| h_flex().h(theme::NAV_ROW + theme::CLOSE * 2.).justify_between().child(parts::bar(relative(width), cx)).child(parts::bar(relative(0.2), cx));
+        v_flex().children([0.25, 0.18, 0.3].map(row)).into_any_element()
+    });
+    rows.h((theme::NAV_ROW + theme::CLOSE * 2.) * 3.).child(shape).into_any_element()
 }
 
 /// Shows how something ended that began on a page, and still tells of a failure when the page has closed.
@@ -241,6 +250,6 @@ fn finish<V: 'static>(
     if page.update_in(cx, show).is_err()
         && let Some(why) = failed
     {
-        let _ = cx.update(|window, cx| window.push_notification(Notification::error(why), cx));
+        let _ = cx.update(|window, cx| Toast::new("settings", Tone::Bad, "That did not work").about(why).show(window, cx));
     }
 }

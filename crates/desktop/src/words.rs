@@ -148,15 +148,6 @@ impl AddOn {
             Self::Remove => "Remove the add-on",
         }
     }
-
-    /// The same button while it happens.
-    pub fn doing(self) -> &'static str {
-        match self {
-            Self::Add => "Adding it…",
-            Self::SwitchOn => "Switching it on…",
-            Self::Remove => "Removing it…",
-        }
-    }
 }
 
 /// An open session that only waits for the add-on: what a follow-up waits for, and what the person can click. Text is taken

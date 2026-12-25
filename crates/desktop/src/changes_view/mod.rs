@@ -5,13 +5,13 @@ mod read;
 mod words;
 
 use crate::theme;
-use crate::ui::{panel, secret};
+use crate::ui::{panel, parts, secret};
 use agentmind_desktop::app::{self, Compare, Kind, shown_path};
 use agentmind_desktop::layout::Layout;
 use files::Files;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffMode, DiffSide, DiffState,
 };
@@ -775,7 +775,7 @@ impl Changes {
                 .child(name(base))
         });
         let button = |id: &'static str, icon: Lucide, name: &'static str, action: &dyn Action| {
-            Button::new(id).ghost().small().icon(icon).accessibility_label(name).tooltip_with_action(name, action, Some("ChangedLines"))
+            parts::icon(id, icon, name).tooltip_with_action(name, action, Some("ChangedLines"))
         };
         let (fold, name) = if self.all_closed(cx) { (Lucide::UnfoldVertical, "Open all files") } else { (Lucide::FoldVertical, "Close all files") };
         // Where there is room the button shows and hides the list beside the lines, and elsewhere a menu with the same list.
@@ -798,7 +798,7 @@ impl Changes {
             });
         let list_button = wide.then(|| {
             let name = if self.file_list { "Hide the list of files" } else { "Show the list of files" };
-            let button = Button::new("file-list").ghost().small().icon(Lucide::ListTree).accessibility_label(name).tooltip(name);
+            let button = parts::icon("file-list", Lucide::ListTree, name);
             button.selected(self.file_list).toggled(self.file_list).on_click(cx.listener(|this, _, _, cx| this.arrange(|this| this.file_list ^= true, cx)))
         });
         // The pointer leaves the keys with the lines.
@@ -884,7 +884,7 @@ impl Changes {
             }
         };
         let (for_head, for_note, for_notice, for_marker) = (shown.clone(), shown.clone(), shown.clone(), shown.clone());
-        let (retry, width) = (cx.entity(), self.room());
+        let (retry, width, reading) = (cx.entity(), self.room(), self.reading);
         let diff = Diff::new(&self.diff)
             .hunk_separator(DiffHunkSeparator::Simple)
             // The signs stand in the lane, together with the colored edge.
@@ -927,7 +927,7 @@ impl Changes {
                 let above = ix.checked_sub(1).is_some_and(|above| closed.contains(for_head.files[above].diff.path()));
                 head(&for_head.files[*ix], above, &heads, &view, cx)
             })
-            .notice(move |file, _, cx| Some(notice(for_notice.file(file.path())?, width, &retry, cx)));
+            .notice(move |file, _, cx| Some(notice(for_notice.file(file.path())?, width, reading, &retry, cx)));
         div()
             .relative()
             .size_full()
@@ -945,7 +945,7 @@ impl Changes {
             _ if self.reading && self.late() => Some(loading(cx).into_any_element()),
             None => Some(div().into_any_element()),
             Some(Err(why)) => {
-                let retry = Button::new("retry").outline().small().label("Try again").on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+                let retry = parts::starts(parts::normal("retry", "Try again"), Lucide::RefreshCw, self.reading).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
                 let buttons = h_flex().mt(theme::CLOSE).gap(theme::NEAR).child(retry).children(self.to_commits(cx));
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
@@ -960,7 +960,7 @@ impl Changes {
     /// The way to the commits, when they can say what git cannot find.
     fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
         let useful = self.compare == Compare::Session && self.committed;
-        useful.then(|| Button::new("to-commits").outline().small().label("Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits))))
+        useful.then(|| parts::normal("to-commits", "Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits))))
     }
 }
 
@@ -1024,14 +1024,14 @@ fn head(file: &File, below_closed: bool, heads: &Rc<RefCell<Vec<(Pixels, SharedS
 }
 
 /// Below the header of a file that has no lines. The row is as wide as the longest line, so the text gets a width of its own.
-fn notice(file: &File, width: Pixels, view: &Entity<Changes>, cx: &App) -> AnyElement {
+fn notice(file: &File, width: Pixels, reading: bool, view: &Entity<Changes>, cx: &App) -> AnyElement {
     let quiet = h_flex().w(width).gap(theme::NEAR).px(theme::NEAR).py(px(10.)).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
     match &file.body {
         Body::Waiting => quiet.child("Reading the lines").into_any_element(),
         Body::Nothing(why) => quiet.child(div().min_w_0().child(why.clone())).into_any_element(),
         Body::Failed(why) => {
             let (id, view) = (SharedString::from(format!("retry {}", file.diff.path())), view.clone());
-            let retry = Button::new(id).outline().xsmall().label("Try again");
+            let retry = parts::starts(parts::small(parts::normal(id, "Try again")), Lucide::RefreshCw, reading);
             let retry = retry.on_click(move |_, window, cx| view.update(cx, |this, cx| this.refresh(window, cx)));
             quiet.child(div().min_w_0().child(format!("This file cannot be read. {why}"))).child(retry).into_any_element()
         }
@@ -1071,7 +1071,7 @@ fn strip(icon: IconName, text: SharedString, cx: &App) -> impl IntoElement + use
 
 /// Grey bars where the files and their lines are going to be.
 fn loading(cx: &App) -> impl IntoElement + use<> {
-    let bar = |width: f32| div().w(relative(width)).h(theme::CLOSE).rounded(theme::SMALL_RADIUS).bg(cx.theme().sidebar_accent);
+    let bar = |width: f32| parts::bar(relative(width), cx);
     let file = |head: f32, lines: &[f32]| {
         let head = h_flex().h(theme::PANEL_HEADER).px(theme::NEAR).border_y_1().border_color(cx.theme().border).child(bar(head));
         v_flex().child(head).child(v_flex().px(theme::NEAR).py(theme::TIGHT).children(lines.iter().map(|width| h_flex().h(theme::CODE_LINE).child(bar(*width)))))

@@ -1,14 +1,13 @@
 //! The commits of a session. Opening one shows its changes in the same place, with a way back.
 
-use super::{Back, Down, Open, Up, secret, still};
+use super::{Back, Down, Open, Up, parts, secret, still};
 use crate::changes_view::{Changes, Place, Source, note};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::Commit;
 use agentmind_desktop::words;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -115,14 +114,10 @@ impl Commits {
 
     fn one(&self, commit: &Commit, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (whole, quiet) = (SharedString::from(shown_path_lines(&commit.message)), cx.theme().muted_foreground);
-        let back = Button::new("back-to-commits")
-            .ghost()
-            .h(theme::SEND)
-            .px(theme::CLOSE)
-            .rounded(theme::ROW_RADIUS)
+        let back = parts::quiet("back-to-commits", "Commits")
+            .icon(IconName::ArrowLeft)
             .accessibility_label("Back to the commits")
             .tooltip_with_action("Back to the commits", &Back, Some("Shell"))
-            .child(h_flex().gap(px(6.)).text_size(theme::BODY).text_color(quiet).child(Icon::new(IconName::ArrowLeft).with_size(theme::SMALL_ICON)).child("Commits"))
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         let row = h_flex().w_full().h(theme::PANEL_HEADER).pl(theme::ROW_SIDE).pr(theme::NEAR).gap(theme::CLOSE).child(back).child(div().flex_1());
         let title = div()
@@ -158,7 +153,13 @@ impl Render for Commits {
             return self.one(&commit, window, cx);
         }
         let page = div().id("commits").key_context("Cards").track_focus(&self.focus).relative().size_full();
-        let Some(list) = &self.list else { return page.into_any_element() };
+        let Some(list) = &self.list else {
+            let shape = parts::shape("commits", window, cx, |cx| {
+                let row = |width: f32| v_flex().h(theme::COMMIT_ROW).px(theme::APART).gap(px(10.)).justify_center().child(parts::bar(relative(width), cx)).child(parts::bar(relative(0.25), cx));
+                v_flex().py(theme::ROW_SIDE).children([0.6, 0.45, 0.7, 0.5].map(row)).into_any_element()
+            });
+            return page.role(Role::Status).aria_label("Reading the commits").child(shape).into_any_element();
+        };
         if list.is_empty() {
             return page.child(note(Some("No commits"), "This session has not committed anything.", cx)).into_any_element();
         }

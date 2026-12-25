@@ -2,7 +2,7 @@
 
 use super::settings::Page;
 use super::sidebar::Go;
-use super::{OpenSession, Shared, icons, now, panel, secret};
+use super::{OpenSession, Shared, icons, now, panel, parts, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::layout::Look;
@@ -344,9 +344,15 @@ fn marked(text: &str, cx: &App) -> AnyElement {
 }
 
 impl Render for Results {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.rows.is_empty() && self.searching {
+            return parts::shape("found", window, cx, |cx| {
+                let row = |width: f32| h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).justify_between().child(parts::bar(relative(width), cx)).child(parts::bar(relative(0.15), cx));
+                v_flex().pt(theme::PALETTE_HEADING).children([0.5, 0.35, 0.6, 0.4].map(row)).into_any_element()
+            });
+        }
         if self.rows.is_empty() {
-            let text = if self.searching { "Searching…" } else { "No matches. Try a different search." };
+            let text = "No matches. Try a different search.";
             let empty = div().id("empty").role(Role::Status).w_full().py(theme::WIDE).text_center();
             return empty.text_size(theme::READING).text_color(cx.theme().muted_foreground).child(text).into_any_element();
         }
