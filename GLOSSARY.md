@@ -22,6 +22,14 @@ _Avoid_: Repo, workspace, folder
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
+**Model**:
+The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent.
+_Avoid_: Engine, agent, provider
+
+**Effort**:
+How long a model thinks before it answers, in the agent's own words, such as `low` or `high`.
+_Avoid_: Reasoning level, variant, thinking
+
 **Follow-up**:
 A message for a session that already exists. It waits until the session is free.
 _Avoid_: Reply, prompt, interrupt
@@ -35,6 +43,18 @@ _Avoid_: Tag, reference
 
 **Queue**:
 The follow-ups that wait for one session, in the order they were written until a person gives one another place. In the window it stands on a tray behind the composer, together with those that were not delivered.
+
+**Turn**:
+What an agent does from one question of the person until it waits for the next one.
+_Avoid_: Run, round
+
+**Thinking**:
+What a model writes for itself before it answers. The finished piece is a thought.
+_Avoid_: Reasoning
+
+**Step**:
+One thing an agent does in a turn, such as a command, a file it reads or changes, or a search.
+_Avoid_: Tool call, action
 
 **Changes**:
 The difference between a project's files now and at an earlier point, such as the last commit.

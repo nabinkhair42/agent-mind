@@ -30,7 +30,7 @@ fn main() {
     let last = Rc::new(RefCell::new(LastTask::load()));
     let kept = Arc::new(Mutex::new(Kept::load()));
     std::thread::spawn(ui::folder::find_code);
-    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), last, name: Rc::default(), kept });
+    let shared = engine.map(|backend| ui::Shared { backend, drafts: Rc::default(), layout: Rc::new(Cell::new(layout)), last, name: Rc::default(), sessions: Rc::default(), kept });
     let running = shared.as_ref().ok().map(|shared| shared.backend.clone());
     let show = Rc::new(move |cx: &mut App| match shared.clone() {
         Ok(shared) => {

@@ -2,7 +2,7 @@
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, Res};
-use agentmind::{ingest, store::Store, turns};
+use agentmind::{ingest, models::Choice, store::Store, turns};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
@@ -138,7 +138,7 @@ pub fn send(home: &Path, session: &LiveSession, text: &str) -> Res<()> {
         if !folder.is_dir() {
             return Err("The folder of this session does not exist any more, so Codex cannot go on in it.".into());
         }
-        match codex_exec(Some(&session.session), folder, text) {
+        match codex_exec(Some(&session.session), folder, text, &Choice::default()) {
             Err(e) if e.to_string().contains("already has an active writer") => {}
             done => return done.map(drop),
         }

@@ -6,6 +6,7 @@ use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
 use agentmind::store::{Store, held};
@@ -194,11 +195,11 @@ impl Agents {
         Ok(by_session.into_iter().map(|(session, all)| (session, shown(all, &names))).collect())
     }
 
-    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<()> {
+    pub fn send(&self, store: &Store, session: &str, message: &str, command: bool) -> Res<i64> {
         let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue };
-        enqueue(store, bare(session), message)?;
+        let id = enqueue(store, bare(session), message)?;
         self.wake();
-        Ok(())
+        Ok(id)
     }
 
     /// Sends a failed follow-up again as it was written, which the window never sees if it holds a secret.
@@ -221,8 +222,8 @@ impl Agents {
     }
 
     /// Starts a task on this computer and returns its session's id.
-    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str) -> Res<String> {
-        let id = messaging::start(store, agent, folder, task)?;
+    pub fn start_task(&self, store: &Store, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::start(store, agent, folder, task, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }

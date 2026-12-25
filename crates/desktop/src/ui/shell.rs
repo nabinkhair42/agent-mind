@@ -166,6 +166,7 @@ impl Shell {
             self.shared.save_kept(cx);
         }
         self.sessions = self.shared.kept().named(&overview.sessions);
+        self.shared.sessions.replace(self.sessions.clone());
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
         self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));

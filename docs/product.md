@@ -40,6 +40,8 @@ People run several agents at once, on several computers. They lose track of whic
 | The conversation, with the composer over its end and the queue on a tray behind it | Built on macOS |
 | A mark for every question at the left of the conversation, with a card, a click and shortcuts to go there | Built on macOS |
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
+| That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built and tested with made-up transcripts of all five agents, not seen in the window yet |
+| The time and length of each finished turn, and the time of a person's message | Built, not seen in the window yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files, everything uncommitted, or the whole branch | Built on macOS |
 | The session's commits with their times; one opens in the same place and in the same way | Built on macOS |
@@ -56,20 +58,21 @@ The session view is for reading. It does not edit, stage or undo changes.
 | Follow-ups keep their order, and each is sent at most once | Built |
 | A follow-up that fails keeps its reason and is only sent again when the person asks | Built |
 | Change or remove a follow-up until it is sent. One from a teammate, or one with a hidden secret, can only be removed | Built on macOS |
-| Change the order of waiting follow-ups | Not planned yet |
+| Choose the model and the effort of a new task | Written in the window, not tried yet; the engine lists no models yet |
 | Send to an open Codex session, from a terminal, the Codex app or an editor | Built |
 | A follow-up starts a finished Codex session again, here or on a teammate's computer, with the rights it had before. Needs Codex 0.174.0 | Built in the engine; tried with Codex 0.178.0 and a stand-in model on macOS |
 | An open Codex session says whether it works | Built in the engine |
 | Send to an open Claude Code session, through a mod the person installs once | Built |
 | Send to an OpenCode session while its background server runs | Built |
 | Send to a GitHub Copilot session that is open in VS Code | Built |
-| Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written in the engine; its tests have not run yet |
-| Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Written in the engine; its tests have not run yet |
-| List the files of a project for `@`, here and on another computer | Written in the engine; its tests have not run yet |
-| Name another session with `@` in a follow-up or a task: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Written in the engine; its tests have not run yet |
+| Give a waiting follow-up another place in the queue, also when it waits for or on another computer | Written, by dragging or with the keyboard; not tried yet |
+| Send a `/command` to a Claude Code, OpenCode or Copilot session on this computer, from the list its agent offers | Written, not tried yet |
+| Name files and folders of the project with `@`, here and on another computer | Written, not tried yet |
+| Name another session with `@` in a follow-up or a task: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Written, not tried yet |
 | Send a picture | Not built. [OpenCode surely takes one](agents.md#pictures) |
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
+| Choose the model and the effort of a new task, and see what a session last used | The engine is built, also for teammates' sessions; tried with stand-in agents. The window does not show it yet |
 | Start a new task on a chosen computer, on a page of its own that opens the new session | Built on macOS; tried with stand-in agents on this computer and on a second engine of the same Mac |
 
 Sending was tested with stand-in agents, and with the real Claude Code, OpenCode and VS Code programs connected to a stand-in model. No one has sent a follow-up from the window to a real session yet.

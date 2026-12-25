@@ -389,11 +389,11 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
-    let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture").unwrap();
+    let started = app.start_task(&team[1].id, Agent::Codex, cwd, "Add a picture", &Default::default()).unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
-    assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture").is_err_and(|e| e.contains("not available there")));
-    assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture").is_err_and(|e| e.contains("not available there")));
+    assert!(app.start_task(&team[1].id, Agent::Codex, root.to_str().unwrap(), "Add a picture", &Default::default()).is_err_and(|e| e.contains("not available there")));
+    assert!(app.start_task(&team[1].id, Agent::Claude, cwd, "Add a picture", &Default::default()).is_err_and(|e| e.contains("not available there")));
 
     // The second computer goes away. Its session stays, and this computer goes on.
     let begun = Instant::now();
@@ -404,7 +404,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     app.send(&there, "Are you there?").unwrap();
     let queue = app.detail(&there).unwrap().queue;
     assert!(queue.len() == 1 && queue[0].failed.is_none() && queue[0].to == Some(("ben".into(), Way::Here)), "{queue:?}");
-    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now").is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
+    assert!(app.start_task(&team[1].id, Agent::Codex, cwd, "Not now", &Default::default()).is_err_and(|e| e == "ben is offline. Try again when AgentMind is open there."));
     assert!(app.changed_files(&there, &Compare::Session).is_err() && !app.computers()[1].online);
     assert_eq!(app.link(&team[1].id), Link::Offline);
     assert!(begun.elapsed() < Duration::from_secs(1), "nobody waits for a computer that is known to be offline");

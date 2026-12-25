@@ -3,6 +3,7 @@
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::graph;
+use agentmind::models::{Choice, Model};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
@@ -308,13 +309,17 @@ impl Handler for Here {
         Ok(id.to_string())
     }
 
-    fn new_task(&self, agent: &str, folder: &str, text: &str, sender: &Peer) -> Reply<String> {
+    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
         let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, agent, folder, sender, text).map_err(app::text)?;
+        let id = messaging::start_from(&store, agent, folder, sender, text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
+    }
+
+    fn models(&self, agent: &str) -> Reply<Vec<Model>> {
+        messaging::models(Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
     }
 
     fn live(&self) -> Live {
@@ -333,7 +338,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), chooses: true, ..Default::default() }
     }
 
     fn fate(&self, queued: &str, sender: &Peer) -> Fate {

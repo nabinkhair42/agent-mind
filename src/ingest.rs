@@ -1,7 +1,9 @@
 //! Reads the transcripts agents already write to disk and turns them into graph nodes.
 //! It never contacts an agent, so it costs no credit and interrupts nothing.
 
+use crate::models::Choice;
 use crate::secrets::clean;
+use crate::steps::{self, end_turn, put_thought, put_worked, thought, thought_id};
 use crate::store::{Source, Store, clip, index_later, index_now, load_source, local_id, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
@@ -187,9 +189,16 @@ pub(crate) struct Pass {
     stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
     key: Option<String>,
+    /// It is noted that the agent used a tool since the last message.
+    worked: bool,
 }
 
 impl Pass {
+    /// The node of whoever this transcript is about. None for a helper that nobody started.
+    pub(crate) fn owner(&self) -> Option<String> {
+        if self.subagent { self.agent.as_ref().map(|agent| agent.id.clone()) } else { Some(self.session.clone()) }
+    }
+
     pub(crate) fn link(&mut self, tx: &Transaction, src: &str, rel: &str, dst: &str, at: &str) -> rusqlite::Result<()> {
         if !self.stale.is_empty() {
             self.stale.remove(&[src, rel, dst].map(String::from));
@@ -257,10 +266,11 @@ impl Ingester {
             return Ok(false);
         }
         let key = plain.to_string_lossy();
-        // A Codex session without `rights` is from a graph that did not look for them.
-        let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3
-            AND (?4 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
-        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, agent != Agent::Codex), |r| r.get(0))? {
+        // A session without `used`, or one of Codex without `rights`, is from a graph that did not look for them.
+        let same = "SELECT EXISTS (SELECT 1 FROM source s WHERE path = ?1 AND size = ?2 AND modified = ?3 AND (used IS NOT NULL OR ?4)
+            AND (?5 OR EXISTS (SELECT 1 FROM turn WHERE session = s.session AND rights IS NOT NULL)))";
+        let helper = agent == Agent::Claude && parent_session(path).is_some();
+        if store.conn.prepare_cached(same)?.query_row((&key, state.0 as i64, state.1, helper, agent != Agent::Codex), |r| r.get(0))? {
             self.seen.insert(path.into(), state);
             return Ok(false);
         }
@@ -304,8 +314,8 @@ impl Ingester {
             pass.last = known.clone();
         }
         // The session keeps a subagent's old edits, because it cannot tell them from its own.
-        let owner = if pass.subagent { pass.agent.as_ref().map(|agent| &agent.id) } else { Some(&pass.session) };
-        if let Some(owner) = owner.filter(|_| rewritten) {
+        if let Some(owner) = pass.owner().filter(|_| rewritten) {
+            steps::forget(&tx, &owner)?;
             pass.stale = tx
                 .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                 .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
@@ -317,6 +327,14 @@ impl Ingester {
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
             self.seen.clear();
         }
+        let mut used = pass.src.used.take().unwrap_or_else(|| {
+            // shortcut: only the part that is compared anyway, read the whole transcript if the models of long turns matter.
+            let mut used = Choice::default();
+            for line in tail.split(|b| *b == b'\n').filter(|line| wanted(agent, line)) {
+                last_used(agent, &serde_json::from_slice(line).unwrap_or_default(), &mut used);
+            }
+            used
+        });
         index_later(&tx)?;
         let (mut line, mut last_at) = (Vec::new(), String::new());
         let mut rows = HashMap::new(); // The commands of `calls` that this pass read itself.
@@ -341,6 +359,7 @@ impl Ingester {
                 agent.running = claude_running(&row, agent.running);
                 agent.seen(row["timestamp"].as_str().unwrap_or_default());
             }
+            last_used(agent, &row, &mut used);
             let events = match agent {
                 Agent::Claude => claude_events(&row, &mut pass),
                 Agent::Codex => codex_events(&row, &mut pass),
@@ -352,7 +371,8 @@ impl Ingester {
                 continue;
             }
             let mut at = row["timestamp"].as_str().unwrap_or_default().to_string();
-            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, row["payload"]["id"].is_null()) {
+            let copied = row["type"] == "response_item" && row["payload"]["id"].is_null();
+            if let (Some(_), Some(turn), true) = (pass.imported, pass.turn, copied) {
                 at = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch')", [turn], |r| r.get(0))?;
             }
             if agent == Agent::Antigravity {
@@ -389,7 +409,27 @@ impl Ingester {
                     Event::Said(..) if pass.subagent && pass.agent.is_none() => {}
                     Event::Said(who, text) => {
                         let key = pass.key.clone().unwrap_or_else(|| format!("{row_start}.{i}"));
+                        pass.worked = false;
                         said_in(&tx, &mut pass, who, &text, &at, &key)?
+                    }
+                    Event::Worked => {
+                        if let Some(owner) = pass.owner().filter(|_| !std::mem::replace(&mut pass.worked, true)) {
+                            put_worked(&tx, &owner, &at)?;
+                        }
+                        continue;
+                    }
+                    Event::Thought(text, ms) => {
+                        let key = pass.key.clone().unwrap_or_else(|| row_start.to_string());
+                        if let Some(owner) = pass.owner() {
+                            put_thought(&tx, &owner, &key, &at, (text.as_str(), ms))?;
+                        }
+                        continue; // It says nothing about the session itself.
+                    }
+                    Event::Ended(ms) => {
+                        if let Some(owner) = pass.owner() {
+                            end_turn(&tx, &owner, &at, ms)?;
+                        }
+                        continue;
                     }
                 }
                 last_at = last_at.max(at.clone());
@@ -400,7 +440,7 @@ impl Ingester {
             let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
             let project_id = format!("project:{}", project.id);
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
-            put_node(&tx, &session, "session", title, "", &last_at)?;
+            put_node(&tx, &session, "session", title, &used.body(), &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
             if homeless && !pass.src.cwd.is_empty() {
                 // It was filed under an unknown project until it told its folder.
@@ -420,6 +460,10 @@ impl Ingester {
         if !pass.subagent && pass.last != known {
             pass.last.save(&tx, &pass.src.session)?;
         }
+        if !pass.subagent {
+            tx.execute("UPDATE node SET body = ?2 WHERE id = ?1 AND body <> ?2", [&pass.session, &used.body()])?;
+        }
+        pass.src.used = Some(used);
         let changed = pass.src.offset != start || rewritten || tx.total_changes() > writes;
         forget(&tx, &pass)?;
         index_now(&tx)?;
@@ -579,7 +623,7 @@ impl Ingester {
 impl Pass {
     pub(crate) fn new(src: Source, parent: Option<&str>) -> Self {
         let session = format!("session:{}", parent.unwrap_or(&src.session));
-        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, src }
+        Self { subagent: parent.is_some(), agent: None, session, imported: None, turn: None, last: Turn::default(), stale: HashSet::new(), key: None, worked: false, src }
     }
 }
 
@@ -706,6 +750,12 @@ enum Event {
     Returned(String, String),
     /// A command, the folder it ran in, and its output, all in one row.
     Ran(String, String, String),
+    /// What the agent thought, and for how many milliseconds, see `steps::thought`.
+    Thought(String, Option<i64>),
+    /// The agent used a tool.
+    Worked,
+    /// A turn ended, after so many milliseconds when the agent says it.
+    Ended(Option<i64>),
 }
 
 pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, at: &str, n: &str) -> rusqlite::Result<()> {
@@ -725,11 +775,11 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command)"|"subtype":"turn_duration""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|abort)""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:abort|session\.start|session\.context_changed|session\.resume|session\.model_change|session\.error|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete)""#).unwrap()
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -811,6 +861,26 @@ fn texts(content: &Value) -> impl Iterator<Item = &str> {
     content.as_str().into_iter().chain(content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()))
 }
 
+/// Notes the model and the effort when a row names them.
+fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
+    let d = &row["data"];
+    let (model, effort) = match (agent, row["type"].as_str()) {
+        (Agent::Claude, Some("assistant")) if row["isSidechain"] != true => (&row["message"]["model"], &row["effort"]),
+        (Agent::Codex, Some("turn_context")) => (&row["payload"]["model"], &row["payload"]["effort"]),
+        (Agent::Copilot, Some("session.start" | "session.resume")) => (&d["selectedModel"], &d["reasoningEffort"]),
+        (Agent::Copilot, Some("session.model_change")) => (&d["newModel"], &d["reasoningEffort"]),
+        // It names the model that answered, also when Copilot chose it, but no effort.
+        (Agent::Copilot, Some("assistant.message")) if !row["agentId"].is_string() => (&d["model"], &Value::Null),
+        _ => return,
+    };
+    let now = Choice::new(model.as_str(), effort.as_str());
+    // What Claude Code itself says has the model `<synthetic>`.
+    if now.model.is_some() {
+        let effort = if row["type"] == "assistant.message" { used.effort.take() } else { now.effort };
+        *used = Choice { effort, ..now };
+    }
+}
+
 fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
     let mut out = Vec::new();
     // Rows from before Claude Code recorded an origin have none.
@@ -857,7 +927,11 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 let typed = row["origin"]["kind"] == "human" || row["promptSource"].is_string() || pass.subagent;
                 out.extend(texts(content).filter_map(|text| said(who, text, typed)));
             }
+            out.extend(thought(Agent::Claude, row).map(|(text, ms)| Event::Thought(text, ms)));
             for part in content.as_array().into_iter().flatten() {
+                if part["type"] == "tool_use" {
+                    out.push(Event::Worked);
+                }
                 match part["type"].as_str() {
                     Some("tool_use") if matches!(part["name"].as_str(), Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit")) => {
                         let input = &part["input"];
@@ -869,6 +943,13 @@ fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            // Sub-agents and sessions in an editor have no row for the end of a turn.
+            if claude_running(row, None).is_none() {
+                out.push(Event::Ended(None));
+            }
+        }
+        Some("system") if row["subtype"] == "turn_duration" && row["isSidechain"] != true && !pass.subagent => {
+            out.push(Event::Ended(row["durationMs"].as_i64()));
         }
         _ => {}
     }
@@ -905,7 +986,15 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 pass.last.rights = Some(Rights::of_codex(p));
             }
         }
+        Some("event_msg" | "response_item") if thought(Agent::Codex, row).is_some() => {
+            pass.key = thought_id(row).map(String::from);
+            out.extend(thought(Agent::Codex, row).map(|(text, ms)| Event::Thought(text, ms)));
+        }
         Some("event_msg") => {
+            // shortcut: a thread imported from Claude Code shows no turns, because the copied ones carry the time of the import.
+            if matches!(p["type"].as_str(), Some("task_complete" | "turn_complete" | "turn_aborted")) && pass.imported.is_none() {
+                out.push(Event::Ended(p["duration_ms"].as_i64()));
+            }
             let at = row["timestamp"].as_str().unwrap_or_default();
             match p["type"].as_str() {
                 Some("task_started" | "turn_started") => (pass.turn, pass.last.started) = (p["started_at"].as_i64(), at.into()),
@@ -942,6 +1031,7 @@ fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             }
             Some("custom_tool_call" | "function_call") => {
+                out.push(Event::Worked);
                 let input = p["input"].as_str().or(p["arguments"].as_str()).unwrap_or_default();
                 out.extend(patched(&unescape_patch(input)).map(Event::Edited));
                 out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
@@ -996,15 +1086,26 @@ fn copilot_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             let credit = matches!(kind, (Some("quota"), _) | (Some("rate_limit"), Some("user_weekly_rate_limited")));
             pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, None);
         }
-        Some("abort") if !helper => match d["reason"].as_str() {
-            Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
-            _ => pass.last.stops(at, Why::Error, None),
-        },
+        Some("abort") if !helper => {
+            match d["reason"].as_str() {
+                Some("user_initiated" | "remote_command" | "user_abort") => pass.last.stops(at, Why::Stopped, None),
+                _ => pass.last.stops(at, Why::Error, None),
+            }
+            out.push(Event::Ended(None));
+        }
         Some("assistant.message") if !helper => {
             pass.last.answers(at);
             out.extend(d["content"].as_str().and_then(|text| said("assistant", text, false)));
+            out.extend(thought(Agent::Copilot, row).map(|(text, ms)| Event::Thought(text, ms)));
+            // An answer that asks for no tool is the last one of its turn.
+            if d["toolRequests"].as_array().is_none_or(Vec::is_empty) {
+                out.push(Event::Ended(None));
+            }
         }
-        Some("tool.execution_start") => out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string()))),
+        Some("tool.execution_start") => {
+            out.extend(calls(row).map(|(id, _)| Event::Called(id.to_string())));
+            out.extend((!helper).then_some(Event::Worked));
+        }
         Some("tool.execution_complete") => {
             out.extend(d["fileEdits"].as_array().into_iter().flatten().filter_map(|e| Some(Event::Edited(e["path"].as_str()?.to_string()))));
             if !pass.src.calls.is_empty() {
@@ -1027,8 +1128,10 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         out.extend(said("user", text, true));
     } else if row["type"] == "PLANNER_RESPONSE" {
         out.extend(said("assistant", text, false)); // Other rows hold what a tool printed.
+        out.extend(thought(Agent::Antigravity, row).map(|(text, ms)| Event::Thought(text, ms)));
     }
     for call in row["tool_calls"].as_array().into_iter().flatten() {
+        out.push(Event::Worked);
         let args = ["args", "parameters", "input"].iter().map(|k| &call[*k]).find(|a| a.is_object()).unwrap_or(&Value::Null);
         if let Some(path) = args["Path"].as_str().filter(|_| matches!(call["name"].as_str(), Some("edit_file" | "write_file"))) {
             out.push(Event::Edited(path.to_string()));
@@ -1046,7 +1149,7 @@ fn antigravity_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 }
 
 /// Inside JSON or a script, a patch has its line ends and backslashes escaped, sometimes more than once.
-fn unescape_patch(input: &str) -> String {
+pub(crate) fn unescape_patch(input: &str) -> String {
     const START: &str = "*** Begin Patch";
     let mut text = input.to_string();
     for _ in 0..3 {
@@ -1378,6 +1481,75 @@ mod tests {
         assert_eq!(column(&store, "SELECT label FROM node WHERE kind IN ('commit', 'file') ORDER BY kind"), ["1a2b3c4 Add coupons", "src/cart.rs"]);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_knows_the_model_it_last_used() {
+        let (dir, mut store) = setup("models");
+        let at = "2026-01-02T03:04:05.000Z";
+        let used = |store: &Store| column(store, "SELECT replace(body, char(10), ' ') FROM node WHERE kind = 'session'").remove(0);
+        let mut ingester = Ingester::new();
+        let answer = |model: &str, effort: Option<&str>| {
+            let mut row = assistant(at, json!({"type":"text","text":"Done."}));
+            (row["message"]["model"], row["effort"]) = (json!(model), json!(effort));
+            row
+        };
+        let claude = dir.join(format!("projects/shop/{A}.jsonl"));
+        write(&claude, &[user(at, "Fix it"), answer("claude-opus-5-5", Some("high"))]);
+        assert!(ingester.file(&mut store, Agent::Claude, &claude).unwrap());
+        assert_eq!(used(&store), "claude-opus-5-5 high");
+        // Claude Code's own words name no model, and a helper's model is not that of the session.
+        let mut helper = answer("claude-haiku-5-5", None);
+        helper["isSidechain"] = json!(true);
+        append(&claude, format!("{}\n{helper}\n", answer("<synthetic>", None)).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+        assert_eq!(used(&store), "claude-opus-5-5 high");
+        append(&claude, format!("{}\n", answer("claude-sonnet-5-5", None)).as_bytes());
+        ingester.file(&mut store, Agent::Claude, &claude).unwrap();
+        assert_eq!(used(&store), "claude-sonnet-5-5");
+
+        // A graph from before it knew models looks for them once, and stores nothing else again.
+        store.conn.execute_batch("UPDATE node SET body = ''; ALTER TABLE source DROP COLUMN used;").unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        // Only now: a graph that opens with an empty list of changes shares everything for the first time.
+        store.conn.execute_batch("DELETE FROM change").unwrap();
+        assert!(Ingester::new().file(&mut store, Agent::Claude, &claude).unwrap());
+        assert_eq!(used(&store), "claude-sonnet-5-5");
+        assert_eq!(column(&store, "SELECT id FROM change"), [format!("session:{A}")], "only this goes to teammates");
+        assert!(!Ingester::new().file(&mut store, Agent::Claude, &claude).unwrap());
+        drop(store);
+
+        let (_, mut store) = setup("models");
+        let codex = dir.join(format!("sessions/2026/01/02/rollout-2026-01-02T03-04-05-{A}.jsonl"));
+        let turn = |model: &str, effort: Option<&str>| json!({"type":"turn_context","timestamp":at,"payload":{"cwd":"/none/shop","model":model,"effort":effort}});
+        let said = json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix it"}]}});
+        write(&codex, &[turn("gpt-6-sol", Some("low")), said]);
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        assert_eq!(used(&store), "gpt-6-sol low");
+        append(&codex, format!("{}\n", turn("gpt-6.3-astra", None)).as_bytes());
+        ingester.file(&mut store, Agent::Codex, &codex).unwrap();
+        assert_eq!(used(&store), "gpt-6.3-astra", "also before anything is said in the new turn");
+        drop(store);
+
+        let (_, mut store) = setup("models");
+        let copilot = dir.join(format!("session-state/{A}/events.jsonl"));
+        let row = |kind: &str, data: Value| json!({"type":kind,"timestamp":at,"data":data});
+        write(
+            &copilot,
+            &[
+                row("session.start", json!({"context":{"cwd":"/none/shop"},"selectedModel":"auto","reasoningEffort":"medium"})),
+                row("user.message", json!({"content":"Fix it"})),
+                row("assistant.message", json!({"content":"Done.","model":"gpt-6-sol"})),
+            ],
+        );
+        ingester.file(&mut store, Agent::Copilot, &copilot).unwrap();
+        assert_eq!(used(&store), "gpt-6-sol medium");
+        append(&copilot, format!("{}\n", row("session.model_change", json!({"newModel":"claude-opus-5-5"}))).as_bytes());
+        ingester.file(&mut store, Agent::Copilot, &copilot).unwrap();
+        assert_eq!(used(&store), "claude-opus-5-5");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

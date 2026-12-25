@@ -1,5 +1,6 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
+use crate::models::Choice;
 use crate::{secrets, team, turns};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
@@ -15,7 +16,7 @@ CREATE TABLE IF NOT EXISTS node(
 CREATE INDEX IF NOT EXISTS node_kind_at ON node(kind, at);
 -- Small indexes that hold everything a list or a search of one kind needs, so that neither reads the table.
 -- SQLite only picks them when a query names them: without statistics it sees no gain over node_kind_at.
-CREATE INDEX IF NOT EXISTS node_session_scan ON node(at DESC, id, label) WHERE kind = 'session';
+CREATE INDEX IF NOT EXISTS node_session_list ON node(at DESC, id, label, body) WHERE kind = 'session';
 CREATE INDEX IF NOT EXISTS node_commit_scan ON node(at, label, id) WHERE kind = 'commit';
 CREATE INDEX IF NOT EXISTS node_file_scan ON node(at, label, id) WHERE kind = 'file';
 CREATE TABLE IF NOT EXISTS edge(
@@ -25,9 +26,18 @@ CREATE TABLE IF NOT EXISTS source(
   path TEXT PRIMARY KEY, offset INTEGER NOT NULL, session TEXT NOT NULL,
   cwd TEXT NOT NULL, title TEXT NOT NULL, custom_title INTEGER NOT NULL,
   size INTEGER NOT NULL DEFAULT -1, modified INTEGER NOT NULL DEFAULT 0,
-  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '');
+  hash INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '', used TEXT);
 -- Private to this computer, like `source`.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Private too, see `steps`: that a session or a sub-agent thought, and when its turns ended. `text` says whether there is
+-- more to read in the transcript than the title, and `exact` whether the agent itself said when the turn ended.
+CREATE TABLE IF NOT EXISTS thought(
+  rowid INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL,
+  title TEXT NOT NULL, ms INTEGER, text INTEGER NOT NULL, UNIQUE(owner, key));
+CREATE TABLE IF NOT EXISTS turn_time(
+  owner TEXT NOT NULL, ended TEXT NOT NULL, ms INTEGER, exact INTEGER NOT NULL, PRIMARY KEY(owner, ended)) WITHOUT ROWID;
+-- That it used a tool, once between two messages is enough.
+CREATE TABLE IF NOT EXISTS worked(owner TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(owner, at)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(
   label, body, content='node', content_rowid='rowid', tokenize='porter unicode61');
 ";
@@ -83,6 +93,8 @@ pub struct Source {
     pub hash: i64,
     /// Commands that can commit and have not ended: their id and the offset of their row.
     pub calls: Vec<(String, u64)>,
+    /// The model and effort its session last used. None when nobody looked for them yet.
+    pub used: Option<Choice>,
 }
 
 pub struct Store {
@@ -319,7 +331,7 @@ fn is_line_end(c: char) -> bool {
 pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
     Ok(tx
         .query_row(
-            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls FROM source WHERE path = ?1",
+            "SELECT offset, session, cwd, title, custom_title, size, modified, hash, calls, used FROM source WHERE path = ?1",
             [path],
             |r| {
                 let calls: String = r.get(8)?;
@@ -333,6 +345,7 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
                     modified: r.get(6)?,
                     hash: r.get(7)?,
                     calls: calls.lines().filter_map(|c| c.split_once(' ')).filter_map(|(at, id)| Some((id.into(), at.parse().ok()?))).collect(),
+                    used: r.get::<_, Option<String>>(9)?.map(|used| Choice::from_body(&used)),
                 })
             },
         )
@@ -343,9 +356,9 @@ pub fn load_source(tx: &Transaction, path: &str) -> Result<Source> {
 pub fn save_source(tx: &Transaction, path: &str, s: &Source) -> Result<()> {
     let calls: Vec<String> = s.calls.iter().map(|(id, at)| format!("{at} {id}")).collect();
     tx.execute(
-        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n")],
+        "INSERT OR REPLACE INTO source(path, offset, session, cwd, title, custom_title, size, modified, hash, calls, used)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![path, s.offset as i64, s.session, s.cwd, s.title, s.custom_title, s.size as i64, s.modified, s.hash, calls.join("\n"), s.used.as_ref().map(Choice::body)],
     )?;
     Ok(())
 }
@@ -428,6 +441,11 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
              ALTER TABLE source ADD COLUMN calls TEXT NOT NULL DEFAULT '';",
         )?;
     }
+    if lacks("source", "used")? {
+        // Empty, so the reader looks for the model once in the end of each transcript, without reading all of it again.
+        tx.execute_batch("ALTER TABLE source ADD COLUMN used TEXT")?;
+    }
+    tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.
     if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
@@ -486,6 +504,11 @@ fn clean_again(conn: &mut Connection) -> Result<()> {
         for (path, title) in titles {
             tx.execute("UPDATE source SET title = ?2 WHERE path = ?1", [path, secrets::clean(&title)])?;
         }
+        let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
+        let thoughts = thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;
+        for (id, title) in thoughts {
+            tx.execute("UPDATE thought SET title = ?2 WHERE rowid = ?1", params![id, secrets::clean(&title)])?;
+        }
     }
     // The search index keeps removed words until it is rebuilt. That takes in every node, also those of sub-agents.
     tx.execute_batch(
@@ -541,11 +564,12 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         let new = indexes(&store);
-        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_scan");
+        assert_eq!(new, "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list");
         store
             .conn
             .execute_batch(
-                "DROP INDEX edge_dst_at; DROP INDEX node_commit_scan; DROP INDEX node_file_scan; DROP INDEX node_session_scan;
+                "DROP INDEX edge_dst_at; DROP INDEX node_commit_scan; DROP INDEX node_file_scan; DROP INDEX node_session_list;
+                 CREATE INDEX node_session_scan ON node(at DESC, id, label) WHERE kind = 'session';
                  CREATE INDEX edge_dst ON edge(dst, rel, src);
                  INSERT INTO node(id, kind, label, body, at) VALUES ('session:s', 'session', 'Title', '', '2026');",
             )
@@ -553,7 +577,7 @@ mod tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(indexes(&store), new);
-        let title = "SELECT label FROM node INDEXED BY node_session_scan WHERE kind = 'session'";
+        let title = "SELECT label FROM node INDEXED BY node_session_list WHERE kind = 'session'";
         assert_eq!(store.conn.query_row(title, [], |r| r.get::<_, String>(0)).unwrap(), "Title");
         drop(store);
         std::fs::remove_file(&path).unwrap();

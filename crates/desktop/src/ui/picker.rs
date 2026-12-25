@@ -1,0 +1,226 @@
+//! A menu to choose one of a few things: its button, and a list above it that can have a field to search in.
+
+use crate::theme;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+#[derive(Clone)]
+pub struct Choice {
+    pub id: String,
+    pub name: SharedString,
+    /// Quiet words after the name.
+    pub note: Option<SharedString>,
+    pub icon: Icon,
+    pub disabled: bool,
+}
+
+struct Choices {
+    all: Vec<Choice>,
+    found: Vec<usize>,
+    query: String,
+    chosen: Option<String>,
+    lit: Option<IndexPath>,
+}
+
+impl Choices {
+    fn find(&mut self) {
+        let fits = |ix: &usize| {
+            let row = format!("{} {}", self.all[*ix].name, self.all[*ix].note.as_deref().unwrap_or_default()).to_lowercase();
+            self.query.split_whitespace().all(|word| row.contains(word))
+        };
+        self.found = (0..self.all.len()).filter(fits).collect();
+    }
+
+    fn at(&self, at: IndexPath) -> Option<&Choice> {
+        self.all.get(*self.found.get(at.row)?)
+    }
+
+    fn place(&self) -> Option<IndexPath> {
+        self.found.iter().position(|ix| Some(&self.all[*ix].id) == self.chosen.as_ref()).map(IndexPath::new)
+    }
+}
+
+impl ListDelegate for Choices {
+    type Item = ListItem;
+
+    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut Context<ListState<Self>>) -> Task<()> {
+        self.query = query.to_lowercase();
+        self.find();
+        Task::ready(())
+    }
+
+    fn items_count(&self, _: usize, _: &App) -> usize {
+        self.found.len()
+    }
+
+    fn is_item_disabled(&self, at: IndexPath, _: &App) -> bool {
+        self.at(at).is_none_or(|choice| choice.disabled)
+    }
+
+    fn render_item(&mut self, at: IndexPath, _: &mut Window, cx: &mut Context<ListState<Self>>) -> Option<ListItem> {
+        let (choice, theme) = (self.at(at)?, cx.theme());
+        let quiet = theme.muted_foreground;
+        let tick = (self.chosen.as_ref() == Some(&choice.id)).then(|| Icon::new(IconName::Check).xsmall().flex_none());
+        let content = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(theme::PALETTE_ICON_GAP)
+            .text_size(theme::BODY)
+            .when(choice.disabled, |d| d.text_color(quiet))
+            .child(choice.icon.clone().with_size(theme::ICON).flex_none())
+            .child(div().min_w_0().truncate().child(choice.name.clone()))
+            .child(div().flex_1().min_w_0().truncate().text_size(theme::SMALL).text_color(quiet).children(choice.note.clone()))
+            .children(tick);
+        Some(menu_row(ListItem::new(at), cx).disabled(choice.disabled).selected(self.lit == Some(at)).child(content))
+    }
+
+    fn item_accessibility_label(&self, at: IndexPath, _: &App) -> Option<SharedString> {
+        let choice = self.at(at)?;
+        let chosen = if self.chosen.as_ref() == Some(&choice.id) { ", chosen" } else { "" };
+        Some(format!("{}{}{chosen}", choice.name, choice.note.as_ref().map(|note| format!(", {note}")).unwrap_or_default()).into())
+    }
+
+    fn render_empty(&mut self, _: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
+        let words = if self.all.is_empty() { "Nothing to choose" } else { "No matches" };
+        div().p(theme::CLOSE).text_size(theme::BODY).text_color(cx.theme().muted_foreground).child(words)
+    }
+
+    fn set_selected_index(&mut self, at: Option<IndexPath>, _: &mut Window, cx: &mut Context<ListState<Self>>) {
+        self.lit = at;
+        cx.notify();
+    }
+}
+
+/// The person chose something.
+pub struct Chosen;
+
+pub struct Picker {
+    name: &'static str,
+    /// What the field in the list says. Without it there is no field.
+    search: Option<&'static str>,
+    list: Entity<ListState<Choices>>,
+    button: FocusHandle,
+    open: bool,
+    _watch: Subscription,
+}
+
+impl EventEmitter<Chosen> for Picker {}
+
+impl Picker {
+    pub fn new(name: &'static str, search: Option<&'static str>, all: Vec<Choice>, chosen: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut choices = Choices { all, found: Vec::new(), query: String::new(), chosen, lit: None };
+        choices.find();
+        let list = cx.new(|cx| ListState::new(choices, window, cx).searchable(search.is_some()));
+        let watch = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
+            ListEvent::Confirm(at) => {
+                let Some(choice) = list.read(cx).delegate().at(*at).filter(|choice| !choice.disabled).map(|choice| choice.id.clone()) else { return };
+                list.update(cx, |list, _| list.delegate_mut().chosen = Some(choice));
+                this.show(false, window, cx);
+                cx.emit(Chosen);
+            }
+            ListEvent::Cancel => this.show(false, window, cx),
+            ListEvent::Select(_) => {}
+        });
+        Self { name, search, list, button: cx.focus_handle(), open: false, _watch: watch }
+    }
+
+    pub fn chosen<'a>(&self, cx: &'a App) -> Option<&'a String> {
+        self.list.read(cx).delegate().chosen.as_ref()
+    }
+
+    /// Other rows, and which one is chosen now.
+    pub fn offer(&mut self, all: Vec<Choice>, chosen: Option<String>, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            let choices = list.delegate_mut();
+            (choices.all, choices.chosen) = (all, chosen);
+            choices.find();
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn show(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open == open {
+            return;
+        }
+        self.open = open;
+        self.list.update(cx, |list, cx| {
+            list.set_query("", window, cx);
+            let place = list.delegate().place();
+            list.set_selected_index(place, window, cx);
+            if open {
+                list.scroll_to_selected_item(window, cx);
+                list.focus(window, cx);
+            }
+        });
+        if !open {
+            self.button.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// `empty` stands on the button while nothing is chosen, and `whole` is for the pointer.
+    pub fn draw(this: &Entity<Self>, empty: &'static str, icon: Icon, whole: Option<SharedString>, disabled: bool, cx: &App) -> impl IntoElement + use<> {
+        let picker = this.read(cx);
+        let (list, search, open) = (picker.list.clone(), picker.search, picker.open);
+        let choices = list.read(cx).delegate();
+        let chosen = choices.all.iter().find(|choice| Some(&choice.id) == choices.chosen.as_ref()).map(|choice| choice.name.clone());
+        let bright = chosen.is_some() && !disabled;
+        let name = chosen.unwrap_or(empty.into());
+        let button = button(picker.name, icon, div().min_w_0().truncate().child(name.clone()), bright, false, open, disabled, cx)
+            .track_focus(&picker.button)
+            .accessibility_label(format!("{}: {name}", picker.name))
+            .when_some(whole.filter(|_| !open), |b, whole| b.tooltip(whole));
+        let (view, width) = (this.clone(), if search.is_some() { theme::MENU } else { theme::SMALL_MENU });
+        Popover::new((picker.name, 1usize))
+            // Above its button: this box stands at the end of the window.
+            .anchor(Anchor::BottomLeft)
+            .offset(theme::TIGHT)
+            .appearance(false)
+            .open(open)
+            .on_open_change(move |open, window, cx| view.update(cx, |this, cx| this.show(*open, window, cx)))
+            .track_focus(&list.focus_handle(cx))
+            .trigger(button)
+            .content(move |_, window, cx| {
+                let high = theme::CHOICES.min(window.viewport_size().height * theme::CHOICES_SHARE);
+                let list = List::new(&list).max_h(high).p(theme::TIGHT).when_some(search, |list, words| list.search_placeholder(words));
+                floating(cx).w(width).ml(-ASIDE).child(list)
+            })
+    }
+}
+
+/// So far a menu begins before its button: the icons in it stand in one line with the one on the button.
+pub const ASIDE: Pixels = px(5.);
+
+/// The quiet button that a menu opens from.
+#[allow(clippy::too_many_arguments)]
+pub fn button(name: &'static str, icon: Icon, words: Div, bright: bool, small: bool, open: bool, disabled: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    let color = if bright && !disabled { theme.foreground } else { theme.muted_foreground };
+    let content = h_flex().min_w_0().gap(px(6.)).text_size(if small { theme::SMALL } else { theme::BODY }).text_color(color);
+    Button::new(name)
+        .ghost()
+        .h(theme::CHIP)
+        .min_w_0()
+        .px(theme::CLOSE)
+        .rounded(theme::RADIUS)
+        .disabled(disabled)
+        .when(open, |b| b.bg(theme.list_hover))
+        .child(content.child(icon.with_size(theme::SMALL_ICON).flex_none()).child(words))
+}
+
+/// What every menu and list that floats looks like: the kit's own menus have the same grey, hairline and rows.
+pub fn floating(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().occlude().bg(theme.popover).text_color(theme.popover_foreground).border_1().border_color(theme.foreground.opacity(0.1)).rounded(theme.radius).shadow_lg()
+}
+
+/// A row in one of them.
+pub fn menu_row<T: Styled>(row: T, cx: &App) -> T {
+    // The corners of the row and of the menu share their center.
+    row.h(theme::NAV_ROW).my(px(1.)).px(theme::CLOSE).py_0().rounded(cx.theme().radius - theme::TIGHT)
+}
