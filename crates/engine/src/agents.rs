@@ -6,6 +6,7 @@ use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::team::Others;
 use agentmind::ingest::{Ingester, transcripts};
+use agentmind::live::Doing;
 use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
 use agentmind::secrets;
@@ -115,6 +116,8 @@ pub struct Agents {
     reading: Mutex<Reading>,
     /// A message wakes a part. Dropping the sender ends it.
     parts: Mutex<Vec<Running>>,
+    /// What the sub-agents on this computer do, as the reader saw it.
+    doing: Mutex<HashMap<String, Doing>>,
 }
 
 type Running = (Part, Sender<()>, JoinHandle<()>);
@@ -178,6 +181,15 @@ impl Agents {
         }
     }
 
+    /// Reads what is new in the transcripts at once.
+    pub fn read_now(&self) {
+        self.wake_parts(&[Part::Read]);
+    }
+
+    pub fn doing(&self, sub_agent: &str) -> Option<Doing> {
+        held(&self.doing).get(sub_agent).cloned()
+    }
+
     pub fn wake(&self) {
         for (_, wake, _) in held(&self.parts).iter() {
             let _ = wake.send(());
@@ -216,6 +228,16 @@ impl Agents {
             found: reading.found,
             unread: import::unread(&reading.failed),
         }
+    }
+
+    /// The session on this computer with this id, when it is open.
+    pub fn open(&self, session: &str) -> Option<LiveSession> {
+        held(&self.said).values().filter(|said| said.known).find_map(|said| said.live.get(session).cloned())
+    }
+
+    #[cfg(test)]
+    pub fn set_open(&self, session: &str, open: LiveSession) {
+        self.hear(Agent::Claude, Some([(session.into(), open)].into()));
     }
 
     /// The open sessions of every agent that answers.
@@ -524,6 +546,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
                 reading.found = Some(now.saturating_sub(before));
             }
         }
+        *held(&agents.doing) = ingester.doing();
         if !updated.is_empty() || first {
             changed();
         }

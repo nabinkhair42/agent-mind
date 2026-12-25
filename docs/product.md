@@ -47,6 +47,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Between two messages, how long the agent worked, which files it edited and what it committed | Built on macOS |
 | That line opens to thoughts, commands, files read, searches, started agents, files and commits in their order, with failed steps in red; also for a sub-agent | Built. Tested with made-up transcripts of all six agents, and seen in the window with made-up sessions of Claude Code and Codex |
 | The time and length of each finished turn, and the time of a person's message | Built and seen in the window with made-up sessions |
+| While the agent works: its thought or step, the time, and its unfinished answer at the end of the conversation; also for an open sub-agent, and the step in the list of agents | Built. Seen in the window: a session with a stand-in for OpenCode, and a sub-agent of a made-up Claude Code session. Word by word only for OpenCode and for Copilot in VS Code; the others write whole blocks. For a teammate's session only "Working" and the time |
 | Copy an answer of the agent with a button below it | Written, not tried yet |
 | All changed files with their lines in one scroll, in a side panel that can take the whole width; a list of the files, side by side, and wrapped lines | Built on macOS |
 | A choice of changes: this session's files (also after a push or a merge), everything uncommitted, or the whole branch | Built on macOS; after a push or a merge: written, not tried yet |

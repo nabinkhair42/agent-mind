@@ -1,7 +1,7 @@
 //! Connections to agents on this computer, each with one time limit for everything that happens on it.
 
 use crate::Res;
-use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::io::{BufRead, BufReader, Error, ErrorKind, Read, Result, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,11 @@ pub struct Timed<S> {
 /// Limits how long the next read or write can take.
 pub trait Limited: Read + Write + Send {
     fn limit(&self, left: Duration) -> Result<()>;
+
+    /// Waits until something can be read, where a read has no limit of its own.
+    fn ready(&self, _: Duration) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl Limited for TcpStream {
@@ -34,12 +39,32 @@ impl Limited for std::os::unix::net::UnixStream {
     }
 }
 
-// shortcut: a Windows pipe opened as a file has no limit for one read, so a program that accepts and then stays silent
-// keeps the thread that asked it. Open the pipe for overlapped reads if that happens on a Windows PC.
+/// A Windows pipe opened as a file has no limit for a read, so it is asked until something is there.
+// shortcut: a write has none either. The questions are small and fit into the pipe, open it for overlapped writes if not.
 #[cfg(windows)]
 impl Limited for std::fs::File {
     fn limit(&self, _: Duration) -> Result<()> {
         Ok(())
+    }
+
+    fn ready(&self, left: Duration) -> Result<()> {
+        use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn PeekNamedPipe(pipe: *mut std::ffi::c_void, buffer: *mut u8, size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
+        }
+        let (began, mut available) = (Instant::now(), 0);
+        loop {
+            // SAFETY: the handle is open for as long as `self`, and the only place written to is `available`.
+            let there = unsafe { PeekNamedPipe(self.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut()) };
+            if there == 0 || available > 0 {
+                return Ok(()); // After an error the read says what is wrong.
+            }
+            if began.elapsed() >= left {
+                return Err(Error::new(ErrorKind::TimedOut, "no answer in time"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -58,7 +83,10 @@ impl<S: Limited> Timed<S> {
 
 impl<S: Limited> Read for Timed<S> {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
-        self.next()?.read(buffer)
+        let left = left(self.ends)?;
+        let stream = self.next()?;
+        stream.ready(left)?;
+        stream.read(buffer)
     }
 }
 
@@ -69,6 +97,46 @@ impl<S: Limited> Write for Timed<S> {
 
     fn flush(&mut self) -> Result<()> {
         self.stream.flush()
+    }
+}
+
+/// A connection that can get another end, for one that stays open.
+pub trait Until {
+    fn until(&mut self, ends: Instant);
+}
+
+impl<S> Until for Timed<S> {
+    fn until(&mut self, ends: Instant) {
+        self.ends = ends;
+    }
+}
+
+impl<S: Until + ?Sized> Until for Box<S> {
+    fn until(&mut self, ends: Instant) {
+        (**self).until(ends);
+    }
+}
+
+/// Waits until the other side says something, and then gives it `LIMIT` for all of it. Once a second it asks whether to go
+/// on, and gives false when not.
+pub fn wait<S: Read + Until>(stream: &mut BufReader<S>, silence: Duration, mut go_on: impl FnMut() -> bool) -> Res<bool> {
+    let began = Instant::now();
+    loop {
+        stream.get_mut().until(Instant::now() + Duration::from_secs(1));
+        match stream.fill_buf().map(|bytes| !bytes.is_empty()) {
+            Ok(true) => {
+                stream.get_mut().until(Instant::now() + LIMIT);
+                return Ok(true);
+            }
+            Ok(false) => return Err("it closed the connection".into()),
+            Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => return Err(e.into()),
+            Err(_) if began.elapsed() >= silence => return Err("it says nothing any more".into()),
+            Err(_) => {}
+        }
+        if !go_on() {
+            stream.get_mut().until(Instant::now() + LIMIT); // There can be a last word.
+            return Ok(false);
+        }
     }
 }
 
@@ -98,6 +166,22 @@ pub fn gone(e: &(dyn std::error::Error + 'static)) -> bool {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn waiting_ends_when_nobody_waits_any_more_or_the_other_side_is_gone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let mut stream = BufReader::new(connect(&address, Instant::now() + LIMIT).unwrap());
+        let mut other = listener.accept().unwrap().0;
+        other.write_all(b"a").unwrap();
+        assert!(wait(&mut stream, LIMIT, || false).unwrap(), "something came");
+        stream.read_exact(&mut [0]).unwrap();
+        assert!(!wait(&mut stream, LIMIT, || false).unwrap());
+        stream.get_mut().write_all(b"bye").unwrap();
+        assert!(wait(&mut stream, Duration::ZERO, || true).unwrap_err().to_string().contains("nothing any more"));
+        drop(other);
+        assert!(wait(&mut stream, LIMIT, || true).is_err());
+    }
 
     #[test]
     fn a_slow_answer_ends_in_time_and_other_computers_are_refused() {

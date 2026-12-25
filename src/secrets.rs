@@ -127,11 +127,8 @@ fn urls(text: &str) -> String {
     })
 }
 
-/// Values beside a telling name, such as `API_KEY=…`, `"password": "…"` and `Authorization: Bearer …`.
-fn named(text: &str) -> String {
-    static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r#"(?ix)((?-u: # ASCII word boundaries, because Unicode ones are twenty times slower.
+/// A telling name with what stands between it and its value. Written for `(?ix)`.
+const NAME: &str = r#"(?-u: # ASCII word boundaries, because Unicode ones are twenty times slower.
               (?: pass(?:word|wd|phrase|code) | pwd | secret | token | authorization | _auth
                 | session_data | connect\.sid | phpsessid | jsessionid
                 | (?:api|access|private|encryption|signing|auth|client|role|account|shared|master)[_\-\ ]?key
@@ -144,7 +141,23 @@ fn named(text: &str) -> String {
               | --[\w-]*(?:password|passwd|token|secret|key)\s+
               | \bsshpass\s+-p\s*
               | \s(?:-u|--user)\s+["']?(?u:[^\s:"'$])+:
-            ))
+            )"#;
+
+/// Cleans text that is still being written. Its end is held back while it could be the beginning of a secret: the last
+/// word, and the rest of a line in which a telling name stands. A key block is covered from its first line on.
+// shortcut: text without spaces, such as Chinese, comes line by line, cut it at letters no secret has if that is too slow.
+pub fn unfinished(text: &str) -> String {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).unwrap());
+    let word = text.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(at, c)| at + c.len_utf8());
+    let value = OPEN.captures(text).and_then(|found| found.get(1)).map_or(word, |value| value.start());
+    clean(&text[..word.min(value)])
+}
+
+/// Values beside a telling name, such as `API_KEY=…`, `"password": "…"` and `Authorization: Bearer …`.
+fn named(text: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"(?ix)({NAME})
             (?: \\?"([^"\n]+) | \\?'([^'\n]+) | \\?`([^`\n]+) | ((?:(?:bearer|basic|token|bot)\s+)?{CHAR}+) )"#
         ))
         .unwrap()
@@ -310,6 +323,41 @@ mod tests {
         ] {
             assert_eq!(clean(&same), same);
         }
+    }
+
+    #[test]
+    fn unfinished_text_shows_no_piece_of_a_secret() {
+        let long = fake("");
+        let edge = |edge: &str| format!("-----{edge} RSA PRIVATE KEY-----");
+        for (before, secret) in [
+            ("use ", fake("ghp_")),
+            ("the header is\nAuthorization: Bearer ", long.clone()),
+            ("PASSWORD=", "hunter2hunter2".into()),
+            (r#"{"a": 1, "password": ""#, "zebra lamp".into()),
+            ("the api_key: '", "ab1cd2ef3gh4".into()),
+            ("Private Key:\n\"", "ab1cd2ef3gh4".into()),
+            ("Cookie: ", format!("a=1; b=2; sid={long}")),
+            ("curl -u me:", "abc123".into()),
+            ("open postgres://me:", "p@ss/w0rd".into()),
+            ("", format!("{}\n{long}\n{long}\n{}", edge("BEGIN"), edge("END"))),
+            ("Look:\n", format!("{long}{long}")),
+        ] {
+            let whole = format!("First words. {before}{secret}\nand more words\n");
+            // The names and the frame of a key tell nothing.
+            let pieces: Vec<&str> = if secret.contains("-----") { vec![&long[..4]] } else { secret.split([' ', ';']).filter(|piece| !piece.is_empty()).collect() };
+            for at in (0..=whole.len()).filter(|at| whole.is_char_boundary(*at)) {
+                let shown = unfinished(&whole[..at]);
+                let rest = shown.strip_prefix(&format!("First words. {before}")).unwrap_or_default();
+                for piece in &pieces {
+                    let begin = &piece[..piece.len().min(4)];
+                    assert!(!rest.contains(begin), "{begin:?} of {secret:?} is in {shown:?}");
+                }
+            }
+            assert_eq!(unfinished(&whole), clean(&whole), "what is whole is shown");
+        }
+        assert_eq!(unfinished("The cart is em"), "The cart is ");
+        assert_eq!(unfinished("Der Korb wäre fast"), "Der Korb wäre ");
+        assert_eq!(unfinished("the password is wrong, so"), "the password is ");
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, remove_mod};
 
 use agentmind::ingest::Ingester;
+use agentmind::live::Did;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
 use agentmind::store::{Store, clean_body};
@@ -232,6 +233,20 @@ CREATE TRIGGER IF NOT EXISTS follow_up_target_removed AFTER UPDATE OF removed ON
   WHERE computer = new.id AND status IN ('waiting', 'sending', 'there');
 END;
 ";
+
+/// Follows what a session, or a sub-agent with a session of its own, does at this moment, where its agent has a stream for
+/// that. It begins with [`Did::Rested`] and all that runs already, so it can simply be called again after it failed. `tell`
+/// gets each thing with its time in seconds since 1970, and None about once a second in between. It goes on until `tell`
+/// gives false, and then this is Ok(true). Ok(false) means that there is no stream, and an error that the stream ended.
+pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Res<bool> {
+    match agent {
+        Agent::Copilot => vscode::listen(&homes.vscode, session, tell),
+        Agent::OpenCode => opencode::listen(&homes.opencode, session, tell),
+        _ => Ok(false),
+    }
+}
+
+pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;
 
 /// The agents that can say what their sessions do. Ask each one in a thread of its own, so that one that is slow or
 /// silent holds up no other.
