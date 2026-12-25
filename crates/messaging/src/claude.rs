@@ -9,10 +9,11 @@ mod live;
 pub use live::listen;
 
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
+use crate::modes::NOT_YOURS;
 use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::models::{Choice, is_id};
-use agentmind::{attached, pictures};
+use agentmind::{attached, modes, pictures};
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
@@ -30,7 +31,7 @@ const STOPS: Duration = Duration::from_secs(3);
 const SILENT: &str = "Claude Code did not answer. Stop it there.";
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
-const MODE: &str = "--permission-mode";
+pub(crate) const MODE: &str = "--permission-mode";
 
 /// Whether a finished session goes on with a follow-up here, or why Claude Code cannot do that. False without Claude Code.
 pub fn goes_on() -> Result<bool, Blocked> {
@@ -144,9 +145,9 @@ fn due(quiet: Vec<Quiet>) -> Vec<Quiet> {
         .collect()
 }
 
-const KEEPS_MODEL: &str = "Claude Code keeps the model of a session that ran in the background before. Open it there to change it.";
+const KEEPS_MODEL: &str = "Claude Code keeps the model and the mode of a session that ran in the background before. Open it there to change them.";
 
-/// Whether a follow-up can choose a model for a session, which only the start of a finished one can.
+/// Whether a follow-up can choose a model or a mode for a session, which only the start of a finished one can.
 pub fn can_choose(data: &Path, session: &str) -> Res<()> {
     if plugin_alive(data, session) {
         return Err(CLAUDE_KEEPS.into());
@@ -163,6 +164,9 @@ pub fn can_choose(data: &Path, session: &str) -> Res<()> {
 
 /// `row` is what Claude Code keeps of a session that ran in the background before. `sender` is the teammate whose follow-up it is.
 fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Option<&str>, choice: &Choice) -> Res<()> {
+    if sender.is_some() && choice.mode.is_some() {
+        return Err(NOT_YOURS.into());
+    }
     // No mod says here what the session has besides.
     offered(text, || BUILT_IN.map(|name| Command { name: name.into(), about: String::new() }).into())?;
     if !quiet.folder.is_dir() {
@@ -174,9 +178,10 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
     if let Err(why) = goes_on() {
         return Err(why.into());
     }
+    modes::check(Agent::Claude, choice.mode.as_deref())?;
     signed_in()?;
     let modes = modes(&quiet.transcript)?;
-    let mode = match mode(&modes) {
+    let mode = match choice.mode.as_deref().unwrap_or(mode(&modes)) {
         // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
         "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
         mode => mode,
@@ -186,7 +191,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
     let (with_mod, chosen) = (with_mod(data, reader)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
-        Some(_) if !chosen.is_empty() => return Err(KEEPS_MODEL.into()),
+        Some(_) if *choice != Choice::default() => return Err(KEEPS_MODEL.into()),
         // Without the mode, a second start would go on in the one of new sessions, which can allow more. The mod comes
         // along for the next follow-up: the only other way in needs a terminal. When it is installed as well, one runs.
         None => args.extend([MODE, mode].into_iter().chain(with_mod.iter().chain(&chosen).map(String::as_str))),
@@ -248,6 +253,11 @@ fn modes(transcript: &Path) -> Res<Vec<Mode>> {
         }
     }
     Ok(modes)
+}
+
+/// The mode that a session is in, as its transcript says it.
+pub(crate) fn present(transcript: &Path) -> Option<String> {
+    modes(transcript).ok()?.pop().map(|mode| mode.name)
 }
 
 /// The mode to go on in: the last one. Where that is not known, and instead of the one that allows everything, it asks

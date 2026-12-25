@@ -1,9 +1,10 @@
-//! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu.
+//! Which agent does a new task, with which model and how hard that thinks: one quiet button and its menu. A second one is
+//! for the mode that it works in.
 
 use super::picker::{self, Chosen};
-use super::model_menu::{self, Item, Opener, Pick, Row};
+use super::model_menu::{self, Item, Opener, Pick, PickMode, Row};
 use super::{Shared, icons};
-use agentmind_desktop::app::{Choice, HERE, Model, Reply};
+use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
@@ -20,6 +21,7 @@ pub struct AgentMenu {
     lists: HashMap<(String, &'static str), Reply<Vec<Model>>>,
     reading: Task<()>,
     opener: Entity<Opener>,
+    modes: Entity<Opener>,
 }
 
 impl EventEmitter<Chosen> for AgentMenu {}
@@ -27,7 +29,7 @@ impl EventEmitter<Chosen> for AgentMenu {}
 impl AgentMenu {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
         let agent = Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
-        let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new) };
+        let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new), modes: cx.new(Opener::new) };
         this.read(cx);
         this
     }
@@ -72,7 +74,30 @@ impl AgentMenu {
 
     /// What the task starts with.
     pub fn choice(&self) -> Choice {
-        self.picked().choice()
+        Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().choice() }
+    }
+
+    /// Those that a task can begin in there.
+    fn modes(&self) -> Vec<Mode> {
+        self.shared.backend.modes(&self.computer, self.agent)
+    }
+
+    /// The one that was chosen last. None leaves it to the agent.
+    fn mode(&self) -> Option<Mode> {
+        let last = self.shared.last.borrow().modes.get(self.agent.name()).cloned()?;
+        self.modes().into_iter().find(|mode| mode.id == last)
+    }
+
+    fn pick_mode(&mut self, mode: Option<Mode>, cx: &mut Context<Self>) {
+        {
+            let (mut last, agent) = (self.shared.last.borrow_mut(), self.agent.name().to_string());
+            match mode {
+                Some(mode) => last.modes.insert(agent, mode.id),
+                None => last.modes.remove(&agent),
+            };
+        }
+        cx.emit(Chosen);
+        cx.notify();
     }
 
     fn pick(&mut self, picked: Picked, cx: &mut Context<Self>) {
@@ -105,6 +130,24 @@ impl AgentMenu {
             .accessibility_label(label.into_iter().flatten().collect::<Vec<_>>().join(", "));
         Opener::draw(&menu.opener, "Agent", this, rows, button, cx)
     }
+
+    /// Nothing where no mode can be chosen.
+    pub fn draw_mode(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
+        let menu = this.read(cx);
+        if menu.modes().is_empty() {
+            return None;
+        }
+        let mode = menu.mode();
+        let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
+        Some(Opener::draw_mode(&menu.modes, this, mode_rows, mode.as_ref().map(|mode| mode.id.as_str()), name, false, disabled, cx))
+    }
+}
+
+fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
+    let (menu, view) = (this.read(cx), this.clone());
+    let pick: PickMode = Rc::new(move |mode, cx| view.update(cx, |this, cx| this.pick_mode(mode, cx)));
+    let free = format!("{} decides", words::speaker(Some(menu.agent)));
+    model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), pick)
 }
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {

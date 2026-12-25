@@ -4,7 +4,7 @@ use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Blocked, Homes, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models};
+use agentmind_messaging::{Agent, Blocked, Homes, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models, session_modes};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -194,6 +194,33 @@ fn a_finished_session_goes_on_once_as_itself() {
     write("data/claude/99999999-0000-4000-8000-000000000009.alive", "");
     assert!(session_models(&store, &homes, other).unwrap_err().to_string().contains("/model"));
 
+    // A chosen mode takes the place of the last one. Those behind it go only while the session is still in it.
+    let plan = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
+    let modes = |store: &Store, id: &str| session_modes(store, &homes, id).map(|modes| (modes.now.map(|mode| mode.name), modes.all.len())).unwrap();
+    let another = "99999999-0000-4000-8000-00000000000a";
+    fs::write(transcript(another), row("plan", "Fix the cart")).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
+    assert_eq!((modes(&store, another), modes(&store, IDS[2])), ((Some("Plan".into()), 4), (Some("Accept edits".into()), 0)), "one from the background keeps its own");
+    for never in ["bypassPermissions", "dontAsk", "made-up"] {
+        again();
+        enqueue_with(&store, another, "never", &plan(never)).unwrap();
+        assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), last(&store, another).status.contains("does not offer")), (0, true), "{never}");
+        fs::write(root.join("started"), "null").unwrap();
+    }
+    again();
+    for (text, mode) in [("one", "acceptEdits"), ("two", "acceptEdits"), ("three", "plan")] {
+        enqueue_with(&store, another, text, &plan(mode)).unwrap();
+    }
+    assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
+    let args: Vec<String> = serde_json::from_value(started().unwrap()["args"].clone()).unwrap();
+    assert_eq!((&args[..5], &args[9..]), (&["--resume", another, "--bg", "--permission-mode", "acceptEdits"].map(String::from)[..], &["--".to_string(), "one".into()][..]));
+    reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
+    deliver(&store, &homes, Agent::Claude).unwrap();
+    assert!(claude_next(&store, another, false).unwrap().unwrap().contains(r#""text":"two""#));
+    claude_done(&store, queued(&store, another).unwrap().iter().find(|q| q.text == "two").unwrap().id, "sent", "").unwrap();
+    assert_eq!(claude_next(&store, another, false).unwrap(), None);
+    assert!(last(&store, another).status.contains("Shift+Tab"), "an open one changes it only there");
+
     // Only commands that Claude Code has everywhere, and they leave no words in the transcript.
     again();
     enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default()).unwrap();
@@ -210,6 +237,21 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue_from(&store, IDS[4], &sam, "one", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"][4], "default");
+    // A teammate chooses no mode, and another computer of the same person does. That ends with "My device".
+    assert!(enqueue_from(&store, IDS[4], &sam, "one", &plan("plan")).unwrap_err().to_string().contains("Only the person at that computer"));
+    store.update_team(&["pc".into()], &[]).unwrap();
+    let pc = Peer { id: "pc".into(), name: "PC".into(), synced_at: String::new() };
+    for (id, mine) in [("99999999-0000-4000-8000-00000000000b", true), ("99999999-0000-4000-8000-00000000000c", false)] {
+        again();
+        fs::write(transcript(id), row("default", "Fix the cart")).unwrap();
+        reader.file(&mut store, Agent::Claude, &transcript(id)).unwrap();
+        store.set_mine("pc", true).unwrap();
+        enqueue_from(&store, id, &pc, "one", &plan("auto")).unwrap();
+        store.set_mine("pc", mine).unwrap();
+        assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), mine as usize);
+        assert_eq!(started().map(|did| did["args"][4].clone()), mine.then(|| json!("auto")));
+        fs::write(root.join("started"), "{}").unwrap();
+    }
     // Where it asked less, it asks a teammate again. The stricter ones stay.
     for (n, (had, gets)) in [("acceptEdits", "default"), ("auto", "default"), ("plan", "plan"), ("dontAsk", "dontAsk")].into_iter().enumerate() {
         again();

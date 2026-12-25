@@ -157,7 +157,7 @@ fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
     let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
     let path: Option<String> = tx.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?.query_row([session], |r| r.get(0)).optional()?;
     if let Some(path) = path {
-        let Choice { model, effort } = Choice::from_body(body);
+        let Choice { model, effort, .. } = Choice::from_body(body);
         let mut lines = vec![model.unwrap_or_default(), effort.unwrap_or_default(), Agent::of_source(&path).name().into()];
         lines.extend(usage::tell(tx, id)?);
         *body = lines.join("\n");

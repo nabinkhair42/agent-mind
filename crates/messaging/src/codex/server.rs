@@ -94,14 +94,14 @@ fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     Ok(read.is_ok_and(open).then_some(host))
 }
 
-const ELSEWHERE: &str = "This session is open in a program that keeps its model. Change it there.";
+const ELSEWHERE: &str = "This session is open in a program that keeps its model and its mode. Change them there.";
 
 pub fn has(home: &Path, session: &str) -> Res<()> {
     with(home, session)?.map(drop).ok_or(ELSEWHERE.into())
 }
 
-/// Changes the model and the effort of an open session for its next turns. Codex answers after it accepted that, and what
-/// is not named stays: the folder, the sandbox and what needs approval.
+/// Changes the model, the effort and the mode of an open session for its next turns. Codex answers after it accepted that,
+/// and what is not named stays.
 pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
     let mut host = with(home, session)?.ok_or(ELSEWHERE)?;
     let mut settings = json!({ "threadId": session });
@@ -109,6 +109,10 @@ pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
         if let Some(id) = id {
             settings[name] = id.as_str().into();
         }
+    }
+    if let Some(mode) = &choice.mode {
+        let [_, profile, reviewer] = super::settings(mode)?;
+        (settings["permissions"], settings["approvalPolicy"], settings["approvalsReviewer"]) = (profile.into(), "on-request".into(), reviewer.into());
     }
     host.call("thread/settings/update", settings).map(drop)
 }

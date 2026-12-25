@@ -9,6 +9,7 @@ use crate::local::{LIMIT, Limited, Timed, Until, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
 use agentmind::live::{now, seconds};
 use agentmind::models::{self, Choice, Model, is_id};
+use agentmind::modes::{self, Modes};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -131,6 +132,8 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
 
 /// Where a model keeps how hard it thinks (VS Code 1.151).
 const EFFORT: &str = "thinkingLevel";
+/// Where a chat keeps how the agent works. What it may do without a question is another value, `autoApprove`, and stays.
+const MODE: &str = "mode";
 
 /// The models that the editor with this session offers for it.
 pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
@@ -141,6 +144,19 @@ pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
         Some(host.models().map_err(|e| e.to_string()))
     });
     Ok(listed.take(1).next().ok_or("Open this session in VS Code to choose another model.")??)
+}
+
+/// The modes of a session's chat. An editor that has none does not say which it is in.
+pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
+    let wanted = session.to_string();
+    let state = ask(user_data, Instant::now() + LIMIT, move |host| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&wanted)?;
+        Some(host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take())
+    });
+    let state = state.take(1).next().ok_or("Open this session in VS Code to choose another mode.")?;
+    let now = state["config"]["values"][MODE].as_str().and_then(|id| modes::known(Agent::Copilot, id));
+    Ok(Modes { all: if now.is_some() { modes::offered(Agent::Copilot) } else { Vec::new() }, now })
 }
 
 /// The last turn of the chat ended with an error that VS Code can repeat, such as used-up credit. Until somebody does
@@ -158,10 +174,11 @@ impl std::fmt::Display for Failed {
 
 /// Queues a follow-up in the session's chat. The editor sends it as a new turn when the current one finishes, and at once
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
-/// `go_on` says that the person wants a failed turn repeated, which then goes first. A `choice` belongs to the message, and
-/// the editor changes the model of the chat with the turn that it begins.
+/// `go_on` says that the person wants a failed turn repeated, which then goes first. A chosen model belongs to the
+/// message, and the editor changes the one of the chat with the turn that it begins. A chosen mode changes the chat first.
 #[allow(clippy::too_many_arguments)]
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
+    modes::check(Agent::Copilot, choice.mode.as_deref())?;
     let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());
     let attached: Vec<Value> = pictures.iter().map(|(mime, data)| json!({ "type": "embeddedResource", "label": "Picture", "displayKind": "image", "contentType": mime, "data": data })).collect();
     let sent = Arc::new(AtomicBool::new(false));
@@ -196,6 +213,15 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
         if first.swap(true, Ordering::SeqCst) {
             return None;
         }
+        if let Some(mode) = &choice.mode {
+            let action = json!({ "type": "chat/configChanged", "config": { MODE: mode } });
+            let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
+            // It answers also when it refused, so the chat itself has to show it.
+            let now = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
+            if now["snapshot"]["state"]["config"]["values"][MODE] != mode.as_str() {
+                return Some(Err("VS Code did not change the mode, so nothing was sent.".into()));
+            }
+        }
         let mut message = json!({ "text": words, "origin": { "kind": "user" } });
         if !attached.is_empty() {
             message["attachments"] = attached.clone().into();
@@ -213,13 +239,13 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
         }
         let kind = if now { "steering" } else { "queued" };
         let action = json!({ "type": "chat/pendingMessageSet", "kind": kind, "id": id, "message": message });
-        let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action })).ok()?;
+        let answer = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": action })).ok()?;
         if let Err(e) = host.result("dispatchAction", answer) {
             return Some(Err(e.to_string()));
         }
         if failed {
             let again = json!({ "type": "chat/turnResume", "turnId": last["id"] });
-            let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": again }));
+            let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 3, "action": again }));
         }
         Some(Ok(true))
     };
@@ -642,6 +668,11 @@ mod tests {
                                 let calls = calls.lock().unwrap();
                                 let taken = calls.iter().map(|c| &c["params"]["action"]).find(|a| a["message"]["text"] == "lost there");
                                 state["queuedMessages"].as_array_mut().unwrap().extend(taken.cloned());
+                                // This editor lets nobody go on by itself.
+                                let changed = calls.iter().rev().filter_map(|c| c["params"]["action"]["config"]["mode"].as_str()).find(|mode| *mode != "autopilot");
+                                if name == "sdk" {
+                                    state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": "default" } });
+                                }
                             }
                             json!({ "id": id, "result": { "snapshot": { "state": state } } })
                         }
@@ -741,6 +772,27 @@ mod tests {
         assert_eq!(action["message"], message, "the person's own agent stays");
         let before = calls.iter().position(|c| c["method"] == "subscribe" && c["params"]["channel"] == "ahp-chat:/1").unwrap();
         assert!(before < calls.iter().position(|c| c["method"] == "dispatchAction").unwrap());
+    }
+
+    #[test]
+    fn a_chat_changes_its_mode_before_it_gets_the_text() {
+        let dir = std::env::temp_dir().join(format!("agentmind-vscode-mode-{}", std::process::id()));
+        let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("sdk", calls.clone()) });
+        std::fs::write(entries.join("sdk.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+        let now = || modes(&dir, "sdk-1").map(|modes| (modes.now.unwrap().name, modes.all.len())).unwrap();
+        assert_eq!(now(), ("Interactive".into(), 3));
+        let with = |id: &str| send(&dir, "sdk-1", "k", id, false, false, &[], &Choice { mode: Some(id.into()), ..Choice::default() }).map_err(|e| e.to_string());
+        with("plan").unwrap();
+        assert_eq!(now(), ("Plan".into(), 3));
+        assert!(with("autopilot").unwrap_err().contains("did not change the mode") && with("allow-all").unwrap_err().contains("does not offer"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let calls = calls.lock().unwrap();
+        let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").map(|c| &c["params"]["action"]).collect();
+        assert_eq!(actions.len(), 3, "no words go in another mode");
+        assert_eq!((actions[0], &actions[1]["message"]["text"]), (&json!({ "type": "chat/configChanged", "config": { "mode": "plan" } }), &json!("plan")));
     }
 
     #[test]

@@ -116,6 +116,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
 | Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a finished Claude Code session that never ran in the background; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
+| Choose the [mode](modes.md) of a new task in Claude Code and Codex, and of what is sent next to a session, also on a person's own other device: the same sessions of Claude Code and Codex as for a model, OpenCode, and Copilot in VS Code. Modes without any check are not offered | Built. Codex was tried with 0.178.0 and a stand-in model on macOS, the others with stand-in agents only |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
@@ -226,3 +227,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [Sub-agents are kinds of their own in the graph](adr/0006-sub-agents-in-the-graph.md)
 - [A waiting follow-up can be sent now, into the running turn](adr/0007-send-now.md)
 - [A copy of a session answers another agent, and the graph when no copy can](adr/0012-ask-a-session.md)
+- [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)

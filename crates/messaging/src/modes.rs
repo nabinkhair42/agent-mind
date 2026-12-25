@@ -1,0 +1,41 @@
+//! Which mode a session of this computer is in, and which ones a follow-up can choose for it.
+
+use crate::{Agent, Homes, Res, claude, codex, opencode, source, vscode};
+use agentmind::ingest;
+use agentmind::modes::{self, Modes};
+use agentmind::store::Store;
+use serde_json::Value;
+use std::io::BufRead;
+use std::path::Path;
+
+/// What a teammate gets who chooses one. Their words go by the rules of ADR 0003, and those know no other mode.
+pub const NOT_YOURS: &str = "Only the person at that computer can choose the mode.";
+
+/// Can take ten seconds. Whether a follow-up still can is looked at again when it goes.
+pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
+    let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
+    let (agent, path) = (Agent::of_source(&path), Path::new(&path));
+    let modes = |now: Option<&str>, can: bool| Modes { now: now.and_then(|id| modes::known(agent, id)), all: if can { modes::offered(agent) } else { Vec::new() } };
+    match agent {
+        Agent::Claude => Ok(modes(claude::present(path).as_deref(), claude::can_choose(&homes.data, session).is_ok())),
+        Agent::Codex => Ok(modes(codex::present(path), codex::can_choose(&homes.codex, session).is_ok())),
+        Agent::OpenCode => opencode::modes(&homes.opencode, session),
+        Agent::Copilot if vscode::wrote(path) => vscode::modes(&homes.vscode, session),
+        // In a terminal it changes only there.
+        Agent::Copilot => Ok(modes(last(path, "session.mode_changed").as_ref().and_then(|row| row["data"]["newMode"].as_str()), false)),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Modes::default()),
+    }
+}
+
+/// The last row of this type in a transcript.
+pub(crate) fn last(transcript: &Path, kind: &str) -> Option<Value> {
+    let mut found = None;
+    for line in ingest::open(transcript, 0).ok()?.split(b'\n') {
+        let line = line.ok()?;
+        // Its type stands at the beginning, so the long ones are not read as JSON.
+        if line[..line.len().min(400)].windows(kind.len()).any(|part| part == kind.as_bytes()) {
+            found = serde_json::from_slice(&line).ok().filter(|row: &Value| row["type"] == kind).or(found);
+        }
+    }
+    found
+}

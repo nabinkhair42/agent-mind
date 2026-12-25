@@ -96,6 +96,8 @@ pub struct LastTask {
     pub folders: BTreeMap<String, (String, String)>,
     /// By agent: its model and effort.
     pub picked: BTreeMap<String, Picked>,
+    /// By agent: the id of its mode.
+    pub modes: BTreeMap<String, String>,
 }
 
 impl LastTask {

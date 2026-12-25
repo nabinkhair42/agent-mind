@@ -137,7 +137,7 @@ impl Picked {
     }
 
     pub fn choice(&self) -> Choice {
-        Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone() }
+        Choice { model: self.model.as_ref().map(|model| model.id.clone()), effort: self.effort.clone(), mode: None }
     }
 
     /// Whether a session works with this already, as its own record says it. That can add to the name of the model how much

@@ -12,7 +12,7 @@ use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_me
 use chooser::{Chooser, Target};
 use queue::Lift;
 use crate::theme;
-use agentmind_desktop::app::{Followup, Model, Reply, Usage, from_computer};
+use agentmind_desktop::app::{Choice, Followup, Mode, Model, Modes, Reply, Usage, from_computer};
 use agentmind_desktop::drafts::{Edit, Look, Pending, Sessions, whole};
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::settings::change_add_on;
@@ -74,6 +74,10 @@ pub struct Composer {
     models: Option<Reply<Vec<Model>>>,
     asking: Task<()>,
     opener: Entity<Opener>,
+    /// The mode of this session, and those that it can go on with. None until its agent has said it.
+    modes: Option<Modes>,
+    asking_modes: Task<()>,
+    mode_opener: Entity<Opener>,
     /// The follow-up that is being dragged to another place.
     lift: Option<Lift>,
     /// The sessions with a follow-up that is being changed, moved or removed.
@@ -136,6 +140,9 @@ impl Composer {
             models: None,
             asking: Task::ready(()),
             opener: cx.new(Opener::new),
+            modes: None,
+            asking_modes: Task::ready(()),
+            mode_opener: cx.new(Opener::new),
             lift: None,
             busy: Vec::new(),
             pressed: -1,
@@ -156,6 +163,8 @@ impl Composer {
         // What can be chosen depends on whether it is open.
         let failed = matches!(self.models, Some(Err(_)));
         let ask = other || self.session.as_ref().is_some_and(|s| (s.state == State::Finished) != (session.state == State::Finished) || failed && (s.state != session.state || s.needs_app != session.needs_app));
+        // A person can change the mode where the session runs, and its transcript shows that with the next turn.
+        let moved = other || self.session.as_ref().is_some_and(|s| s.state != session.state);
         self.chooser.update(cx, |chooser, cx| chooser.aim(Some(Target::session(&session)), window, cx));
         self.session = Some(session);
         if other {
@@ -164,10 +173,13 @@ impl Composer {
             self.scroll = ScrollHandle::new();
             self.fill(window, cx);
             self.hold(cx);
-            self.models = None;
+            (self.models, self.modes) = (None, None);
         }
         if ask {
             self.ask_models(cx);
+        }
+        if moved {
+            self.ask_modes(cx);
         }
         cx.notify();
     }
@@ -182,6 +194,25 @@ impl Composer {
                 cx.notify();
             });
         });
+    }
+
+    fn ask_modes(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let (backend, asked) = (self.shared.backend.clone(), id.clone());
+        self.asking_modes = cx.spawn(async move |this, cx| {
+            // Without an answer nothing is known, and then nothing stands there.
+            let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.shared.drafts().is_in(&id, modes.now.as_ref());
+                this.modes = Some(modes);
+                cx.notify();
+            });
+        });
+    }
+
+    /// The mode that the person chose and that the session is not in yet.
+    fn mode(&self) -> Option<Mode> {
+        self.shared.drafts().mode(&self.session.as_ref()?.id, self.modes.as_ref())
     }
 
     /// Which turn runs, as the live line has it.
@@ -385,7 +416,7 @@ impl Composer {
             }
             return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
         }
-        let choice = self.picked().unwrap_or_default().choice();
+        let choice = Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() };
         let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);
         self.shared.save_drafts(cx);
@@ -608,6 +639,23 @@ impl Composer {
     }
 }
 
+fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
+    let composer = this.read(cx);
+    let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
+    let now = composer.mode().or(modes.now.clone());
+    let this = this.clone();
+    let pick = move |mode: Option<Mode>, cx: &mut App| {
+        this.update(cx, |this, cx| {
+            if let Some(mode) = mode {
+                this.shared.drafts().choose_mode(&id, mode, modes.now.as_ref());
+            }
+            this.shared.save_drafts(cx);
+            cx.notify();
+        });
+    };
+    model_menu::modes(&modes.all, now.as_ref().map(|mode| mode.id.as_str()), None, Rc::new(pick))
+}
+
 fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let (Some(session), Some(Ok(models))) = (composer.session.clone(), composer.models.clone()) else { return Vec::new() };
@@ -785,6 +833,9 @@ pub fn send_button(words: &'static str, ready: bool, cx: &App) -> Button {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(session) = self.session.clone() else { return div().into_any_element() };
+        let mode = self.mode().or_else(|| self.modes.as_ref()?.now.clone());
+        // The mode says what the session may do, also when the person has just chosen another.
+        let session = if mode.is_some() && session.rights.is_some() { Arc::new(Session { rights: None, ..(*session).clone() }) } else { session };
         let (sentence, takes) = match words::sending(&session) {
             Ok(hint) => (hint, true),
             Err(why) => (Some(why), false),
@@ -851,6 +902,18 @@ impl Render for Composer {
                 })
             }
         };
+        let can = open && !editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
+        let mode = (can || mode.is_some()).then(|| {
+            let (id, name) = mode.map_or((None, "Mode".to_string()), |mode| (Some(mode.id), mode.name));
+            if can {
+                return Opener::draw_mode(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
+            }
+            let whole = SharedString::from(format!("Mode: {name}"));
+            let words = div().min_w_0().truncate().child(name);
+            let quiet = chip().id("mode").flex_none().max_w(theme::COMPUTER).text_size(theme::SMALL).text_color(theme.muted_foreground).role(Role::Status).aria_label(whole.clone());
+            let quiet = quiet.child(icons::mode(id.as_deref()).with_size(theme::SMALL_ICON).flex_none());
+            if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() }
+        });
         let line = line.map(|(short, whole, _)| {
             let words = match self.narrow && note.is_none() {
                 // Cut words would say less than none.
@@ -903,7 +966,7 @@ impl Render for Composer {
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx))).children(cancel).child(tipped(sends, send)));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx))).children(cancel).children(mode).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;

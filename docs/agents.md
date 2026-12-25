@@ -401,6 +401,8 @@ The add-on's module does not load when it reads `$.turn.abort` without calling i
 - An id has at most 100 letters, digits and `.-_:/[]@`, and does not start with `-`. Everything else is refused, here and on a teammate's computer.
 - Claude Code [does not refuse a wrong model at the start](https://code.claude.com/docs/en/model-config): the session begins, and its first answer says what is wrong. It lowers an effort that the model does not have.
 
+**Modes** go the same ways as models. [Modes of the agents](modes.md) has the names, the options and what surprised.
+
 **What a session last used**, read from its transcript:
 
 | Agent | Row | Model | Effort |
@@ -439,7 +441,7 @@ What surprised:
 
 - [VS Code's host](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/node/agentSideEffects.ts) keeps the old model without a word when a message names one it does not offer. AgentMind compares the id and the effort with the host's own list right before it sends, and refuses.
 - The change in Codex and in OpenCode counts for everything that follows in that session, also for what the person writes there. Folder, sandbox and permissions are not named in the request and stay.
-- A follow-up with a choice never goes into a running turn, because that turn keeps its model.
+- A follow-up with a choice never goes into a running turn, because that turn keeps its model and its mode.
 - Claude Code asks for its next follow-up itself and has no place for a model. If a waiting one was chosen for another model than the one before it, it fails with the reason instead of going out with the wrong one. A `/model` that a person types between two follow-ups with the same choice is not noticed.
 
 ## Tokens

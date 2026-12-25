@@ -6,6 +6,7 @@ use crate::files;
 use crate::graph;
 use agentmind::attached::{self, Attached};
 use agentmind::models::{Choice, Model};
+use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
@@ -413,6 +414,10 @@ impl Handler for Here {
         session_models(&self.folders, session)
     }
 
+    fn session_modes(&self, session: &str) -> Reply<Modes> {
+        session_modes(&self.folders, session)
+    }
+
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
         stop(&self.folders, session, turn)?;
         self.agents.wake();
@@ -438,7 +443,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -572,6 +577,12 @@ impl Handler for Here {
 pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::session_models(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for its modes.
+pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
 /// The same for a stop, which an agent can also take seconds to answer.

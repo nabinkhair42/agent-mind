@@ -586,6 +586,7 @@ impl Render for NewTask {
                     .text_color(theme.muted_foreground)
                     .children(known_words.map(|whole| known(words::brief(&whole), whole))),
             )
+            .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, busy, cx)).flatten())
             .child(
                 tipped("Start the task", send_button("Start the task", self.ready(cx), cx)
                     .loading(busy)

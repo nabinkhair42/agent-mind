@@ -5,6 +5,7 @@ mod kiro;
 pub mod live;
 pub mod mcp;
 pub mod models;
+pub mod modes;
 pub mod opencode;
 pub mod pictures;
 mod rollout;

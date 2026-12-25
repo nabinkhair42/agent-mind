@@ -6,7 +6,9 @@ use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
 use agentmind::live::Live as Picture;
+use agentmind::ingest::Agent;
 use agentmind::models::{Choice, Model};
+use agentmind::modes::{Modes, known, offered};
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::{Batch, Row};
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
@@ -38,7 +40,7 @@ impl Handler for App {
         if text == "fail" {
             return Err("no such session".into());
         }
-        let with = choice.model.iter().map(|id| format!(" with {id}")).collect::<String>();
+        let with = choice.model.iter().chain(&choice.mode).map(|id| format!(" with {id}")).collect::<String>();
         self.0.lock().unwrap().push(format!("{} to {session}{with}: {text}", sender.name));
         if text == "slow" {
             std::thread::sleep(Duration::from_millis(400));
@@ -46,13 +48,13 @@ impl Handler for App {
         Ok(format!("queue-{}", self.0.lock().unwrap().len()))
     }
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
-        let with = choice.model.iter().chain(&choice.effort).map(|id| format!(" with {id}")).collect::<String>();
+        let with = choice.model.iter().chain(&choice.effort).chain(&choice.mode).map(|id| format!(" with {id}")).collect::<String>();
         self.0.lock().unwrap().push(format!("{} started {agent} in {folder}{with}: {text}", sender.name));
         Ok("new".into())
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, tells_steps: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, modes: true, tells_steps: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -954,7 +956,7 @@ async fn requests_reach_one_computer_once() {
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
-    assert_eq!(cat.live(&id).await.unwrap(), app.live());
+    assert_eq!(cat.live(&id).await.unwrap(), Live { modes: false, ..app.live() }, "a teammate chooses no mode");
     for _ in 0..2 {
         let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
         assert_eq!(started.unwrap(), "new");
@@ -1352,10 +1354,41 @@ async fn a_member_cannot_keep_a_computer_busy() {
     assert!(e.id() != id);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
+    let net = Net::new();
+    let got = App::default();
+    let ana = net.open("ana", Models(got.clone(), true)).await;
+    tokio::spawn(ana.clone().run());
+    let (cat, dan) = (net.open("cat", ()).await, net.open("dan", ()).await);
+    cat.join(&invite(&ana)).await.unwrap();
+    dan.join(&invite(&ana)).await.unwrap();
+    let plan = Choice { mode: Some("plan".into()), ..Choice::default() };
+
+    assert_eq!(cat.session_modes(&ana.id(), "plan").await.unwrap(), Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude) });
+    assert_eq!(cat.follow_up(&ana.id(), "r1", "s", "hi", &plan).await, Delivery::Done);
+    cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
+    assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
+
+    // A teammate is told of none, and nothing leaves with one.
+    assert_eq!(dan.session_modes(&ana.id(), "plan").await.unwrap(), Modes::default());
+    assert!(dan.ask::<Modes>(&ana.id(), &Ask::SessionModes { session: "plan".into() }).await.is_err(), "also when it asks all the same");
+    assert!(matches!(dan.follow_up(&ana.id(), "r3", "s", "hi", &plan).await, Delivery::Refused(why) if why.starts_with("ana takes no mode from this device")));
+    assert!(dan.new_task(&ana.id(), "r4", "claude", "/work/shop", "hi", &plan).await.unwrap_err().to_string().contains("My device"));
+    assert_eq!(dan.follow_up(&ana.id(), "r5", "s", "hi", &Choice::default()).await, Delivery::Done);
+    assert_eq!(got.0.lock().unwrap().len(), 3);
+}
+
 /// Knows models, unless it is older than that.
 struct Models(App, bool);
 
 impl Handler for Models {
+    fn trusts(&self, peer: &Peer) -> bool {
+        peer.name == "cat"
+    }
+    fn session_modes(&self, session: &str) -> Result<Modes, String> {
+        Ok(Modes { now: known(Agent::Claude, session), all: offered(Agent::Claude) })
+    }
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
         self.0.new_task(agent, folder, text, choice, sender)
     }
@@ -1425,12 +1458,12 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     assert!(cat.session_models(&ben.id(), "s").await.unwrap_err().to_string().contains("older AgentMind"));
     assert_eq!(cat.follow_up(&ana.id(), "f1", "s", "hi", &opus).await, Delivery::Done);
     assert!(matches!(cat.follow_up(&ben.id(), "f2", "s", "hi", &opus).await, Delivery::Refused(why) if why.starts_with("ben has an older AgentMind")));
-    let odd = Choice { model: Some("a b".into()), effort: None };
+    let odd = Choice { model: Some("a b".into()), ..Choice::default() };
     assert!(matches!(cat.follow_up(&ana.id(), "f3", "s", "hi", &odd).await, Delivery::Refused(_)));
     assert_eq!((new.0.lock().unwrap().pop().unwrap().as_str(), old.0.lock().unwrap().len()), ("cat to s with opus: hi", 1));
 
     // A teammate that does not look at it first. This computer does.
-    let odd = Choice { model: Some("--dangerous".into()), effort: None };
+    let odd = Choice { model: Some("--dangerous".into()), ..Choice::default() };
     assert_eq!(start(&ana, "r4", &odd).await.unwrap_err(), "That is not the name of a model.");
     let ask = Ask::NewTask { request: "r5".into(), agent: "claude".into(), folder: "/work/shop".into(), text: "hi".into(), choice: odd };
     let (conn, _) = cat.connect(&ana.id(), ASK).await.unwrap();
