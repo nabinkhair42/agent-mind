@@ -10,7 +10,7 @@ use super::marks::Marks;
 use super::parts::{self, Tone};
 use super::session_menu::{self, Asked};
 use super::transcript::{OpenFile, Transcript};
-use super::{Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
+use super::{OpenSession, Shared, ToggleChanges, folded, header, header_side, in_bar, now, secret, still, window_buttons};
 use crate::changes_view::{Arranged, Changes, Place, ShowCommits, Source};
 use crate::theme;
 use agentmind_desktop::app::{Detail, Link};
@@ -61,6 +61,7 @@ pub struct SessionView {
 }
 
 impl EventEmitter<Asked> for SessionView {}
+impl EventEmitter<OpenSession> for SessionView {}
 
 impl SessionView {
     pub fn new(shared: Shared, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -90,6 +91,7 @@ impl SessionView {
             cx.subscribe(&of_commit, keep),
             cx.subscribe_in(&changes, window, Self::show_commits),
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
+            cx.subscribe(&transcript, |_, _, open: &OpenSession, cx| cx.emit(open.clone())),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| this.show_file(path, window, cx)),
             cx.subscribe_in(&rich.files, window, |this, _, ShowChanged(path), window, cx| this.show_file(path, window, cx)),
             // The tab says how many there are.

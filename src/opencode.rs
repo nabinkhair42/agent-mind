@@ -248,6 +248,7 @@ impl Database {
                     if !text.is_empty() {
                         said_in(&tx, &mut pass, "assistant", &text.join("\n\n"), &at, &id)?;
                     }
+                    last_at = last_at.max(iso(&tx, completed)?); // Its words are whole now, and the time of the message stays.
                     if let Some(owner) = pass.owner().filter(|_| last && completed.is_number()) {
                         end_turn(&tx, &owner, &iso(&tx, completed)?, None)?;
                     }
@@ -696,6 +697,16 @@ mod tests {
         assert_eq!(column(&store, used), ["gpt-6-sol\nhigh"]);
         assert!(!read(&mut ingester, &mut store, &db).unwrap());
         assert_eq!(column(&store, "SELECT body FROM node WHERE kind = 'subagent' ORDER BY id"), ["ended\nexplore", "0\n"]);
+        // The end of an answer moves its session, or the board would keep the words that it had until then.
+        theirs
+            .execute_batch(
+                r#"UPDATE part SET data = '{"type":"text","text":"Coupons work now. Ship it?"}', time_updated = 1798091007000 WHERE id = 'p3';
+                   UPDATE message SET data = '{"role":"assistant","finish":"stop","time":{"completed":1798091007000}}', time_updated = 1798091007000 WHERE id = 'm2'"#,
+            )
+            .unwrap();
+        assert!(read(&mut ingester, &mut store, &db).unwrap());
+        let times = "SELECT strftime('%s', at) FROM node WHERE kind = 'session' OR body LIKE '%Ship it?' ORDER BY kind";
+        assert_eq!(column(&store, times), ["1798091001", "1798091007"]);
         drop((store, theirs));
         std::fs::remove_dir_all(dir).unwrap();
     }

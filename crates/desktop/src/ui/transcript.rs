@@ -1,23 +1,24 @@
 //! The conversation of one session, newest message at the bottom.
 
 use super::live::{Following, Picture};
-use super::files::{PictureRead, sent_pictures};
+use super::files::{PictureRead, chip, in_line, sent_pictures};
 use super::links::Rich;
-use super::{Shared, icons, parts, secret};
+use super::{OpenSession, Shared, icons, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::{Steps, shown_path};
 use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::files::pictures;
-use agentmind_desktop::graph::{Kind, Page, Place, Step};
+use agentmind_desktop::graph::{Kind, Page, Place, Session, Step};
 use agentmind_desktop::live::Now;
 use agentmind_desktop::marks::Seen;
+use agentmind_desktop::mention;
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
+use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle, markdown_ast::Node};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -201,6 +202,7 @@ pub struct Transcript {
 }
 
 impl EventEmitter<OpenFile> for Transcript {}
+impl EventEmitter<OpenSession> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
@@ -659,9 +661,9 @@ fn rows(page: Page) -> Rows {
     (rows, page.older, page.newer)
 }
 
-/// What a person wrote. They expect their own line breaks to stay; Markdown would join the lines.
+/// What a person wrote.
 fn shown(text: &str) -> SharedString {
-    secret::markdown(&text.replace('\n', "  \n")).into()
+    secret::markdown(&mention::told(text)).into()
 }
 
 /// What Copy gives below a message: only below an answer, which is the last thing the agent said before the person did.
@@ -904,6 +906,7 @@ pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>
     // One that is too wide scrolls in itself, after its cells have wrapped.
     wide.overflow.x = Some(Overflow::Scroll);
     let text = text
+        .plugin(InSession(view.clone()))
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -949,6 +952,38 @@ pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
     view.read(cx).rich.show(text, from)
+}
+
+/// A session that a person named in a message.
+#[derive(Clone)]
+struct InSession(Entity<Transcript>);
+
+impl MarkdownPlugin for InSession {
+    fn name(&self) -> &str {
+        "session"
+    }
+
+    fn parse(&self, node: &Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Link(link) = node else { return None };
+        let id = link.url.strip_prefix(mention::SESSION)?;
+        Some(MarkdownNode::new("session", id.to_string()).text(node.to_string()))
+    }
+
+    fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+        let id = node.data::<String>()?;
+        // The message has the id from the session's own computer. Here one of a teammate has the computer before it.
+        let theirs = id.strip_prefix("session:").map(|id| format!("/{id}"));
+        let here = |s: &&Arc<Session>| s.id == *id || s.id.starts_with("session:@") && theirs.as_ref().is_some_and(|end| s.id.ends_with(end.as_str()));
+        let session = self.0.read(cx).shared.sessions.borrow().iter().find(here).cloned();
+        let title = SharedString::from(node.as_text().to_string());
+        let chip = chip("session", icons::agent(session.as_ref().and_then(|s| s.agent)), cx).font_family(cx.theme().font_family.clone()).text_size(theme::BODY);
+        let chip = chip.role(Role::Link).aria_label(title.clone()).child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(title));
+        let view = self.0.clone();
+        in_line(at, chip.when_some(session, |d, session| {
+            let open = OpenSession { id: session.id.clone(), message: None };
+            d.cursor_pointer().hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover))).on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))
+        }))
+    }
 }
 
 /// The space between two messages, by whether the person wrote them.
