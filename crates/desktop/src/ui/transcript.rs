@@ -850,10 +850,11 @@ pub fn prose(text: TextView, from: Option<(Entity<TextViewState>, SharedString)>
         .style(
             TextViewStyle::default()
                 .code_block(StyleRefinement::default().border_0().rounded(theme::SURFACE_RADIUS))
-                // A table is its rows, with one hardly visible line between them.
-                .table(wide.font_features(theme::numbers()).border_0().rounded(px(0.)).bg(transparent_black()))
-                .table_head(StyleRefinement::default().bg(transparent_black()).text_color(theme.foreground).font_weight(FontWeight::MEDIUM))
-                .table_cell(StyleRefinement::default().border_color(transparent_black()).pl(px(0.)).pr(theme::APART).py(theme::CLOSE)),
+                // As in Tallwatch: a quiet frame, the names of the columns on a tint, and one line between the rows.
+                .table(wide.font_features(theme::numbers()).border_color(theme.border).rounded(theme::SURFACE_RADIUS).bg(transparent_black()))
+                .table_head(StyleRefinement::default().bg(theme.muted).text_color(theme.muted_foreground).font_weight(FontWeight::MEDIUM))
+                // A short cell beside a long one stands at the first line of that, where the eye reads on.
+                .table_cell(StyleRefinement::default().border_color(transparent_black()).justify_start().px(theme::NEAR).py(theme::CLOSE)),
         )
         .inline_code_style(
             StyleRefinement::default()
