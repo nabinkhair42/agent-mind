@@ -189,6 +189,9 @@ impl Page {
         if matches!(self.source, Some(Source { agent: Agent::OpenCode, .. })) {
             live.steps.iter_mut().for_each(|now| now.step.id.clear()); // `Record::output` does not read its database.
         }
+        if self.helper() {
+            live.turn = None; // A sub-agent ends with the turn of its session.
+        }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
             now.step.text = inside(&now.step.text, cwd).into();
@@ -498,6 +501,7 @@ mod tests {
 
         let app = Arc::new(App::open(folders.clone()).unwrap());
         app.agents.set_open(&format!("session:{lead}"), LiveSession { agent: "claude".into(), session: lead.into(), busy: Some(true), started_at: Some(1), needs_you: None, can_send: true, blocked: None, joins: false, paused: None });
+        assert_eq!(app.keeps_messages(&format!("session:{lead}")), Some("While it works"));
         let sub_agent = format!("subagent:{lead}/agent-abc123");
         let follow = |id: &str| {
             let (tell, told) = channel();

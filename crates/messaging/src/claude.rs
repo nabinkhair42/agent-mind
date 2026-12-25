@@ -12,9 +12,8 @@ use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claud
 use crate::modes::NOT_YOURS;
 use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
-use agentmind::models::Choice;
-use agentmind::modes;
-use agentmind::pictures;
+use agentmind::models::{Choice, is_id};
+use agentmind::{attached, modes, pictures};
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
@@ -27,6 +26,9 @@ use std::time::{Duration, Instant};
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
+/// How long the mod has to take a stop. It looks five times a second.
+const STOPS: Duration = Duration::from_secs(3);
+const SILENT: &str = "Claude Code did not answer. Stop it there.";
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
 pub(crate) const MODE: &str = "--permission-mode";
@@ -94,7 +96,7 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
         // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
         set_status(store, &quiet.session, followup.id, "given")?;
-        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.is_some(), &followup.choice);
+        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
         match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
             Ok(()) => {}
@@ -160,9 +162,9 @@ pub fn can_choose(data: &Path, session: &str) -> Res<()> {
     }
 }
 
-/// `row` is what Claude Code keeps of a session that ran in the background before. `theirs` is a teammate's follow-up.
-fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bool, choice: &Choice) -> Res<()> {
-    if theirs && choice.mode.is_some() {
+/// `row` is what Claude Code keeps of a session that ran in the background before. `sender` is the teammate whose follow-up it is.
+fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Option<&str>, choice: &Choice) -> Res<()> {
+    if sender.is_some() && choice.mode.is_some() {
         return Err(NOT_YOURS.into());
     }
     // No mod says here what the session has besides.
@@ -181,10 +183,12 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
     let modes = modes(&quiet.transcript)?;
     let mode = match choice.mode.as_deref().unwrap_or(mode(&modes)) {
         // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
-        "acceptEdits" | "auto" if theirs && row.is_none() => ASKS,
+        "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
         mode => mode,
     };
-    let (with_mod, chosen) = (with_mod(data, text)?, claude_choice(choice));
+    // What another session here wrote gives no right to read what a person sent: nothing is from "".
+    let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
+    let (with_mod, chosen) = (with_mod(data, reader)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
         Some(_) if *choice != Choice::default() => return Err(KEEPS_MODEL.into()),
@@ -195,7 +199,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, theirs: bo
         Some(row) => {
             let kept = kept(&quiet.transcript, row).filter(|kept| keeps(kept, &modes, mode)).ok_or(Blocked::OtherRights)?;
             // It wakes in the person's present default mode, which can be the one without any check.
-            if theirs && !kept.iter().any(|flag| flag == MODE) {
+            if sender.is_some() && !kept.iter().any(|flag| flag == MODE) {
                 return Err(REFUSED.into());
             }
         }
@@ -263,6 +267,10 @@ fn mode(modes: &[Mode]) -> &str {
     modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name)).unwrap_or(ASKS)
 }
 
+pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
+    Ok(mode(&modes(transcript)?).into())
+}
+
 /// The options that a background session was started with. Empty when there were none (tried with 2.1.352).
 // shortcut: that file is not documented. When it changes, such a session has to be opened in Claude Code.
 fn kept(transcript: &Path, row: &Value) -> Option<Vec<String>> {
@@ -287,7 +295,7 @@ fn keeps(kept: &[String], modes: &[Mode], mode: &str) -> bool {
 
 /// Runs beside one open session for as long as the mod in it holds it, and tells the mod when to do something: `beat`
 /// every ten seconds, `look` when its follow-ups changed, and `again` every two seconds while one waits.
-/// `live` and `quiet` say whether a page follows the session, see [`listen`].
+/// `live` and `quiet` say whether a page follows the session, see [`listen`], and `stop` names a turn to end, see [`stop`].
 // shortcut: it looks at one small file five times a second, use the system's file watching when many open sessions make
 // that felt.
 pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
@@ -306,9 +314,28 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
     })
 }
 
+/// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
+/// one that nobody took is gone again and stops nothing later.
+pub fn stop(data: &Path, session: &str, turn: &str) -> Res<()> {
+    if !plugin_alive(data, session) {
+        return Err(SILENT.into());
+    }
+    let file = signal(data, session, "stop");
+    std::fs::write(&file, turn)?;
+    let began = Instant::now();
+    while began.elapsed() < STOPS {
+        if !file.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Without a file it was taken in this moment.
+    if std::fs::remove_file(&file).is_ok() { Err(SILENT.into()) } else { Ok(()) }
+}
+
 /// `rest` waits, and gives what there is to say besides. None ends it.
 fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> Option<Option<&'static str>>) -> Res<()> {
-    let (mut turn, mut last) = (0, None);
+    let (mut turn, mut last, stop) = (0, None, waiting.with_extension("stop"));
     loop {
         if turn % 50 == 0 {
             writeln!(out, "beat")?;
@@ -319,6 +346,13 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
             writeln!(out, "look")?;
         } else if now.is_some() && turn % 10 == 0 {
             writeln!(out, "again")?;
+        }
+        if let Ok(name) = std::fs::read_to_string(&stop)
+            && !name.is_empty() // It is being written.
+            && std::fs::remove_file(&stop).is_ok()
+            && is_id(&name)
+        {
+            writeln!(out, "stop {name}")?;
         }
         out.flush()?;
         (turn, last) = (turn + 1, now);
@@ -331,8 +365,8 @@ fn says(waiting: &Path, mut out: impl Write, mut rest: impl FnMut(Duration) -> O
 }
 
 /// The options that give a new session the mod, also where it is not installed.
-pub(crate) fn with_mod(data: &Path, text: &str) -> Res<[String; 4]> {
-    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, text)])
+pub(crate) fn with_mod(data: &Path, sender: Option<&str>) -> Res<[String; 4]> {
+    Ok(["--plugin-dir".into(), mod_copy(data)?, "--settings".into(), settings(data, sender)])
 }
 
 /// A copy of the mod for sessions that AgentMind starts. Claude Code writes files of its own beside a mod that is given
@@ -376,13 +410,12 @@ fn quoted(path: String) -> String {
     }
 }
 
-/// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures that this person sends, which are
-/// outside of its folder. A teammate's may not.
-fn settings(data: &Path, text: &str) -> String {
+/// Tells the copy of the mod where the `agentmind` command is. The session may also read the pictures and files that go with
+/// messages, which are outside of its folder. One that a teammate starts reads only what the same one sent.
+fn settings(data: &Path, sender: Option<&str>) -> String {
     let mut settings = json!({ "pluginConfigs": { "agentmind@inline": { "options": { "program": program().to_string_lossy() } } } });
-    if !text.starts_with(NOT_TYPED) {
-        settings["permissions"] = json!({ "allow": [reads(&pictures::folder(data).to_string_lossy())] });
-    }
+    let folders = [pictures::folder(data), attached::folder(data)].map(|folder| sender.map_or(folder.clone(), |sender| attached::theirs(&folder, sender)));
+    settings["permissions"] = json!({ "allow": folders.map(|folder| reads(&folder.to_string_lossy())) });
     settings.to_string()
 }
 
@@ -429,11 +462,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_may_read_the_pictures_of_its_own_person() {
+    fn a_session_may_read_the_files_of_who_started_it() {
         assert_eq!([reads("/home/me/.agentmind/pictures"), reads(r"C:\Users\me\pictures")], ["Read(//home/me/.agentmind/pictures/**)", "Read(//c/Users/me/pictures/**)"]);
-        let rules = |text: &str| serde_json::from_str::<Value>(&settings(Path::new("/data"), text)).unwrap()["permissions"]["allow"].take();
-        assert_eq!(rules("Why?"), json!([reads(&pictures::folder(Path::new("/data")).to_string_lossy())]));
-        assert_eq!(rules(&format!("{NOT_TYPED}Task from \"Ana")), Value::Null);
+        let rules = |sender| serde_json::from_str::<Value>(&settings(Path::new("/data"), sender)).unwrap()["permissions"]["allow"].take();
+        assert_eq!(rules(None), json!(["Read(//data/pictures/**)", "Read(//data/files/**)"]));
+        let ana = "00112233445566778899aabbccddeeff";
+        assert_eq!(rules(Some(&format!("{ana}0011"))), json!([format!("Read(//data/pictures/from-{ana}/**)"), format!("Read(//data/files/from-{ana}/**)")]));
     }
 
     #[test]
@@ -456,13 +490,31 @@ mod tests {
             match turn {
                 3 => written(1),
                 5 => written(2),
+                7 => std::fs::write(file.with_extension("stop"), "turn-1").unwrap(),
+                8 => std::fs::write(file.with_extension("stop"), "turn-1\nlook").unwrap(),
                 12 => std::fs::remove_file(&file).unwrap(),
                 _ => {}
             }
             (turn < 51).then_some((turn == 1).then_some("live"))
         })
         .unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nagain\nbeat\n");
+        assert_eq!(String::from_utf8(out).unwrap(), "beat\nlive\nlook\nlook\nstop turn-1\nagain\nbeat\n");
+        assert!(!file.with_extension("stop").exists());
+    }
+
+    #[test]
+    fn a_stop_that_nobody_takes_is_gone() {
+        let data = std::env::temp_dir().join(format!("agentmind-claude-stop-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("claude")).unwrap();
+        let file = signal(&data, "s", "stop");
+        assert!(stop(&data, "s", "t").is_err() && !file.exists(), "there is no add-on");
+        std::fs::write(signal(&data, "s", "alive"), "").unwrap();
+        assert!(stop(&data, "s", "t").is_err() && !file.exists());
+        let taken = file.clone();
+        let child = std::thread::spawn(move || while std::fs::remove_file(&taken).is_err() {});
+        stop(&data, "s", "t").unwrap();
+        child.join().unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

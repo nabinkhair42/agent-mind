@@ -7,6 +7,7 @@ pub use live::listen;
 
 use crate::local::{LIMIT, Limited, Timed, Until, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
+use agentmind::live::{now, seconds};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::modes::{self, Modes};
 use serde_json::{Value, json};
@@ -258,6 +259,36 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
     }
 }
 
+/// Ends the turn with this name in the session's chat. VS Code would stop whatever runs there, so it is asked for the name
+/// of that first. False when it was over before.
+pub fn stop(user_data: &Path, session: &str, turn: &str) -> Res<bool> {
+    let (wanted, turn) = (session.to_string(), turn.to_string());
+    let stop = move |host: Res<Host>| {
+        let mut host = host.ok()?;
+        let chat = host.chat(&wanted)?;
+        let mut stop = || -> Res<bool> {
+            let got = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
+            let runs = &got["snapshot"]["state"]["activeTurn"];
+            if runs["id"] != *turn {
+                return Ok(false);
+            }
+            let took = runs["startedAt"].as_str().and_then(seconds).map_or(0, |began| (now() - began).max(0) * 1000);
+            let action = json!({ "type": "chat/turnCancelled", "turnId": turn, "duration": took });
+            host.call("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action })).map(|_| true)
+        };
+        Some(stop().map_err(|e| e.to_string()))
+    };
+    let mut last = Err("VS Code is not running this session now. Stop it there.".to_string());
+    // Two hosts can list the same session, and only one of them runs it.
+    for answer in ask(user_data, Instant::now() + LIMIT, stop) {
+        last = answer;
+        if last == Ok(true) {
+            break;
+        }
+    }
+    Ok(last?)
+}
+
 /// Whether a follow-up waits in the session's chat, or is what it works on now.
 fn has(user_data: &Path, session: &str, key: &str, text: &str) -> bool {
     let (wanted, id, words) = (session.to_string(), format!("agentmind-{key}"), text.to_string());
@@ -425,7 +456,7 @@ impl Host {
     }
 
     /// What a request gave, or why it was refused.
-    fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
+    pub fn result(&self, method: &str, mut answer: Value) -> Res<Value> {
         match answer.get("error") {
             Some(error) => Err(format!("{} refused {method}: {}", self.app, error["message"].as_str().unwrap_or("no reason given")).into()),
             None => Ok(answer["result"].take()),
@@ -714,9 +745,17 @@ mod tests {
         for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
             assert!(send(&dir, "sdk-6", "k6", "never", false, false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));
         }
+        // Only the turn that was meant.
+        calls.lock().unwrap().push(json!({ "jsonrpc": "2.0" }));
+        assert_eq!([stop(&dir, "sdk-1", "before").unwrap(), stop(&dir, "sdk-1", "t").unwrap()], [false, true]);
+        assert!(stop(&dir, "nope", "t").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
 
-        let calls = calls.lock().unwrap();
+        let mut calls = calls.lock().unwrap();
+        let after = calls.iter().position(|c| c["method"].is_null()).unwrap();
+        let stops: Vec<_> = calls.drain(after..).filter(|c| c["method"] == "dispatchAction").map(|c| c["params"].clone()).collect();
+        assert_eq!(stops.len(), 1);
+        assert_eq!((&stops[0]["channel"], &stops[0]["action"]["type"], &stops[0]["action"]["turnId"]), (&json!("ahp-chat:/1"), &json!("chat/turnCancelled"), &json!("t")));
         assert!(calls.iter().all(|c| c["jsonrpc"] == "2.0"));
         let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").collect();
         assert_eq!(actions.len(), 4, "only the known sessions get it");

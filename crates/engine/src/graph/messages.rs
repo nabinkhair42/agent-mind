@@ -3,7 +3,9 @@
 use super::Commit;
 use super::sessions::lines;
 use super::work::commit;
+use agentmind::ingest::Agent;
 use agentmind::pictures;
+use agentmind::steps;
 use agentmind::store::clip;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
@@ -28,6 +30,8 @@ pub struct Message {
     pub thought: Option<Thought>,
     /// Set for the last thing an agent said in a turn.
     pub ended: Option<Ended>,
+    /// What `App::fork` and `App::edit` call `at`. None when the agent has no id for it, and for a teammate's session.
+    pub id: Option<String>,
 }
 
 /// All that an agent thought before one message.
@@ -112,7 +116,21 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
             (messages, older, newer)
         }
     };
-    Ok(Page { today, messages: with_work(conn, session, read)?, older, newer })
+    let mut messages = with_work(conn, session, read)?;
+    let agent = cuts(conn, session)?;
+    // Codex cuts only between two turns.
+    let inside = |message: &Message| agent == Some(Agent::Codex) && message.who != "user" && message.ended.is_none();
+    messages.iter_mut().filter(|message| agent.is_none() || inside(message)).for_each(|message| message.id = None);
+    Ok(Page { today, messages, older, newer })
+}
+
+/// The agent of a session here, when it can go on from one message. A teammate's id has `:@` in it.
+fn cuts(conn: &Connection, session: &str) -> Result<Option<Agent>> {
+    if !session.starts_with("session:") || session.contains(":@") {
+        return Ok(None);
+    }
+    let agent = steps::transcript(conn, session)?.0.map(|path| Agent::of_source(&path));
+    Ok(agent.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)))
 }
 
 /// A message with its exact time and that of the message before it.
@@ -236,7 +254,7 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     // Picks the rows first, so sorting a long session never carries its message bodies.
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.rowid, m.label, m.body, coalesce(strftime('%Y-%m-%d %H:%M', t, 'localtime'), ''), unixepoch(t) - unixepoch(before), t,
-           coalesce(before, '')
+           coalesce(before, ''), m.id
          FROM (
            SELECT * FROM (
              SELECT n.rowid AS r, n.at AS t, lag(n.at) OVER (ORDER BY n.at, n.rowid) AS before
@@ -248,7 +266,9 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
     let mut messages = stmt
         .query_map(params![session, key], |r| {
             let (files, commits, worked, thought, ended) = (Vec::new(), Vec::new(), false, None, None);
-            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended };
+            // `message:<session>:<its own id>`
+            let id = r.get::<_, String>(7)?.rsplit(':').next().map(String::from);
+            let message = Message { key: r.get(0)?, who: r.get(1)?, body: r.get(2)?, at: r.get(3)?, after: r.get(4)?, files, commits, worked, thought, ended, id };
             Ok((message, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<Vec<_>>>()?;

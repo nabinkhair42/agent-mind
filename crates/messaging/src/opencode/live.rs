@@ -30,6 +30,10 @@ pub fn listen(state: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
         }
         let Some(event) = events.next()? else { continue };
         new = told.event(&event);
+        if new.first().is_some_and(|(did, _)| *did == Did::Began) {
+            server.ends = Instant::now() + LIMIT;
+            new.extend(told.named(&server));
+        }
         if told.behind && read.elapsed() >= Duration::from_secs(1) {
             (server.ends, read) = (Instant::now() + LIMIT, Instant::now());
             new.extend(told.words(&server)?);
@@ -60,6 +64,7 @@ impl Session {
         let turn: Vec<&Value> = messages["data"].as_array().into_iter().flatten().take_while(|message| message["type"] != "idle").collect();
         let began = turn.iter().rfind(|message| message["type"] == "user").and_then(|message| message["time"]["created"].as_i64());
         out.push((Did::Began, began.map_or_else(now, |ms| ms / 1000)));
+        out.extend(self.named(server));
         for (id, part) in turn.into_iter().find_map(unfinished).unwrap_or_default() {
             let text = part["text"].as_str().unwrap_or_default().to_string();
             match part["type"].as_str() {
@@ -80,6 +85,11 @@ impl Session {
             out.extend(asks["data"].as_array().into_iter().flatten().filter_map(|ask| Some((Did::Asks(ask["id"].as_str()?.into()), now()))));
         }
         Ok(out)
+    }
+
+    /// Nothing from an OpenCode that does not say it: then the turn cannot be stopped here.
+    fn named(&self, server: &Server) -> Option<(Did, i64)> {
+        Some((Did::Turn(server.turn(&self.id).ok()?), now()))
     }
 
     /// All of the words whose beginning was missed.
@@ -275,6 +285,7 @@ mod tests {
                     let words = ["I", "I looked"][(asked.load(Ordering::Relaxed) as usize).min(1)];
                     let answer = match () {
                         _ if head.contains("/active ") => json!({ "data": { "ses_a": {} } }),
+                        _ if head.contains("&type=idle ") => json!({ "data": [{ "type": "idle", "id": "i0" }] }),
                         _ if head.contains("/message?") => {
                             asked.fetch_add(1, Ordering::Relaxed);
                             json!({ "data": [
@@ -320,6 +331,7 @@ mod tests {
         assert!(left.unwrap());
         let live = turn.live(now());
         assert_eq!((&all[0], live.since, live.doing), (&Did::Rested, Some(5), Some(Doing::Uses(Kind::Read, "cart.rs".into()))));
+        assert_eq!(live.turn.as_deref(), Some("i0"), "the turn after that one");
         assert!(!format!("{all:?}").contains("a1B2") && !format!("{all:?}").contains("another"), "{all:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }

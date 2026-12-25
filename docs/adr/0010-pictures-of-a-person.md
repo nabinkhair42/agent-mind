@@ -1,5 +1,7 @@
 # The graph knows of a picture, but does not have it
 
+> Changed by [decision 0013](0013-files-between-computers.md): a teammate who opens the message gets its pictures from the computer that has them.
+
 A picture that a person sent with a message is not stored in the graph and never goes to a teammate. The secret filter cannot read a picture, and one is easily several MB. The message only says that it had one: its text in the graph begins with a line `[Picture]` for each. The window reads the pictures themselves from the agent's own record when the message comes near the screen.
 
 This is hard to change later, because the text of a message is copied to every computer of a team.

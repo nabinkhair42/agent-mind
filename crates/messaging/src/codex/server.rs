@@ -153,6 +153,20 @@ pub fn join(home: &Path, session: &str, key: &str, text: &str) -> Res<bool> {
     Ok(answer.get("error").is_none())
 }
 
+/// Ends the turn with this name. Codex refuses when another one runs, and answers when the turn is over. False when it was
+/// over before.
+pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
+    let mut host = with(home, session)?.ok_or("This session is open in a program that AgentMind cannot reach. Stop it there.")?;
+    let answer = host.ask("turn/interrupt", json!({ "threadId": session, "turnId": turn }));
+    let answer = answer.map_err(|_| "Codex did not say that it stopped. Look at the session.")?;
+    if answer.get("error").is_none() {
+        return Ok(true);
+    }
+    let last = host.call("thread/turns/list", json!({ "threadId": session, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" }))?;
+    let last = &last["data"][0];
+    if last["id"] == turn && last["status"] == "inProgress" { host.result("turn/interrupt", answer).map(|_| true) } else { Ok(false) }
+}
+
 /// Only the page on screen may listen: for as long as somebody does, the server keeps the session open, and no other program
 /// can go on with it.
 pub fn listen(home: &Path, session: &str, tell: &mut Tell) -> Res<bool> {
@@ -193,6 +207,7 @@ impl Told {
         let mut out = vec![(Did::Rested, now())];
         if turn["status"] == "inProgress" {
             out.push((Did::Began, turn["startedAt"].as_i64().unwrap_or_else(now)));
+            out.extend(at(named(turn), &Value::Null));
             let said = |item: &&Value| item["type"] == "agentMessage" && !item["completedAtMs"].is_null();
             for item in turn["items"].as_array().into_iter().flatten().filter(|item| !said(item)) {
                 out.extend(at(self.began(item), &item["startedAtMs"]));
@@ -209,7 +224,7 @@ impl Told {
         let text = |name: &str| params[name].as_str().unwrap_or_default().to_string();
         let (id, part) = (text("itemId"), format!("{}/{}", text("itemId"), params["summaryIndex"]));
         let did = match message["method"].as_str().unwrap_or_default() {
-            "turn/started" => vec![Did::Began],
+            "turn/started" => [vec![Did::Began], named(&params["turn"])].concat(),
             "turn/completed" => {
                 *self = Self::default();
                 vec![Did::Over]
@@ -286,6 +301,10 @@ impl Told {
         let Some(id) = self.writes.take() else { return Vec::new() };
         vec![Did::Says { id: id.clone(), text: String::new(), more: false }, Did::Ends(id)]
     }
+}
+
+fn named(turn: &Value) -> Vec<Did> {
+    turn["id"].as_str().map(|id| Did::Turn(id.into())).into_iter().collect()
 }
 
 /// The last part of a summary, with an id of its own.

@@ -8,7 +8,7 @@ use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
 use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer, HERE, ONLY_HERE, RUNNING, Reply};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
@@ -383,8 +383,7 @@ impl NewTask {
         if self.forks() {
             return task::too_long(&text);
         }
-        let away = self.at(cx)?.id != HERE && self.chooser.read(cx).has_pictures();
-        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text).or(away.then(|| ONLY_HERE.into()))
+        task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text)
     }
 
     fn ready(&self, cx: &App) -> bool {
@@ -403,7 +402,7 @@ impl NewTask {
         let (project, begin): (String, Begin) = match (&self.from.now, self.at(cx), self.folder(cx)) {
             (Some(session), ..) => {
                 let id = session.id.clone();
-                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, task)))
+                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, None, task)))
             }
             (None, Some(computer), Some(folder)) => {
                 let (computer, folder, choice) = (computer.id.clone(), folder.clone(), self.agent.read(cx).choice());

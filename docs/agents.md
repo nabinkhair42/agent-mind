@@ -8,7 +8,7 @@ AgentMind depends on how other companies' programs behave, and those can change 
 |---|---|---|
 | Claude Code | `~/.claude/projects/<project>/<id>.jsonl` | the file name |
 | Claude Code subagents | deeper folders, below the parent session's folder | the parent folder's name |
-| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` | the last 36 characters of the name |
+| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` | the last 36 characters of the name, or those before the `_` in `rollout-<time>-<id>_<segment>.jsonl` |
 | OpenCode | `~/.local/share/opencode/opencode.db`, a SQLite database | the session's row |
 | GitHub Copilot, in the terminal and in VS Code | `~/.copilot/session-state/<id>/events.jsonl` | the folder's name |
 | Antigravity | `~/.gemini/<app>/brain/<id>/.system_generated/logs/`, where the app is `antigravity`, `antigravity-cli` or `antigravity-ide` | the folder below `brain` |
@@ -23,6 +23,7 @@ AgentMind depends on how other companies' programs behave, and those can change 
 Things that surprised us in real history:
 
 - Codex compresses a transcript to `rollout-….jsonl.zst` once it has not changed for seven days, and removes the plain file. When the session goes on, Codex unpacks the whole file again and appends to it. For a moment both files exist, and Codex reads the plain one. The text is the same in both, so the graph knows a transcript by its plain name. Open transcripts with `ingest::open`, which reads either.
+- A fork of Codex can hold only its new rows. The first row then has `history_base`: the id at the end of another file's name, and how many bytes of that file come before (`end_byte_offset`, which counts that file alone, also when it goes on from a third one). After an edit in Codex itself the same thread goes on in a new file, `…-<thread>_<segment>.jsonl`, that points back in the same way, or nowhere when the first message was edited. Older threads are copied whole. `src/rollout.rs` joins them, so `ingest::open` gives the whole conversation, and a file that was replaced is not read any more. Tried with 0.178.0.
 - Codex can import Claude Code history. Those copies carry the import date and made up about 80% of all messages. `~/.codex/external_agent_session_imports.json` lists many of them.
 - Not every "user" row was typed by a person: summaries, interruptions and tool output use the same row type.
 - Prompts written while an agent is busy are stored as another row type (`queued_command`).
@@ -188,6 +189,7 @@ An agent that is asked and does not answer says nothing about its sessions. Afte
 - **"Send now"** is `$.prompt.submit` with `wait: false`: Claude reads the words after its present step, and nothing is cut off. That can take minutes, for example while a command runs. Its transcript gets the message only then, as a `queued_command` with the time at which it was sent, so until then AgentMind says "Claude reads it after this step". In a running turn the mod asks for such a message only, with `claude-next <id> busy`. Its `.alive` file then holds the word `joins`. An older mod leaves the file empty, and its sessions do not get the button.
 - After a turn that ended by a stop or an error, the mod runs `agentmind claude-ended <id> <reason>` before it asks for the next follow-up, because the queue pauses then. The order of the events differs: after an answer or an error `turn.complete` comes first and `session.state` a few milliseconds later, after Esc it is the other way round.
 - The mod writes an empty `claude/<id>.state` whenever Claude Code raises `session.state`: the session works, waits for its person, or is free. It is only a sign to ask `claude agents --json` now instead of up to 30 seconds later. Tried with Claude Code 2.1.352 and a stand-in model: the list is already right when the event comes, for a permission (`permission prompt`) and for a question (`input needed`). The event does not come when a session starts. AgentMind reacts only when a sign changes, so one that a crash left behind wakes nothing, and what is shown never comes from it.
+- The word beside Claude Code's own star, such as "Calculating…", is no part of the transcript. The mod reads it where Claude Code draws it: `ui.render` for the component `Spinner`, with `message` in place of `word` while there is one, and then `suffix`. In the program of 2.1.337 the `requestId` is `main` for the session itself and else the id of the sub-agent. Whether the desktop app and VS Code name it the same way was not checked; if not, AgentMind shows "Working". In the desktop app the word can say what a step does, and `message` can hold any text, so both go through the secret filter. No other agent has such a word.
 - After a person stops a session, Claude Code refuses prompts until that person writes again. The follow-up goes back to waiting.
 - `asUser: true` is only for text the person at this computer wrote.
 - Claude Code refuses submitted text that starts with `/`. AgentMind refuses a leading `!`, and a leading `/` unless it is one of the session's [commands](#commands), so a message that starts with a file path is refused too.
@@ -311,7 +313,7 @@ AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pic
 | Codex | A path in the text, which it opens with its tool `view_image`. `codex queue` "does not support image attachments". Its app server does, but is experimental |
 
 - **A command** such as `/review` has no place for pictures, so there the path stays in the text for every agent.
-- **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once; a background session would wait for that answer. Sessions that AgentMind starts or continues therefore get the rule `Read(//<data folder>/pictures/**)` through `--settings`. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
+- **Claude Code and files outside of its folder:** it reads without a question only [in its working folder and those that were added](https://code.claude.com/docs/en/permissions). In the mode that asks, it asks once; a background session would wait for that answer. Sessions that AgentMind starts or continues therefore get the rules `Read(//<data folder>/pictures/**)` and `Read(//<data folder>/files/**)` through `--settings`. One that a teammate starts gets them only for the folders of what that teammate sent. Two slashes begin a path from the root, and Windows writes `//c/Users/…`. A session that the person opened asks. Other files outside of the folder are not allowed ahead for any session, because a pasted text could name one.
 - **OpenCode** allows other folders by default. A person can have it ask with `external_directory`.
 
 Where each agent keeps a picture that a person sent, which `src/pictures.rs` reads again when the message is shown. Learnt from their public source and never tried with a real session, except that the form of Claude Code is its API's:
@@ -356,6 +358,20 @@ Tried with Claude Code 2.1.352 and Codex 0.178.0 on macOS, in made-up folders wi
 After 100 seconds the copy is ended together with all that it started, because Claude Code ends a command of its own after two minutes.
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
+
+## Stopping a turn
+
+Read in the public source and types in December 2026, and tried with stand-ins only.
+
+| Agent | How | What it checks |
+|---|---|---|
+| Claude Code | `$.turn.abort({ turnId })` in the add-on, with the `turnId` of `turn.start`. Running tools are stopped. It leaves no row `[Request interrupted`, so only the add-on says that the turn was stopped (`turn.complete` with the reason `aborted`) | Refuses when another turn runs |
+| Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
+| OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
+| Copilot in VS Code | The action [`chat/turnCancelled`](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/actions.ts) with the `turnId`, which a client may send | VS Code 1.151.1 stops whatever runs in that chat, so AgentMind looks at `activeTurn` first |
+| Antigravity, Kiro, Cursor, Copilot in a terminal | No public way in | |
+
+The add-on's module does not load when it reads `$.turn.abort` without calling it. The call exists in every Claude Code that takes the add-on and was tried here (2.1.337, 2.1.345 and 2.1.352).
 
 ## Starting a task
 
@@ -473,6 +489,25 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 - Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
+
+### At one message
+
+A branch and an edit begin with a copy that ends at one message (`crates/messaging/src/cut.rs`, [ADR 0015](adr/0015-a-copy-goes-on.md)). Everything here was tried with invented sessions, a made-up home folder and a stand-in for the model, on macOS with Claude Code 2.1.352, Codex 0.178.0 and OpenCode 2.6.4.
+
+| Agent | The copy | Documented in |
+|---|---|---|
+| Claude Code | `claude --safe-mode -p --resume <id> --resume-session-at=<uuid> --fork-session --session-id <new id> --permission-mode <the last one> --input-format stream-json --output-format stream-json --verbose`, with one row on stdin. `uuid` is the last row that stays: that of the answer, or the `parentUuid` of the message that is edited | the types of the Agent SDK 0.3.358, `resumeSessionAt` and `shouldQuery` |
+| Codex | `thread/fork` of `codex app-server`, with `lastTurnId` (stays) or `beforeTurnId` (goes) | what `codex app-server generate-ts --experimental` writes |
+| OpenCode | `POST /api/session/<id>/fork` with `{"before": <message>}`, which leaves that message out too | the server's own description of its interface |
+| Copilot, Antigravity, Kiro, Cursor | no documented way | |
+
+- **`claude --bg` ignores `--resume-session-at`** without a word and copies everything. Only `-p` knows it.
+- Claude Code saves a copy only when something is written into it. A user row with `"shouldQuery": false` and `"isSynthetic": true` does that and asks no model. It is stored with `isMeta`, so the reader leaves it out.
+- When a copy goes on whose last row is not an answer, Claude Code writes an answer of its own first: `No response requested.`, with the model `<synthetic>`. The reader leaves that out too.
+- The copy takes its mode from the row above, so without `--permission-mode` it would go on in `default`.
+- `beforeTurnId` of Codex is experimental: the client has to say `experimentalApi` when it begins. A turn can also be one that the thread itself was forked with. The copy keeps the folder, the model and the rights.
+- While the app server that made the copy ends, the copy counts as open. A message would go into a queue that nobody reads, so AgentMind waits for the end.
+- **OpenCode puts a note into each copy** (`<fork-notice>`). A first message with `"delivery": "queue"` waits until the model has answered that note alone. With `"steer"` both go into one turn, so AgentMind sends the first message to a copy that way.
 
 ## On Windows
 

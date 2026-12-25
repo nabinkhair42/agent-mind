@@ -201,7 +201,7 @@ impl Archived {
 
 /// The things that a menu can choose from, and the one that is chosen. None for all of them, also when the chosen one has no
 /// archived session any more.
-fn offer<'a>(picker: &Entity<Picker>, all: &'static str, ids: impl Iterator<Item = &'a str>, says: impl Fn(&str) -> (SharedString, Icon), cx: &mut App) -> Option<String> {
+pub fn offer<'a>(picker: &Entity<Picker>, all: &'static str, ids: impl Iterator<Item = &'a str>, says: impl Fn(&str) -> (SharedString, Icon), cx: &mut App) -> Option<String> {
     let mut choices: Vec<Choice> = ids.collect::<BTreeSet<_>>().into_iter().map(|id| (id, says(id))).map(|(id, (name, icon))| Choice { id: id.into(), name, note: None, icon, disabled: false }).collect();
     choices.sort_by_key(|choice| (choice.id != HERE, choice.name.to_lowercase()));
     let chosen = picker.read(cx).chosen(cx).filter(|id| choices.iter().any(|choice| choice.id == **id)).cloned();

@@ -60,6 +60,11 @@ impl Updates {
         }
     }
 
+    /// There is a newer version, also while it is on its way.
+    pub fn is_out(&self) -> bool {
+        self.waiting().is_some() || matches!(self.state, State::Found(_) | State::Loading(..))
+    }
+
     /// Looks for a newer version. By itself it also downloads it, and says nothing when it fails.
     pub fn look(&mut self, by_itself: bool, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else { return self.turn(State::Failed("AgentMind has no public release yet, so there is nothing to look for.".into()), cx) };

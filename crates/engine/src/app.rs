@@ -7,10 +7,11 @@ use crate::graph::{self, Agent, Commit, Folder, Graph, LiveMap, Page, Paused, Pl
 pub use agentmind::secrets::clean as hide;
 pub use agentmind_changes::is_full;
 use crate::start::{VERSION, newer};
-use crate::team::{Others, last_open_on};
+use crate::team::{Others, give, last_open_on};
+use agentmind::attached;
 use agentmind::ingest::main_of_removed;
 use agentmind::live::MOST_STEPS;
-use agentmind::pictures;
+use agentmind::pictures::{self, Picture};
 use agentmind::steps;
 pub use agentmind::steps::Output;
 pub use agentmind::store::{QUOTED, clip};
@@ -20,7 +21,9 @@ pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
-pub use agentmind::usage::{Tokens, Totals, Usage, Window};
+pub use agentmind::usage::{Tokens, Usage, Window};
+use agentmind::usage_by_time;
+pub use agentmind::usage_by_time::{Past, Used, Sums};
 use agentmind::worktree;
 use agentmind_changes as changes;
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
@@ -32,12 +35,14 @@ use agentmind::modes;
 pub use agentmind::modes::{Mode, Modes};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
-use agentmind_sync::{self as sync, Changed, Near, Network};
+use agentmind_sync::{self as sync, Changed, Delivery, Near, Network};
+pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 pub type Reply<T> = Result<T, String>;
 
@@ -49,6 +54,8 @@ pub struct App {
     /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. It is
     /// in memory only.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
+    /// The pictures of teammates' messages that were looked at last, by the key here. Also in memory only.
+    shown: Mutex<Vec<(i64, Vec<Picture>)>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -207,7 +214,7 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), _lock: lock }
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -375,11 +382,16 @@ impl App {
         })
     }
 
-    /// The tokens of all sessions, today and on the `days` - 1 days before.
-    pub fn usage(&self, days: u32) -> Reply<Totals> {
-        let store = self.graph()?.store();
-        let apart = apart(&store.computers().map_err(text)?, &store.removed().map_err(text)?, &self.team.near());
-        usage::totals(&store.conn, days, |n| apart.contains(&n)).map_err(text)
+    /// The tokens of all sessions by hour or by day, and the names of the computers they are from. This one comes first.
+    pub fn usage(&self, past: Past) -> Reply<(Used, Vec<(i64, String)>)> {
+        let store = self.graph()?.adder();
+        let all = store.computers().map_err(text)?;
+        let apart = apart(&all, &store.removed().map_err(text)?, &self.team.near());
+        let used = usage_by_time::used(&store.conn, past, |n| apart.contains(&n)).map_err(text)?;
+        let mut names: Vec<_> = all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (_, name))| (n, name)).collect();
+        names.push((usage_by_time::HERE, THIS_COMPUTER.into()));
+        names.sort();
+        Ok((used, names))
     }
 
     /// How much a session changed. None when its folder has nothing to compare.
@@ -524,11 +536,46 @@ impl App {
         Ok(Steps { steps: steps::merge(read, known, &files), note })
     }
 
-    /// The pictures that a person sent with a message, read from the agent's transcript now. None when that is not on this
-    /// computer.
-    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<pictures::Picture>>> {
-        let place = pictures::place(&self.graph()?.store().conn, message).map_err(text)?;
-        place.map(|place| place.read()).transpose().map_err(text)
+    /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent
+    /// ran. None when that is gone.
+    pub fn pictures(&self, message: i64) -> Reply<Option<Vec<Picture>>> {
+        let (place, origin) = {
+            let store = self.graph()?.store();
+            let id = graph::node_id(&store.conn, message).map_err(text)?;
+            (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?)
+        };
+        let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
+        if let Some((_, known)) = held(&self.shown).iter().find(|(key, _)| *key == message) {
+            return Ok(Some(known.clone()));
+        }
+        self.takes_files(&computer)?;
+        let found = attached::received(self.team.ask(&computer, async |team| team.pictures(&computer, &there).await)?);
+        let mut shown = held(&self.shown);
+        shown.push((message, found.clone()));
+        let size = |shown: &[(i64, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
+        while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
+            shown.remove(0);
+        }
+        Ok(Some(found))
+    }
+
+    /// Refuses a computer, or the one that has a session, when its AgentMind is too old for pictures and files. One that is
+    /// offline may be new when it is back.
+    pub fn takes_files(&self, at: &str) -> Reply<()> {
+        let computer = if at.starts_with("session:") { self.elsewhere(at)?.map(|(computer, _)| computer) } else { Some(at.to_string()) };
+        let old = |near: &Near| Some(&near.peer.id) == computer.as_ref() && near.link.online() && !near.live.takes_files;
+        if self.team.near().iter().any(old) { Err(sync::NEEDS_NEW.into()) } else { Ok(()) }
+    }
+
+    /// Whether the pictures and files that a text names can go to another computer.
+    fn can_go(&self, computer: &str, message: &str) -> Reply<()> {
+        let (_, files) = attached::pack(&self.folders.data, message).map_err(text)?;
+        if files.is_empty() { Ok(()) } else { self.takes_files(computer) }
+    }
+
+    /// Copies a file that is no picture, to wait for another computer, and gives the path of the copy.
+    pub fn keep_file(&self, path: &Path) -> Reply<String> {
+        attached::keep(&self.folders.data, path).map_err(text)
     }
 
     /// Copies a picture for the agents of this computer and gives the path of the copy, see `pictures::keep`.
@@ -577,7 +624,7 @@ impl App {
     /// From this one on the session works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
-            only_here(message)?;
+            self.can_go(&computer, message)?;
             if let Some(near) = self.team.near().into_iter().find(|near| near.peer.id == computer && near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
             }
@@ -597,6 +644,9 @@ impl App {
 
     /// Gives a waiting follow-up new words. `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        if let Some((computer, _)) = self.elsewhere(session)? {
+            self.can_go(&computer, message)?;
+        }
         let command = self.is_command(session, message)?;
         self.agents.reword(&self.graph()?.store(), session, id, was, message, command).map_err(text)
     }
@@ -667,6 +717,31 @@ impl App {
         }
         self.newer(computer)?;
         self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
+    }
+
+    /// The files below the folder of a session, which can be on another computer of the same person. Like `files`.
+    pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.takes_files(&computer)?;
+                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable)
+            }
+            None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
+        }
+    }
+
+    /// What a text in the file `from` of a session on another computer names, as the path of a file below its folder.
+    pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
+        self.takes_files(&computer)?;
+        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
+    }
+
+    /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
+    pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
+        self.takes_files(&computer)?;
+        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
     }
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.
@@ -869,11 +944,30 @@ impl App {
         crate::team::session_models(&self.folders, session.trim_start_matches("session:"))
     }
 
+    /// Ends the turn that a picture of the session named, see `Live::turn`, and never the one after it. A teammate's computer
+    /// has to be there now: nothing waits for it. Can take ten seconds.
+    pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<()> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.team.ask(&computer, async |team| team.stop(&computer, &there, turn).await);
+        }
+        crate::team::stop(&self.folders, session.trim_start_matches("session:"), turn)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     /// Can take half a minute: the agent has to start before it says which session it is.
     pub fn start_task(&self, computer: &str, agent: Agent, folder: &str, task: &str, choice: &Choice) -> Reply<String> {
         if computer != HERE {
-            only_here(task)?;
-            let start = async |team: &sync::Team, id: &str| team.new_task(computer, id, agent.name(), folder, task, choice).await;
+            self.can_go(computer, task)?;
+            let start = async |team: &sync::Team, id: &str| {
+                let given = give(team, &self.folders.data, computer, task).await;
+                let task = given.map_err(|not_given| match not_given {
+                    Delivery::Refused(why) => why,
+                    // An earlier try may have started it, so the next one has to be the same request.
+                    _ => format!("The files of this task did not arrive. {}", sync::RETRY),
+                })?;
+                team.new_task(computer, id, agent.name(), folder, &task, choice).await
+            };
             let session = self.team.send([computer, folder, task], start)?;
             return self.graph()?.store().theirs(computer, &session).map_err(text);
         }
@@ -883,10 +977,44 @@ impl App {
         self.agents.start_in(&self.folders, agent, folder, task, choice).map_err(|e| hide(&text(e)))
     }
 
-    /// Goes on from a session of this computer in a new one, which begins with `task`. The old one stays as it is.
-    pub fn fork(&self, agent: Agent, session: &str, task: &str) -> Reply<String> {
+    /// Starts a new session that knows this one up to and with the message `at`, and begins with `task`. None: the whole
+    /// session. The old one stays as it is.
+    pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        self.agents.fork(&self.folders, &store, agent, session, task).map_err(|e| hide(&text(e)))
+        self.agents.fork(&self.folders, &store, agent, session, at, task).map_err(|e| hide(&text(e)))
+    }
+
+    /// Sends `text` in place of the person's message `at`: that message, its answer and all later ones are gone from the
+    /// session. Returns the id of the session in which it goes on, which may be a new one.
+    pub fn edit(&self, session: &str, at: &str, text: &str, choice: &Choice) -> Reply<String> {
+        if let Some(why) = self.keeps_messages(session) {
+            return Err(format!("This message cannot be changed. {why}."));
+        }
+        let store = Store::open(&self.folders.graph()).map_err(self::text)?;
+        self.agents.edit(&self.folders, &store, session, at, text, choice).map_err(|e| hide(&self::text(e)))
+    }
+
+    /// Why the messages of this session cannot be edited now, for a tooltip. None: they can.
+    pub fn keeps_messages(&self, session: &str) -> Option<&'static str> {
+        const UNKNOWN: Option<&str> = Some("Its transcript is not on this computer");
+        let Ok(graph) = self.graph() else { return UNKNOWN };
+        let path = {
+            let store = graph.store();
+            match (store.owner(session), steps::transcript(&store.conn, session)) {
+                (Ok(Some(_)), _) => return Some("On another device"),
+                (Ok(None), Ok((Some(path), false))) => path,
+                _ => return UNKNOWN,
+            }
+        };
+        match Agent::of_source(&path) {
+            Agent::Copilot => Some("Not in Copilot"),
+            Agent::Antigravity => Some("Not in Antigravity"),
+            Agent::Kiro => Some("Not in Kiro"),
+            Agent::Cursor => Some("Not in Cursor"),
+            Agent::Claude | Agent::Codex | Agent::OpenCode => {
+                self.agents.open(session).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some()).then_some("While it works")
+            }
+        }
     }
 }
 
@@ -895,15 +1023,6 @@ impl Drop for App {
         self.stop();
     }
 }
-
-/// Our copies of pictures are files of this computer, so an agent on another one cannot open them.
-// shortcut: they are not sent along, copy the files over the team's connection when teammates want that.
-fn only_here(message: &str) -> Reply<()> {
-    if pictures::taken(message).1.is_empty() { Ok(()) } else { Err(ONLY_HERE.into()) }
-}
-
-/// Why no picture can go with a message to another computer.
-pub const ONLY_HERE: &str = "Pictures only work on this computer";
 
 pub(crate) fn there(folder: &str) -> Reply<&Path> {
     Some(Path::new(folder)).filter(|folder| folder.is_dir()).ok_or("That folder is no longer there. Choose another one.".into())

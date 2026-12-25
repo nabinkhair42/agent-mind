@@ -2,7 +2,9 @@
 
 use crate::contact::{Cut, cut, receive, send, why_closed, why_not};
 use crate::exchange::last_change;
+use crate::files::Opened;
 use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use agentmind::attached::Attached;
 use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
@@ -34,6 +36,7 @@ pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
+pub(crate) const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;
@@ -75,6 +78,9 @@ pub struct Live {
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
+    /// It takes the files that go with a message, and shows the pictures of its own ones. An older AgentMind cannot.
+    #[serde(default)]
+    pub takes_files: bool,
     /// Its sessions answer questions. An older AgentMind would only hang up.
     #[serde(default)]
     pub answers: bool,
@@ -161,6 +167,10 @@ pub trait Handler: Send + Sync + 'static {
     fn session_modes(&self, _session: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.
+    fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
     fn live(&self) -> Live {
         Live::default()
     }
@@ -191,6 +201,29 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// About a page of the messages of a session or a sub-agent, from one on.
     fn work(&self, _id: &str, _from: &str) -> Result<Vec<Work>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Whether a file that a teammate offers still has to come, or why it is not taken.
+    fn wants(&self, _file: &Attached, _sender: &Peer) -> Result<bool, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Keeps such a file, for a message that comes after it.
+    fn take(&self, _file: &Attached, _bytes: &[u8], _sender: &Peer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The pictures that a person sent with a message, and None for one that is gone.
+    fn pictures(&self, _message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The files below a session's folder, like `files`. This and the next two are asked for computers that it trusts only.
+    fn session_files(&self, _session: &str) -> Result<Vec<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What a text in the file `from`, or in the session when that is empty, names: the path of a file below the folder.
+    fn find_file(&self, _session: &str, _from: &str, _path: &str) -> Result<Option<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    fn open_file(&self, _session: &str, _path: &str, _known: Option<(SystemTime, u64)>) -> Result<Opened, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
@@ -267,8 +300,19 @@ pub(crate) enum Ask {
     Steps { message: String },
     Work { id: String, from: String },
     Output { id: String, step: String },
+    /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
+    Give { file: Attached },
+    /// The answer has their sizes, and their bytes follow.
+    Pictures { message: String },
+    /// Only for a computer that `takes_files`, like the next two.
+    SessionFiles { session: String },
+    FindFile { session: String, from: String, path: String },
+    /// The bytes follow the answer.
+    OpenFile { session: String, path: String, known: Option<(SystemTime, u64)> },
     /// Only for a computer that `answers`.
     Question { session: String, text: String },
+    /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
+    Stop { session: String, turn: String },
 }
 
 /// What became of a follow-up for another computer.
@@ -363,6 +407,11 @@ impl Team {
         self.ask(computer, &Ask::SessionModels { session: session.into() }).await
     }
 
+    /// Ends a turn on another computer. It counts only now, so nothing is kept for one that cannot be reached.
+    pub async fn stop(&self, computer: &str, session: &str, turn: &str) -> Res<()> {
+        self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
+    }
+
     /// The files a session changed, read on the computer that owns the session.
     pub async fn changed_files(&self, computer: &str, session: &str, scope: Scope) -> Res<Vec<FileChange>> {
         self.ask(computer, &Ask::ChangedFiles { session: session.into(), scope }).await
@@ -386,6 +435,16 @@ impl Team {
     /// The files in a folder that `live` listed, relative to it and with forward slashes.
     pub async fn files(&self, computer: &str, folder: &str) -> Res<Vec<String>> {
         self.ask(computer, &Ask::Files { folder: folder.into() }).await
+    }
+
+    /// The files below the folder of a session there.
+    pub async fn session_files(&self, computer: &str, session: &str) -> Res<Vec<String>> {
+        self.ask(computer, &Ask::SessionFiles { session: session.into() }).await
+    }
+
+    /// See `Handler::find_file`.
+    pub async fn find_file(&self, computer: &str, session: &str, from: &str, path: &str) -> Res<Option<String>> {
+        self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
     }
 
     /// Moves a follow-up that waits on the other computer: before another one from here, or behind them all. Both are named
@@ -464,6 +523,18 @@ impl Team {
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
+                Ok(()) if let Ask::Give { file } = ask => {
+                    self.take_file(conn, (&mut tx, &mut rx), file, peer).await?;
+                    continue;
+                }
+                Ok(()) if let Ask::Pictures { message } = ask => {
+                    self.show(&mut tx, message, &peer).await?;
+                    continue;
+                }
+                Ok(()) if let Ask::OpenFile { session, path, known } = ask => {
+                    self.show_file(&mut tx, (session, path), known, peer).await?;
+                    continue;
+                }
                 Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => self.carry_out(ask, peer).await?.map(Value::from),
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
@@ -584,6 +655,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
         Ask::SessionModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
+        Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -600,6 +672,9 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             }
             serde_json::to_value(handler.files(&folder)?)
         }
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } if !handler.trusts(peer) => return Err(ONLY_MINE.into()),
+        Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session)?),
+        Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
         Ask::Move { request, before } => {
             // Only this teammate's own requests are found.
             let queued = |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
@@ -650,7 +725,7 @@ pub(crate) fn shorten(mut diff: Diff) -> Diff {
 }
 
 /// Every request and answer passes through here on its way out, because it does not pass through the graph.
-fn clean(message: &impl Serialize) -> Res<Value> {
+pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
     fn walk(value: &mut Value) {
         match value {
             Value::String(text) => *text = agentmind::secrets::clean(text),
@@ -664,13 +739,17 @@ fn clean(message: &impl Serialize) -> Res<Value> {
     Ok(value)
 }
 
-fn check(ask: &Ask) -> Res<()> {
+pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } => return Ok(()),
-        Ask::Follow { id } | Ask::Steps { message: id } if id.len() <= MAX_ID => return Ok(()),
-        Ask::Work { id, from: other } | Ask::Output { id, step: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
+        Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
+        Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
+        Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
+        Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } => return Err("The request is not valid.".into()),
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } | Ask::Stop { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

@@ -2,21 +2,25 @@
 
 use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
+use crate::files;
 use crate::graph;
+use agentmind::attached::{self, Attached};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
+use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Reach, Team, Work, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{JoinHandle, block_in_place};
@@ -66,7 +70,7 @@ impl Others {
         *held(&self.running) = Some((runtime.clone(), team.clone()));
         self.started.notify_all();
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
-        let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), changed.clone()));
+        let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
         let end = loop {
             if !wait(woken, PAUSE) {
@@ -104,7 +108,7 @@ impl Others {
     }
 
     /// Hands over the follow-ups that wait for computers which can be reached now.
-    async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, changed: impl Fn() + Clone + Send + 'static) {
+    async fn send_all(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, changed: impl Fn() + Clone + Send + 'static) {
         let mut sending: HashMap<String, JoinHandle<()>> = HashMap::new();
         let (mut gone, mut noted) = (HashSet::new(), HashMap::new());
         loop {
@@ -126,7 +130,7 @@ impl Others {
             // One that no longer knows this computer says so to each of them.
             for near in self.near().into_iter().filter(|near| (near.link.online() || near.link == Link::Removed) && awaited.as_ref().is_ok_and(|all| all.contains(&near.peer.id))) {
                 // One after the other to each computer, and none waits for another computer.
-                let send = || tokio::spawn(send_to(team.clone(), store.clone(), near.peer.id.clone(), changed.clone()));
+                let send = || tokio::spawn(send_to(team.clone(), store.clone(), data.clone(), near.peer.id.clone(), changed.clone()));
                 sending.entry(near.peer.id.clone()).or_insert_with(send);
             }
             if let Err(e) = awaited {
@@ -316,8 +320,15 @@ fn outcome(delivery: Delivery, again: bool) -> Outcome {
     }
 }
 
+/// Brings the pictures and files that a text names to another computer, and gives the text that names them there.
+pub(crate) async fn give(team: &Team, data: &Path, computer: &str, text: &str) -> Result<String, Delivery> {
+    let (text, files) = attached::pack(data, text).map_err(|e| Delivery::Refused(app::text(e)))?;
+    team.give_files(computer, &files).await.map(|()| text)
+}
+
 /// Until all are handed over, or one is not taken now. That one goes first the next time.
-async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, computer: String, changed: impl Fn()) {
+// shortcut: a large file holds up the later messages for the same computer, send short ones past it when that is felt.
+async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, computer: String, changed: impl Fn()) {
     let next = || block_in_place(|| messaging::next_for(&held(&store), &computer).map_err(text));
     loop {
         let sent = match next() {
@@ -326,7 +337,11 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, computer: String, ch
             Err(e) => return eprintln!("agentmind: a follow-up for another computer cannot be read: {e}"),
         };
         changed();
-        let outcome = outcome(team.follow_up(&computer, &sent.request, &sent.session, &sent.text, &sent.choice).await, sent.again);
+        let delivery = match give(&team, &data, &computer, &sent.text).await {
+            Ok(text) => team.follow_up(&computer, &sent.request, &sent.session, &text, &sent.choice).await,
+            Err(not_given) => not_given,
+        };
+        let outcome = outcome(delivery, sent.again);
         if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {
             // It stays marked as being sent, and goes again with the same request.
             return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
@@ -375,16 +390,18 @@ impl Handler for Here {
         {
             return Err(why.to_string());
         }
-        let id = messaging::enqueue_from(&store, session, sender, text, choice).map_err(app::text)?;
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let id = messaging::enqueue_from(&store, session, sender, &text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id.to_string())
     }
 
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
         let agent = Agent::named(agent).ok_or("that agent is not known on this computer")?;
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, &self.folders.data, agent, folder, sender, text, choice).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.data, agent, folder, sender, &text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
@@ -399,6 +416,12 @@ impl Handler for Here {
 
     fn session_modes(&self, session: &str) -> Reply<Modes> {
         session_modes(&self.folders, session)
+    }
+
+    fn stop(&self, session: &str, turn: &str) -> Reply<()> {
+        stop(&self.folders, session, turn)?;
+        self.agents.wake();
+        Ok(())
     }
 
     fn live(&self) -> Live {
@@ -420,7 +443,7 @@ impl Handler for Here {
         }
         let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -434,6 +457,23 @@ impl Handler for Here {
             stretch(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
         };
         stretch.map_or(Ok(None), |stretch| stretch.steps().map_err(text))
+    }
+
+    fn wants(&self, file: &Attached, sender: &Peer) -> Reply<bool> {
+        attached::wants(&self.folders.data, &sender.id, file).map_err(text)
+    }
+
+    fn take(&self, file: &Attached, bytes: &[u8], sender: &Peer) -> Reply<()> {
+        attached::take(&self.folders.data, &sender.id, file, bytes).map_err(text)
+    }
+
+    fn pictures(&self, message: &str) -> Reply<Vec<Option<Vec<u8>>>> {
+        let place = {
+            let store = held(&self.store);
+            pictures::place(&store.conn, row(&store, message, ["message", "submessage"])?).map_err(text)?
+        };
+        let pictures = place.map(|place| place.read()).transpose().map_err(text)?;
+        Ok(attached::sendable(pictures.unwrap_or_default()))
     }
 
     fn output(&self, id: &str, step: &str) -> Reply<Option<Output>> {
@@ -490,6 +530,19 @@ impl Handler for Here {
         changes::files(folder.as_ref()).map_err(text)
     }
 
+    fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+        let folder = app::folder(&self.store, &own(session))?;
+        if folder.is_dir() { changes::files(&folder).map_err(text) } else { Err(app::GONE.into()) }
+    }
+
+    fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        Ok(files::find_from(&app::folder(&self.store, &own(session))?, from, path))
+    }
+
+    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        Ok(files::opened(&app::folder(&self.store, &own(session))?, path, known))
+    }
+
     fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {
         let id = |queued: &str| queued.parse().map_err(|_| "it does not know this follow-up".to_string());
         messaging::move_from(&held(&self.store), id(queued)?, before.map(id).transpose()?, &sender.id).map_err(text)
@@ -530,6 +583,12 @@ pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Mode
 pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for a stop, which an agent can also take seconds to answer.
+pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

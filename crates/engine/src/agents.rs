@@ -381,9 +381,19 @@ impl Agents {
         Ok(format!("session:{id}"))
     }
 
-    /// Goes on from a session of this computer in a new one, and returns its id.
-    pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, task: &str) -> Res<String> {
-        let id = messaging::fork(store, &folders.homes(), agent, bare(session), task)?;
+    /// Goes on from a session of this computer, or from one message of it, in a new one, and returns its id.
+    pub fn fork(&self, folders: &Folders, store: &Store, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Res<String> {
+        let id = match at {
+            Some(at) => messaging::fork_at(store, &folders.homes(), bare(session), at, task)?,
+            None => messaging::fork(store, &folders.homes(), agent, bare(session), task)?,
+        };
+        self.wake();
+        Ok(format!("session:{id}"))
+    }
+
+    /// Goes on with other words in place of a message, and returns the id of the session that does.
+    pub fn edit(&self, folders: &Folders, store: &Store, session: &str, at: &str, text: &str, choice: &Choice) -> Res<String> {
+        let id = messaging::edit(store, &folders.homes(), bare(session), at, text, choice)?;
         self.wake();
         Ok(format!("session:{id}"))
     }
