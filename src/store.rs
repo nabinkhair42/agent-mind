@@ -447,6 +447,13 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if !lacks("follow_up", "id")? && lacks("follow_up", "arrived")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
     }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "again")? {
+        // Which one was sent again was known by its words.
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN held INTEGER; ALTER TABLE follow_up ADD COLUMN now INTEGER; ALTER TABLE follow_up ADD COLUMN again INTEGER;
+             UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
+        )?;
+    }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(

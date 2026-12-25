@@ -63,7 +63,7 @@ pub struct Followup {
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
-    /// While it is `Way::Here`: the local time at which it is given up, as `2026-01-31 14:05`.
+    /// While it waits on this computer: the local time at which it is given up, as `2026-01-31 14:05`.
     pub until: Option<String>,
 }
 
@@ -399,8 +399,9 @@ impl App {
 
     /// Holds a waiting follow-up and those behind it while somebody edits it. It ends by itself 30 seconds after the last
     /// call, so the window has to repeat it.
-    pub fn hold_followup(&self, _session: &str, _id: i64, _held: bool) -> Reply<()> {
-        Err("AgentMind cannot hold a follow-up yet. It can go out while you edit it.".into())
+    /// It fails when the follow-up has left already.
+    pub fn hold_followup(&self, session: &str, id: i64, held: bool) -> Reply<()> {
+        self.agents.hold_followup(&self.graph()?.store(), session, id, held).map_err(text)
     }
 
     /// Lets the queue of a session go on that is `paused`. The first one goes when the session can take it. Two agents take

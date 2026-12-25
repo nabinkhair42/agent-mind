@@ -134,7 +134,7 @@ pub fn send(state: &Path, session: &str, key: &str, text: &str) -> Res<()> {
     let body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": "queue" });
     let (status, answer) = server
         .request("POST", &format!("/api/session/{session}/prompt"), Some(&body.to_string()))
-        .map_err(|e| format!("OpenCode did not answer: {e}. You can send this again, it does not arrive twice."))?;
+        .map_err(|e| format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."))?;
     match status {
         200 => Ok(()),
         409 => Err(IdTaken.into()),
@@ -402,7 +402,7 @@ mod tests {
         let deliver = || crate::deliver(&store, &homes, Agent::OpenCode).unwrap();
         assert_eq!(deliver(), 0);
         let status = crate::queued(&store, "ses_a").unwrap()[0].status.clone();
-        assert!(status.starts_with("failed: OpenCode did not answer") && status.contains("does not arrive twice"), "{status}");
+        assert!(status.starts_with("failed: OpenCode did not answer") && status.contains("does not arrive twice") && crate::unsure(&status), "{status}");
         crate::send_again(&store, "ses_a", id).unwrap();
         assert_eq!(deliver(), 1);
         crate::enqueue(&store, "ses_a", "add a coupon").unwrap();
