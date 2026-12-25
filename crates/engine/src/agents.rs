@@ -9,7 +9,7 @@ use agentmind::ingest::{Ingester, transcripts};
 use agentmind::live::Doing;
 use agentmind::models::Choice;
 use agentmind::opencode::{Database, Session};
-use agentmind::secrets;
+use agentmind::{pictures, secrets};
 use agentmind::store::{Store, held};
 use agentmind::turns;
 use agentmind_messaging as messaging;
@@ -397,7 +397,8 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     }
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(secrets::clean(name)), words));
-    let text = secrets::clean(words);
+    // The lines of its pictures stay for the person who edits it, and the window shows none of them.
+    let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), text != words);
     let editable = !q.theirs && !q.sending && !q.there && failed.is_none() && !hidden;
     let way = if q.there { Way::There } else if q.sending { Way::Leaving } else { Way::Here };

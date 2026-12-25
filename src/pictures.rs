@@ -23,8 +23,7 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 const SIGN: &str = "[Picture]";
 /// Longest row that is read for its pictures. An agent takes a few MB at most.
 const ROW: u64 = 200_000_000;
-/// The folder of our copies in the data folder, and what stands before the path of one in the text for the agent.
-const FOLDER: &str = "pictures";
+/// Stands before the path of a copy in the text for the agent.
 const LINE: &str = "Picture: ";
 /// The names that we give, as a pattern.
 const OURS: &str = r"agentmind-[0-9a-f]{32}\.(?:png|jpg|gif|webp)";
@@ -72,6 +71,11 @@ fn end(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The folder of our copies.
+pub fn folder(data: &Path) -> PathBuf {
+    data.join("pictures")
+}
+
 /// Copies a picture into the data folder and gives the path of the copy. None when it is no picture that agents read.
 pub fn keep(data: &Path, mut from: impl Read) -> Res<Option<String>> {
     let mut bytes = Vec::new();
@@ -87,9 +91,9 @@ pub fn keep(data: &Path, mut from: impl Read) -> Res<Option<String>> {
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
     }
-    dir.recursive(true).create(data.join(FOLDER))?;
+    dir.recursive(true).create(folder(data))?;
     let random = || RandomState::new().build_hasher().finish();
-    let path = data.join(FOLDER).join(format!("agentmind-{:016x}{:016x}.{end}", random(), random()));
+    let path = folder(data).join(format!("agentmind-{:016x}{:016x}.{end}", random(), random()));
     file.write(true).create_new(true).open(&path)?.write_all(&bytes)?;
     Ok(Some(path.to_str().ok_or("the data folder has a name that is no text")?.into()))
 }
@@ -103,7 +107,7 @@ fn given(name: &str) -> bool {
 /// Our copy that a text names. Only its name counts, so that no text can lead to another file.
 pub fn copy(data: &Path, path: &str) -> Option<PathBuf> {
     let name = path.rsplit(['/', '\\']).next().filter(|name| given(name))?;
-    Some(data.join(FOLDER).join(name)).filter(|path| path.is_file())
+    Some(folder(data).join(name)).filter(|path| path.is_file())
 }
 
 /// The kind of a copy and its bytes in base64, for an agent that takes the picture itself.
@@ -120,7 +124,7 @@ pub fn encoded(data: &Path, path: &str) -> Res<(&'static str, String)> {
 
 /// Deletes old copies, and nothing else in their folder.
 pub fn clean_up(data: &Path) {
-    for file in std::fs::read_dir(data.join(FOLDER)).into_iter().flatten().flatten() {
+    for file in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
         let old = file.metadata().is_ok_and(|about| about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)));
         if old && file.file_name().to_str().is_some_and(given) {
             let _ = std::fs::remove_file(file.path());
@@ -161,6 +165,13 @@ pub fn noted(text: &str) -> Cow<'_, str> {
     }
     let (count, words) = split(&words);
     signed(count + copies.len(), words).into()
+}
+
+/// A text through the secret filter with the lines of its copies, for the person who wrote it.
+pub fn cleaned(text: &str) -> String {
+    let (words, copies) = taken(text);
+    let clean = crate::secrets::clean(&words);
+    if clean == words { text.into() } else { with(&clean, &copies) }
 }
 
 /// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
@@ -382,18 +393,18 @@ mod tests {
         let large = std::io::Read::chain(&png[..], std::io::repeat(0).take(LARGEST));
         assert!(super::keep(&dir, large).unwrap_err().to_string().contains("20 MB"));
         #[cfg(unix)]
-        for (path, mode) in [(dir.join(FOLDER), 0o700), (path.clone().into(), 0o600)] {
+        for (path, mode) in [(folder(&dir), 0o700), (path.clone().into(), 0o600)] {
             assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o777, mode);
         }
 
         // Only old copies go, and nothing that somebody else put there.
-        let (other, old) = (dir.join(FOLDER).join("holiday.png"), std::time::SystemTime::now() - KEPT - Duration::from_secs(60));
+        let (other, old) = (folder(&dir).join("holiday.png"), std::time::SystemTime::now() - KEPT - Duration::from_secs(60));
         std::fs::write(&other, "").unwrap();
         for path in [Path::new(&path), &other] {
             std::fs::File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
         }
         clean_up(&dir);
-        assert!(copy(&dir, &path).is_none() && other.exists() && std::fs::read_dir(dir.join(FOLDER)).unwrap().count() == 3);
+        assert!(copy(&dir, &path).is_none() && other.exists() && std::fs::read_dir(folder(&dir)).unwrap().count() == 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -410,6 +421,9 @@ mod tests {
         assert_eq!(taken(&format!("{}\n\nEnd", with("", &[a.clone()]))).0, "End");
         assert_eq!(noted(&joined), "[Picture]\n[Picture]\nOne\n\nTwo\n\nEnd");
         assert_eq!([noted("Picture: /made/up.png"), noted(&with("[Picture]\nWhy?", &[a.clone()]))], ["Picture: /made/up.png", "[Picture]\n[Picture]\nWhy?"]);
+        let secret = with("password=zebrafish1", &[a.clone()]);
+        assert_eq!(cleaned(&secret), with("password=[secret removed: password]", &[a.clone()]));
+        assert_eq!(cleaned(&joined), joined);
         let read = format!("Read {}, then went on", b.replace("made up", "me"));
         assert_eq!(crate::secrets::clean(&read), "Read a picture, then went on");
     }
@@ -469,8 +483,8 @@ mod tests {
         let (store, dir, found) = read(Agent::Claude, "copies", &[json!({"type":"user","message":{"content":lines}})]);
         assert_eq!(found, [("[Picture]\n[Picture]\nWhy?".to_string(), vec![None, None])]);
         assert_eq!(title(&store), "Why?");
-        std::fs::create_dir(dir.join(FOLDER)).unwrap();
-        std::fs::write(dir.join(FOLDER).join(name("1")), "one").unwrap();
+        std::fs::create_dir(folder(&dir)).unwrap();
+        std::fs::write(folder(&dir).join(name("1")), "one").unwrap();
         assert_eq!(sent(&store)[0].1, [None, Some(b"one".to_vec())]);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
