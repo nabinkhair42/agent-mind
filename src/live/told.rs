@@ -1,0 +1,139 @@
+//! What the rows of each agent's transcript tell.
+
+use super::Did;
+use crate::ingest::{Agent, Event, claude_running, said, texts};
+use crate::pictures;
+use crate::steps::{self, thought, thought_id, tool};
+use serde_json::Value;
+
+/// The use of a tool, or a question when that is what the tool is for.
+pub fn uses(id: &str, name: &str, input: &Value) -> Did {
+    match name.to_lowercase().as_str() {
+        "askuserquestion" | "exitplanmode" | "ask_user" | "question" | "request_user_input" => Did::Asks(id.into()),
+        _ => {
+            let (kind, about) = tool(name, input);
+            Did::Uses { id: id.into(), kind, about }
+        }
+    }
+}
+
+/// What one row of a transcript tells. `helper` is true for the transcript of a sub-agent.
+pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
+    let mut out = Vec::new();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let place = format!("{}{}", row["timestamp"], row["step_index"]);
+    // Both stand in the transcript when they are over.
+    let thinks = |out: &mut Vec<Did>| {
+        let id = thought_id(row).filter(|_| agent == Agent::Codex).unwrap_or_default();
+        out.extend(thought(agent, row).map(|(text, ms)| Did::Thought { id: id.into(), text, ms }));
+    };
+    // What the conversation shows of it, see `ingest::said`.
+    let speaks = |out: &mut Vec<Did>, texts: &[&str]| {
+        for (n, text) in texts.iter().enumerate() {
+            if let Some(Event::Said(_, text)) = said("assistant", text, false) {
+                let id = format!("{place}/{n}");
+                out.extend([Did::Says { id: id.clone(), text, more: false }, Did::Ends(id)]);
+            }
+        }
+    };
+    let ends = |id: &Value, failed: bool, output: String| if failed { Did::Fails { id: text(id), output } } else { Did::Ends(text(id)) };
+    match agent {
+        Agent::Claude => {
+            if (row["isSidechain"] == true && !helper) || row["isMeta"] == true || row["isCompactSummary"] == true {
+                return out;
+            }
+            let content = &row["message"]["content"];
+            let parts = |kind: &'static str| content.as_array().into_iter().flatten().filter(move |part| part["type"] == kind);
+            match row["type"].as_str() {
+                Some("user") => {
+                    out.extend(parts("tool_result").map(|part| {
+                        let failed = part["is_error"] == true;
+                        ends(&part["tool_use_id"], failed, if failed { steps::texts(&part["content"]) } else { String::new() })
+                    }));
+                    if texts(content).any(|text| said("user", text, true).is_some()) || pictures::count(agent, row) > 0 {
+                        out.push(Did::Began);
+                    }
+                }
+                Some("assistant") => {
+                    thinks(&mut out);
+                    speaks(&mut out, &texts(content).collect::<Vec<_>>());
+                    out.extend(parts("tool_use").map(|part| uses(&text(&part["id"]), &text(&part["name"]), &part["input"])));
+                }
+                Some("system") if row["subtype"] == "turn_duration" => out.push(Did::Over),
+                _ => return out,
+            }
+            if claude_running(row, Some(0)).is_none() {
+                out.push(Did::Over);
+            }
+        }
+        Agent::Codex => {
+            let (p, item) = (&row["payload"], &row["payload"]["item"]);
+            match (row["type"].as_str(), p["type"].as_str()) {
+                (Some("event_msg"), Some("task_started")) => out.push(Did::Began),
+                (Some("event_msg"), Some("task_complete" | "turn_aborted")) => out.push(Did::Over),
+                (Some("response_item"), Some("message")) if p["role"] == "assistant" => speaks(&mut out, &texts(&p["content"]).collect::<Vec<_>>()),
+                // It only waits for a command that is there already.
+                (Some("response_item"), Some("function_call")) if p["name"] == "write_stdin" => {}
+                (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                    let input = p["arguments"].as_str().and_then(|text| serde_json::from_str(text).ok());
+                    out.push(uses(&text(&p["call_id"]), &text(&p["name"]), input.as_ref().unwrap_or(&p["input"])));
+                }
+                (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                    let output = steps::texts(&p["output"]);
+                    out.push(ends(&p["call_id"], steps::exits_badly(&output), output));
+                }
+                _ => {
+                    thinks(&mut out);
+                    // Its own row says better what a step was, and names each command of a script.
+                    if let Some((kind, about, output)) = steps::codex_item(item).filter(|_| p["type"] == "item_completed") {
+                        let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
+                        out.extend([Did::Uses { id: text(&item["id"]), kind, about }, ends(&item["id"], failed, output.into())]);
+                    }
+                }
+            }
+        }
+        Agent::Copilot => {
+            let d = &row["data"];
+            match row["type"].as_str() {
+                _ if row["agentId"].is_string() => {} // A helper of the session.
+                Some("user.message") if d["agentAuthored"] != true && d["isAutopilotContinuation"] != true => out.push(Did::Began),
+                Some("assistant.message") => {
+                    thinks(&mut out);
+                    speaks(&mut out, &[d["content"].as_str().unwrap_or_default()]);
+                    // An answer that asks for no tool is the last one of its turn.
+                    if d["toolRequests"].as_array().is_none_or(Vec::is_empty) {
+                        out.push(Did::Over);
+                    }
+                }
+                Some("tool.execution_start") => out.push(uses(&text(&d["toolCallId"]), &text(&d["toolName"]), &d["arguments"])),
+                Some("tool.execution_complete") => {
+                    let (failed, output) = steps::copilot_end(d);
+                    out.push(ends(&d["toolCallId"], failed, output.into()));
+                }
+                Some("abort") => out.push(Did::Over),
+                _ => {}
+            }
+        }
+        // It does not write when a tool ends or a turn does: the next row says so, or an answer without a tool.
+        Agent::Antigravity => {
+            out.push(Did::Ends(String::new()));
+            if row["source"] == "USER_EXPLICIT" {
+                out.push(Did::Began);
+            } else if row["type"] == "PLANNER_RESPONSE" {
+                thinks(&mut out);
+                let before = out.len();
+                speaks(&mut out, &[row["content"].as_str().unwrap_or_default()]);
+                let says = out.len() > before;
+                let calls = row["tool_calls"].as_array().map(Vec::as_slice).unwrap_or_default();
+                for call in calls {
+                    let input = ["args", "parameters", "input"].iter().map(|name| &call[*name]).find(|input| input.is_object()).unwrap_or(&Value::Null);
+                    out.push(uses("", &text(&call["name"]), input));
+                }
+                out.extend((says && calls.is_empty()).then_some(Did::Over));
+            }
+        }
+        // Its own server tells, see `messaging::listen`.
+        _ => {}
+    }
+    out
+}
