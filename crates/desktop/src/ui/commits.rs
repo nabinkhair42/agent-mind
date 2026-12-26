@@ -7,7 +7,8 @@ use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::Commit;
 use agentmind_desktop::words;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -18,6 +19,8 @@ pub struct Commits {
     session: String,
     place: Place,
     selected: usize,
+    /// The pointer is over the list, so the selected row is lit.
+    pointed: bool,
     /// The one whose changes are shown.
     open: Option<Commit>,
     changes: Entity<Changes>,
@@ -34,7 +37,7 @@ impl Focusable for Commits {
 impl Commits {
     pub fn new(changes: Entity<Changes>, cx: &mut Context<Self>) -> Self {
         let (focus, scroll) = (cx.focus_handle().tab_stop(true), UniformListScrollHandle::new());
-        Self { list: None, today: String::new(), session: String::new(), place: Place::Here, selected: 0, open: None, changes, focus, scroll }
+        Self { list: None, today: String::new(), session: String::new(), place: Place::Here, selected: 0, pointed: false, open: None, changes, focus, scroll }
     }
 
     /// Another session: nothing of the one before stays.
@@ -85,65 +88,70 @@ impl Commits {
         }
     }
 
-    /// "1a2b3c4 · 31 Jan, 14:05".
-    fn facts(&self, commit: &Commit) -> String {
-        let short: String = commit.hash.chars().take(7).collect();
-        [short, words::clock(&commit.at, &self.today)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    fn when(&self, commit: &Commit) -> String {
+        words::clock(&commit.at, &self.today)
     }
 
-    fn row(&self, ix: usize, focused: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn row(&self, ix: usize, lit: bool, ringed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commit = self.list.as_ref()?.get(ix)?;
-        let (message, facts, theme) = (first_line(commit), self.facts(commit), cx.theme());
-        let selected = focused && ix == self.selected;
-        let row = v_flex()
+        let (message, when, theme) = (first_line(commit), self.when(commit), cx.theme());
+        let (quiet, lit) = (theme.muted_foreground, lit && ix == self.selected);
+        let whole = SharedString::from(whole(commit));
+        let facts = h_flex().flex_none().gap(theme::NEAR).text_size(theme::SMALL).text_color(quiet);
+        let facts = facts.child(div().font_family(theme.mono_font_family.clone()).child(short(commit))).child(div().font_features(theme::numbers()).child(when.clone()));
+        let row = h_flex()
             .id(("commit", ix))
             .test_support()
             .role(Role::ListBoxOption)
-            .aria_label(format!("{message}, {facts}"))
+            .aria_label(format!("{message}, {}, {when}", short(commit)))
             .aria_selected(ix == self.selected)
             .aria_position_in_set(ix + 1)
             .aria_size_of_set(self.count())
             .when(ix == self.selected, |d| d.aria_active_descendant())
             .w_full()
-            .h(theme::COMMIT_ROW)
+            .h(theme::AGENT_ROW)
             .px(px(10.))
-            .gap(px(2.))
-            .justify_center()
+            .gap(theme::PALETTE_ICON_GAP)
             .rounded(theme::ROW_RADIUS)
+            .text_size(theme::BODY)
             .border_1()
-            .border_color(if selected { theme.ring } else { transparent_black() })
+            .border_color(if lit && ringed { theme.ring } else { transparent_black() })
+            .when(lit, |d| d.bg(theme.sidebar_accent))
             .cursor_pointer()
-            .hover(|d| d.bg(theme.list_hover))
-            .child(div().text_size(theme::BODY).child(secret::line("commit", &message, cx)))
-            .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).font_features(theme::numbers()).child(facts))
+            .child(Icon::new(assets::IconName::GitCommitHorizontal).with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
+            .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
+            .child(facts)
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
+            // One lit row for the pointer and the arrow keys together.
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected != ix || !this.pointed {
+                    (this.selected, this.pointed) = (ix, true);
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, window, cx| this.open(ix, window, cx)));
         Some(div().w_full().px(theme::ROW_SIDE).child(row).into_any_element())
     }
 
     fn one(&self, commit: &Commit, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let (whole, quiet) = (SharedString::from(shown_path_lines(&commit.message)), cx.theme().muted_foreground);
-        let back = parts::quiet("back-to-commits", "Commits")
-            .icon(IconName::ArrowLeft)
-            .accessibility_label("Back to the commits")
-            .tooltip_with_action("Back to the commits", &Back, Some("Shell"))
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let row = h_flex().w_full().h(theme::PANEL_HEADER).pl(theme::ROW_SIDE).pr(theme::NEAR).gap(theme::CLOSE).child(back).child(div().flex_1());
-        let title = div()
-            .id("commit-title")
-            .px(theme::APART)
-            .pb(theme::TIGHT)
-            .text_size(theme::READING)
-            .font_weight(FontWeight::MEDIUM)
-            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-            .child(secret::lines("commit", &first_line(commit), 3, cx));
+        let back = parts::back("Back to the commits", cx.listener(|this, _, window, cx| this.close(window, cx)));
+        let copy = Clipboard::new("copy-id").label(short(commit)).value(commit.hash.clone()).tooltip("Copy the whole ID").accessibility_label(format!("Copy the ID {}", short(commit)));
+        let when = self.when(commit);
+        let end = h_flex().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers())
+            // The kit has it in the colour of the text.
+            .child(div().opacity(0.7).child(copy))
+            .children((!when.is_empty()).then(|| format!("· {when}")));
         v_flex()
             .size_full()
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close(window, cx)))
-            .child(row.child(div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(self.facts(commit))))
-            .child(title)
+            .child(parts::opened(back, &whole(commit), String::new(), None, end, cx))
             .child(div().flex_1().min_h_0().child(still(&self.changes, window)))
             .into_any_element()
     }
+}
+
+fn short(commit: &Commit) -> String {
+    commit.hash.chars().take(7).collect()
 }
 
 fn first_line(commit: &Commit) -> String {
@@ -151,8 +159,9 @@ fn first_line(commit: &Commit) -> String {
     if line.trim().is_empty() { "No message".into() } else { line }
 }
 
-fn shown_path_lines(message: &str) -> String {
-    message.lines().map(shown_path).collect::<Vec<_>>().join("\n")
+fn whole(commit: &Commit) -> String {
+    let lines = commit.message.lines().map(shown_path).collect::<Vec<_>>().join("\n");
+    if lines.trim().is_empty() { "No message".into() } else { lines }
 }
 
 impl Render for Commits {
@@ -163,7 +172,7 @@ impl Render for Commits {
         let page = div().id("commits").key_context("Cards").track_focus(&self.focus).relative().size_full();
         let Some(list) = &self.list else {
             let shape = parts::shape("commits", window, cx, |cx| {
-                let row = |width: f32| v_flex().h(theme::COMMIT_ROW).px(theme::APART).gap(px(10.)).justify_center().child(parts::bar(relative(width), cx)).child(parts::bar(relative(0.25), cx));
+                let row = |width: f32| h_flex().h(theme::AGENT_ROW).px(theme::APART).child(parts::bar(relative(width), cx));
                 v_flex().py(theme::ROW_SIDE).children([0.6, 0.45, 0.7, 0.5].map(row)).into_any_element()
             });
             return page.role(Role::Status).aria_label("Reading the commits").child(shape).into_any_element();
@@ -171,10 +180,17 @@ impl Render for Commits {
         if list.is_empty() {
             return page.child(note(Some("No commits"), "This session has not committed anything.", cx)).into_any_element();
         }
-        let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, focused, cx)).collect::<Vec<_>>());
+        let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let lit = self.pointed || ringed;
+        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, ringed, cx)).collect::<Vec<_>>());
         page.role(Role::ListBox)
             .aria_label("Commits")
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    this.pointed = false;
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.select(this.selected.saturating_sub(1), cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.select(this.selected + 1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(this.selected, window, cx)))

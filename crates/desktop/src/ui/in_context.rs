@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 const REST: u32 = 20;
 const LEAST_REST: Duration = Duration::from_secs(1);
 
+/// So many parts have a name on the card of the ring.
+const NAMED: usize = 3;
+
 const ABOUT: &str = "The total is what the agent wrote down. The parts are worked out from the length of each text.";
 
 /// What the bars show.
@@ -80,7 +83,7 @@ impl InContext {
     fn top(&self, found: &Breakdown, cx: &App) -> Div {
         let (theme, used) = (cx.theme(), found.used());
         let full = words::full(&Size { used, size: found.size });
-        let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.link };
+        let color = full.map_or(theme.link, |full| theme::fullness(full, theme));
         let ring = full.map(|full| ProgressCircle::new("full").with_size(theme::SMALL_ICON).color(color).value(full as f32));
         let first = full.map_or_else(|| format!("{} tokens", words::tokens(used)), |full| format!("{full}%"));
         let of = found.size.map(|size| format!("{} of {}", words::tokens(used), words::tokens(size)));
@@ -88,12 +91,29 @@ impl InContext {
         let rest = of.into_iter().chain(cached).collect::<Vec<_>>().join(" · ");
         let head = h_flex().gap(theme::CLOSE).children(ring).child(div().text_size(theme::READING).font_weight(FontWeight::MEDIUM).child(first));
         let head = head.child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(rest));
-        let whole = found.size.unwrap_or(used).max(used).max(1);
-        let pieces = found.parts.iter().map(|(part, n)| {
-            div().h_full().flex_basis(relative(*n as f32 / whole as f32)).flex_shrink_1().min_w(px(2.)).rounded(px(1.)).bg(theme::part(*part, theme))
+        v_flex().gap(theme::NEAR).child(head).child(line(found, cx))
+    }
+
+    /// The same line and the largest parts, for the card of the ring. None when nobody knows them.
+    pub fn largest(&self, cx: &App) -> Option<Div> {
+        let (quiet, row) = (cx.theme().muted_foreground, || h_flex().h(theme::CODE_LINE).gap(theme::CLOSE));
+        let card = v_flex().gap(theme::CLOSE);
+        let found = match &self.found {
+            Some(Ok(Some(found))) => found,
+            // As high as what comes.
+            None if self.reading.is_some() => {
+                let rows = [0.5, 0.35, 0.4].map(|width| row().child(parts::bar(relative(width), cx)));
+                return Some(card.child(div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted)).child(v_flex().children(rows)));
+            }
+            _ => return None,
+        };
+        let mut parts = found.parts.clone();
+        parts.sort_by_key(|(_, n)| -n);
+        let rows = parts.into_iter().take(NAMED).map(|(part, n)| {
+            let dot = div().flex_none().size(theme::DOT).rounded(px(2.)).bg(theme::part(part, cx.theme()));
+            row().child(dot).child(div().flex_1().min_w_0().truncate().text_color(quiet).child(words::part(part))).child(words::tokens(n))
         });
-        let line = h_flex().w_full().h(theme::TIGHT).gap(px(2.)).rounded_full().overflow_hidden().bg(theme.muted).children(pieces);
-        v_flex().gap(theme::NEAR).child(head).child(line)
+        Some(card.child(line(found, cx)).child(v_flex().children(rows)))
     }
 
     /// Each kind as large as its share.
@@ -181,7 +201,7 @@ impl InContext {
                 .px(theme::PANEL_SIDE)
                 .gap(theme::CLOSE)
                 .when(ix > 0, |d| d.border_t_1().border_color(theme.border))
-                .child(Icon::new(sign(*part)).with_size(theme::SMALL_ICON).flex_none().text_color(color))
+                .child(Icon::new(sign(*part)).with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
                 .child(div().flex_1().min_w_0().truncate().child(words::part(*part)))
                 .child(track)
                 .child(numbers(words::tokens(*n)))
@@ -191,6 +211,15 @@ impl InContext {
         let list = v_flex().id(name).role(Role::List).aria_label(name).rounded(theme::RADIUS).border_1().border_color(theme.border).children(rows);
         (!parts.is_empty()).then(|| v_flex().gap(theme::CLOSE).child(head).child(list))
     }
+}
+
+/// The whole window, with a piece for each part.
+fn line(found: &Breakdown, cx: &App) -> Div {
+    let whole = found.size.unwrap_or_default().max(found.used()).max(1);
+    let pieces = found.parts.iter().map(|(part, n)| {
+        div().h_full().flex_basis(relative(*n as f32 / whole as f32)).flex_shrink_1().min_w(px(2.)).rounded(px(1.)).bg(theme::part(*part, cx.theme()))
+    });
+    h_flex().w_full().h(theme::TIGHT).gap(px(2.)).rounded_full().overflow_hidden().bg(cx.theme().muted).children(pieces)
 }
 
 fn title(name: &'static str, cx: &App) -> impl IntoElement + use<> {

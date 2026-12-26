@@ -242,7 +242,11 @@ impl Following {
         let time = seconds.map(|seconds| div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000)))));
         let opens = listed || self.folded && !self.picture.rows.is_empty();
         let chevron = opens.then(|| Icon::new(if self.folded { IconName::ChevronRight } else { IconName::ChevronDown }).with_size(theme::BODY).flex_none());
-        let mark = div().flex_none().pr(theme::TIGHT).child(icons::works(self.over.is_none() && !self.picture.still, cx));
+        let mark = div().flex_none().pr(theme::TIGHT).child(if self.over.is_none() && !self.picture.still {
+            icons::works(theme::SMALL_ICON, cx.theme().link).into_any_element()
+        } else {
+            icons::agentmind().with_size(theme::SMALL_ICON).text_color(cx.theme().muted_foreground).into_any_element()
+        });
         let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
         let words = words.child(mark).child(secret::line("doing", &shown, cx)).children(time).children(chevron);
         let row = div().w_full().flex().pb(if listed { theme::TIGHT } else { theme::CLOSE });
