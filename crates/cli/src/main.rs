@@ -1,3 +1,5 @@
+//! The `agentmind` command.
+
 use agentmind::mcp;
 use agentmind::store::{self, Store};
 use agentmind_engine::Folders;
