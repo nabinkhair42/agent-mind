@@ -21,7 +21,7 @@ mod vscode;
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
-pub use begin::{REFUSED, again, can_start, fork, has_transcript, refuses, start, start_from, start_in, start_modes, task_models, task_modes};
+pub use begin::{REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, task_models, task_modes};
 pub use vscode::OFF as VSCODE_OFF;
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
@@ -413,6 +413,11 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
         Agent::Copilot if vscode::wrote(Path::new(&path)) => true,
         _ => acp::takes(&path),
     }))
+}
+
+/// Whether a transcript is of a Copilot session in VS Code, and not of one in a terminal.
+pub fn of_vscode(transcript: &str) -> bool {
+    Agent::of_source(transcript) == Agent::Copilot && vscode::wrote(Path::new(transcript))
 }
 
 /// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.

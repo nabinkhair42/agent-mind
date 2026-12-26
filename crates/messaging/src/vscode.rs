@@ -2,12 +2,14 @@
 //! WebSocket to the editor. The editor publishes where to connect and a token in its user data folder.
 
 mod begin;
+mod fork;
 mod live;
 mod size;
 #[cfg(test)]
 mod tests;
 
 pub use begin::{OFF, models_here, start};
+pub use fork::{Keep, Said, fork};
 pub use live::listen;
 pub use size::sizes;
 
@@ -231,14 +233,8 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
         if first.swap(true, Ordering::SeqCst) {
             return None;
         }
-        if let Some(mode) = &choice.mode {
-            let action = json!({ "type": "chat/configChanged", "config": { MODE: mode } });
-            let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
-            // It answers also when it refused, so the chat itself has to show it.
-            let now = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
-            if now["snapshot"]["state"]["config"]["values"][MODE] != mode.as_str() {
-                return Some(Err("VS Code did not change the mode, so nothing was sent.".into()));
-            }
+        if let Some(mode) = &choice.mode && let Err(e) = host.set_mode(&chat, mode) {
+            return Some(Err(e.to_string()));
         }
         let mut message = message(&words, &pictures, &choice);
         // Without its name, the chat would lose the custom agent that the person chose.
@@ -461,6 +457,22 @@ impl Host {
         known.or_else(|| self.sessions(&[]).ok()?.into_iter().find(|(_, id, _)| id == session).map(|(_, _, chat)| chat))
     }
 
+    /// The session that has a chat.
+    fn owner(&mut self, chat: &str) -> Option<String> {
+        let listed = self.call("listSessions", json!({ "channel": "ahp-root://", "limit": 500 })).ok()?;
+        let has = |item: &&Value| fork::chats(item).iter().any(|(known, _)| known == chat);
+        listed["items"].as_array()?.iter().find(has)?["resource"].as_str().map(String::from)
+    }
+
+    fn set_mode(&mut self, chat: &str, mode: &str) -> Res<()> {
+        let action = json!({ "type": "chat/configChanged", "config": { MODE: mode } });
+        let _ = self.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
+        // It answers also when it refused, so the chat itself has to show it.
+        let now = self.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
+        let set = now["snapshot"]["state"]["config"]["values"][MODE] == mode;
+        if set { Ok(()) } else { Err("VS Code did not change the mode, so nothing was sent.".into()) }
+    }
+
     /// The models for Copilot, as the editor describes them.
     fn offers(&mut self) -> Res<Vec<Value>> {
         let root = self.call("subscribe", json!({ "channel": "ahp-root://" }))?;
@@ -490,23 +502,28 @@ impl Host {
         let mut recent = clock.prepare("SELECT coalesce(unixepoch(?1) > unixepoch() - 86400, 0)")?;
         let mut found = Vec::new();
         for item in listed["items"].as_array().into_iter().flatten().filter(|item| item["provider"] == "copilotcli") {
-            let status = item["status"].as_u64().unwrap_or(0);
-            let open = status & IN_PROGRESS != 0 || recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
             let folder = item["workingDirectories"][0].as_str().map(file_path).unwrap_or_default();
             let wanted = |id: &str| finished.iter().any(|(session, cwd)| Path::new(cwd) == Path::new(&folder) && (id.is_empty() || session == id));
-            let chat = item["defaultChat"].as_str().or(item["chats"][0]["resource"].as_str());
-            let Some(chat) = chat.filter(|_| (open || wanted("")) && status & ARCHIVED == 0) else { continue };
-            let key = [self.name.clone(), chat.into()];
-            // Empty for an old one without an answer, which has no id.
-            let known = held(&IDS).get(&key).cloned().filter(|id| !open || !id.is_empty());
-            let id = known.or_else(|| {
-                let read = self.call("subscribe", json!({ "channel": chat })).ok()?;
-                copilot_id(&read).or_else(|| (!open).then(String::new))
-            });
-            let Some(id) = id else { continue };
-            held(&IDS).insert(key, id.clone());
-            if !id.is_empty() && (open || wanted(&id)) {
-                found.push((item.clone(), id, chat.into()));
+            let new: bool = recent.query_row([item["modifiedAt"].as_str()], |r| r.get(0))?;
+            for (chat, status) in fork::chats(item) {
+                let open = status & IN_PROGRESS != 0 || new;
+                if !(open || wanted("")) || (status | item["status"].as_u64().unwrap_or(0)) & ARCHIVED != 0 {
+                    continue;
+                }
+                let key = [self.name.clone(), chat.clone()];
+                // Empty for an old one without an answer, which has no id.
+                let known = held(&IDS).get(&key).cloned().filter(|id| !open || !id.is_empty());
+                let id = known.or_else(|| {
+                    let read = self.call("subscribe", json!({ "channel": chat })).ok()?;
+                    fork::own_id(self, &read).or_else(|| (!open).then(String::new))
+                });
+                let Some(id) = id else { continue };
+                held(&IDS).insert(key, id.clone());
+                if !id.is_empty() && (open || wanted(&id)) {
+                    let mut item = item.clone();
+                    item["status"] = status.into();
+                    found.push((item, id, chat));
+                }
             }
         }
         Ok(found)

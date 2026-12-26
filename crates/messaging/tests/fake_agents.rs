@@ -332,7 +332,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(with_mod(), format!("{here}|--bg|--resume|old-1|--fork-session|--|{text}|"));
     assert_eq!(go_on(Agent::Codex, "old-1").unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|fork|old-1|-|{text}"));
-    assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("cannot fork"));
+    assert!(go_on(Agent::Copilot, "old-1").unwrap_err().contains("Open this session in VS Code"));
     std::thread::sleep(Duration::from_secs(2));
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 

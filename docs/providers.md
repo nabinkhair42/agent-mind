@@ -17,8 +17,8 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes |
 | Its own `/commands` | yes | yes⁷ | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
-| Fork | yes | yes | yes | no | no | no | no | no |
-| Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
+| Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ |
+| Edit a message, branch at an answer | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
 | Its steps open | yes | yes | yes | yes | yes | yes | no² | no² |
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
@@ -41,3 +41,4 @@ The notes in the table:
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other four, AgentMind hears it in sessions that it runs, where the provider's server says it.
 - ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)
 - ⁷ Its skills, and `/compact` and `/review` for a session in its shared server. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
+- ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The other three have no public way: Copilot's `/fork` works only inside its terminal, and the servers of Cursor and Kiro name none. [More](agents.md#forking-a-session)

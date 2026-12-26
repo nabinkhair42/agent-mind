@@ -21,9 +21,9 @@ use now::Note;
 use provider::provider;
 pub use provider::takes;
 use rusqlite::{OptionalExtension, params};
-use session::Session;
+use session::{Opens, Session};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -55,9 +55,9 @@ pub fn version(agent: Agent) -> Option<Res<String>> {
     Some(agents::run(&provider(agent)?.place(), &["--version"], None, QUICK).and_then(agents::Output::checked))
 }
 
-/// Starts a session with a task and returns its id. `data` is AgentMind's own folder. Can take a minute.
-pub fn start(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    let session = Session::open(provider(agent).ok_or("AgentMind cannot start this agent.")?, folder, None)?;
+/// Starts a session with a task, or a copy of the session `from`, and returns its id. `data` is AgentMind's own folder. Can take a minute.
+pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+    let session = Session::open(provider(agent).ok_or("AgentMind cannot start this agent.")?, folder, from.map_or(Opens::New, Opens::Copy))?;
     let begun = begin(data, &session).and_then(|()| {
         remember(data, agent, &session.models());
         session.choose(choice)?;
@@ -76,8 +76,24 @@ fn begin(data: &Path, session: &Arc<Session>) -> Res<()> {
     if session.provider.agent == Agent::Cursor {
         session.write_down(data)?;
     }
+    note_copies(data, session);
     held(&OURS).insert(session.id(), session.clone());
     Ok(())
+}
+
+/// Where it stands that the server of an agent makes copies. Only a running one says so.
+fn copying(data: &Path, agent: Agent) -> PathBuf {
+    provider::notes(data).join(format!("{}.copies", agent.name()))
+}
+
+fn note_copies(data: &Path, session: &Session) {
+    let note = copying(data, session.provider.agent);
+    let _ = if session.copies() { std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(note, "")) } else { std::fs::remove_file(note) };
+}
+
+/// Whether the server of an agent said, when it ran last, that it makes a copy of a session.
+pub fn copies(data: &Path, agent: Agent) -> bool {
+    copying(data, agent).exists()
 }
 
 /// Hands a follow-up to a session, whose program starts first when it has none. An error says that nothing
@@ -93,7 +109,7 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
                 return Err(Blocked::FolderGone.into());
             }
             provider.alone(&live.session, Path::new(&path))?;
-            let session = Session::open(provider, folder, Some(&live.session))?;
+            let session = Session::open(provider, folder, Opens::Old(&live.session))?;
             begin(data, &session).inspect_err(|_| session.close())?;
             session
         }
@@ -222,7 +238,8 @@ pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
         return Ok(known);
     }
     std::fs::create_dir_all(provider::notes(data))?;
-    let session = Session::open(provider, &provider::notes(data), None)?;
+    let session = Session::open(provider, &provider::notes(data), Opens::New)?;
+    note_copies(data, &session);
     let models = session.models();
     session.forget();
     remember(data, agent, &models);

@@ -29,6 +29,15 @@ const LISTS: Duration = Duration::from_secs(2);
 /// What happened, and when.
 type Timed = (Did, i64);
 
+/// What a program begins with.
+#[derive(Clone, Copy)]
+pub enum Opens<'a> {
+    New,
+    Old(&'a str),
+    /// A new session that knows what this one does.
+    Copy(&'a str),
+}
+
 pub struct Session {
     pub provider: &'static Provider,
     link: Link,
@@ -40,8 +49,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts the program, and in it a new session in `folder`, or the one with the id `old`. Can take a minute.
-    pub fn open(provider: &'static Provider, folder: &Path, old: Option<&str>) -> Res<Arc<Self>> {
+    /// Starts the program, and in it a session in `folder`. Can take a minute.
+    pub fn open(provider: &'static Provider, folder: &Path, what: Opens) -> Res<Arc<Self>> {
         let (link, output) = Link::open(provider, folder)?;
         let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
         let session = Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider)), news });
@@ -52,31 +61,39 @@ impl Session {
             now.end(true);
             reader.news.notify_all();
         });
-        session.begin(old).inspect_err(|_| session.link.close())?;
+        session.begin(what).inspect_err(|_| session.link.close())?;
         Ok(session)
     }
 
-    fn begin(&self, old: Option<&str>) -> Res<()> {
-        let what = if old.is_some() { "open this session" } else { "start" };
+    fn begin(&self, opens: Opens) -> Res<()> {
+        let (from, what) = match opens {
+            Opens::New => (None, "start"),
+            Opens::Old(old) => (Some(old), "open this session"),
+            Opens::Copy(old) => (Some(old), "copy this session"),
+        };
+        let old = if let Opens::Old(old) = opens { Some(old) } else { None };
         let why = |failed| self.provider.why(failed, what);
         let hello = self.link.call("initialize", self.provider.hello(), SLOW).map_err(why)?;
         let can = &hello["agentCapabilities"];
         {
             let mut now = held(&self.now);
             now.images = can["promptCapabilities"]["image"] == true;
+            now.copies = can["sessionCapabilities"]["fork"].is_object();
             now.steers = self.provider.steers(hello["agentInfo"]["version"].as_str().unwrap_or_default());
             // `session/load` tells the whole conversation once more, and that is no news.
             (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
         }
-        let method = match old {
-            None => "session/new",
-            Some(_) if can["sessionCapabilities"]["resume"].is_object() => "session/resume",
-            Some(_) if can["loadSession"] == true => "session/load",
-            Some(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
+        let method = match opens {
+            Opens::New => "session/new",
+            Opens::Copy(_) if can["sessionCapabilities"]["fork"].is_object() => "session/fork",
+            Opens::Copy(_) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
+            Opens::Old(_) if can["sessionCapabilities"]["resume"].is_object() => "session/resume",
+            Opens::Old(_) if can["loadSession"] == true => "session/load",
+            Opens::Old(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
         };
         let mut params = json!({"cwd": self.cwd, "mcpServers": []});
-        if let Some(old) = old {
-            params["sessionId"] = old.into();
+        if let Some(from) = from {
+            params["sessionId"] = from.into();
         }
         let opened = self.link.call(method, params, SLOW).map_err(why)?;
         let mut now = held(&self.now);
@@ -235,6 +252,11 @@ impl Session {
 
     pub fn takes_pictures(&self) -> bool {
         held(&self.now).images
+    }
+
+    /// Whether its server makes copies of a session.
+    pub fn copies(&self) -> bool {
+        held(&self.now).copies
     }
 
     pub fn commands(&self) -> Vec<Command> {

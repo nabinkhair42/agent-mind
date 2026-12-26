@@ -562,14 +562,20 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 | Claude Code | `claude --bg --resume <id> --fork-session -- <text>` in the session's folder. Only together with a prompt: `/fork` without one needs a person in the terminal | [command line](https://code.claude.com/docs/en/cli-reference), [background sessions](https://code.claude.com/docs/en/agent-view), [sessions](https://code.claude.com/docs/en/sessions) |
 | Codex | `codex exec --json fork <id> -` in the session's folder, with the text on stdin. `thread.started` names the copy | [command line](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli), [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/cli.rs) |
 | OpenCode | `POST /api/session/<id>/fork` with `{}` copies the session, and `data.id` is the copy. It asks no model. The text follows through the queue | [server](https://opencode.ai/docs/server/), [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts) |
-| Copilot | not offered: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
-| Antigravity | not offered: nothing is documented | |
+| Copilot in VS Code | `createChat` with `source: {kind: "fork", chat, turnId}` in the session of that chat, then `moveChat` to a session of its own. The text follows like the first one of a task | [the protocol](https://microsoft.github.io/agent-host-protocol/reference/chat.html), and the program of 1.151.1 |
+| Antigravity | `session/fork` of its ACP server with the id and the folder. The answer names the copy, which takes a prompt at once | [its documentation of ACP](https://antigravity.google/docs/cli/acp), [the request](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md) |
+| Copilot in a terminal | impossible: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
+| Cursor, Kiro | impossible: `cursor-agent acp`, asked on macOS, names no `fork` among what it can do, and Kiro's documentation of its server names none | |
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
 - What a person allowed "for this session" in Claude Code does not go along with `--fork-session`. The limits of a started task hold for a fork too.
 - Claude Code deletes transcripts after 30 days by default. What it does with a missing one in the background is not documented, so AgentMind looks for the file first and refuses. The same goes for a follow-up to a finished session, and the window says so before one is written.
 - Codex puts its question about a trusted folder before a fork as before a task: outside a Git repository it refuses.
 - OpenCode names the copy "… (fork #1)". It is only offered while the session is open, because that shows that the server runs.
+- **VS Code moves a chat only where the person switched that on** (`chatMoves.enabled`, off by itself). Else the copy stays as a second chat of the old session there. AgentMind shows each chat of a session as a session of its own, because Copilot writes a transcript for each.
+- Until its first answer, a copy in VS Code shows the id of the old session on every turn. So it is not listed before that, and AgentMind waits for it as for a new task.
+- VS Code 1.151.1 cannot copy a chat whose last model came from a server of the person's own (`modelsource~…`): it opens the copy without that model and says that it is no longer registered. AgentMind shows that error. So this was tried with VS Code's real agent host, a made-up home and a made-up transcript that names a model of Copilot.
+- AgentMind offers a copy over ACP only for an agent whose server said `sessionCapabilities.fork` when it ran last (`acp/<agent>.copies` in its data folder). Tried with a stand-in only, because Antigravity is not on the computer it was built on.
 
 ### At one message
 
@@ -580,13 +586,16 @@ A branch and an edit begin with a copy that ends at one message (`crates/messagi
 | Claude Code | `claude --safe-mode -p --resume <id> --resume-session-at=<uuid> --fork-session --session-id <new id> --permission-mode <the last one> --input-format stream-json --output-format stream-json --verbose`, with one row on stdin. `uuid` is the last row that stays: that of the answer, or the `parentUuid` of the message that is edited | the types of the Agent SDK 0.3.358, `resumeSessionAt` and `shouldQuery` |
 | Codex | `thread/fork` of `codex app-server`, with `lastTurnId` (stays) or `beforeTurnId` (goes) | what `codex app-server generate-ts --experimental` writes |
 | OpenCode | `POST /api/session/<id>/fork` with `{"before": <message>}`, which leaves that message out too | the server's own description of its interface |
-| Copilot, Antigravity, Kiro, Cursor | no documented way | |
+| Copilot in VS Code | The same `createChat`, with the last turn that stays | as above |
+| Antigravity | impossible for now: its server cuts at a message only for a client with "fork points", which are [a draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md#the-fork-point) of the protocol | |
+| Copilot in a terminal, Kiro, Cursor | impossible: no documented way | |
 
 - **`claude --bg` ignores `--resume-session-at`** without a word and copies everything. Only `-p` knows it.
 - Claude Code saves a copy only when something is written into it. A user row with `"shouldQuery": false` and `"isSynthetic": true` does that and asks no model. It is stored with `isMeta`, so the reader leaves it out.
 - When a copy goes on whose last row is not an answer, Claude Code writes an answer of its own first: `No response requested.`, with the model `<synthetic>`. The reader leaves that out too.
 - The copy takes its mode from the row above, so without `--permission-mode` it would go on in `default`.
 - `beforeTurnId` of Codex is experimental: the client has to say `experimentalApi` when it begins. A turn can also be one that the thread itself was forked with. The copy keeps the folder, the model and the rights.
+- **VS Code has names of its own for its turns**, and another one after each start. So AgentMind takes the last turn that began before the row in the transcript, and an edited message must have the same words as that turn. VS Code cuts only between two turns, like Codex. When it does not find the turn, it copies everything, so AgentMind counts the turns of the copy and throws a wrong one away.
 - While the app server that made the copy ends, the copy counts as open. A message would go into a queue that nobody reads, so AgentMind waits for the end.
 - **OpenCode puts a note into each copy** (`<fork-notice>`). A first message with `"delivery": "queue"` waits until the model has answered that note alone. With `"steer"` both go into one turn, so AgentMind sends the first message to a copy that way.
 

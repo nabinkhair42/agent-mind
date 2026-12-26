@@ -7,7 +7,7 @@ use agentmind::models::Choice;
 use agentmind::{steps, usage};
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Homes, again, can_start, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop, task_models, task_modes};
+use agentmind_messaging::{Agent, Homes, again, can_start, commands, copies, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, fork, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop, task_models, task_modes};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -49,12 +49,13 @@ fn agent(name: &str, args: &[String]) {
         ("cursor-agent" | "agy", "acp") | ("kiro-cli", "acp --agent-engine=v3") | ("copilot", "--acp --stdio") => note(name, "runs"),
         other => panic!("{other:?}"),
     }
-    let (session, modes) = match name {
+    let (first, modes) = match name {
         "cursor-agent" => ("made-cursor", ["agent", "plan"]),
         "agy" => ("made-agy", ["default", "plan"]),
         "kiro-cli" => ("sess_kiro", ["vibe", "autonomous"]),
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
+    let session = std::cell::Cell::new(first);
     // Antigravity has the older form here.
     let options = |mode: &str, model: &str| {
         let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
@@ -66,7 +67,7 @@ fn agent(name: &str, args: &[String]) {
     let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
         "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } });
     let opened = |old: bool| if name == "agy" { older.clone() } else { options(modes[old as usize], "small") };
-    let update = |update: Value| say(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": update } }));
+    let update = |update: Value| say(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session.get(), "update": update } }));
     let says = |text: &str| update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }));
     let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -77,14 +78,22 @@ fn agent(name: &str, args: &[String]) {
         match got["method"].as_str().unwrap_or_default() {
             "initialize" => {
                 println!("not JSON");
-                answer(json!({ "protocolVersion": 1, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true } } }));
+                let can = if name == "agy" { json!({ "fork": {} }) } else { json!({}) };
+                answer(json!({ "protocolVersion": 1, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }));
             }
             _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
             "session/new" => {
                 let mut result = opened(false);
-                result["sessionId"] = session.into();
+                result["sessionId"] = session.get().into();
                 answer(result);
                 update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }] }));
+            }
+            "session/fork" => {
+                note(name, &format!("fork {}", params["sessionId"].as_str().unwrap()));
+                session.set("made-copy");
+                let mut result = opened(true);
+                result["sessionId"] = "made-copy".into();
+                answer(result);
             }
             "session/load" => {
                 note(name, &format!("load {}", params["sessionId"].as_str().unwrap()));
@@ -116,7 +125,7 @@ fn agent(name: &str, args: &[String]) {
                         turn = id.clone();
                         update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "List", "kind": "execute", "status": "pending", "rawInput": { "command": "ls -la" } }));
                         let options = json!([{ "optionId": "all", "name": "Always", "kind": "allow_always" }, { "optionId": "yes", "name": "Yes", "kind": "allow_once" }, { "optionId": "no", "name": "No", "kind": "reject_once" }]);
-                        say(json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session, "toolCall": { "toolCallId": "t1" }, "options": options } }));
+                        say(json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session.get(), "toolCall": { "toolCallId": "t1" }, "options": options } }));
                     }
                     _ => {
                         update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }));
@@ -317,6 +326,17 @@ fn sessions_run_over_the_protocol() {
         enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert!(status(session).contains("Only the person at that computer") && runs(name) == 2, "{}", status(session));
+
+        // A copy goes on beside it, where the server makes one.
+        assert_eq!(copies(&store, &homes, agent, session, false).unwrap(), agent == Agent::Antigravity);
+        let copy = fork(&store, &homes, agent, session, "another way").map_err(|e| e.to_string());
+        if agent == Agent::Antigravity {
+            assert_eq!(copy.as_deref(), Ok("made-copy"));
+            assert_eq!([format!("fork {session}"), "prompt another way".into()].map(|row| has(name, &row)), [1, 1]);
+            wait_for("the copy is free", || live_sessions(&store, &homes, agent).unwrap().into_iter().find(|s| s.busy == Some(false) && s.session == "made-copy"));
+        } else {
+            assert!(copy.unwrap_err().contains("cannot copy a session") && has(name, "prompt another way") == 0);
+        }
     }
 
     // Cursor writes nothing down, so AgentMind does, and reads it like the others.
