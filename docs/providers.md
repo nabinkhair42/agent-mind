@@ -35,7 +35,7 @@ Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that spea
 The notes in the table:
 
 - ¹ In Cursor a second message ends the running turn, so it waits instead.
-- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown.
+- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown. Their servers tell all of it again, but only to a program that opens the session, and AgentMind does not open one just to show a step.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other four, AgentMind hears it in sessions that it runs, where the provider's server says it.
