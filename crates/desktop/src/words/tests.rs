@@ -154,6 +154,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
     let away = Session { computer: Some("Ben".into()), ..asked };
     assert_eq!(sending(&away).unwrap().unwrap(), "Needs your permission. Answer it in Claude Code on Ben.");
+    assert_eq!(short(&away), Some("Answer it there".into()), "the device stands right before it");
 
     let paused = |agent, paused| Session { agent: Some(agent), paused: Some(paused), ..session(State::Ready) };
     let says = |session: &Session, waiting: &[Followup]| held(session, waiting, "2026-01-31").map(|n| (n.short, n.step));

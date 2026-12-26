@@ -9,6 +9,7 @@ use agentmind_desktop::{pictures, queue, words};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -84,8 +85,13 @@ impl Composer {
             let grip = Icon::new(assets::IconName::GripVertical).with_size(theme::SMALL_ICON).text_color(quiet);
             div().absolute().inset_0().when(!lifted, |d| d.invisible().group_hover(group.clone(), |d| d.visible())).child(grip)
         });
-        let about = if can_move { format!("{says}. Drag it to another place, or press Alt and an arrow key.") } else { says.clone() };
-        let icon = div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(hint(about.into()));
+        let about = SharedString::from(if can_move { format!("{says}. Drag it to another place, or press") } else { says.clone() });
+        let about = move |window: &mut Window, cx: &mut App| {
+            let about = about.clone();
+            let keys = move |cx: &App| can_move.then(|| h_flex().gap(theme::TIGHT).children([&MoveEarlier as &dyn Action, &MoveLater].into_iter().filter_map(|to| Some(parts::caps(&parts::keys(to, cx)?, cx)))));
+            Tooltip::element(move |_, cx| h_flex().gap(theme::CLOSE).child(div().min_w_0().child(about.clone())).children(keys(cx))).max_w(theme::DIALOG_WIDTH).build(window, cx)
+        };
+        let icon = div().id("state").relative().flex_none().size(theme::SMALL_ICON).text_size(theme::SMALL_ICON).child(icon).children(handle).tooltip(about);
         let sender = followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
         let said = pictures::noted(&followup.text);
         let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
@@ -138,8 +144,8 @@ impl Composer {
         let joins = self.session.as_ref().is_some_and(|s| s.joinable) && queue::movable(followup) && own;
         let join = joins.then(|| {
             let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id)).disabled(self.is_busy() && !self.runs(id));
-            let button = button.tooltip_with_action("The agent reads it after this step. For the text in the box:", &SendNow, Some("Prompt"));
-            button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)))
+            let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
+            parts::keyed(button, "The agent reads it after this step. For the text in the box:", &SendNow, cx)
         });
         // What keeps it, and the one thing that can be done about that. Without room for the words, the mark says them too.
         let held = held.map(|held| {

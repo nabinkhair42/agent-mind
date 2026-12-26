@@ -7,7 +7,7 @@ use crate::ui::folder as places;
 use crate::ui::links::Rich;
 use crate::ui::secret::{self, Cover};
 use crate::ui::transcript::{Transcript, prose};
-use crate::ui::{Shared, parts};
+use crate::ui::{Back, Shared, parts};
 use agentmind_desktop::app::{GONE, is_full, shown_path};
 use agentmind_desktop::files::{Root, Stamp, find, kind};
 use agentmind_desktop::tree::{Tree, above};
@@ -373,19 +373,6 @@ impl FilesView {
     fn toolbar(&self, shown: &Shown, cx: &mut Context<Self>) -> Div {
         let (at, layout) = (shown_path(&shown.path), self.shared.layout.get());
         let (within, name) = at.rsplit_once('/').unwrap_or(("", &at));
-        let label = SharedString::from(at.clone());
-        let title = h_flex()
-            .id("file-name")
-            .role(Role::Heading)
-            .aria_label(label.clone())
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .flex_1()
-            .min_w_0()
-            .gap(theme::CLOSE)
-            .text_size(theme::BODY)
-            .child(files::icon(kind(name)).with_size(theme::SMALL_ICON).flex_none().text_color(cx.theme().muted_foreground))
-            .child(div().min_w_0().child(secret::line("name", name, cx)))
-            .child(folder(within.into(), cx).flex_shrink(1000.));
         let lines = if let Body::Lines(lines) = &shown.body { Some(lines) } else { None };
         let is_prose = lines.is_some_and(|lines| lines.prose.is_some());
         let source = is_prose.then(|| {
@@ -395,8 +382,8 @@ impl FilesView {
             }))
         });
         let wrap = (lines.is_some() && (self.source || !is_prose)).then(|| {
-            let button = parts::icon("wrap", Lucide::TextWrap, "Wrap long lines").tooltip_with_action("Wrap long lines", &Wrap, Some("ChangedLines"));
-            button.selected(layout.wrap).toggled(layout.wrap).on_click(cx.listener(|this, _, _, cx| this.wrap(cx)))
+            let button = parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(layout.wrap).toggled(layout.wrap);
+            parts::keyed(button.on_click(cx.listener(|this, _, _, cx| this.wrap(cx))), "Wrap long lines", &Wrap, cx)
         });
         let says = if places::has_code() { "Open in VS Code".into() } else { format!("Show in {}", places::FILES) };
         // A program here cannot open what is on another computer.
@@ -410,19 +397,18 @@ impl FilesView {
             .detach();
         })));
         let wide = self.width >= theme::WITH_FILE_LIST;
-        let says = if wide && layout.file_list { "Hide the list of files" } else { "Show the list of files" };
-        let list = parts::icon("file-list", Lucide::ListTree, says).when(wide, |b| b.selected(layout.file_list).toggled(layout.file_list));
-        let list = list.on_click(cx.listener(move |this, _, window, cx| {
-            if wide {
+        // Beside the lines, or in their place.
+        let list = wide.then(|| {
+            let says = if layout.file_list { "Hide the list of files" } else { "Show the list of files" };
+            parts::icon("file-list", Lucide::ListTree, says).selected(layout.file_list).toggled(layout.file_list).on_click(cx.listener(|this, _, _, cx| {
                 this.browsing = false;
                 this.shared.keep_layout(|layout| layout.file_list ^= true, cx);
                 cx.notify();
-            } else {
-                this.browse(window, cx);
-            }
-        }));
-        let buttons = h_flex().flex_none().gap(px(2.)).children(wrap).child(list).children(source).children(out);
-        h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::PANEL_SIDE).pr(theme::NEAR).gap(px(10.)).child(title).child(buttons)
+            }))
+        });
+        let back = (!wide).then(|| parts::back("Back to the files", cx.listener(|this, _, window, cx| this.browse(window, cx)))).flatten();
+        let buttons = h_flex().gap(px(2.)).children(wrap).children(list).children(source).children(out);
+        parts::opened(back, name, at.clone(), Some(folder(within.into(), cx).flex_shrink(1000.)), buttons, cx)
     }
 
     fn body(&self, shown: &Shown, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -552,7 +538,8 @@ impl Render for FilesView {
             .min_w_0()
             .h_full()
             .on_action(cx.listener(|this, _: &FindFile, window, cx| this.browse(window, cx)))
-            .on_action(cx.listener(|this, _: &Wrap, _, cx| this.wrap(cx)));
+            .on_action(cx.listener(|this, _: &Wrap, _, cx| this.wrap(cx)))
+            .when(self.width < theme::WITH_FILE_LIST, |d| d.on_action(cx.listener(|this, _: &Back, window, cx| this.browse(window, cx))));
         let file = match &self.shown {
             Some(shown) => file.child(self.toolbar(shown, cx)).child(div().flex_1().min_h_0().child(self.body(shown, window, cx))),
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),

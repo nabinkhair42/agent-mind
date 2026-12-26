@@ -171,6 +171,12 @@ impl Shared {
         }
     }
 
+    /// How wide the sidebar is, open or not.
+    pub fn sidebar(&self) -> Pixels {
+        let [least, most] = theme::SIDEBAR_WIDTHS;
+        px(self.layout.get().sidebar_width).clamp(least, most)
+    }
+
     pub fn look(&self, look: Look, window: &mut Window, cx: &mut App) {
         self.keep_layout(|layout| layout.look = look, cx);
         theme::show(look, Some(window), cx);
@@ -206,7 +212,7 @@ fn on_mac(window: &Window) -> bool {
 
 /// A button in a title bar. On Windows a press there moves the window, unless something is in the way.
 fn in_bar(button: impl IntoElement) -> Div {
-    div().flex_none().occlude().child(button)
+    div().flex_none().block_mouse_except_scroll().child(button)
 }
 
 /// The top row of a page. The window can be moved by it, and on Windows and Linux it ends with the window's buttons. Those that a Linux desktop puts at the left are drawn by the shell, in the corner of the window.

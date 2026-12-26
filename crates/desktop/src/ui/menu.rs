@@ -3,12 +3,11 @@
 use super::settings::Page;
 use super::sidebar::Go;
 use super::updates::Updates;
-use super::{Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow, Shell, ToggleChanges, ToggleSidebar};
+use super::{parts, Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow, Shell, ToggleChanges, ToggleSidebar};
 use crate::theme;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -213,26 +212,23 @@ fn about(cx: &mut App) {
 /// The keys that work, as they are bound here.
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
-    window.open_dialog(cx, |dialog, window, _| {
-        let all: [(&str, &dyn Action, &str); 13] = [
-            ("New task", &NewTask, "Shell"),
-            ("Search", &Search, "Shell"),
-            ("Settings", &OpenSettings, "Shell"),
-            ("Show or hide the sidebar", &ToggleSidebar, "Shell"),
-            ("Show or hide the changes", &ToggleChanges, "Shell"),
-            ("Back", &Back, "Shell"),
-            ("Previous session", &PreviousSession, "Shell"),
-            ("Next session", &NextSession, "Shell"),
-            ("Previous question", &PreviousQuestion, "Shell"),
-            ("Next question", &NextQuestion, "Shell"),
-            ("Send a follow-up now", &SendNow, "Prompt"),
-            ("Full screen", &FullScreen, "Shell"),
-            ("These shortcuts", &Shortcuts, "Shell"),
+    window.open_dialog(cx, |dialog, _, cx| {
+        let all: [(&str, &dyn Action); 13] = [
+            ("New task", &NewTask),
+            ("Search", &Search),
+            ("Settings", &OpenSettings),
+            ("Show or hide the sidebar", &ToggleSidebar),
+            ("Show or hide the changes", &ToggleChanges),
+            ("Back", &Back),
+            ("Previous session", &PreviousSession),
+            ("Next session", &NextSession),
+            ("Previous question", &PreviousQuestion),
+            ("Next question", &NextQuestion),
+            ("Send a follow-up now", &SendNow),
+            ("Full screen", &FullScreen),
+            ("These shortcuts", &Shortcuts),
         ];
-        let rows = all.map(|(name, action, place)| {
-            let key = Kbd::binding_for_action(action, Some(place), window);
-            h_flex().h(theme::NAV_ROW).justify_between().child(name).children(key)
-        });
+        let rows = all.map(|(name, action)| h_flex().h(theme::NAV_ROW).justify_between().child(name).children(parts::keys(action, cx).map(|keys| parts::caps(&keys, cx))));
         dialog.entrance(DialogEntrance::Fade).centered().rounded(theme::CARD_RADIUS).title("Keyboard shortcuts").w(theme::SHORTCUTS).child(v_flex().text_size(theme::BODY).children(rows))
     });
 }

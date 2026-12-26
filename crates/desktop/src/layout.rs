@@ -46,6 +46,7 @@ impl Place {
 pub struct Layout {
     pub look: Look,
     pub sidebar_open: bool,
+    pub sidebar_width: f32,
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
     pub changes_width: f32,
@@ -67,6 +68,7 @@ impl Default for Layout {
         Self {
             look: Look::System,
             sidebar_open: true,
+            sidebar_width: 257.,
             panel_open: false,
             changes_width: 480.,
             side_by_side: false,
