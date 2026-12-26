@@ -175,6 +175,17 @@ test('AgentMind learns which commands there are, and none is left behind', async
   expect(world.commands).toBe(undefined)
 })
 
+test('AgentMind learns how large the context window is, once for each size', async ($, on) => {
+  const world = fakes(on)
+  let window = 200000
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window }, rateLimits: [] } }))
+  await $.session.start(start)
+  await world.clock.advance(30000)
+  window = 1000000
+  await world.clock.advance(30000)
+  expect(world.runs.filter(([, name]) => name === 'claude-window')).toEqual([['agentmind', 'claude-window', 's1', '200000'], ['agentmind', 'claude-window', 's1', '1000000']])
+})
+
 test('a command is run as one, and a refused one says why', async ($, on) => {
   const world = fakes(on)
   world.queue.push({ id: 1, text: '/compact keep names', asUser: true, command: 'compact', args: 'keep names' })

@@ -13,6 +13,15 @@ pub fn step(most: i64, lines: i64) -> i64 {
     }
 }
 
+/// The largest first, each in a column of its own while it is wide enough, and then two in each column.
+pub fn columns<T: Copy>(parts: &[T], size: impl Fn(&T) -> i64) -> Vec<Vec<T>> {
+    let mut parts = parts.to_vec();
+    parts.sort_by_key(|part| -size(part));
+    let all = parts.iter().map(&size).sum::<i64>();
+    let alone = parts.iter().take_while(|part| size(part) * 100 >= all * 15).count();
+    parts[..alone].chunks(1).chain(parts[alone..].chunks(2)).map(<[T]>::to_vec).collect()
+}
+
 /// A smooth line through all the values, with `between` pieces from one to the next. It never rises above a peak or falls
 /// below zero, as the smooth line of the kit does: nobody used less than no tokens. The method is that of Fritsch and Carlson.
 pub fn smooth(values: &[f64], between: usize) -> Vec<f64> {
@@ -50,6 +59,12 @@ mod tests {
             assert!(line[ix * 8..=ix * 8 + 8].iter().all(|v| (low - 1e-9..=high + 1e-9).contains(v)), "{ix}");
         }
         assert_eq!((smooth(&[], 8), smooth(&[4.], 8)), (vec![], vec![4.]));
+    }
+
+    #[test]
+    fn large_parts_stand_alone_and_small_ones_in_pairs() {
+        assert_eq!(columns(&[9, 54, 1, 17, 8, 6, 5], |n| *n), [vec![54], vec![17], vec![9, 8], vec![6, 5], vec![1]]);
+        assert!(columns(&[], |n: &i64| *n).is_empty());
     }
 
     #[test]

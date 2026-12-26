@@ -113,8 +113,8 @@ fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<D
 }
 
 /// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
-/// size of the window, because an empty ring would say that there is room.
-pub(super) fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
+/// size of the window, because an empty ring would say that there is room. A click opens the page about it.
+pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &Usage, open: F, cx: &App) -> impl IntoElement + use<F> {
     let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
     let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.muted_foreground };
     let ring = match full {
@@ -124,7 +124,8 @@ pub(super) fn ring(usage: &Usage, cx: &App) -> impl IntoElement + use<> {
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
     let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
     let label = says.iter().map(|says| says.to_string()).chain(used).collect::<Vec<_>>().join(". ");
-    above(div().id("usage").role(Role::Image).aria_label(label).flex_none().child(ring), move || {
+    let button = Button::new("context-window").ghost().size(theme::CHIP).rounded(theme::MENU_ROW_RADIUS).accessibility_label(label).child(ring).on_click(open);
+    above(div().id("usage").flex_none().child(button), move || {
         let says = says.clone();
         Tooltip::element(move |_, cx| {
             let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));

@@ -26,7 +26,7 @@ pub use agentmind::team::sent_by;
 pub use crate::agents::sender;
 use agentmind::turns;
 use agentmind::usage;
-pub use agentmind::usage::{Tokens, Usage, Window};
+pub use agentmind::usage::{Bar, Breakdown, Part, Tokens, Usage, Window};
 use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Used, Sums};
 use agentmind::worktree;

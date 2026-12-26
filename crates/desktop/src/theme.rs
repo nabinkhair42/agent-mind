@@ -1,5 +1,6 @@
 //! Every size, space and color the window uses. Change the look here and nowhere else.
 
+use agentmind_desktop::app::Part;
 use agentmind_desktop::layout::Look;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
@@ -227,6 +228,8 @@ pub const JOIN: Pixels = px(92.);
 pub const DRAWING: Pixels = px(28.);
 /// The tabs above the changes.
 pub const TAB: Pixels = px(30.);
+/// About how wide one is with its name and a number.
+pub const NAMED_TAB: Pixels = px(104.);
 pub const SEND: Pixels = px(28.);
 /// A menu in the composer or on its tray, and how wide it opens.
 pub const CHIP: Pixels = px(28.);
@@ -252,6 +255,16 @@ pub const WITH_STATE: Pixels = px(400.);
 pub const RING: Pixels = px(18.);
 /// From this percentage on, a context window that is almost full stands out.
 pub const ALMOST_FULL: i64 = 90;
+/// The page about what stands in it: the map of its parts, the least width of one with its name, and the bars.
+pub const PARTS_MAP: Pixels = px(96.);
+pub const NAMED_TILE: Pixels = px(72.);
+pub const GREW: Pixels = px(48.);
+/// The parts of `Part::ALL`, in the light and the dark look. Each two beside each other differ also for somebody who does
+/// not see every color, and a sign and a name always stand with them. The last two are greys.
+const PARTS: [[u32; 9]; 2] = [
+    [0x257de0, 0xf47230, 0x00b894, 0xf2a600, 0xee7fac, 0x008a17, 0x6a4ce2, 0xa3a3a3, 0x737373],
+    [0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0x6e6e6e, 0x9a9a9a],
+];
 /// The card with the tokens of a session.
 pub const TOKENS_CARD: Pixels = px(260.);
 /// Where the content of the side panel starts, and the menus that open in it.
@@ -491,6 +504,11 @@ pub fn merged(theme: &Theme) -> Hsla {
 /// Input, cache read, cache write and output, for the bar on the page Usage.
 pub fn kinds(theme: &Theme) -> [Hsla; 4] {
     KIND_GREYS[theme.is_dark() as usize].map(|grey| gpui_kit::rgb(grey).into())
+}
+
+/// A part of the context window.
+pub fn part(part: Part, theme: &Theme) -> Hsla {
+    gpui_kit::rgb(PARTS[theme.is_dark() as usize][part as usize]).into()
 }
 
 pub fn composer(theme: &Theme) -> Hsla {

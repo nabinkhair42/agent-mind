@@ -12,6 +12,7 @@ use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
+use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
 use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
@@ -489,6 +490,15 @@ impl Handler for Here {
             record(&store.conn, id).map_err(text)?
         };
         record.map_or(Ok(None), |record| record.output(step).map_err(text))
+    }
+
+    fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
+        let written = {
+            let store = held(&self.store);
+            row(&store, session, ["session", "session"])?;
+            usage::written(&store.conn, session).map_err(text)?
+        };
+        written.map_or(Ok(None), |written| written.read().map_err(text))
     }
 
     fn answer(&self, session: &str, question: &str) -> Reply<String> {

@@ -7,6 +7,7 @@ use crate::graph::{Page, Place, Question};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Store, held};
+use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
 use agentmind_sync::{Near, self as sync};
 use std::sync::Mutex;
@@ -121,6 +122,16 @@ impl App {
             Some(Err(why)) => (Vec::new(), Some(why)),
         };
         Ok(Steps { steps: steps::merge(read, known, &files), note })
+    }
+
+    /// What stands in the context window of a session, worked out from the agent's transcript now, on the computer where the
+    /// agent ran. None when that is gone or has no numbers.
+    pub fn context(&self, session: &str) -> Reply<Option<Breakdown>> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.team.ask(&computer, async |team| team.context(&computer, &there).await);
+        }
+        let written = usage::written(&self.graph()?.store().conn, session).map_err(text)?;
+        written.map_or(Ok(None), |written| written.read().map_err(text))
     }
 
     /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent

@@ -224,7 +224,7 @@ What a model reads and writes, as the agent counted it: new input, input read fr
 _Avoid_: Cost, credits, words
 
 **Context window**:
-How much a model can have in front of it at once. A session shows how full it is after its last answer.
+How much a model can have in front of it at once. A session shows how full it is after its last answer, and with which parts, such as files, commands, thinking and skills.
 _Avoid_: Memory, limit
 
 **Usage**:

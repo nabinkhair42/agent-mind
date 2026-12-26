@@ -50,6 +50,8 @@ pub enum Did {
     Read,
     /// The work goes on in this session, with another agent.
     Moved(String),
+    /// The person wants to see what stands in the context window.
+    Asked,
 }
 
 pub struct Composer {
@@ -525,7 +527,7 @@ impl Render for Composer {
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx))).children(cancel).children(mode).child(tipped(sends, send)));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;

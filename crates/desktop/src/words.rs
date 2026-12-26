@@ -6,7 +6,7 @@ mod time;
 pub use queue::{CURSOR_ONLY_READ, KIRO_ONLY_READ, AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 
-use crate::app::{Tokens, Window, shown_path, unsure};
+use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;
 use crate::worktrees::Left;
 use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
@@ -235,6 +235,21 @@ pub fn token_kinds(tokens: &Tokens) -> Vec<(&'static str, i64)> {
         ("Thinking, part of the output", tokens.reasoning),
     ];
     kinds.into_iter().filter(|(_, n)| *n > 0).collect()
+}
+
+/// The name of a part of the context window.
+pub fn part(part: Part) -> &'static str {
+    match part {
+        Part::Files => "Files",
+        Part::Rules => "Rules",
+        Part::Tools => "Other tools",
+        Part::Thinking => "Thinking",
+        Part::Skills => "Skills",
+        Part::Shell => "Shell",
+        Part::Messages => "Messages",
+        Part::Notices => "Notices",
+        Part::System => "System and tools",
+    }
 }
 
 /// How full a context window is, in percent. None when its size is not known.

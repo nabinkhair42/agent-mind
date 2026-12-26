@@ -229,3 +229,17 @@ fn what_a_session_used_goes_to_teammates() {
     theirs.apply("a", &batch).unwrap();
     assert_eq!(of(&theirs.conn, "session:@1/s1").unwrap(), None);
 }
+
+#[test]
+fn the_size_that_claude_code_tells_stays_when_more_is_read() {
+    let mut made = Made::new("size");
+    let id = "session:s1";
+    // The add-on can be faster than the reader.
+    sized(&made.1.conn, id, 200_000).unwrap();
+    assert_eq!(of(&made.1.conn, id).unwrap(), None);
+    made.read(Agent::Claude, "s1.jsonl", &[said("m1", [10, 100, 20, 5])]);
+    assert_eq!(made.of("s1").window, Some(Window { used: 135, size: Some(200_000) }));
+    sized(&made.1.conn, id, 1_000_000).unwrap();
+    let found = written(&made.1.conn, id).unwrap().unwrap().read().unwrap().unwrap();
+    assert_eq!((found.used(), found.size), (135, Some(1_000_000)));
+}

@@ -1,6 +1,8 @@
-//! How many tokens the agents used, as they write it down themselves: never estimated, and without prices.
+//! How many tokens the agents used, as they write it down themselves: never estimated, and without prices. Only `context`
+//! shares a real number among several texts.
 //! `docs/agents.md` says where each agent keeps the numbers and what must not be counted twice.
 
+mod context;
 mod meter;
 
 use crate::ingest::{Agent, last_used, open, parent_session, session_id};
@@ -8,6 +10,7 @@ use crate::models::{Choice, is_id};
 use crate::secrets::clean;
 use crate::store::Store;
 use crate::{live, steps};
+pub use context::{Bar, Breakdown, Part, Written, sized, written};
 pub(crate) use meter::Meter;
 use meter::sane;
 use regex::bytes::Regex;

@@ -8,6 +8,7 @@ use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::{BELOW, NOT_TYPED, Peer};
 use agentmind::turns::Why;
+use agentmind::usage;
 use agentmind::{models, turns};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -335,6 +336,12 @@ pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
     check_session(session)?;
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| turns::stops(db, session, why))
+}
+
+/// The mod says how many tokens the context window of a session holds.
+pub fn claude_window(store: &Store, session: &str, size: i64) -> Res<()> {
+    check_session(session)?;
+    Ok(usage::sized(&store.conn, &format!("session:{session}"), size)?)
 }
 
 pub(super) fn check(text: &str) -> Res<()> {

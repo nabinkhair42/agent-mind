@@ -105,13 +105,6 @@ impl Meter {
     /// An answer stands in several rows with one id, each with the numbers so far.
     fn claude(&mut self, row: &Value, at: i64) {
         let (message, u) = (&row["message"], &row["message"]["usage"]);
-        let tokens = |u: &Value| Tokens {
-            fresh: count(&u["input_tokens"]),
-            cached: count(&u["cache_read_input_tokens"]),
-            written: count(&u["cache_creation_input_tokens"]),
-            output: count(&u["output_tokens"]),
-            reasoning: count(&u["output_tokens_details"]["thinking_tokens"]),
-        };
         // A fork begins with a copy of the other session.
         let owner = row["forkedFrom"]["sessionId"].as_str().unwrap_or(&self.session).to_string();
         let key = match (message["id"].as_str(), row["uuid"].as_str()) {
@@ -121,14 +114,14 @@ impl Meter {
             (_, Some(id)) => format!("claude/{id}"),
             _ => return,
         };
-        let all = tokens(u);
+        let all = anthropic(u);
         if !self.helper && row["isSidechain"] != true && all.total() > 0 {
             self.window(at, Some(all.total()), None);
         }
         // An adviser is another model, which the numbers of the answer leave out.
         let advice = u["iterations"].as_array().into_iter().flatten().filter(|i| i["type"] == "advisor_message");
         for (i, advice) in advice.enumerate() {
-            self.answer(format!("{key}/advice.{i}"), &owner, at, advice["model"].as_str(), tokens(advice));
+            self.answer(format!("{key}/advice.{i}"), &owner, at, advice["model"].as_str(), anthropic(advice));
         }
         self.answer(key, &owner, at, message["model"].as_str(), all);
     }
@@ -146,14 +139,7 @@ impl Meter {
         if !matches!(kind, "assistant" | "compaction") || !t.is_object() || (ended.is_none() && kind == "assistant") {
             return; // Until it ends the numbers are not final.
         }
-        let reasoning = count(&t["reasoning"]);
-        let tokens = Tokens {
-            fresh: count(&t["input"]),
-            cached: count(&t["cache"]["read"]),
-            written: count(&t["cache"]["write"]),
-            output: count(&t["output"]) + reasoning,
-            reasoning,
-        };
+        let tokens = opencode(t);
         if kind == "assistant" && !self.helper && tokens.total() > 0 {
             self.window(created / 1000, Some(tokens.total()), None);
         }
@@ -227,13 +213,34 @@ fn count(value: &Value) -> i64 {
     sane(value.as_i64().unwrap_or_default())
 }
 
-fn codex(u: &Value) -> Tokens {
+pub(super) fn anthropic(u: &Value) -> Tokens {
+    Tokens {
+        fresh: count(&u["input_tokens"]),
+        cached: count(&u["cache_read_input_tokens"]),
+        written: count(&u["cache_creation_input_tokens"]),
+        output: count(&u["output_tokens"]),
+        reasoning: count(&u["output_tokens_details"]["thinking_tokens"]),
+    }
+}
+
+pub(super) fn opencode(t: &Value) -> Tokens {
+    let reasoning = count(&t["reasoning"]);
+    Tokens {
+        fresh: count(&t["input"]),
+        cached: count(&t["cache"]["read"]),
+        written: count(&t["cache"]["write"]),
+        output: count(&t["output"]) + reasoning,
+        reasoning,
+    }
+}
+
+pub(super) fn codex(u: &Value) -> Tokens {
     let [input, cached, written, output, reasoning] =
         ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"].map(|name| count(&u[name]));
     Tokens::split(input, cached, written, output, reasoning)
 }
 
-fn copilot(u: &Value) -> Tokens {
+pub(super) fn copilot(u: &Value) -> Tokens {
     let [input, cached, written, output, reasoning] =
         ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"].map(|name| count(&u[name]));
     Tokens::split(input, cached, written, output, reasoning)

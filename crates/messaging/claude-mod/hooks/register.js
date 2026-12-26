@@ -5,6 +5,7 @@ let isFollowed = false // Its child says when there is something to do.
 let isSending = false
 let isWaiting = false // A follow-up waits for the end of this turn.
 let listed = '' // The commands AgentMind knows of.
+let sized = '' // The session and the size of its context window that AgentMind knows of.
 let page // The token of the child while a page of AgentMind follows this session.
 let turn = [] // What the running turn told since its present answer began, for a page that opens in the middle.
 let shown = '' // What Claude Code's own line says while the turn runs.
@@ -66,7 +67,7 @@ async function follow($, program) {
           continue
         }
         // Not awaited: a prompt can take until the end of a turn, and the beat must go on.
-        void (line === 'beat' ? beat($, session) : look($, program, session, line === 'look')).catch(() => {})
+        void (line === 'beat' ? beat($, program, session) : look($, program, session, line === 'look')).catch(() => {})
       }
     }
   } finally {
@@ -86,7 +87,7 @@ async function tick($, program) {
   if (turn % 30 === 1 && !isReady) isReady = (await $.process.run([program, 'help'])).exitCode === 0
   if (!isReady) return
   const session = await $.session.id()
-  if (turn % 5 === 1) await beat($, session)
+  if (turn % 5 === 1) await beat($, program, session)
   if (await $.fs.exists(await signal($, session, 'waiting'))) await look($, program, session)
 }
 
@@ -122,13 +123,14 @@ async function ask($, program, { tool_name: name, tool_input: input }) {
 }
 
 // AgentMind offers "send" only for sessions whose file was written in the last 30 seconds.
-async function beat($, session) {
+async function beat($, program, session) {
   // Without it nothing could ever be sent, as in Claude Code before 2.1.333.
   if ((await $.session.info()).state === undefined) return
   // It can write into a running turn, and `2` says that it names each turn and takes a model. AgentMind lets a session load
   // the mod again that says less.
   await $.fs.write(await signal($, session, 'alive'), 'joins 2')
   await tellCommands($, session).catch(() => {}) // Without them only commands cannot be sent.
+  await tellSize($, program, session).catch(() => {})
 }
 
 // While a turn runs, only something new can be meant for it.
@@ -152,6 +154,15 @@ async function tellCommands($, session) {
   if (now === listed) return
   await $.fs.write(await signal($, session, 'commands'), now)
   listed = now
+}
+
+// It stands in no transcript, and is another one when the model changes.
+async function tellSize($, program, session) {
+  const { window } = (await $.session.usage()).context
+  const now = `${session} ${window}`
+  if (now === sized) return
+  sized = now
+  await $.process.run([program, 'claude-window', session, String(window)])
 }
 
 // Claude Code lets a mod turn on this mode and no other one.

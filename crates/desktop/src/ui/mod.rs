@@ -9,6 +9,7 @@ mod composer;
 pub mod files;
 pub mod folder;
 mod icons;
+mod in_context;
 pub mod links;
 mod live;
 mod marks;

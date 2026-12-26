@@ -8,6 +8,7 @@ use agentmind::live::{Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
+use agentmind::usage::Breakdown;
 use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
 use tokio::time::sleep;
@@ -171,6 +172,16 @@ impl Team {
     pub async fn output(&self, computer: &str, id: &str, step: &str) -> Res<Option<Output>> {
         let output: Option<Output> = self.ask(computer, &Ask::Output { id: id.into(), step: step.into() }).await?;
         Ok(tokio::task::spawn_blocking(|| output.map(Output::checked)).await?)
+    }
+
+    /// What stands in the context window of a session there.
+    pub async fn context(&self, computer: &str, session: &str) -> Res<Option<Breakdown>> {
+        if !self.live(computer).await?.tells_context {
+            let name = self.peer(computer).await?.map_or("That computer".into(), |peer| peer.name);
+            return Err(format!("{name} has an older AgentMind that cannot show this. Update it there.").into());
+        }
+        let found: Option<Breakdown> = self.ask(computer, &Ask::Context { session: session.into() }).await?;
+        Ok(found.map(Breakdown::checked))
     }
 
     /// What a session there says to a question of a session here. Can take two minutes.

@@ -7,6 +7,7 @@ use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
+use agentmind::usage::Breakdown;
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,9 @@ pub struct Live {
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
+    /// It tells what stands in the context window of a session. An older AgentMind would only hang up when asked.
+    #[serde(default)]
+    pub tells_context: bool,
     /// It takes the files that go with a message, and shows the pictures of its own ones. An older AgentMind cannot.
     #[serde(default)]
     pub takes_files: bool,
@@ -170,6 +174,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// What came back from one step of a session or a sub-agent, by the agent's own id of it.
     fn output(&self, _id: &str, _step: &str) -> Result<Option<Output>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What stands in the context window of a session. None when its transcript is gone or has no numbers.
+    fn context(&self, _session: &str) -> Result<Option<Breakdown>, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What a session of this computer says to a question of another session, or why it does not. Can take two minutes.

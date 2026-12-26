@@ -335,6 +335,19 @@ pub(crate) fn between(db: &Path, session: &str, from: &str, to: &str) -> Res<Opt
     Ok(None)
 }
 
+/// Every message of a session with its kind, its data and its parts, in order.
+pub(crate) fn each(db: &Path, session: &str, mut take: impl FnMut(&str, &Value, &[Value])) -> Res<()> {
+    let Some((theirs, tables)) = connect(db)? else { return Ok(()) };
+    let mut rows = theirs.prepare(tables.messages)?;
+    let mut rows = rows.query((session, 0))?;
+    while let Some(row) = rows.next()? {
+        let (Ok(id), Ok(kind), Ok(data)) = (row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(3)) else { continue };
+        let data = serde_json::from_str(&data).unwrap_or_default();
+        take(&kind, &data, &all_parts(&theirs, &tables, &id, &data)?);
+    }
+    Ok(())
+}
+
 /// The message that comes after another one. None after the last one, and an error when that one is gone.
 pub fn next(db: &Path, session: &str, message: &str) -> Res<Option<String>> {
     let Database { theirs, tables, .. } = Database::open(db)?.ok_or("OpenCode's database is gone.")?;

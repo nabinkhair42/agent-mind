@@ -178,7 +178,7 @@ fn wide(width: Pixels, content: impl IntoElement) -> Div {
 }
 
 /// A few choices of which one holds, on a ground of their own, so that those which are not chosen are buttons too.
-fn choice(choices: ToggleGroup, cx: &App) -> Div {
+pub(super) fn choice(choices: ToggleGroup, cx: &App) -> Div {
     div().flex_none().p(px(2.)).rounded(theme::RADIUS).bg(cx.theme().muted).child(choices.single().gap(px(2.)))
 }
 

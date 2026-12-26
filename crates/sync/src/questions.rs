@@ -82,6 +82,8 @@ pub(crate) enum Ask {
     Steps { message: String },
     Work { id: String, from: String },
     Output { id: String, step: String },
+    /// Only for a computer that `tells_context`.
+    Context { session: String },
     /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
     Give { file: Attached },
     /// The answer has their sizes, and their bytes follow.
@@ -250,7 +252,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             let live = handler.live();
             let mine = handler.trusts(peer);
             let refuses = if mine { Vec::new() } else { live.refuses };
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, answers: true, refuses, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, tells_context: true, answers: true, refuses, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),
@@ -290,6 +292,7 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::Steps { message } => serde_json::to_value(handler.steps(&message)?),
         Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
         Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
+        Ask::Context { session } => serde_json::to_value(handler.context(&session)?),
         Ask::Question { session, text } => serde_json::to_value(handler.answer(&session, &text)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };
@@ -347,14 +350,14 @@ pub(crate) fn clean(message: &impl Serialize) -> Res<Value> {
 pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } => return Ok(()),
-        Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
+        Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } | Ask::Context { session: id } if id.len() <= MAX_ID => return Ok(()),
         Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } | Ask::Permit { session: id, id: other, .. } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
         Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } | Ask::Stop { .. } | Ask::Permit { .. } => return Err("The request is not valid.".into()),
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Context { .. } | Ask::Question { .. } | Ask::Stop { .. } | Ask::Permit { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {
