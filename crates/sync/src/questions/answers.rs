@@ -1,8 +1,8 @@
 //! What this computer answers when another one of the team asks.
 
 use super::{
-    Ask, Changed, Fate, Handler, Live, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News, Next,
-    ONLY_MINE, PACE, check, clean, shorten,
+    Ask, Changed, Fate, Handler, Live, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News, Next, PACE,
+    check, clean, shorten,
 };
 use crate::contact::{receive, send};
 use crate::exchange::last_change;
@@ -223,9 +223,8 @@ fn look_up(
             }
             serde_json::to_value(handler.files(&folder)?)
         }
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } if !handler.trusts(peer) => return Err(ONLY_MINE.into()),
-        Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session)?),
-        Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
+        Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session, peer)?),
+        Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path, peer)?),
         Ask::Move { request, before } => {
             // Only this teammate's own requests are found.
             let queued =

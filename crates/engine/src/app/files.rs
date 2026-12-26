@@ -39,7 +39,8 @@ impl App {
         self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
     }
 
-    /// The files below the folder of a session, which can be on another computer of the same person. Like `files`.
+    /// The files below the folder of a session, which can be on another computer. A teammate's gives those that git does not
+    /// ignore and that hold no keys. Like `files`.
     pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => {

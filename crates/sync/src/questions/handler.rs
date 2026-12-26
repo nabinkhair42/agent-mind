@@ -232,15 +232,22 @@ pub trait Handler: Send + Sync + 'static {
     fn pictures(&self, _message: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// The files below a session's folder, like `files`. This and the next two are asked for computers that it trusts only.
-    fn session_files(&self, _session: &str) -> Result<Vec<String>, String> {
+    /// The files below a session's folder, like `files`. Here and in the next two, a computer that it does not trust gets
+    /// only what is shared with a team.
+    fn session_files(&self, _session: &str, _sender: &Peer) -> Result<Vec<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What a text in the file `from`, or in the session when that is empty, names: the path of a file below the folder.
-    fn find_file(&self, _session: &str, _from: &str, _path: &str) -> Result<Option<String>, String> {
+    fn find_file(&self, _session: &str, _from: &str, _path: &str, _sender: &Peer) -> Result<Option<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    fn open_file(&self, _session: &str, _path: &str, _known: Option<(SystemTime, u64)>) -> Result<Opened, String> {
+    fn open_file(
+        &self,
+        _session: &str,
+        _path: &str,
+        _known: Option<(SystemTime, u64)>,
+        _sender: &Peer,
+    ) -> Result<Opened, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.

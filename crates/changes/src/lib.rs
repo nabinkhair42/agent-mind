@@ -165,33 +165,53 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
     if !folder.is_dir() {
         return Err(format!("The folder {} does not exist.", visible(&folder.to_string_lossy())).into());
     }
-    let (listed, gone) = match Repo::open(folder) {
-        Ok(repo) => {
-            // From here git lists only this folder, and names each file relative to it.
-            let here = Repo { root: folder.to_path_buf(), ..repo };
-            let list = |what: &[&str]| here.need(&[&["ls-files", "-z"], what].concat(), LIST_BYTES);
-            let (listed, gone) =
-                (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
-            // What was cut off can end in the middle of a name.
-            let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
-            let names = |out: &[u8]| {
-                out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>()
-            };
-            (names(&listed.out[..whole]), names(&gone.out).into_iter().collect())
-        }
-        Err(_) => (walk(folder), HashSet::new()),
-    };
+    match Repo::open(folder) {
+        Ok(repo) => repo.files(folder, None),
+        Err(_) => Ok(short_enough(walk(folder), HashSet::new())),
+    }
+}
+
+/// The same, but an error where git cannot say it. With `only` just that file, by its name in the list, or nothing.
+pub fn git_files(folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
+    Repo::open(folder)?.files(folder, only)
+}
+
+fn short_enough(listed: Vec<String>, gone: HashSet<String>) -> Vec<String> {
     let mut room = NAME_BYTES;
     let named = listed
         .into_iter()
         .filter(|path| is_inside(path) && !path.ends_with('/') && !gone.contains(path) && visible(path) == *path);
-    Ok(named
+    named
         .take(LIST_FILES)
         .take_while(|path| {
             room = room.saturating_sub(path.len() + 3);
             room > 0
         })
-        .collect())
+        .collect()
+}
+
+impl Repo {
+    fn files(self, folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
+        // From here git lists only this folder, and names each file relative to it.
+        let here = Repo { root: folder.to_path_buf(), ..self };
+        let one = only.map(|path| format!(":(literal){path}"));
+        let list = |what: &[&str]| {
+            let mut args = [&["ls-files", "-z"], what, &["--"]].concat();
+            args.extend(one.as_deref());
+            here.need(&args, LIST_BYTES)
+        };
+        let (listed, gone) =
+            (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
+        // What was cut off can end in the middle of a name.
+        let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
+        let names = |out: &[u8]| {
+            out.split(|b| *b == 0).filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect::<Vec<_>>()
+        };
+        let mut files = short_enough(names(&listed.out[..whole]), names(&gone.out).into_iter().collect());
+        // The name of a folder fits all that is in it.
+        files.retain(|path| only.is_none_or(|only| path == only));
+        Ok(files)
+    }
 }
 
 /// Whether `files` probably left some out, because there are too many.

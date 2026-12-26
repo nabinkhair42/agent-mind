@@ -367,7 +367,8 @@ impl App {
         graph.search(query, &apart).map_err(text)
     }
 
-    /// A teammate's device gives only what a session changed. The words say what a person can do when it is their own.
+    /// A teammate's device with an older AgentMind gives only what a session changed. The words say what a person can do when
+    /// it is their own.
     fn only_mine(&self, computer: &str, why: String) -> String {
         if !why.contains(sync::ONLY_MINE) {
             return why;

@@ -298,17 +298,25 @@ impl Handler for Here {
         changes::files(folder.as_ref()).map_err(text)
     }
 
-    fn session_files(&self, session: &str) -> Reply<Vec<String>> {
+    fn session_files(&self, session: &str, sender: &Peer) -> Reply<Vec<String>> {
         let folder = app::folder(&self.store, &own(session))?;
-        if folder.is_dir() { changes::files(&folder).map_err(text) } else { Err(app::GONE.into()) }
+        match folder.is_dir() {
+            false => Err(app::GONE.into()),
+            true if self.trusts(sender) => changes::files(&folder).map_err(text),
+            true => files::shared(&folder, None),
+        }
     }
 
-    fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
-        Ok(files::find_from(&app::folder(&self.store, &own(session))?, from, path))
+    fn find_file(&self, session: &str, from: &str, path: &str, sender: &Peer) -> Reply<Option<String>> {
+        let folder = app::folder(&self.store, &own(session))?;
+        let find = if self.trusts(sender) { files::find_from } else { files::find_shared };
+        Ok(find(&folder, from, path))
     }
 
-    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
-        Ok(files::opened(&app::folder(&self.store, &own(session))?, path, known))
+    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>, sender: &Peer) -> Reply<Opened> {
+        let folder = app::folder(&self.store, &own(session))?;
+        let open = if self.trusts(sender) { files::opened } else { files::opened_shared };
+        Ok(open(&folder, path, known))
     }
 
     fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {

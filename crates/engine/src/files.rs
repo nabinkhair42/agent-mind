@@ -1,9 +1,10 @@
 //! The files that a session names, to read and never to change. A path comes from the text of an agent or from another
-//! device of the same person. Outside of the project it counts only when the file is none that holds keys.
+//! device. Outside of the project it counts only for the person's own devices, and when the file is none that holds keys.
 
 use crate::app::{self, Diff};
 use agentmind::attached;
 use agentmind::pictures::Picture;
+use agentmind_changes as changes;
 use agentmind_sync::{Opened, What};
 use std::borrow::Cow;
 use std::io::Read as _;
@@ -103,17 +104,27 @@ fn is_open(folder: &Path, real: &Path) -> bool {
         return false;
     }
     let end = real.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let home = std::env::home_dir().and_then(|home| home.canonicalize().ok()).map(plain);
+    let home = home();
     if top(folder).is_some_and(|top| Some(&top) != home.as_ref() && real.starts_with(top)) {
         return true;
     }
-    // Programs keep what they sign in with in hidden folders and in these. A text or a picture there is a plan or a screenshot.
-    let harmless = matches!(end.as_str(), "md" | "png" | "jpg" | "jpeg" | "gif" | "webp");
+    // A text or a picture there is a plan or a screenshot.
+    matches!(end.as_str(), "md" | "png" | "jpg" | "jpeg" | "gif" | "webp") || !of_programs(real, home.as_deref())
+}
+
+/// The folder of the person here, as `plain` writes it.
+fn home() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| plain(home.canonicalize().unwrap_or(home)))
+}
+
+/// Programs keep what they sign in with in hidden folders and in these.
+fn of_programs(real: &Path, home: Option<&Path>) -> bool {
     let within = |parts: &[&str]| {
-        home.as_ref().is_some_and(|home| real.starts_with(parts.iter().fold(home.clone(), |at, part| at.join(part))))
+        home.is_some_and(|home| real.starts_with(parts.iter().fold(home.to_path_buf(), |at, part| at.join(part))))
     };
-    let kept = within(&["Library"]) || within(&["AppData"]) && !within(&["AppData", "Local", "Temp"]);
-    harmless || !kept && !real.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    within(&["Library"])
+        || within(&["AppData"]) && !within(&["AppData", "Local", "Temp"])
+        || real.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
 }
 
 /// The top of the repository that a folder is in.
@@ -125,17 +136,68 @@ pub(crate) fn top(folder: &Path) -> Option<PathBuf> {
 /// What a text in the file `from` names: beside that file, in the folder, or in the repository around it. Below the folder it
 /// is a path from there with `/`, and otherwise the whole path.
 pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
-    let beside = folder.join(from).parent().filter(|_| !from.is_empty()).map(Path::to_path_buf);
-    let path = spelled(path);
-    let alone = !Path::new(&*path).has_root() && !path.contains(':');
-    let places = [beside, Some(folder.to_path_buf())].into_iter().chain([top(folder)].into_iter().filter(|_| alone));
-    let found = places
-        .flatten()
-        .find_map(|at| find(folder, if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() }.as_str()))?;
+    let found = places(folder, from, path).find_map(|place| find(folder, &place))?;
     let Some(inner) = below(folder, found.to_str()?) else {
         return Some(found.to_str()?.replace('\\', if cfg!(windows) { "/" } else { "\\" }));
     };
-    Some(inner.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
+    with_slashes(&inner)
+}
+
+/// Where a text in the file `from` can mean a path, the nearest first. It says nothing about whether a file is there.
+fn places<'a>(folder: &'a Path, from: &str, path: &'a str) -> impl Iterator<Item = String> + 'a {
+    let beside = folder.join(from).parent().filter(|_| !from.is_empty()).map(Path::to_path_buf);
+    let path = spelled(path);
+    let alone = !Path::new(&*path).has_root() && !path.contains(':');
+    let places =
+        [beside, Some(folder.to_path_buf())].into_iter().chain([top(folder)].into_iter().filter(move |_| alone));
+    places.flatten().map(move |at| if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() })
+}
+
+/// Why a teammate does not get a file or a folder. It does not say which of these it is.
+const NOT_SHARED: &str = "Not shared with the team: ignored by git, outside of the project, gone, or can hold keys.";
+
+/// The files of a session's folder that a teammate may open, or only the one with this name in the list: what git keeps or
+/// would keep, and none that holds keys. Without git nothing hidden, and never the whole home of the person here.
+pub(crate) fn shared(folder: &Path, only: Option<&str>) -> Result<Vec<String>, String> {
+    let (real, home) = (plain(folder.canonicalize().map_err(|_| app::GONE)?), home());
+    let git = top(folder).is_some();
+    if home.as_ref().is_none_or(|home| home.starts_with(&real)) || !git && of_programs(&real, home.as_deref()) {
+        return Err(NOT_SHARED.into());
+    }
+    let mut files = match only {
+        _ if git => changes::git_files(folder, only).map_err(app::text)?,
+        Some(path) => vec![path.into()],
+        None => changes::files(folder).map_err(app::text)?,
+    };
+    let hidden = |path: &str| path.split('/').any(|part| part.starts_with('.'));
+    files.retain(|path| !has_keys(path) && (git || !hidden(path)));
+    Ok(files)
+}
+
+/// The place in the folder where a file really is, when a teammate may open it. A link can lead to one that git ignores.
+fn share(folder: &Path, path: &str) -> Option<String> {
+    let inner = below(folder, path)?;
+    let real = find(folder, inner.to_str()?)?.canonicalize().ok()?;
+    let real = with_slashes(real.strip_prefix(folder.canonicalize().ok()?).ok()?)?;
+    (!has_keys(inner.to_str()?) && shared(folder, Some(&real)).is_ok_and(|files| files == [real.as_str()]))
+        .then_some(real)
+}
+
+/// The same as `find_from` for a teammate, for whom nothing outside of the folder is even looked at.
+pub(crate) fn find_shared(folder: &Path, from: &str, path: &str) -> Option<String> {
+    places(folder, from, path).find_map(|place| share(folder, &place))
+}
+
+/// The same as `opened` for a teammate.
+pub(crate) fn opened_shared(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
+    match share(folder, path) {
+        Some(path) => opened(folder, &path, known),
+        None => Opened { stamp: None, what: What::Nothing(NOT_SHARED.into()), bytes: Vec::new() },
+    }
+}
+
+fn with_slashes(path: &Path) -> Option<String> {
+    Some(path.components().map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?.join("/"))
 }
 
 /// Without `.` and `..`, by its words alone.
@@ -202,82 +264,4 @@ pub(crate) fn opened(folder: &Path, path: &str, known: Option<(SystemTime, u64)>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_is_found_as_a_text_names_it_and_one_with_keys_only_in_the_project() {
-        let root = std::env::temp_dir().join(format!("agentmind-files-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let (shop, folder) = (root.join("shop"), root.join("shop").join("web"));
-        for path in [
-            "shop/.git/HEAD",
-            "shop/web/src/cart.rs",
-            "shop/web/docs/guide.md",
-            "shop/money.rs",
-            "shop/web/key.pem",
-            "notes.rs",
-            "key.pem",
-            "auth.json",
-            ".tool/plan.md",
-            ".tool/login.json",
-        ] {
-            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-            std::fs::write(root.join(path), "made up").unwrap();
-        }
-        let whole = |path: &str| root.join(path).to_string_lossy().into_owned();
-        let real =
-            |path: &str| Some(plain(root.join(path).canonicalize().unwrap()).to_string_lossy().replace('\\', "/"));
-        let named = |from: &str, path: &str| find_from(&folder, from, path);
-        let cart = Some("src/cart.rs".to_string());
-        for path in [
-            "src/cart.rs",
-            "./src/cart.rs",
-            "src/../src/cart.rs",
-            &whole("shop/web/src/cart.rs"),
-            &shop.canonicalize().unwrap().join("web/src/cart.rs").to_string_lossy(),
-            "web/src/cart.rs",
-        ] {
-            assert_eq!(named("", path), cart, "{path}");
-        }
-        assert_eq!(
-            [named("docs/guide.md", "../src/cart.rs"), named("docs/guide.md", "src/cart.rs")],
-            [cart.clone(), cart]
-        );
-        // Outside of the folder it has its whole path.
-        assert_eq!([named("", "money.rs"), named("", "../money.rs")], [real("shop/money.rs"), real("shop/money.rs")]);
-        assert_eq!(
-            [named("", "../../notes.rs"), named("", &whole("notes.rs")), named("", &whole(".tool/plan.md"))],
-            [real("notes.rs"), real("notes.rs"), real(".tool/plan.md")]
-        );
-        assert_eq!(named("", "key.pem").as_deref(), Some("key.pem"), "the person's own project");
-        for bad in [
-            "../../key.pem",
-            "../../auth.json",
-            &whole(".tool/login.json"),
-            "src",
-            "none.rs",
-            "",
-            "//evil.example/a.rs",
-            r"\\evil.example\a.rs",
-        ] {
-            assert_eq!(named("", bad), None, "{bad}");
-        }
-        assert!(
-            text(&folder, &whole("key.pem")).unwrap_err().contains("can hold keys")
-                && text(&folder, &whole("gone.rs")).unwrap_err().contains("no longer there")
-        );
-        assert!(text(&folder, &whole("notes.rs")).unwrap().text.contains("made up"));
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(root.join("notes.rs"), folder.join("link.rs")).unwrap();
-            std::os::unix::fs::symlink(root.join("key.pem"), root.join("shown.rs")).unwrap();
-            assert_eq!(
-                [named("", "link.rs"), named("", &whole("shown.rs"))],
-                [None, None],
-                "a link does not say where it leads"
-            );
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+mod tests;
