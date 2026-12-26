@@ -6,9 +6,12 @@ use iroh::address_lookup::{
 };
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::sync::Arc;
 
-pub const CLAUDE: &str = r#"#!/bin/sh
+const CLAUDE: &str = r#"#!/bin/sh
 [ ! -e "$FAKE/hang" ] || exec sleep 60
 case "$1" in
 --version) echo '2.1.352 (Claude Code)' ;;
@@ -18,7 +21,7 @@ esac
 "#;
 
 /// It answers each message at once, and writes that down. The size of what it got keeps the times apart.
-pub const CODEX: &str = r#"#!/bin/sh
+const CODEX: &str = r#"#!/bin/sh
 write_down() {
   text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
   at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
@@ -54,6 +57,40 @@ exec)
 *) printf '%s|' "$@" >> "$FAKE/codex-got"; write_down "$3" "${4#--message=}" ;;
 esac
 "#;
+
+/// Puts the stand-ins where the agents are looked for.
+pub fn install(root: &Path, bin: &Path) {
+    // The stand-in shell keeps a missing program from leading to a real agent.
+    let shell = format!("#!/bin/sh\nprintf '\\n%s' '{}:/usr/bin:/bin'\n", bin.display());
+    let opencode = "#!/bin/sh\n[ \"$1\" = --version ] && echo 2.6.4\n";
+    for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("opencode", opencode), ("shell", &shell)] {
+        fs::write(bin.join(name), script).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
+    unsafe {
+        std::env::set_var("FAKE", root);
+        for var in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "AGENTMIND_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+            "KIRO_HOME",
+            "GROK_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+        ] {
+            std::env::set_var(var, root.join("home"));
+        }
+        std::env::set_var("SHELL", bin.join("shell"));
+        std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    }
+}
 
 /// Stands in for the internet: computers find each other here, and connect only inside this one.
 #[derive(Clone, Default, Debug)]
