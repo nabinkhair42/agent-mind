@@ -1,10 +1,11 @@
 //! The list of things an agent has to do, with what is over and what it works on.
 
 use crate::theme;
-use crate::ui::secret;
+use crate::ui::{panel, secret};
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::live::{Todo, todo::State};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 
@@ -22,32 +23,40 @@ pub fn card(id: impl Into<ElementId>, all: &[Todo], cx: &App) -> Stateful<Div> {
     let done = all.iter().filter(|todo| todo.state == State::Done).count();
     let count = format!("{done} of {} done", all.len());
     let shown = shown(all);
-    let line = |ix: usize| {
-        let (text, state) = (shown_path(&all[ix].text), all[ix].state);
-        let (icon, mark, color, says) = match state {
-            State::Done => (Icon::new(IconName::CircleCheck), theme.muted_foreground, theme.muted_foreground, "Done"),
-            State::Now => (Icon::new(assets::IconName::CircleDot), theme.link, theme.foreground, "Now"),
-            State::Open => (Icon::new(assets::IconName::CircleDashed), theme.muted_foreground, theme.muted_foreground, "Open"),
-        };
-        let words = div().flex_1().min_w_0().text_color(color).child(secret::whole("to-do", &text, cx));
-        h_flex().id(ix).role(Role::ListItem).aria_label(format!("{says}: {text}")).w_full().items_start().gap(theme::CLOSE).child(h_flex().h_6().flex_none().child(icon.with_size(theme::SMALL_ICON).text_color(mark))).child(words.line_height(rems(1.5)))
-    };
     let rest = all.len() - shown.end;
-    v_flex()
+    let last = shown.end - 1;
+    let row = |ix: usize| {
+        let (text, state) = (shown_path(&all[ix].text), all[ix].state);
+        let (icon, mark, says) = match state {
+            State::Done => (Icon::new(IconName::CircleCheck), theme.muted_foreground, "Done"),
+            State::Now => (Icon::new(assets::IconName::CircleDot), theme.link, "Now"),
+            State::Open => (Icon::new(assets::IconName::CircleDashed), theme.muted_foreground, "Open"),
+        };
+        // The line joins the marks, as in Tallwatch's timeline.
+        let joined = |on: bool| div().w(px(1.)).when(on, |d| d.bg(theme.muted_foreground.opacity(0.35)));
+        let marks = v_flex().flex_none().items_center().gap(px(2.)).child(joined(ix > shown.start).h(px(1.))).child(icon.with_size(theme::SMALL_ICON).text_color(mark)).child(joined(ix < last || rest > 0).flex_1());
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .line_height(theme::CODE_LINE)
+            .when(ix < last || rest > 0, |d| d.pb(theme::CLOSE))
+            .map(|d| match state {
+                State::Done => d.text_color(theme.muted_foreground),
+                State::Now => d.font_weight(FontWeight::MEDIUM),
+                State::Open => d,
+            })
+            .child(secret::whole("to-do", &text, cx));
+        h_flex().id(ix).role(Role::ListItem).aria_label(format!("{says}: {text}")).w_full().items_stretch().gap(theme::CLOSE).child(marks).child(words)
+    };
+    let small = || div().text_size(theme::SMALL).text_color(theme.muted_foreground).font_features(theme::numbers());
+    panel::tray(cx)
         .id(id)
         .role(Role::List)
         .aria_label(format!("To do, {count}"))
         .w_full()
-        .gap(theme::TIGHT)
-        .px(theme::NEAR)
-        .py(theme::CLOSE)
-        .rounded(theme::SURFACE_RADIUS)
-        .border_1()
-        .border_color(theme.border)
         .text_size(theme::BODY)
-        .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(count))
-        .children(shown.map(line))
-        .children((rest > 0).then(|| div().text_size(theme::SMALL).text_color(theme.muted_foreground).child(format!("{rest} more"))))
+        .child(h_flex().justify_between().px(theme::NEAR).pt(px(2.)).pb(px(6.)).child("To do").child(small().child(count)))
+        .child(panel::card(cx).p(theme::NEAR).children(shown.clone().map(row)).children((rest > 0).then(|| small().pl(theme::SMALL_ICON + theme::CLOSE).child(format!("{rest} more")))))
 }
 
 #[cfg(test)]
