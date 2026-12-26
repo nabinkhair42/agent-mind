@@ -15,14 +15,15 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Choose model and strength | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes |
-| Its own `/commands` | yes | no | yes | yes | yes | yes | yes | yes |
+| Its own `/commands` | yes | yes⁷ | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
-| Fork | yes | yes | yes | no | no | no | no | no |
-| Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
+| Fork | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | yes⁸ | impossible⁸ |
+| Edit a message, branch at an answer | yes | yes | yes | yes⁸ | impossible⁸ | impossible⁸ | impossible⁸ | impossible⁸ |
 | Its steps open | yes | yes | yes | yes | yes | yes | no² | no² |
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
-| A copy of the session answers another agent | yes | yes | no | no | no | no | no | no |
+| How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ |
+| A copy of the session answers another agent | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
 
 Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com), and AgentMind [runs it](adr/0022-agent-client-protocol.md) for the sessions that it starts and for closed ones. The "yes" of these four is about such sessions, and was tested with stand-ins only. No protocol joins a session that a person has open in the provider's own window. Which closed ones go on:
 
@@ -34,6 +35,10 @@ Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that spea
 The notes in the table:
 
 - ¹ In Cursor a second message ends the running turn, so it waits instead.
-- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown.
+- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown. Their servers tell all of it again, but only to a program that opens the session, and AgentMind does not open one just to show a step.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
+- ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other four, AgentMind hears it in sessions that it runs, where the provider's server says it.
+- ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)
+- ⁷ Its skills, and `/compact` and `/review` for a session in its shared server. The rest is impossible: only the terminal reads the other commands, and Codex lists neither them nor the old prompts to another program. [More](agents.md#commands)
+- ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The other three have no public way: Copilot's `/fork` works only inside its terminal, and the servers of Cursor and Kiro name none. [More](agents.md#forking-a-session)

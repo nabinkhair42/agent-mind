@@ -2,7 +2,7 @@
 
 use super::queue::{check, enqueue, may_choose, named};
 use super::delivery::with_pictures;
-use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, is_id, opencode, vscode};
+use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, is_id, opencode, runs_itself, vscode};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -66,7 +66,7 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
         _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
         Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
         Agent::Copilot if in_vscode(homes, agent) => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, text, choice),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, None, text, choice),
     }
 }
 
@@ -150,8 +150,18 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
             enqueue(store, &copy, text)?;
             Ok(copy)
         }
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot fork a session of this agent.".into()),
+        Agent::Copilot if !runs_itself(store, session)? => {
+            let (text, pictures) = with_pictures(&homes.data, text, None)?;
+            vscode::fork(&homes.vscode, session, &known_project(store, cwd)?, vscode::Keep::All, &text, &pictures, &Choice::default())
+        }
+        _ if !runs_itself(store, session)? => Err("This agent cannot copy this session.".into()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
     }
+}
+
+/// Whether `fork` can go on from a session of Copilot or of an agent of ADR 0022. `open` says that it is open now.
+pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {
+    if runs_itself(store, session)? { Ok(acp::copies(&homes.data, agent)) } else { Ok(open && agent == Agent::Copilot) }
 }
 
 /// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.

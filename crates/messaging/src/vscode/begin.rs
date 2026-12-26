@@ -13,7 +13,7 @@ use serde_json::json;
 use std::path::Path;
 use std::time::Instant;
 
-pub const OFF: &str = "VS Code is not running, and Copilot starts tasks only there. Open VS Code, then start the task again.";
+pub const OFF: &str = "VS Code is not running, and Copilot starts tasks only there. Open VS Code, then try again.";
 const SIGNED_OUT: &str = "Copilot offers no model in VS Code. Sign in to it there first.";
 
 /// An editor that can start a session, and its models. One without a model is a server of its own that nobody signed in to.
@@ -42,8 +42,7 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
     if let Some(mode) = &choice.mode {
         config[MODE] = mode.as_str().into();
     }
-    let id = uuid()?;
-    let session = format!("ahp-session:/{id}");
+    let session = format!("ahp-session:/{}", uuid()?);
     host.call("createSession", json!({ "channel": session, "provider": "copilotcli", "workingDirectories": [folder], "config": config }))?;
     let state = host.call("subscribe", json!({ "channel": session }))?["snapshot"]["state"].take();
     // An editor drops a session that has no words and nobody who looks at it, so nothing stays behind after an error.
@@ -54,17 +53,22 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
     let chat = state["defaultChat"].as_str().or(state["chats"][0]["resource"].as_str()).ok_or("VS Code did not open a chat for the task.")?.to_string();
     // Without this an action to the chat could be dropped without a word.
     host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } }))?;
-    let action = json!({ "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{id}"), "message": message(text, pictures, choice) });
-    let sent = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
+    first(&mut host, &chat, text, pictures, choice)
+}
+
+/// Gives a new chat its first words, and waits until it says which session of Copilot it is.
+pub(super) fn first(host: &mut Host, chat: &str, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
+    let action = json!({ "type": "chat/pendingMessageSet", "kind": "queued", "id": format!("agentmind-{}", uuid()?), "message": message(text, pictures, choice) });
+    let sent = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 2, "action": action }));
     let unknown = || format!("{RUNNING} VS Code did not say yet which session it is. It comes to the board with its first answer.");
     host.result("dispatchAction", sent.map_err(|_| unknown())?)?;
     host.stream.get_mut().until(Instant::now() + SLOW);
-    let copilot = match named(&mut host, &chat) {
+    let copilot = match named(host, chat) {
         Ok(Some(id)) => id,
         Ok(None) => return Err(unknown().into()),
         Err(why) => return Err(why),
     };
-    held(&IDS).insert([host.name.clone(), chat], copilot.clone());
+    held(&IDS).insert([host.name.clone(), chat.into()], copilot.clone());
     Ok(copilot)
 }
 

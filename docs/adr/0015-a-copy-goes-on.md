@@ -1,6 +1,6 @@
 # A branch and an edit go on in a copy, and the old session stays
 
-A person can go on from any answer of a session ("Branch in new chat"), and can change something they wrote ("Edit"). Both start with a copy of the session that its own agent makes and that ends at that message. The new words go into the copy through the same queue as every follow-up. After an edit the window opens the copy. The session itself keeps every message, for all three agents that can do this: Claude Code, Codex and OpenCode.
+A person can go on from any answer of a session ("Branch in new chat"), and can change something they wrote ("Edit"). Both start with a copy of the session that its own agent makes and that ends at that message. The new words go into the copy through the same queue as every follow-up. After an edit the window opens the copy. The session itself keeps every message, for all agents that can do this: Claude Code, Codex, OpenCode and Copilot in VS Code.
 
 An edit takes messages away from the chat only. Files that the agent changed after that message stay as they are.
 
@@ -15,6 +15,7 @@ An edit takes messages away from the chat only. Files that the agent changed aft
 
 - After an edit there are two sessions with the same beginning, on the board and in the agent's own list. The person can archive the old one. A follow-up that waits in the old one still goes there.
 - An agent that does not know the place of the cut would copy everything. So AgentMind looks into the copy before anything goes on in it, and says that the agent has to be updated. OpenCode names the message in its answer when it does not know it, and its copy is not looked at.
-- Codex cuts only between two turns. A branch begins after the last answer of a turn, and a message that joined a running turn cannot be changed alone.
+- Copilot's copy has no name before its first answer. So the new words do not wait in the queue: AgentMind gives them to the copy itself, as it does with a new task in VS Code. The copy has the mode of the old chat.
+- Codex and VS Code cut only between two turns. A branch begins after the last answer of a turn, and a message that joined a running turn cannot be changed alone.
 - A copy has the rights that the session had last, never those without any check. When the first message of a Claude Code session is changed there is nothing to copy, so an ordinary new session begins, with the rights of one.
 - A fork of Codex holds only its new rows and names the file with the others. The reader joins the two, so that the page of a copy shows what was said before it.

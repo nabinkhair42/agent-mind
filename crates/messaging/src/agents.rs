@@ -395,7 +395,7 @@ pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
     [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
 }
 
-pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start. Open OpenCode, then try again.";
 
 /// OpenCode's window starts the same server, and uses this one when it is opened later.
 pub fn start_opencode() -> Res<()> {

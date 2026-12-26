@@ -180,9 +180,13 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     messages.iter_mut().for_each(|message| message.agent = of);
     // A teammate's id has `:@` in it.
     let here = session.starts_with("session:") && !session.contains(":@");
-    let agent = of.filter(|agent| here && matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode));
-    // Codex cuts only between two turns.
-    let inside = |message: &Message| agent == Some(Agent::Codex) && message.who != "user" && message.ended.is_none();
+    let vscode = || Ok::<_, rusqlite::Error>(steps::transcript(conn, session)?.0.is_some_and(|path| agentmind_messaging::of_vscode(&path)));
+    let agent = match of.filter(|_| here) {
+        Some(Agent::Copilot) if vscode()? => Some(Agent::Copilot),
+        of => of.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)),
+    };
+    // These two cut only between two turns.
+    let inside = |message: &Message| matches!(agent, Some(Agent::Codex | Agent::Copilot)) && message.who != "user" && message.ended.is_none();
     messages.iter_mut().filter(|message| agent.is_none() || inside(message)).for_each(|message| message.id = None);
     Ok(Page { today, messages, older, newer })
 }

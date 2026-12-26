@@ -568,6 +568,9 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
     loop {
         let asked = Instant::now();
         let answer = safely(|| messaging::live_sessions(&store, &folders.homes(), agent));
+        if let Ok(open) = &answer {
+            safely(|| messaging::note_sizes(&store, &folders.homes(), agent, open)).unwrap_or_else(|e| eprintln!("agentmind: no size of a context window: {e}"));
+        }
         if agent == Agent::Copilot {
             let runs = messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {

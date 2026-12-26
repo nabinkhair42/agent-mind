@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const BOOT: Duration = Duration::from_secs(5);
 
 /// The server, started when none runs. That opens no window.
-fn awake(state: &Path, start: impl FnOnce() -> Res<()>) -> Res<Server> {
+pub(super) fn awake(state: &Path, start: impl FnOnce() -> Res<()>) -> Res<Server> {
     let answers = |server: &Server| !server.get("/api/session/active").is_err_and(|e| gone(&*e));
     if let Some(server) = server(state).filter(answers) {
         return Ok(server);

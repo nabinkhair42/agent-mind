@@ -1,8 +1,10 @@
 //! Codex's sessions: which are open, which can go on, and the way in for a follow-up to each.
 
+mod commands;
 mod server;
 
-use server::switch;
+pub use commands::commands;
+use server::{ELSEWHERE, switch};
 pub use server::{join, listen, note_joins, permit};
 
 use crate::agents::{self, codex_exec, older};
@@ -159,13 +161,14 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 /// `may_start` says whether this follow-up may start a finished session.
 /// With a `choice` an open session changes its model or its mode first, and gets the text only after Codex accepted that.
 pub fn send(home: &Path, session: &LiveSession, text: &str, may_start: bool, choice: &Choice) -> Res<()> {
+    let Some(text) = commands::run(home, &session.session, text, choice)? else { return Ok(()) };
     if !is_open(home, &session.session) {
         if !may_start {
             return Err(REFUSED.into());
         }
-        return go_on(home, goes_on(), session, text, choice);
+        return go_on(home, goes_on(), session, &text, choice);
     }
-    queue(home, session, text, choice)
+    queue(home, session, &text, choice)
 }
 
 /// What a mode is made of: the sandbox, the permission profile that is the same, and who decides about what goes beyond it.

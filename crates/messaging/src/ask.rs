@@ -1,8 +1,9 @@
 //! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself is neither
 //! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
+//! OpenCode needs no copy: its server answers from the session without writing to it.
 
 use crate::agents::{collect, end_all, launch, read};
-use crate::{Agent, Blocked, MAX_BYTES, Res, has_transcript, is_id, known_project};
+use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
 use agentmind::store::{Store, clip, quote};
 use agentmind::turns::{self, Why};
 use agentmind::{mcp, secrets};
@@ -36,8 +37,8 @@ pub const ANSWERS: &str = "A copy of the session answers:";
 
 /// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
 /// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
-pub fn answer(store: &Store, session: &str, question: &str, limit: Duration) -> Result<String, String> {
-    ask(store, session, question, limit).map_err(|e| one_line(&e.to_string()))
+pub fn answer(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Result<String, String> {
+    ask(store, homes, session, question, limit).map_err(|e| one_line(&e.to_string()))
 }
 
 fn one_line(why: &str) -> String {
@@ -109,7 +110,7 @@ fn check(question: &str) -> Res<()> {
     if question.trim().is_empty() || question.len() > MAX_BYTES { Err("The question is empty or too long.".into()) } else { Ok(()) }
 }
 
-fn ask(store: &Store, session: &str, question: &str, limit: Duration) -> Res<String> {
+fn ask(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Res<String> {
     check(question)?;
     // The transcripts of helpers can carry the session's id too, and lie deeper.
     let source = store.conn.query_row("SELECT path, cwd FROM source WHERE session = ?1 AND cwd <> '' ORDER BY length(path) LIMIT 1", [session], |r| Ok((r.get(0)?, r.get(1)?)));
@@ -118,6 +119,7 @@ fn ask(store: &Store, session: &str, question: &str, limit: Duration) -> Res<Str
         Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
         Agent::Claude => ("Claude Code", "claude", claude(session)),
         Agent::Codex => ("Codex", "codex", codex(session)),
+        Agent::OpenCode => ("OpenCode", "", Vec::new()),
         _ => return Err("Its agent cannot answer from a copy that changes nothing.".into()),
     };
     if let Some(pause) = turns::paused(&store.conn)?.get(session).filter(|pause| pause.why == Why::Credit)
@@ -126,8 +128,15 @@ fn ask(store: &Store, session: &str, question: &str, limit: Duration) -> Res<Str
         let until: String = store.conn.query_row("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get(0))?;
         return Err(format!("It is out of credit until {until}.").into());
     }
-    let (out, err) = run(program, &args, &known_project(store, &cwd)?, &format!("{FRAME}{question}"), limit)?;
-    match said(&out) {
+    let question = format!("{FRAME}{question}");
+    let (said, err) = if program.is_empty() {
+        // Its server is asked instead.
+        (Some(Ok(opencode::answer(&homes.opencode, session, &question, limit)?)), String::new())
+    } else {
+        let (out, err) = run(program, &args, &known_project(store, &cwd)?, &question, limit)?;
+        (said(&out), err)
+    };
+    match said {
         Some(Ok(answer)) if !answer.trim().is_empty() => Ok(clip(secrets::clean(answer.trim()).as_ref(), ANSWER)),
         Some(Err(why)) => Err(format!("{agent} says: {why}").into()),
         _ => Err(format!("{agent} gave no answer. {}", err.trim()).into()),
@@ -181,11 +190,15 @@ pub(crate) fn run(program: &str, args: &[&str], folder: &Path, input: &str, limi
     while child.try_wait()?.is_none() {
         if Instant::now() > deadline {
             end(&mut child);
-            return Err(format!("It did not answer within {} seconds.", limit.as_secs()).into());
+            return Err(late(limit).into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok((collect(out), collect(err)))
+}
+
+pub(crate) fn late(limit: Duration) -> String {
+    format!("It did not answer within {} seconds.", limit.as_secs())
 }
 
 fn end(child: &mut Child) {

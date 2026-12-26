@@ -3,11 +3,13 @@
 
 mod begin;
 mod live;
+mod size;
 #[cfg(test)]
 mod tests;
 
 pub use begin::{models_here, modes_here, start};
 pub use live::listen;
+pub use size::sizes;
 
 use crate::local::{LIMIT, Timed, coded, connect, gone};
 use crate::{Agent, LiveSession, Res, Sent};
@@ -328,6 +330,20 @@ pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
         404 if before.is_some() => Err("OpenCode does not know this message any more.".into()),
         404 => Err("OpenCode does not know this session on this computer. Open it in OpenCode first.".into()),
         _ => Err(format!("OpenCode could not fork the session ({status}): {}", answer["message"].as_str().unwrap_or_default()).into()),
+    }
+}
+
+/// What a session answers from what it knows. The server asks its model once and carries out nothing that the model wants, so
+/// no tool runs, and neither the question nor the answer enters the session. The tokens count for it.
+pub fn answer(state: &Path, session: &str, question: &str, limit: Duration) -> Res<String> {
+    let ends = Instant::now() + limit;
+    let server = Server { ends, ..begin::awake(state, crate::agents::start_opencode)? };
+    let asked = server.request("POST", &format!("/api/session/{session}/generate"), Some(&json!({ "prompt": question }).to_string()));
+    let (status, answer) = asked.map_err(|e| if Instant::now() >= ends { crate::ask::late(limit).into() } else { e })?;
+    match status {
+        200..=299 => Ok(answer["data"]["text"].as_str().unwrap_or_default().into()),
+        404 if answer["_tag"] != "SessionNotFoundError" => Err("This OpenCode cannot answer beside a session. Update it, then try again.".into()),
+        _ => Err(format!("OpenCode says: {}", answer["message"].as_str().unwrap_or("no reason given")).into()),
     }
 }
 

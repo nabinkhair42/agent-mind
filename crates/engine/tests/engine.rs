@@ -407,7 +407,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     fs::remove_file(root.join("codex-task")).unwrap();
 
     // Commands go only to an agent that says it runs them.
-    assert_eq!(app.commands(&open).unwrap(), [], "Codex reads them as text");
+    assert_eq!(app.commands(&open).unwrap(), [], "this Codex lists none");
     assert!(app.send(&open, "/compact", &Choice::default()).is_err() && app.send(&asks, "/compact", &Choice::default()).is_err());
     let mod_file = |name: &str| folders.data.join("claude").join(format!("{ASKS}.{name}"));
     fs::create_dir_all(folders.data.join("claude")).unwrap();

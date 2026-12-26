@@ -37,6 +37,8 @@ pub struct Now {
     provider: &'static Provider,
     pub id: String,
     pub images: bool,
+    /// Whether its server makes copies of a session.
+    pub copies: bool,
     pub steers: Steers,
     pub replays: bool,
     /// The options that the server names: the model, how hard it thinks, the mode and others.
@@ -95,6 +97,7 @@ impl Now {
             provider,
             id: String::new(),
             images: false,
+            copies: false,
             steers: Steers::No,
             replays: false,
             options: Vec::new(),
