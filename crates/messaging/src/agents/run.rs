@@ -149,6 +149,10 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
             }
         }
     };
+    if path.is_empty() {
+        // The system would look in the current folder then, which can be a project with a program of that name.
+        return Err(ErrorKind::NotFound.into());
+    }
     command.env("PATH", path).spawn()
 }
 
