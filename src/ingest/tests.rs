@@ -1044,9 +1044,15 @@ fn a_session_that_moved_goes_on_from_its_new_folder() {
     assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
 
     // A graph from before this still has the first folder.
-    store.conn.execute_batch("UPDATE source SET cwd = '/none/scratch'; DELETE FROM meta WHERE key = 'relocated'").unwrap();
+    let old = format!(
+        "UPDATE source SET cwd = '/none/scratch'; DELETE FROM meta WHERE key = 'relocated';
+         INSERT INTO source(path, offset, session, cwd, title, custom_title, size) VALUES ('/p/-none-shop/{A}/subagents/agent-a1.jsonl', 0, 'agent-a1', '/none/shop', '', 0, 5), ('/p/-none-shop/other.jsonl', 0, 'other', '/none/shop', '', 0, 5);"
+    );
+    store.conn.execute_batch(&old).unwrap();
     drop(store);
     let mut store = Store::open(&dir.join("t.db")).unwrap();
+    assert_eq!(column(&store, "SELECT session FROM source WHERE size = -1"), [A], "only the one that moved is read again");
+    store.conn.execute("DELETE FROM source WHERE size = 5", []).unwrap();
     Ingester::new().file(&mut store, Agent::Claude, &second).unwrap();
     assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
     drop(store); // Windows does not delete an open file.
