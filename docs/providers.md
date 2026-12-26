@@ -18,7 +18,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Pictures and files | yes | yes | yes | yes | no | no | no | no |
 | Fork | yes | yes | yes | no | no | no | no | no |
 | Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
-| Its steps open | yes | yes | no | yes | yes | no | no | no |
+| Its steps open | yes | yes | yes | yes | yes | no | no | no |
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
 | Tokens | yes | yes | yes | yes | yes | no | no | no |
 | A copy of the session answers another agent | yes | yes | no | no | no | no | no | no |

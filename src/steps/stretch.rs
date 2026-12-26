@@ -166,14 +166,13 @@ impl Found {
             }
             Agent::OpenCode if row["type"] == "tool" => {
                 let (state, time) = (&row["state"], &row["time"]);
-                let range = self.begin(&Value::Null, at, row["name"].as_str().or(row["tool"].as_str()), &state["input"]);
+                let range = self.begin(opencode::call_id(row), at, row["name"].as_str().or(row["tool"].as_str()), &state["input"]);
                 let code = [&state["metadata"]["exit"], &state["metadata"]["exitCode"]].into_iter().find_map(Value::as_i64);
                 let failed = state["status"] == "error" || code.is_some_and(|code| code != 0);
-                let output = [&state["error"]["message"], &state["error"], &state["output"]].into_iter().find_map(Value::as_str);
                 let began = [&time["ran"], &time["created"], &state["time"]["start"]].into_iter().find_map(Value::as_f64);
                 let ended = [&time["completed"], &state["time"]["end"]].into_iter().find_map(Value::as_f64);
                 let ms = began.zip(ended).map(|(began, ended)| (ended - began) as i64);
-                self.finish(range, failed, output.map_or_else(|| texts(&state["content"]), String::from), ms);
+                self.finish(range, failed, opencode::output(state), ms);
             }
             Agent::OpenCode => {}
         }

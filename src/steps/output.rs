@@ -2,6 +2,7 @@
 
 use super::{Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::ingest::{Agent, open};
+use crate::opencode;
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
 use regex::Regex;
@@ -9,6 +10,7 @@ use rusqlite::{Connection, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::BufRead;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// The whole of one step, read when somebody opens it. It went through the secret filter.
@@ -47,6 +49,12 @@ impl Record {
     /// that opens: a file that the agent read is never given out this way.
     // shortcut: it looks through the whole transcript, begin near the message if one of many hundred MB takes too long.
     pub fn output(&self, id: &str) -> Res<Option<Output>> {
+        if let (Agent::OpenCode, Some((db, session))) = (self.agent, self.path.rsplit_once('#')) {
+            let Some(part) = opencode::call(Path::new(db), session, id)?.filter(|_| !id.is_empty()) else { return Ok(None) };
+            let (name, state) = (part["name"].as_str().or(part["tool"].as_str()), &part["state"]);
+            let over = matches!(state["status"].as_str(), Some("completed" | "error"));
+            return shows(Some(tool(name.unwrap_or_default(), &state["input"])), over.then(|| opencode::output(state)));
+        }
         let Some(path) = file(&self.path).filter(|_| !id.is_empty()) else { return Ok(None) };
         let (mut reader, mut line) = (open(&path, 0)?, Vec::new());
         let (mut asked, mut back): (Option<(Kind, String)>, Option<String>) = (None, None);
@@ -105,15 +113,20 @@ impl Record {
                 break;
             }
         }
-        let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
-        let asked = if kind == Kind::Used { String::new() } else { clean_body(&asked) };
-        let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
-        if back.len() > LONGEST_OUTPUT {
-            return Err("It is too long to show here.".into());
-        }
-        let (text, cut) = end_of(&back);
-        Ok(Some(Output { asked, text: Some(text), cut }))
+        shows(asked, back)
     }
+}
+
+/// As much of a step as may be shown.
+fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Output>> {
+    let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
+    let asked = if kind == Kind::Used { String::new() } else { clean_body(&asked) };
+    let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
+    if back.len() > LONGEST_OUTPUT {
+        return Err("It is too long to show here.".into());
+    }
+    let (text, cut) = end_of(&back);
+    Ok(Some(Output { asked, text: Some(text), cut }))
 }
 
 /// Codex puts a few lines about a command before what it printed.
