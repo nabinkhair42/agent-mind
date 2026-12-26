@@ -358,13 +358,17 @@ The command in the text has its full path, because an app is on nobody's `PATH`.
 
 ### One session asks another
 
-`agentmind ask <session> <question>` starts a copy of the session, which answers ([decision 0012](adr/0012-ask-a-session.md), `crates/messaging/src/ask.rs`). The question goes in on stdin.
+`agentmind ask <session> <question>` lets a copy of the session answer ([decision 0012](adr/0012-ask-a-session.md), `crates/messaging/src/ask.rs`). The question goes in on stdin.
 
 | Agent | Command, in the folder where the session began | Source |
 |---|---|---|
 | Claude Code | `claude --safe-mode -p --resume <id> --fork-session --no-session-persistence --tools "" --disallowedTools "mcp__*" --strict-mcp-config --permission-mode dontAsk --output-format stream-json --verbose` | [command line](https://code.claude.com/docs/en/cli-reference) |
 | Codex | `codex exec --json --ephemeral --ignore-user-config --skip-git-repo-check --sandbox=read-only -c approval_policy="never" -c web_search="disabled" --disable=shell_tool --disable=apps --disable=plugins --disable=hooks --disable=multi_agent fork <id> -` | `codex exec --help`, `codex features list`, [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs) |
-| The others | none, the graph answers | |
+| OpenCode | `POST /api/session/<id>/generate` with `prompt`, to its server. "Generate transient text from the current session context without mutating session history" | its own `/openapi.json`, [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/session/generate.ts) |
+| Copilot | none, the graph answers. Its `/ask` uses no tools and saves nothing, but opens a dialog of its own terminal, and what needs one [does not run over the protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). VS Code saves every chat, and a chat cannot be told to use no tools | [side questions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/ask-a-side-question), source of VS Code 1.151.1 |
+| Cursor, Antigravity, Kiro | none, the graph answers. The protocol has no request without tools, and what is asked is saved | [protocol](https://agentclientprotocol.com/protocol/schema) |
+
+Tried with OpenCode 2.6.4, a made-up home and a stand-in model that asked for a shell command: with every tool allowed in the configuration, the same words as a prompt made a file, and as a question they made none. The messages of the session stayed the same, also when a turn ran at that moment.
 
 Tried with Claude Code 2.1.352 and Codex 0.178.0 on macOS, in made-up folders with made-up sessions and a stand-in model:
 

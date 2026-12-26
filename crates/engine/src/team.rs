@@ -544,7 +544,7 @@ impl Handler for Here {
     fn answer(&self, session: &str, question: &str) -> Reply<String> {
         let _place = self.answering.try_acquire().map_err(|_| "Its computer already answers other questions. Ask again in a minute.")?;
         // Its own connection, because the agent can take long.
-        messaging::answer(&Store::open(&self.folders.graph()).map_err(text)?, session, question, messaging::ANSWER_TIME)
+        messaging::answer(&Store::open(&self.folders.graph()).map_err(text)?, &self.folders.homes(), session, question, messaging::ANSWER_TIME)
     }
 
     fn work(&self, id: &str, from: &str) -> Reply<Vec<Work>> {

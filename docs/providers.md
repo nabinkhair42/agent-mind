@@ -23,7 +23,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ |
-| A copy of the session answers another agent | yes | yes | no | no | no | no | no | no |
+| A copy of the session answers another agent | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
 
 Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com), and AgentMind [runs it](adr/0022-agent-client-protocol.md) for the sessions that it starts and for closed ones. The "yes" of these four is about such sessions, and was tested with stand-ins only. No protocol joins a session that a person has open in the provider's own window. Which closed ones go on:
 
@@ -39,3 +39,4 @@ The notes in the table:
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
 - ⁵ OpenCode and VS Code tell the size of the window only while the session is open there. Of the other four, AgentMind hears it in sessions that it runs, where the provider's server says it.
+- ⁶ Such a copy must use no tool and leave nothing behind. These save every chat, and none can be told over a public way to use no tools. The knowledge graph answers instead. [More](agents.md#one-session-asks-another)

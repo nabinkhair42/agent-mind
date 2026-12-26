@@ -493,3 +493,38 @@ fn a_window_is_as_large_as_that_of_the_last_model() {
     assert_eq!((window.used, window.size, *lists.lock().unwrap()), (500, Some(64_000), 1), "the long list is read once");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_session_answers_another_agent_and_hears_nothing_of_it() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    let dir = serve("answer", move |line, body| {
+        log.lock().unwrap().push(format!("{line} {body}"));
+        Some(match () {
+            _ if line.starts_with("POST /api/session/ses_a/generate ") => (200, json!({ "data": { "text": " The coupon. token=quokka77 ", "cost": 0 } })),
+            // It only wanted a tool.
+            _ if line.starts_with("POST /api/session/ses_b/generate ") => (200, json!({ "data": { "text": "", "cost": 0 } })),
+            _ if line.starts_with("POST /api/session/ses_gone/") => (404, json!({ "_tag": "SessionNotFoundError", "message": "Session not found" })),
+            _ if line.starts_with("POST /api/session/ses_slow/") => {
+                std::thread::sleep(Duration::from_millis(1500));
+                (200, json!({}))
+            }
+            _ if line.starts_with("GET /api/session/active ") => (200, json!({ "data": {} })),
+            _ => (404, json!({ "message": "no such path" })),
+        })
+    });
+    let store = agentmind::store::Store::open(Path::new(":memory:")).unwrap();
+    for id in ["ses_a", "ses_b", "ses_gone", "ses_old", "ses_slow"] {
+        store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/gone', '', 0)", [&format!("/d/opencode.db#{id}"), id]).unwrap();
+    }
+    let homes = crate::Homes { opencode: dir.clone(), ..crate::Homes::default() };
+    let ask = |id: &str| crate::answer(&store, &homes, id, "What was wrong?", Duration::from_secs(1));
+    assert_eq!(ask("ses_a").unwrap(), "The coupon. token=[secret removed: token]");
+    for (id, why) in [("ses_b", "gave no answer"), ("ses_gone", "says: Session not found"), ("ses_old", "Update it"), ("ses_slow", "within 1 seconds")] {
+        assert!(ask(id).unwrap_err().contains(why), "{id}: {:?}", ask(id));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().all(|r| r.starts_with("GET /api/session/active ") || r.contains("/generate ")), "nothing is written: {requests:?}");
+    assert!(requests.iter().any(|r| r.contains("Another agent session asks") && r.contains("What was wrong?")));
+}
