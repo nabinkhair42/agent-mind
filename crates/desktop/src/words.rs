@@ -93,6 +93,26 @@ pub fn removing(left: &Left) -> String {
     format!("{}This deletes its folder, with the files that git ignores. The session stays.", [files, commits, kept].into_iter().flatten().collect::<String>())
 }
 
+/// The button that leads to an earlier session of a chat, which still has something to say.
+pub fn earlier(session: &Session) -> String {
+    match session.queued {
+        _ if session.failed.is_some() => "Not delivered".into(),
+        0 => "Show".into(),
+        queued => format!("{} waiting", number(queued)),
+    }
+}
+
+/// What the person should know before a session goes. `team` says that others have it too.
+pub fn deleting(session: &Session, team: bool) -> String {
+    let from = if team { "It goes from AgentMind, here and for your team." } else { "It goes from AgentMind." };
+    let kept = match agent(session.agent) {
+        Some(name) if session.earlier.is_empty() => format!("{name} keeps its own copy."),
+        _ => "The providers keep their own copies.".into(),
+    };
+    let tree = if session.worktree.as_ref().is_some_and(|tree| tree.ours) { " Its worktree stays." } else { "" };
+    format!("{from} {kept}{tree}")
+}
+
 /// Who worked on it and where, as far as that is known and worth saying.
 pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")

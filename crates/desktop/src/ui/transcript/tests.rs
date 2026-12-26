@@ -49,6 +49,8 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
         thought: None,
         ended: None,
         id: None,
+        agent: None,
+        goes_on: false,
     }
 }
 
@@ -96,6 +98,16 @@ fn work_and_thoughts_have_a_line_that_opens_only_to_something() {
     let rows = page(vec![message(1, "user", "Count"), worked, thought(3, "Counting", true), thought(4, "", false)]);
     assert_eq!(read(&rows), ["Count", "Worked for 4 min · 2 files >", "Done.", "Thought for 3 s · Counting >", "Yes.", "Thought for 3 s", "Yes."]);
     assert_eq!(rows[2].ended.as_deref(), Some("14:05 · 4 min"));
+}
+
+#[test]
+fn one_quiet_line_says_who_goes_on_and_the_message_has_only_the_words_of_the_person() {
+    use agentmind_desktop::graph::Agent;
+    let body = "Continue the work of @\"Add coupons\"\n\nNow the tests";
+    let goes_on = agentmind_desktop::graph::Message { agent: Some(Agent::Codex), goes_on: true, ..message(2, "user", body) };
+    let rows = page(vec![message(1, "assistant", "Done."), goes_on]);
+    assert_eq!(read(&rows), ["Worked for 4 min", "Done.", "Codex goes on", "Now the tests"]);
+    assert_eq!(rows[3].copy.as_deref(), Some("Now the tests"));
 }
 
 #[test]

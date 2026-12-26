@@ -461,6 +461,8 @@ mod tests {
             joinable: false,
             paused: None,
             rights: None,
+            earlier: Vec::new(),
+            speaks: None,
         })
     }
 
