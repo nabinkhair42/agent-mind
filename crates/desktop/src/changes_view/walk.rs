@@ -134,7 +134,7 @@ impl Changes {
         if let Some((list, _)) = self.list.as_ref().filter(|_| self.listed()) {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
-        self.finder = self.new_list(theme::PALETTE_ROW, window, cx);
+        self.finder = self.new_list(theme::NAV_ROW, window, cx);
         if let Some((list, _)) = &self.finder {
             list.update(cx, |list, cx| list.focus(window, cx));
         }
