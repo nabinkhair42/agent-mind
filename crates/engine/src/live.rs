@@ -209,10 +209,14 @@ impl Page {
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {
             now.step.text = inside(&now.step.text, cwd).into();
         }
-        // These have no list of open sessions, or only one in VS Code.
-        let listed = !matches!(self.source, Some(Source { agent: Agent::Copilot | Agent::Antigravity, .. }));
+        let known = match &self.source {
+            _ if self.helper() => Known::BySession,
+            // These have no list of open sessions, or only one in VS Code.
+            Some(Source { agent: Agent::Copilot | Agent::Antigravity, .. }) => Known::Nowhere,
+            _ => Known::Listed,
+        };
         let pause = if stream.is_some() { STREAM } else { LOOK };
-        if stream.is_some() || works(&self.file, self.helper(), listed, open.as_ref(), now) {
+        if stream.is_some() || works(&self.file, known, open.as_ref(), now) {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
             let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
@@ -416,11 +420,21 @@ fn time(row: &Value) -> Option<i64> {
     at.as_str().and_then(seconds).or(at["seconds"].as_i64())
 }
 
+/// Where it stands whether something is open.
+#[derive(Clone, Copy, PartialEq)]
+enum Known {
+    /// A sub-agent: it is open while its session is.
+    BySession,
+    /// The agent lists its open sessions.
+    Listed,
+    Nowhere,
+}
+
 /// Whether it works, when only its transcript and the list of open sessions say something. `open` is the session it belongs
-/// to, and `listed` says that it would be in that list.
-fn works(turn: &Turn, helper: bool, listed: bool, open: Option<&LiveSession>, now: i64) -> bool {
+/// to.
+fn works(turn: &Turn, known: Known, open: Option<&LiveSession>, now: i64) -> bool {
     let quiet = now - turn.last;
-    if helper {
+    if known == Known::BySession {
         return turn.runs() && agent_state(&turn.tools().to_string(), turn.last, now, open) == SubAgentState::Working;
     }
     match open.map(|open| open.busy) {
@@ -429,7 +443,7 @@ fn works(turn: &Turn, helper: bool, listed: bool, open: Option<&LiveSession>, no
         Some(None) => turn.runs() && quiet < SILENT,
         // Or older than the beginning of one.
         Some(Some(false)) => turn.runs() && quiet < BEHIND,
-        None => turn.runs() && quiet < if listed { BEHIND } else { UNLISTED },
+        None => turn.runs() && quiet < if known == Known::Listed { BEHIND } else { UNLISTED },
     }
 }
 

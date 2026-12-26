@@ -201,25 +201,37 @@ fn agent(conn: &Connection, session: &str) -> Result<Option<Agent>> {
 }
 
 /// A message with its exact time and that of the message before it.
-type Timed = (Message, String, String);
+struct Timed {
+    message: Message,
+    said: String,
+    before: String,
+}
 
 /// The message that comes after what the agent did at `at`. The older Kiro gives all of a turn the time of its question,
 /// so nothing with that time was done before the question.
 fn after<'a>(read: &'a mut [Timed], at: &str) -> Option<&'a mut Message> {
-    let next = read.partition_point(|(_, said, _)| said.as_str() < at);
-    read[next..].iter_mut().find(|(message, said, _)| message.who != "user" || said != at).map(|(message, ..)| message)
+    let next = read.partition_point(|one| one.said.as_str() < at);
+    read[next..].iter_mut().find(|one| one.message.who != "user" || one.said != at).map(|one| &mut one.message)
+}
+
+/// A file that was edited or a commit, with its exact and its local time.
+struct Work {
+    rel: String,
+    label: String,
+    at: String,
+    local: String,
 }
 
 /// Gives every message the files, commits and thoughts since the one before it, and the end of the turn after it.
 fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<Vec<Message>> {
-    let Some(((_, first, from), (_, to, _))) = read.first().cloned().zip(read.last().cloned()) else { return Ok(Vec::new()) };
+    let (Some(first), Some(last)) = (read.first(), read.last()) else { return Ok(Vec::new()) };
+    let (first, from, to) = (first.said.clone(), first.before.clone(), last.said.clone());
     let mut stmt = conn.prepare_cached(
         "SELECT e.rel, n.label, e.at, coalesce(strftime('%Y-%m-%d %H:%M', e.at, 'localtime'), '') FROM edge e JOIN node n ON n.id = e.dst
          WHERE e.src = ?1 AND e.rel IN ('edited', 'committed') AND e.at > ?2 AND e.at <= ?3 ORDER BY e.at, n.label",
     )?;
-    let work: Vec<(String, String, String, String)> =
-        stmt.query_map([session, &from, &to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
-    for (rel, label, at, local) in work {
+    let work = stmt.query_map([session, &from, &to], |r| Ok(Work { rel: r.get(0)?, label: r.get(1)?, at: r.get(2)?, local: r.get(3)? }))?.collect::<Result<Vec<_>>>()?;
+    for Work { rel, label, at, local } in work {
         let Some(message) = after(&mut read, &at) else { continue };
         if rel == "edited" { message.files.push(label) } else { message.commits.push(commit(&label, local)) }
     }
@@ -244,7 +256,7 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
         }
     }
     // What was read before the graph noted this: nothing takes a minute without a step. A teammate's id has `:@` in it.
-    for (message, ..) in read.iter_mut().filter(|_| !session.contains(":@")) {
+    for Timed { message, .. } in read.iter_mut().filter(|_| !session.contains(":@")) {
         message.worked |= message.who != "user" && message.after.is_some_and(|after| after >= 60);
     }
     // Until something else was said, which may be on the next page.
@@ -255,14 +267,14 @@ fn with_work(conn: &Connection, session: &str, mut read: Vec<Timed>) -> Result<V
     let turns: Vec<(String, Ended)> =
         stmt.query_map([session, &first, &to], |r| Ok((r.get(0)?, Ended { at: r.get(1)?, seconds: r.get(2)? })))?.collect::<Result<_>>()?;
     for (at, ended) in turns {
-        let next = read.partition_point(|(_, said, _)| *said <= at);
-        let message = &mut read[next.max(1) - 1].0;
+        let next = read.partition_point(|one| one.said <= at);
+        let message = &mut read[next.max(1) - 1].message;
         // A turn in which nothing was said does not count for the one before it.
         if message.who != "user" && message.ended.is_none() {
             message.ended = Some(ended);
         }
     }
-    Ok(read.into_iter().map(|(message, _, _)| message).collect())
+    Ok(read.into_iter().map(|one| one.message).collect())
 }
 
 /// The session or sub-agent a message belongs to, or nothing when the message is gone.
@@ -345,7 +357,7 @@ fn read(conn: &Connection, session: &str, from: &str, key: Option<i64>) -> Resul
             let id = r.get::<_, String>(7)?.rsplit(':').next().map(String::from);
             let (key, who, body, at, after) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
             let message = Message { key, who, body, at, after, files, commits, worked, thought, ended, id, agent: None, goes_on: false };
-            Ok((message, r.get(5)?, r.get(6)?))
+            Ok(Timed { message, said: r.get(5)?, before: r.get(6)? })
         })?
         .collect::<Result<Vec<_>>>()?;
     let more = messages.len() > PAGE;

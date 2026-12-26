@@ -37,6 +37,11 @@ pub(super) struct Here {
 pub(super) struct Offer {
     at: Instant,
     change: i64,
+    what: Offered,
+}
+
+#[derive(Clone, Default)]
+struct Offered {
     folders: Vec<String>,
     /// The project of each folder.
     projects: Vec<String>,
@@ -128,9 +133,9 @@ impl Handler for Here {
             agents.dedup();
             let again = messaging::again(&store).unwrap_or_default();
             let stuck = messaging::stuck(&store).unwrap_or_default();
-            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again, stuck, worktrees });
+            *offer = Some(Offer { at: Instant::now(), change, what: Offered { folders, projects, agents, again, stuck, worktrees } });
         }
-        let (folders, projects, agents, again, stuck, worktrees) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone(), o.stuck.clone(), o.worktrees.clone())).unwrap_or_default();
+        let Offered { folders, projects, agents, again, stuck, worktrees } = offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.

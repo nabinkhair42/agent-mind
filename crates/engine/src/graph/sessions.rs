@@ -279,32 +279,49 @@ pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
         .collect()
 }
 
+/// The latest message of a session.
+#[derive(Default)]
+struct Said {
+    who: String,
+    /// Its first and its last 600 characters.
+    start: String,
+    end: String,
+    at: String,
+}
+
+/// How many files a session edited or commits it made, and the last one.
+struct Did {
+    count: usize,
+    label: String,
+    at: String,
+}
+
 fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     // A message and its edge carry the same time, and the edge index finds the latest time without reading every message.
-    let message = conn
+    let said = conn
         .prepare_cached(
             "SELECT label, substr(body, 1, 600), substr(body, -600), at FROM node WHERE rowid = (
                SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src
                WHERE e.dst = ?1 AND e.rel = 'said_in' AND e.at = (SELECT max(at) FROM edge WHERE dst = ?1 AND rel = 'said_in')
                ORDER BY n.rowid DESC LIMIT 1)",
         )?
-        .query_row([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()?;
-    let (who, start, end, said): (String, String, String, String) = message.unwrap_or_default();
+        .query_row([session], |r| Ok(Said { who: r.get(0)?, start: r.get(1)?, end: r.get(2)?, at: r.get(3)? }))
+        .optional()?
+        .unwrap_or_default();
     // With `max`, SQLite takes the label from the same row.
     let mut newest = conn.prepare_cached(
         "SELECT count(*), coalesce(n.label, ''), coalesce(max(n.at), '') FROM edge e JOIN node n ON n.id = e.dst
          WHERE e.src = ?1 AND e.rel = ?2",
     )?;
-    let mut newest = |rel| newest.query_row([session, rel], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?)));
-    let (files, file, edited): (usize, String, String) = newest("edited")?;
-    let (commits, _, _): (usize, String, String) = newest("committed")?;
+    let mut newest = |rel| newest.query_row([session, rel], |r| Ok(Did { count: r.get::<_, i64>(0)? as usize, label: r.get(1)?, at: r.get(2)? }));
+    let edited = newest("edited")?;
+    let committed = newest("committed")?;
     Ok(Latest {
-        line: clip(&lines(if who == "user" { typed(&start) } else { &start }).next().unwrap_or_default(), 200),
-        ask: lines(&end).last().filter(|_| who == "assistant").map(|line| clip(&ending(line), 200)),
-        file: (files > 0 && edited >= said).then_some(file),
-        files,
-        commits,
+        line: clip(&lines(if said.who == "user" { typed(&said.start) } else { &said.start }).next().unwrap_or_default(), 200),
+        ask: lines(&said.end).last().filter(|_| said.who == "assistant").map(|line| clip(&ending(line), 200)),
+        file: (edited.count > 0 && edited.at >= said.at).then_some(edited.label),
+        files: edited.count,
+        commits: committed.count,
     })
 }
 

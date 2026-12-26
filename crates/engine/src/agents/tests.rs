@@ -79,7 +79,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     assert!(agents.import().reading, "nothing was looked at yet");
     let (f, a) = (folders.clone(), agents.clone());
     let (wake, thread) = keep("a test", move |woken| read(&f, &a, &|_| {}, &|| {}, woken));
-    held(&agents.parts).push((Part::Read, wake, thread));
+    held(&agents.parts).push(Running { part: Part::Read, wake, thread });
     let look = || {
         let begun = Instant::now();
         while agents.import().reading {
@@ -121,7 +121,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     assert_eq!((third.found, third.unread), (Some(1), Vec::new()));
     assert!(all()[0].sessions == 3 && all()[0].at > Some(5));
 
-    for (_, wake, thread) in std::mem::take(&mut *held(&agents.parts)) {
+    for Running { wake, thread, .. } in std::mem::take(&mut *held(&agents.parts)) {
         drop(wake);
         thread.join().unwrap();
     }

@@ -46,13 +46,13 @@ fn a_turn_that_nobody_ends_does_not_run_for_ever() {
         (Some(None), 300, true, false), (Some(None), 5000, false, false), (None, 5, true, false), (None, 15, false, false),
     ] {
         let session = busy.map(|busy| open(busy, None));
-        let works = |turn| works(turn, false, true, session.as_ref(), 1000 + quiet);
+        let works = |turn| works(turn, Known::Listed, session.as_ref(), 1000 + quiet);
         assert_eq!((works(&runs), works(&rests)), (running, resting), "{busy:?} {quiet}");
     }
-    assert!(works(&runs, false, false, None, 1060), "it is an agent without a list");
+    assert!(works(&runs, Known::Nowhere, None, 1060), "it is an agent without a list");
     let now = 1060;
-    assert!(works(&runs, true, true, Some(&open(Some(false), Some(500))), now));
-    assert!(!works(&runs, true, true, None, now), "its session was closed");
+    assert!(works(&runs, Known::BySession, Some(&open(Some(false), Some(500))), now));
+    assert!(!works(&runs, Known::BySession, None, now), "its session was closed");
 }
 
 #[test]
