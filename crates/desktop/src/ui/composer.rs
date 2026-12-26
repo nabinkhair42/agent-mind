@@ -14,8 +14,8 @@ mod send;
 use choice::mode_rows;
 use chooser::{Chooser, Target};
 use other::rows;
-pub use pieces::{field, known, problem, send_button, shelf, tipped, writing};
-use pieces::{hint, outline, outside, ring, small_button};
+pub use pieces::{field, known, problem, send_button, shelf, small_button, tipped, writing};
+use pieces::{hint, outline, outside, ring};
 use queue::Lift;
 
 use super::model_menu;

@@ -1,8 +1,10 @@
 //! Tasks that start, and sessions that go on in a copy.
 
 use super::queue::{check, enqueue, may_choose, named};
-use super::{Agent, Blocked, Homes, Res, agents, is_id, opencode};
-use agentmind::models::Choice;
+use super::delivery::with_pictures;
+use super::{Agent, Blocked, Homes, Res, agents, is_id, opencode, vscode};
+use agentmind::models::{Choice, Model};
+use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
@@ -40,33 +42,53 @@ pub fn refuses(store: &Store) -> Res<Vec<String>> {
 
 /// Starts a new session on this computer and returns its id. `cwd` must be a project the graph already
 /// knows, because another device can ask for this. It can also make up the `choice`.
-pub fn start(store: &Store, data: &Path, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
-    start_for(data, agent, &known_project(store, cwd)?, None, text, choice)
+pub fn start(store: &Store, homes: &Homes, agent: Agent, cwd: &str, text: &str, choice: &Choice) -> Res<String> {
+    start_for(homes, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
 /// Starts a new session in any folder. Never with one that another device names.
-pub fn start_in(data: &Path, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
-    start_for(data, agent, folder, None, text, choice)
+pub fn start_in(homes: &Homes, agent: Agent, folder: &Path, text: &str, choice: &Choice) -> Res<String> {
+    start_for(homes, agent, folder, None, text, choice)
 }
 
-fn start_for(data: &Path, agent: Agent, folder: &Path, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
     check(text)?;
     choice.check()?;
-    agentmind::modes::check(agent, choice.mode.as_deref())?;
+    // The modes of OpenCode are the person's own, so its server knows them.
+    if agent != Agent::OpenCode {
+        modes::check(agent, choice.mode.as_deref())?;
+    }
+    let taken = || with_pictures(&homes.data, text, sender);
     match agent {
-        Agent::Claude => agents::start_claude(data, folder, None, sender, text, choice),
+        Agent::Claude => agents::start_claude(&homes.data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
-        _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
+        Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
+        Agent::Copilot => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot start a session of this agent.".into()),
     }
 }
 
+/// The models that an agent here offers for a new task. Empty when it offers none. Can take ten seconds.
+pub fn task_models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
+    match agent {
+        Agent::OpenCode => opencode::models_here(&homes.opencode),
+        Agent::Copilot => vscode::models_here(&homes.vscode),
+        _ => agents::models(agent),
+    }
+}
+
+/// The modes that a new task can begin in. Can take ten seconds for an agent that is asked for them.
+pub fn task_modes(homes: &Homes, agent: Agent) -> Res<Vec<Mode>> {
+    if agent == Agent::OpenCode { opencode::modes_here(&homes.opencode) } else { Ok(modes::offered(agent)) }
+}
+
 /// Like `start`, for another computer in the team. The agent is told who sent the task.
-pub fn start_from(store: &Store, data: &Path, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
+pub fn start_from(store: &Store, homes: &Homes, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
     // What the person sent from another computer of theirs may read what one typed here may.
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
-    start_for(data, agent, &known_project(store, cwd)?, sender, &text, choice)
+    start_for(homes, agent, &known_project(store, cwd)?, sender, &text, choice)
 }
 
 /// Goes on from a session of this computer in a new one, which begins with `text`, and returns its id. The old one stays.

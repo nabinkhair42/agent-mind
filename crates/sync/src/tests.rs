@@ -1366,6 +1366,8 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     let plan = Choice { mode: Some("plan".into()), ..Choice::default() };
 
     assert_eq!(cat.session_modes(&ana.id(), "plan").await.unwrap(), Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude) });
+    assert_eq!(cat.task_modes(&ana.id(), "claude").await.unwrap().all, offered(Agent::Codex));
+    assert!(cat.task_modes(&ana.id(), "codex").await.is_err() && dan.task_modes(&ana.id(), "claude").await.is_err());
     assert_eq!(cat.follow_up(&ana.id(), "r1", "s", "hi", &plan).await, Delivery::Done);
     cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
@@ -1391,6 +1393,9 @@ impl Handler for Models {
     }
     fn session_modes(&self, session: &str) -> Result<Modes, String> {
         Ok(Modes { now: known(Agent::Claude, session), all: offered(Agent::Claude) })
+    }
+    fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
+        Ok(Modes { now: None, all: offered(Agent::Codex) })
     }
     fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
         self.0.new_task(agent, folder, text, choice, sender)

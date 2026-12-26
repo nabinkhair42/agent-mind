@@ -144,6 +144,10 @@ pub trait Handler: Send + Sync + 'static {
     fn session_modes(&self, _session: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// The modes that a new task of an agent can begin in, for an agent whose modes are not the same everywhere.
+    fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.
     fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())

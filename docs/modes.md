@@ -6,8 +6,8 @@ A mode says what an agent may do without a question, or how it goes about its wo
 |---|---|---|---|
 | Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | yes | a finished session, and one in the background; in one that is open in a window only Plan |
 | Codex 0.178.0 | Read only, Workspace, Approve for me | yes | a finished session, or one in Codex's shared server |
-| OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | AgentMind starts none | yes, while its server runs |
-| Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | AgentMind starts none | yes, while it is open in the editor |
+| OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | yes | yes, while its server runs |
+| Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | yes, while VS Code runs | yes, while it is open in the editor |
 | Copilot in the terminal | nothing; its mode is shown | no | no |
 | Antigravity, Kiro, Cursor | nothing | no | no |
 

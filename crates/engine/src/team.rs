@@ -402,13 +402,17 @@ impl Handler for Here {
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, &self.folders.data, agent, folder, sender, &text, choice).map_err(app::text)?;
+        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice).map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
 
     fn models(&self, agent: &str) -> Reply<Vec<Model>> {
-        messaging::models(Agent::named(agent).ok_or("that agent is not known on this computer")?).map_err(text)
+        messaging::task_models(&self.folders.homes(), known(agent)?).map_err(text)
+    }
+
+    fn task_modes(&self, agent: &str) -> Reply<Modes> {
+        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)? })
     }
 
     fn session_models(&self, session: &str) -> Reply<Vec<Model>> {
@@ -611,6 +615,10 @@ pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
 pub(crate) fn permit(folders: &Folders, session: &str, id: &str, yes: bool) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::permit(&store, &folders.homes(), session, id, yes).map_err(|e| clean(&app::text(e)))
+}
+
+fn known(agent: &str) -> Reply<Agent> {
+    Agent::named(agent).ok_or_else(|| "that agent is not known on this computer".into())
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

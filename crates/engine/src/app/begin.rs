@@ -1,36 +1,60 @@
 //! What a new task or a follow-up can choose, and how a task, a fork or an edit starts.
 
 use super::work::shown_path;
-use super::{App, Choice, HERE, Mode, Model, Modes, Reply, hide, text, there};
+use super::{AgentState, App, Choice, HERE, Mode, Model, Modes, Reply, hide, text, there};
 use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
-use agentmind::store::Store;
+use agentmind::store::{Store, held};
 use agentmind::{modes, steps};
+use agentmind_messaging as messaging;
 use agentmind_sync::{Delivery, self as sync};
 
 impl App {
     /// The models that an agent on a computer offers for a new task. Empty means that the agent decides. Takes a few seconds
-    /// the first time, and 10 at most here.
+    /// the first time, and 10 at most here. After it `modes` knows those of this agent too.
     pub fn models(&self, computer: &str, agent: Agent) -> Reply<Vec<Model>> {
-        if computer == HERE {
-            return agentmind_messaging::models(agent).map_err(|e| hide(&text(e)));
+        let homes = self.folders.homes();
+        let models = match computer {
+            HERE => messaging::task_models(&homes, agent).map_err(|e| hide(&text(e))),
+            _ => self.team.ask(computer, async |team| team.models(computer, agent.name()).await).map(their_models),
+        };
+        if modes::offered(agent).is_empty() && models.is_ok() {
+            // An older AgentMind there says none.
+            let found = match computer {
+                HERE => messaging::task_modes(&homes, agent).unwrap_or_default(),
+                _ => self.team.ask(computer, async |team| team.task_modes(computer, agent.name()).await).map_or(Vec::new(), |modes| their_modes(modes).all),
+            };
+            held(&self.task_modes).insert((computer.into(), agent.name()), found);
         }
-        Ok(their_models(self.team.ask(computer, async |team| team.models(computer, agent.name()).await)?))
+        models
+    }
+
+    /// Whether a new task can begin with this agent on this computer. Can take ten seconds.
+    pub fn starts_with(&self, agent: Agent) -> bool {
+        match agent {
+            // It needs VS Code, which leaves a folder there when it has run once, and not the program for the terminal.
+            Agent::Copilot => self.folders.vscode.join("agent-host").is_dir(),
+            _ => self.agent(agent) != AgentState::NotFound,
+        }
     }
 
     /// The modes that a new task can begin in. None on a computer that takes no mode from here. Only looks at what is in
     /// memory, so the window's thread can call it.
     pub fn modes(&self, computer: &str, agent: Agent) -> Vec<Mode> {
         let takes = computer == HERE || self.team.near().iter().any(|near| near.peer.id == computer && near.live.modes);
-        if takes { modes::offered(agent) } else { Vec::new() }
+        if !takes {
+            return Vec::new();
+        }
+        let asked = held(&self.task_modes).get(&(computer.into(), agent.name())).cloned();
+        asked.unwrap_or_else(|| modes::offered(agent))
     }
 
     /// The mode that a session is in, and those that a follow-up can choose. Can take ten seconds.
     pub fn session_modes(&self, session: &str) -> Reply<Modes> {
         if let Some((computer, there)) = self.elsewhere(session)? {
             let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
-            return Ok(modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect()));
+            return Ok(their_modes(modes));
         }
         crate::team::session_modes(&self.folders, session.trim_start_matches("session:"))
     }
@@ -104,6 +128,10 @@ impl App {
             }
         }
     }
+}
+
+fn their_modes(modes: Modes) -> Modes {
+    modes.from_there(|text| shown_path(text.trim()).chars().take(100).collect())
 }
 
 /// The names come from the other computer, like those of `their_folders`, and so do the ids.

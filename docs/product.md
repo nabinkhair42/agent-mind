@@ -119,7 +119,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
 | Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a Claude Code session, open with the add-on or finished; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
-| Choose the [mode](modes.md) of a new task in Claude Code and Codex, and of what is sent next to a session, also on a person's own other device: the same sessions of Claude Code and Codex as for a model, though one that is open in a window of Claude Code only goes into Plan, OpenCode, and Copilot in VS Code. Modes without any check are not offered | Built. Codex was tried with 0.178.0 and a stand-in model on macOS, the others with stand-in agents only |
+| Choose the [mode](modes.md) of a new task, and of what is sent next to a session, also on a person's own other device: the same sessions of Claude Code and Codex as for a model, though one that is open in a window of Claude Code only goes into Plan, OpenCode, and Copilot in VS Code. Modes without any check are not offered | Built. Codex was tried with 0.178.0 and a stand-in model on macOS, the others with stand-in agents only |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
@@ -186,7 +186,7 @@ The app is for macOS, Windows and Linux. On Linux, everything builds and all tes
 - **A sub-agent that never wrote how it ended shows as "unfinished".** Older versions of Claude Code did not write it.
 - **Sub-agents that Codex starts show as sessions of their own.**
 - **A new worktree has only what git keeps.** Files that git ignores, such as `.env`, are not copied, `.worktreeinclude` is not read, no setup script runs, and files of Git LFS are their short stand-ins.
-- **New tasks start in Claude Code or Codex only.**
+- **New tasks start in Claude Code, Codex, OpenCode and Copilot in VS Code only.** Copilot needs a VS Code that runs.
 - **Tokens are only what the agents write down.** Antigravity, Kiro and Cursor show none, and nothing is estimated. Only the tab Context shares a true total among its parts by the length of their texts. A teammate's session tells the hours of its last day and before that whole days, at most 200 lines. [Working with the agents](agents.md#tokens) has the rest.
 - **A Claude Code task started from AgentMind can stop at a permission question** until someone opens that session.
 

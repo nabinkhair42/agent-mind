@@ -290,8 +290,9 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
 
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();
+    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let none = Choice::default();
-    let error = |agent, cwd: &str| start(&store, &root, agent, cwd, text, &none).unwrap_err().to_string();
+    let error = |agent, cwd: &str| start(&store, &homes, agent, cwd, text, &none).unwrap_err().to_string();
     assert!(error(Agent::Claude, cwd).contains("No agent has worked"));
     assert!(error(Agent::Claude, "/no/such/folder").contains("does not exist"));
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('t', 0, 's', ?1, '', 0)", [cwd]).unwrap();
@@ -299,7 +300,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     // Meanwhile, one that says nothing for 30 seconds.
     let (graph, folder, data) = (root.join("graph.db"), cwd.to_string(), root.clone());
     let stuck = std::thread::spawn(move || {
-        start(&Store::open(&graph).unwrap(), &data, Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
+        start(&Store::open(&graph).unwrap(), &Homes { data: data.clone(), ..Homes::default() }, Agent::Codex, &folder, "stuck", &Choice::default()).unwrap_err().to_string()
     });
 
     // The mod comes along each time. The rest is what the person chose.
@@ -310,13 +311,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file());
         format!("{before}{after}")
     };
-    assert_eq!(start(&store, &root, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
+    assert_eq!(start(&store, &homes, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
     assert_eq!(with_mod(), format!("{here}|--bg|--|{text}|"));
-    assert_eq!(start(&store, &root, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
+    assert_eq!(start(&store, &homes, Agent::Codex, cwd, text, &none).unwrap(), "new-thread");
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|-|{text}"));
 
     // OpenCode and VS Code are not running: their folders are empty.
-    let homes = Homes { data: root.clone(), codex: codex_home.clone(), opencode: root.join("opencode"), vscode: root.join("vscode") };
     let go_on = |agent, id: &str| fork(&store, &homes, agent, id, text).map_err(|e| e.to_string());
     let transcript = root.join("old-1.jsonl");
     store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'old-1', ?2, '', 0)", [transcript.to_str().unwrap(), cwd]).unwrap();
@@ -331,28 +331,28 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(root.join("finished").exists(), "the task keeps running after start returns");
 
     let chosen = Choice::new(Some("opus[1m]"), Some("high"));
-    start(&store, &root, Agent::Claude, cwd, text, &chosen).unwrap();
+    start(&store, &homes, Agent::Claude, cwd, text, &chosen).unwrap();
     assert_eq!(with_mod(), format!("{here}|--bg|--model=opus[1m]|--effort=high|--|{text}|"));
-    start(&store, &root, Agent::Codex, cwd, text, &chosen).unwrap();
+    start(&store, &homes, Agent::Codex, cwd, text, &chosen).unwrap();
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|--model=opus[1m]|-c|model_reasoning_effort=\"high\"|-|{text}"));
     let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
     let as_set = |sandbox: &str, reviewer: &str| format!("-c|sandbox_mode=\"{sandbox}\"|-c|approval_policy=\"on-request\"|-c|approvals_reviewer=\"{reviewer}\"|");
-    start(&store, &root, Agent::Claude, cwd, text, &Choice { mode: Some("plan".into()), ..chosen.clone() }).unwrap();
+    start(&store, &homes, Agent::Claude, cwd, text, &Choice { mode: Some("plan".into()), ..chosen.clone() }).unwrap();
     assert_eq!(with_mod(), format!("{here}|--bg|--permission-mode|plan|--model=opus[1m]|--effort=high|--|{text}|"));
     for (id, sandbox, reviewer) in [("read-only", "read-only", "user"), ("workspace", "workspace-write", "user"), ("approve-for-me", "workspace-write", "auto_review")] {
-        start(&store, &root, Agent::Codex, cwd, text, &mode(id)).unwrap();
+        start(&store, &homes, Agent::Codex, cwd, text, &mode(id)).unwrap();
         assert_eq!(read("codex-start"), format!("{here}|exec|--json|{}-|{text}", as_set(sandbox, reviewer)));
     }
     for (agent, never) in [(Agent::Claude, "bypassPermissions"), (Agent::Claude, "read-only"), (Agent::Codex, "full-access"), (Agent::Codex, "danger-full-access")] {
-        assert!(start(&store, &root, agent, cwd, "odd", &mode(never)).unwrap_err().to_string().contains("does not offer"), "{never}");
+        assert!(start(&store, &homes, agent, cwd, "odd", &mode(never)).unwrap_err().to_string().contains("does not offer"), "{never}");
     }
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
-    let theirs = start_from(&store, &root, Agent::Codex, cwd, &sam, "odd", &mode("read-only")).unwrap_err().to_string();
+    let theirs = start_from(&store, &homes, Agent::Codex, cwd, &sam, "odd", &mode("read-only")).unwrap_err().to_string();
     assert!(theirs.contains("Only the person at that computer"), "{theirs}");
     assert!(!read("claude-start").contains("odd"));
     for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
         let odd = Choice { effort: Some(odd.into()), ..Choice::default() };
-        assert_eq!(start(&store, &root, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
+        assert_eq!(start(&store, &homes, Agent::Codex, cwd, "odd", &odd).unwrap_err().to_string(), "That is not the name of an effort.");
     }
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 

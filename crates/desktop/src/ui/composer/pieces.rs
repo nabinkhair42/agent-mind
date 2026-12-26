@@ -155,7 +155,7 @@ pub fn tipped(words: impl Into<SharedString>, button: impl IntoElement) -> impl 
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
-pub(super) fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
+pub fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
     parts::small(parts::normal(id, label))
 }
 

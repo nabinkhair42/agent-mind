@@ -15,7 +15,7 @@ use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
 use super::{Back, NewTask, NextQuestion, NextSession, OpenSession, OpenSettings, PreviousQuestion, PreviousSession, Search, Shared, ToggleChanges, ToggleSidebar, folded, header, in_bar, now, still, toggle_at};
 use crate::theme;
-use agentmind_desktop::app::{AgentState, Overview};
+use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
@@ -216,8 +216,8 @@ impl Shell {
         for agent in STARTS.into_iter().filter(|agent| !self.shared.starters.borrow().contains(agent)) {
             let (backend, starters) = (self.shared.backend.clone(), self.shared.starters.clone());
             cx.spawn(async move |this, cx| {
-                let state = cx.background_spawn(async move { backend.agent(agent) }).await;
-                if state == AgentState::NotFound || starters.borrow().contains(&agent) {
+                let starts = cx.background_spawn(async move { backend.starts_with(agent) }).await;
+                if !starts || starters.borrow().contains(&agent) {
                     return;
                 }
                 starters.borrow_mut().push(agent);

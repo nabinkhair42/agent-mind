@@ -8,6 +8,18 @@ use std::time::{Duration, Instant};
 /// For one whole exchange, however many questions it takes.
 pub const LIMIT: Duration = Duration::from_secs(10);
 
+/// A new random id, as programs write them.
+pub fn uuid() -> Res<String> {
+    let new = "SELECT lower(format('%s-%s-4%s-8%s-%s', hex(randomblob(4)), hex(randomblob(2)), substr(hex(randomblob(2)), 2), substr(hex(randomblob(2)), 2), hex(randomblob(6))))";
+    Ok(rusqlite::Connection::open_in_memory()?.query_row(new, [], |r| r.get(0))?)
+}
+
+/// Text for a web address. Everything but letters, digits and what is in `plain` is written as its bytes.
+pub fn coded(text: &str, plain: &str) -> String {
+    let byte = |b: u8| if b.is_ascii_alphanumeric() || plain.as_bytes().contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") };
+    text.bytes().map(byte).collect()
+}
+
 /// A connection that fails when its time is over, also when the other side keeps sending a little.
 pub struct Timed<S> {
     stream: S,
