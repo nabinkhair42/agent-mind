@@ -56,71 +56,25 @@ impl Board {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let latest = &session.latest;
-        let followup = session.followup.as_deref().unwrap_or_default();
-        let small = || h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(quiet);
 
         let (lines, color) = if column == Column::NeedsYou { (3, theme.foreground) } else { (2, quiet) };
         let said = match column {
-            Column::NeedsYou if session.needs_you.is_none() => followup,
+            Column::NeedsYou if session.needs_you.is_none() => session.followup.as_deref().unwrap_or_default(),
             Column::NeedsYou => latest.ask.as_deref().unwrap_or(&latest.line),
             _ => &latest.line,
         };
         // The session itself waits, and only its agents work.
         let waits = column == Column::Working && session.state != State::Working;
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
-        let ring = || sign(Tone::Busy, cx);
         let agents = words::agents_working(session);
         let broke = words::broke(session).then_some(words::BROKE);
-        let line = agents.clone().map(|agents| {
-            let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
-            let icon = if waits { ring() } else { div().flex_none().child(icon).into_any_element() };
-            h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents))
-        });
+        let line = agents.as_deref().map(|agents| agents_line(agents, waits, cx));
         let body = if column == Column::Working && !waits {
-            let what = match &doing {
-                Some(file) => h_flex()
-                    .min_w_0()
-                    .gap(theme::TIGHT)
-                    .child(div().flex_none().text_color(quiet).child("Edited"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_size(theme::SMALL)
-                            .child(agentmind_desktop::app::shown_path(file)),
-                    )
-                    .into_any_element(),
-                None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
-            };
-            h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(ring()).child(what).into_any_element()
+            now_line(doing.as_deref(), said, cx)
         } else {
-            div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx)).into_any_element()
+            div().mt(theme::TIGHT).text_color(color).child(secret::lines("said", said, lines, cx))
         };
-
-        let footer = match column {
-            Column::NeedsYou => words::asks(session).map(|asks| {
-                let tone = Tone::of(session);
-                small().child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
-            }),
-            _ if let Some(why) = credit.as_deref().or(broke) => {
-                let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
-                let words = div().min_w_0().flex_1().truncate().child(why.to_string());
-                Some(small().children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
-            }
-            _ if !followup.is_empty() => Some(
-                small()
-                    .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
-                    .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
-                    .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
-            ),
-            // The number of files is known at once. The lines join it later, in the same row.
-            Column::Ready if latest.files > 0 => {
-                let size = size.unwrap_or(Changed { files: latest.files, added: 0, removed: 0 });
-                Some(small().child(panel::size(size.files, size.added, size.removed, cx)))
-            }
-            _ => None,
-        };
+        let footer = footer(session, column, size, credit.as_deref(), cx);
 
         let title = SharedString::from(session.title.clone());
         // Inside the card, because the column cuts off what is beside it.
@@ -132,7 +86,7 @@ impl Board {
                 .relative()
                 .group_hover("card", |d| d.bg(theme.muted.blend(theme.list_hover)))
                 .child(
-                    small()
+                    small(cx)
                         .pt(px(5.))
                         .pb(px(7.))
                         .child(mark(session.agent, cx))
@@ -264,6 +218,71 @@ pub(super) fn finished(session: &Session, place: String, device: Option<Device>,
                         .child(quiet(commits, cx).when(words::broke(session), |d| d.text_color(theme::danger(theme)))),
                 ),
         )
+}
+
+/// A row of small words above and below what a card says.
+fn small(cx: &App) -> Div {
+    h_flex().px(theme::NEAR).gap(theme::CLOSE).text_size(theme::SMALL).line_height(px(16.)).text_color(cx.theme().muted_foreground)
+}
+
+/// The agents that work for the session. Its own mark moves when the session itself `waits` for them.
+fn agents_line(agents: &str, waits: bool, cx: &App) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let icon = Icon::new(assets::IconName::Bot).with_size(theme::SMALL).text_color(quiet);
+    let icon = if waits { sign(Tone::Busy, cx) } else { div().flex_none().child(icon).into_any_element() };
+    h_flex().mt(theme::TIGHT).gap(theme::CLOSE).text_color(quiet).child(icon).child(div().min_w_0().truncate().child(agents.to_string()))
+}
+
+/// What the session does now: the file it edited, or its words.
+fn now_line(doing: Option<&str>, said: &str, cx: &App) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let what = match doing {
+        Some(file) => h_flex()
+            .min_w_0()
+            .gap(theme::TIGHT)
+            .child(div().flex_none().text_color(quiet).child("Edited"))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(theme::SMALL)
+                    .child(agentmind_desktop::app::shown_path(file)),
+            )
+            .into_any_element(),
+        None => div().min_w_0().flex_1().text_color(quiet).child(secret::line("doing", said, cx)).into_any_element(),
+    };
+    h_flex().mt(theme::CLOSE).gap(theme::CLOSE).child(sign(Tone::Busy, cx)).child(what)
+}
+
+/// The last row of a card: what the person has to know or do, or what came of the work.
+fn footer(session: &Session, column: Column, size: Option<Changed>, credit: Option<&str>, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    let followup = session.followup.as_deref().unwrap_or_default();
+    let broke = words::broke(session).then_some(words::BROKE);
+    match column {
+        Column::NeedsYou => words::asks(session).map(|asks| {
+            let tone = Tone::of(session);
+            small(cx).child(sign(tone, cx)).child(div().min_w_0().truncate().text_color(tone.color(theme)).child(asks.to_string()))
+        }),
+        _ if let Some(why) = credit.or(broke) => {
+            let count = (session.queued > 0).then(|| div().flex_none().child(waiting(session)));
+            let words = div().min_w_0().flex_1().truncate().child(why.to_string());
+            Some(small(cx).children(broke.map(|_| sign(Tone::Bad, cx))).child(words.when(broke.is_some(), |d| d.text_color(theme::danger(theme)))).children(count))
+        }
+        _ if !followup.is_empty() => Some(
+            small(cx)
+                .child(Icon::new(assets::IconName::CornerDownRight).with_size(theme::SMALL_ICON).flex_none())
+                .child(div().min_w_0().flex_1().child(secret::line("followup", followup, cx)))
+                .when(session.queued > 1, |d| d.child(div().flex_none().font_features(theme::numbers()).child(format!("+{}", session.queued - 1)))),
+        ),
+        // The number of files is known at once. The lines join it later, in the same row.
+        Column::Ready if session.latest.files > 0 => {
+            let size = size.unwrap_or(Changed { files: session.latest.files, added: 0, removed: 0 });
+            Some(small(cx).child(panel::size(size.files, size.added, size.removed, cx)))
+        }
+        _ => None,
+    }
 }
 
 fn waiting(session: &Session) -> String {
