@@ -41,18 +41,6 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
         _ if icons => place.relative().when(above, |d| d.child(join().top_0().h(half))).when(below, |d| d.child(join().top(theme::STEP - half).bottom_0())),
         _ => place.relative().when(below, |d| d.child(join().top_0().bottom_0())),
     };
-    let chevron = done.open.map(|open| Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none());
-    let button = |label: String| {
-        let button = Button::new(ElementId::from(format!("done-{key}-{n}"))).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
-        let view = view.clone();
-        button.accessibility_label(label).when_some(done.open, |b, open| {
-            b.aria_expanded(open).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, n, cx)))
-        })
-    };
-    let mono = cx.theme().mono_font_family.clone();
-    // What a program said, on a ground of its own.
-    let block = || div().mb(theme::CLOSE).px(theme::NEAR).py(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted)
-        .font_family(mono.clone()).text_size(theme::SMALL).line_height(theme::CODE_LINE);
     let place = match &done.what {
         What::Printed { asked, quiet, text, said, .. } => {
             let words = div()
@@ -60,14 +48,14 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .children((!quiet.is_empty()).then(|| div().font_family(cx.theme().font_family.clone()).child(quiet.clone())))
                 .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)));
             // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
-            let block = block().when(*said, |d| d.font_family(cx.theme().font_family.clone()).text_size(theme::BODY));
+            let block = block(cx).when(*said, |d| d.font_family(cx.theme().font_family.clone()).text_size(theme::BODY));
             place.child(block.child(words.overflow_y_scrollbar().id(ElementId::from(format!("printed-{key}-{n}"))).max_h(theme::PRINTED)))
         }
         What::Line { label, .. } => {
-            let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
+            let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron(done));
             let place = place.when(done.depth > 0, |d| d.pl(theme::SMALL_ICON + theme::CLOSE));
             // As high as the button, because the one can become the other.
-            if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words.h_6()) }
+            if done.open.is_some() { place.flex().child(unfolds(row, done, view, label.to_string()).child(words)) } else { place.child(words.h_6()) }
         }
         What::Todos(list) => place.py(theme::TIGHT).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx)),
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
@@ -75,52 +63,79 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
             let text = text_of(row, view, cx);
             place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).line_height(relative(theme::READING_LINES)).child(text))
         }
-        What::Step(step) => {
-            // They stay until the whole is there.
-            let came = next.filter(|_| done.open == Some(true)).and_then(|next| next.done.as_ref()).and_then(|done| if let What::Printed { about, .. } = &done.what { Some(about) } else { None });
-            let to = step.to.as_ref().map(|to| {
-                let (session, title) = talk::other(&view.read(cx).shared.sessions.borrow(), to, came.and_then(|about| about.as_deref()));
-                let title = SharedString::from(title);
-                (to_session(session, title.clone(), view, cx), title)
-            });
-            let (to, to_title) = to.unzip();
-            let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
-            let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(mono.clone()).text_size(theme::SMALL));
-            // A long folder is cut before the name of the file, and a long message before the hash of the commit.
-            let file = matches!(step.kind, Kind::Read | Kind::Changed) && !step.rest.is_empty();
-            let text = text.when(file, |d| d.flex_none().max_w(theme::STEP_NAME));
-            let words = h_flex()
-                .min_w_0()
-                .gap(theme::CLOSE)
-                .text_size(theme::BODY)
-                .text_color(quiet)
-                .child(if step.runs { icons::runs(cx).into_any_element() } else { icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element() })
-                .child(div().flex_none().text_color(color).child(step.verb.clone()))
-                .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
-                .children(to)
-                .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
-                .children(chevron);
-            let label = [&step.verb, &step.text, &to_title.unwrap_or_default(), &step.rest].map(|part| part.as_str()).into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
-            let words = match &step.file {
-                _ if done.open.is_some() => button(label).child(words).into_any_element(),
-                Some(path) if step.kind == Kind::Read => {
-                    let named = div().id("read").min_w_0().child(button(format!("Show {}", step.text)).child(words));
-                    leads(&view.read(cx).rich.files, path.clone(), None, named).into_any_element()
-                }
-                Some(path) => {
-                    let (view, path) = (view.clone(), path.clone());
-                    let show = move |_: &ClickEvent, _: &mut Window, cx: &mut App| view.update(cx, |_, cx| cx.emit(OpenFile(path.clone())));
-                    button(format!("Show the changes of {}", step.text)).child(words).on_click(show).into_any_element()
-                }
-                None => words.into_any_element(),
-            };
-            let took = div().flex_none().text_size(theme::SMALL).child(step.took.clone());
-            let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(words)).child(took);
-            let lines = (!step.last.is_empty() && came.is_none()).then(|| block().ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
-            place.child(line).children(lines)
-        }
+        What::Step(step) => self::step(place, step, rows, ix, done, view, cx),
     };
     div().w_full().flex().justify_center().child(place).into_any_element()
+}
+
+fn chevron(done: &Done) -> Option<Icon> {
+    done.open.map(|open| Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none())
+}
+
+/// The button of a row, which shows what is below it when there is something.
+fn unfolds(row: &Row, done: &Done, view: &Entity<Transcript>, label: String) -> Button {
+    let (key, n) = (row.key, done.n);
+    let button = Button::new(ElementId::from(format!("done-{key}-{n}"))).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
+    let view = view.clone();
+    button.accessibility_label(label).when_some(done.open, |b, open| {
+        b.aria_expanded(open).on_click(move |_, _, cx| view.update(cx, |this, cx| this.unfold(key, n, cx)))
+    })
+}
+
+/// What a program said, on a ground of its own.
+fn block(cx: &App) -> Div {
+    let theme = cx.theme();
+    div().mb(theme::CLOSE).px(theme::NEAR).py(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(theme.muted)
+        .font_family(theme.mono_font_family.clone()).text_size(theme::SMALL).line_height(theme::CODE_LINE)
+}
+
+/// One thing the agent did.
+fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> Div {
+    let row = &rows[ix];
+    let next = rows.get(ix + 1);
+    let quiet = cx.theme().muted_foreground;
+    // They stay until the whole is there.
+    let came = next.filter(|_| done.open == Some(true)).and_then(|next| next.done.as_ref()).and_then(|done| if let What::Printed { about, .. } = &done.what { Some(about) } else { None });
+    let to = step.to.as_ref().map(|to| {
+        let (session, title) = talk::other(&view.read(cx).shared.sessions.borrow(), to, came.and_then(|about| about.as_deref()));
+        let title = SharedString::from(title);
+        (to_session(session, title.clone(), view, cx), title)
+    });
+    let (to, to_title) = to.unzip();
+    let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
+    let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(cx.theme().mono_font_family.clone()).text_size(theme::SMALL));
+    // A long folder is cut before the name of the file, and a long message before the hash of the commit.
+    let file = matches!(step.kind, Kind::Read | Kind::Changed) && !step.rest.is_empty();
+    let text = text.when(file, |d| d.flex_none().max_w(theme::STEP_NAME));
+    let words = h_flex()
+        .min_w_0()
+        .gap(theme::CLOSE)
+        .text_size(theme::BODY)
+        .text_color(quiet)
+        .child(if step.runs { icons::runs(cx).into_any_element() } else { icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element() })
+        .child(div().flex_none().text_color(color).child(step.verb.clone()))
+        .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
+        .children(to)
+        .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
+        .children(chevron(done));
+    let label = [&step.verb, &step.text, &to_title.unwrap_or_default(), &step.rest].map(|part| part.as_str()).into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    let words = match &step.file {
+        _ if done.open.is_some() => unfolds(row, done, view, label).child(words).into_any_element(),
+        Some(path) if step.kind == Kind::Read => {
+            let named = div().id("read").min_w_0().child(unfolds(row, done, view, format!("Show {}", step.text)).child(words));
+            leads(&view.read(cx).rich.files, path.clone(), None, named).into_any_element()
+        }
+        Some(path) => {
+            let (from, path) = (view.clone(), path.clone());
+            let show = move |_: &ClickEvent, _: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(OpenFile(path.clone())));
+            unfolds(row, done, view, format!("Show the changes of {}", step.text)).child(words).on_click(show).into_any_element()
+        }
+        None => words.into_any_element(),
+    };
+    let took = div().flex_none().text_size(theme::SMALL).child(step.took.clone());
+    let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(words)).child(took);
+    let lines = (!step.last.is_empty() && came.is_none()).then(|| block(cx).ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
+    place.child(line).children(lines)
 }
 
 fn icon(step: &Shown) -> Icon {
