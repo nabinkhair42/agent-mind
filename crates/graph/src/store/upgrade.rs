@@ -80,6 +80,10 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('relocated', '1')", [])? > 0 {
         reread_moved(&tx)?;
     }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('letters', '1')", [])? > 0 {
+        // What another session of Claude Code wrote to one was left out.
+        tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
+    }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     upgrade_follow_ups(&tx)?;
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");

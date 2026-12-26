@@ -22,7 +22,8 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
     let open = view.read(cx).unfolded.contains(&rows[ix].key);
     let (name, title) = match &told.by {
         Some(by) => {
-            let session = talk::find(&view.read(cx).shared.sessions.borrow(), by);
+            let sessions = view.read(cx).shared.sessions.borrow();
+            let session = if by.is_empty() { talk::named(&sessions, &told.title) } else { talk::find(&sessions, by) };
             let title = session.as_ref().map_or(told.title.clone(), |session| session.title.clone().into());
             (to_session(session, title.clone(), view, cx), title)
         }
@@ -59,8 +60,9 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .child(div().flex().flex_1().min_w_0().child(button))
         .child(time);
     let whole = open.then(|| {
-        let text = div().px(theme::APART).py(theme::NEAR).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted);
-        text.text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text_of(row, view, cx))
+        // Below the name, and quiet, because no person wrote it.
+        let text = div().pl(theme::SMALL_ICON + theme::CLOSE).text_size(theme::BODY).opacity(0.65);
+        text.line_height(relative(theme::READING_LINES)).child(text_of(row, view, cx))
     });
     let below = rows.get(ix + 1).map_or(px(0.), |next| between(true, next.asks()));
     let said = v_flex().id("said").test_support().role(Role::Group).aria_label(format!("{title}, {}", row.time));

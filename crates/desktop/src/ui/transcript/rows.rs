@@ -55,7 +55,7 @@ pub struct Row {
 #[derive(Clone, PartialEq)]
 pub struct Told {
     pub(super) title: SharedString,
-    /// The id of that session, when its agent told it.
+    /// The id of that session, when its agent told it. Empty when only the name is known.
     pub(super) by: Option<String>,
     /// How the message begins.
     pub(super) words: SharedString,
@@ -198,6 +198,7 @@ pub(super) fn rows(page: Page) -> Rows {
         let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
         let told = sent.and_then(|(name, words)| {
             let (title, by) = teller(name)?;
+            let words = words.replace("**", "").replace('`', "");
             let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
             Some(Told {
                 title: shown_path(&hide(title)).into(),
@@ -328,13 +329,15 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
         }
         Err(why) => return What::Note(why.into()),
     };
+    let talk = talk(Kind::Ran, &output.asked);
     let quiet = match &output.text {
         None => "The agent's transcript does not say what came back.".into(),
+        Some(text) if text.is_empty() && matches!(&talk, Some(talk) if talk.verb == Verb::Tell) => String::new(),
         Some(text) if text.is_empty() => "Nothing came back.".into(),
         Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
         Some(_) => String::new(),
     };
-    let (talk, text) = (talk(Kind::Ran, &output.asked), output.text.unwrap_or_default());
+    let text = output.text.unwrap_or_default();
     // The tool of our MCP server has no command.
     let said = talk.is_some() || text.starts_with(QUOTES);
     let (about, text) = if said { unquoted(&text) } else { (None, text) };

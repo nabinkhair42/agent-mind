@@ -1,7 +1,7 @@
 //! What the rows of each agent's transcript tell.
 
 use super::{Did, Permission};
-use crate::ingest::{Agent, Event, claude_running, copilot_helper, said, texts};
+use crate::ingest::{Agent, Event, claude_running, copilot_helper, letter, said, texts};
 use crate::pictures;
 use crate::steps::{self, Kind, thought, thought_id, tool};
 use serde_json::Value;
@@ -58,6 +58,9 @@ pub fn told(agent: Agent, row: &Value, helper: bool) -> Vec<Did> {
 
 fn claude(row: &Value, helper: bool) -> Vec<Did> {
     let mut out = Vec::new();
+    if row["isSidechain"] != true && !helper && letter(row).is_some() {
+        return vec![Did::Began];
+    }
     if (row["isSidechain"] == true && !helper) || row["isMeta"] == true || row["isCompactSummary"] == true {
         return out;
     }

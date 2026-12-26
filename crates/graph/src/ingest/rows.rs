@@ -9,6 +9,7 @@ use crate::models::Choice;
 use crate::secrets::clean;
 use crate::steps::thought;
 use crate::store::clean_body;
+use crate::team::signed;
 use crate::turns::{Rights, Why};
 use crate::{cursor, grok, kiro, pictures};
 pub(in crate::ingest) use codex::{codex_events, codex_turns, imported};
@@ -108,6 +109,7 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         // Written while the agent was busy.
         Some("attachment") => {
             let queued = &row["attachment"];
+            out.extend(letter(queued).filter(|_| !pass.subagent));
             let prompt = queued["type"] == "queued_command" && queued["commandMode"] != "task-notification";
             if prompt && (human(queued) || pass.subagent) && queued["isMeta"] != true {
                 out.extend(texts(&queued["prompt"]).filter_map(|text| said("user", unframed(text), true)));
@@ -115,6 +117,9 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             }
         }
         Some(who @ ("user" | "assistant")) => {
+            if row["isSidechain"] != true && !pass.subagent {
+                out.extend(letter(row));
+            }
             if row["isMeta"] == true
                 || row["isCompactSummary"] == true
                 || (row["isSidechain"] == true && !pass.subagent)
@@ -400,6 +405,21 @@ pub(crate) fn said(who: &'static str, text: &str, typed: bool) -> Option<Event> 
             || (text.starts_with('<') && !typed));
     let copied = text.starts_with("[external_agent_") || text.starts_with("[external unsupported ");
     (!text.is_empty() && !injected && !copied).then(|| Event::Said(who, text.to_string()))
+}
+
+/// What another Claude Code session wrote to this one with `SendMessage`, signed as AgentMind signs such a text. Claude Code
+/// says only the name of that session, so its id stays empty. A report of a sub-agent is on the page of that one.
+pub(crate) fn letter(row: &Value) -> Option<Event> {
+    let from = &row["origin"];
+    if from["kind"] != "peer" || !from["senderTaskId"].is_null() {
+        return None;
+    }
+    let text = from["body"].as_str()?;
+    // Below it Claude Code can tell the agent how far to trust it.
+    let text = text.split_once("<artifact-content-authored-by-others").map_or(text, |(text, _)| text).trim();
+    let name = from["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("another session");
+    let signed = signed("Follow-up", &format!("{name} (session:)"), text).filter(|_| !text.is_empty())?;
+    Some(Event::Said("user", signed))
 }
 
 /// Without what Claude Code writes around a follow-up of a teammate, which comes as the message of a mod.

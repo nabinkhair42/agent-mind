@@ -9,7 +9,7 @@ use super::{
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::{Store, TELL};
-use agentmind::team::{BELOW, NOT_TYPED, Peer};
+use agentmind::team::{self, NOT_TYPED, Peer};
 use agentmind::turns::Why;
 use agentmind::usage;
 use agentmind::{models, turns};
@@ -255,14 +255,9 @@ const EARLIER_TRIES: &str = "WITH RECURSIVE tries(id) AS (SELECT ?1 UNION SELECT
   DELETE FROM follow_up WHERE id IN tries AND status LIKE 'failed%'";
 
 pub(super) fn signed(what: &str, name: &str, text: &str) -> Res<String> {
-    // Room for the title of a session, its id and the name of its computer.
-    let name: String = name.chars().filter(|c| !c.is_control()).take(300).collect();
-    let name = name.replace(['"', '“', '”', '„', '‟', '«', '»', '＂', '〝', '〞'], "'");
-    if name.trim().is_empty() {
-        return Err("This does not say who sent it.".into());
-    }
+    let signed = team::signed(what, name, text).ok_or("This does not say who sent it.")?;
     check(text)?;
-    Ok(format!("{NOT_TYPED}{what} from \"{}{BELOW}{text}", name.trim()))
+    Ok(signed)
 }
 
 pub(super) fn insert(

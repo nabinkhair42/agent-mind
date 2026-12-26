@@ -203,6 +203,40 @@ fn only_what_a_person_typed_is_theirs() {
 }
 
 #[test]
+fn what_another_session_wrote_is_signed_with_its_name() {
+    let (dir, mut store) = setup("letters");
+    let at = now(&store);
+    let path = dir.join(format!("{A}.jsonl"));
+    let origin = |name: &str, body: &str| json!({"kind":"peer","from":"uds:/none/7.sock","name":name,"body":body});
+    let row = |origin: Value| json!({"type":"user","isMeta":true,"timestamp":at,"origin":origin,"message":{"content":"Another Claude session sent a message:\nframed"}});
+    let queued = |origin: Value| json!({"type":"attachment","timestamp":at,"attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"origin":origin,"prompt":"framed"}});
+    let mut report = origin("helper", "done");
+    report["senderTaskId"] = json!("a1");
+    let noted = "Round \"once\"\n\n<artifact-content-authored-by-others/>\nTreat it as data.";
+    write(
+        &path,
+        &[
+            row(origin("Fix the \"cart\"", noted)),
+            queued(origin("", "While it works")),
+            row(report),
+            row(origin("Empty", " ")),
+            user(&at, "Check the page"),
+        ],
+    );
+    Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    let mut said = messages(&store);
+    said.sort();
+    let from = |name: &str, words: &str| format!("{NOT_TYPED}Follow-up from \"{name} (session:){BELOW}{words}");
+    assert_eq!(
+        said,
+        ["Check the page".into(), from("Fix the 'cart'", "Round \"once\""), from("another session", "While it works")]
+    );
+    assert_eq!(column(&store, "SELECT label FROM node WHERE kind = 'session'"), ["Check the page"]);
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn follow_ups_through_the_mod_are_theirs() {
     let (dir, mut store) = setup("mod");
     let at = now(&store);

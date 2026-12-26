@@ -6,6 +6,9 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
+/// How a message to another session begins, whatever tool sent it.
+pub(super) const TELLS: &str = "agentmind tell ";
+
 /// What an agent does with one of its tools, and with what: a command, a file as the agent names it, the words
 /// it looks for, or the task of an agent it starts. The files of a patch are joined with ", ". Clean it first
 /// and put it on one line after that: the filter finds the middle of a key only on lines of its own.
@@ -70,6 +73,20 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
                 .map(|skill| format!("the skill {skill}"))
                 .unwrap_or_default(),
         ),
+        // Claude Code writes to its other sessions, and to its sub-agents, whose ids look like `a3f0…`. Codex has a tool of
+        // this name too, only for sub-agents and without `to`.
+        "sendmessage" if fields["to"].is_string() => {
+            static HELPER: LazyLock<Regex> = LazyLock::new(|| Regex::new("^a[0-9a-f]{12,}$").expect("a valid pattern"));
+            let (to, says) = (field(&["to"]), field(&["message"]));
+            // Two with the same name are told apart by a sign: `Cart [k3]`.
+            let to = to.strip_suffix(']').and_then(|to| to.rsplit_once(" [")).map_or(to.as_str(), |(name, _)| name);
+            if HELPER.is_match(to) {
+                (Kind::Asked, field(&["summary", "message"]))
+            } else {
+                // It reads like the command that does the same.
+                (Kind::Used, format!("{TELLS}'{}' '{}'", to.replace('\'', "’"), says.replace('\'', "’")))
+            }
+        }
         // Our own, by whatever name an agent knows our server. It reads like the command that does the same.
         name if name.contains("agentmind") && name.ends_with("findsession") => {
             (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'")))

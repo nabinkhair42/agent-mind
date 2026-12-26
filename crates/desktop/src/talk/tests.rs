@@ -134,6 +134,7 @@ fn a_message_of_an_agent_is_told_from_one_of_a_person() {
         teller("an agent session in shop on Ana's Mac, tell:3"),
         Some(("an agent session in shop on Ana's Mac", None))
     );
+    assert_eq!(teller("Cart (session:)"), Some(("Cart", Some(""))), "Claude Code says only the name");
     assert_eq!(teller("Ana's Mac"), None);
     assert!(is("session:a-1", "a-1") && is("session:@2/a-1", "session:a-1") && is("session:a-1", "session:@7/a-1"));
     assert!(!is("session:@2/a-1", "session:1") && !is("session:a", ""));

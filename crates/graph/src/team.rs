@@ -49,6 +49,14 @@ pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
     (!name.contains('\n')).then_some((name, words.strip_suffix(BY_AGENT).unwrap_or(words)))
 }
 
+/// A text with the name of its sender above it, as `sent_by` reads it. None without a name.
+pub fn signed(what: &str, name: &str, text: &str) -> Option<String> {
+    // Room for the title of a session, its id and the name of its computer.
+    let name: String = name.chars().filter(|c| !c.is_control()).take(300).collect();
+    let name = name.replace(['"', '“', '”', '„', '‟', '«', '»', '＂', '〝', '〞'], "'");
+    (!name.trim().is_empty()).then(|| format!("{NOT_TYPED}{what} from \"{}{BELOW}{text}", name.trim()))
+}
+
 pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     let ours: fn(&str) -> String = |id| {
         format!(

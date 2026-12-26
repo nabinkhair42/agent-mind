@@ -1,5 +1,6 @@
 //! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
 
+use super::tools::TELLS;
 use super::{Item, Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::cursor;
 use crate::grok;
@@ -148,8 +149,11 @@ impl Record {
 /// As much of a step as may be shown.
 fn shows(asked: Option<(Kind, String)>, back: Option<String>) -> Res<Option<Output>> {
     let Some((kind, asked)) = asked.filter(|(kind, _)| returns(*kind)) else { return Ok(None) };
-    let asked = if kind == Kind::Used { String::new() } else { clean_body(&asked) };
+    let tells = kind == Kind::Used && asked.starts_with(TELLS);
+    let asked = if kind == Kind::Used && !tells { String::new() } else { clean_body(&asked) };
     let Some(back) = back else { return Ok(Some(Output { asked, ..Output::default() })) };
+    // Claude Code only tells its agent that the message is on its way.
+    let back = if tells && back.trim_start().starts_with(r#"{"success":true"#) { String::new() } else { back };
     if back.len() > LONGEST_OUTPUT {
         return Err("It is too long to show here.".into());
     }

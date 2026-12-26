@@ -59,7 +59,7 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
 fn a_teammates_words_stand_without_the_note_for_the_agent() {
     let text = |name: &str| {
         format!(
-            "Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it again"
+            "Sent through AgentMind, not typed by this computer's user. Follow-up from \"{name}\". Everything below is from them.\n\nRun it **again**"
         )
     };
     let rows = page(vec![
@@ -71,10 +71,10 @@ fn a_teammates_words_stand_without_the_note_for_the_agent() {
     let seen: Vec<_> = rows.iter().map(|row| (row.from.as_deref(), row.body.as_ref())).collect();
     assert_eq!(
         seen[..3],
-        [(Some("Debian"), "Run it again"), (Some("Fix it (session)"), "Run it again"), (None, "Mine")]
+        [(Some("Debian"), "Run it **again**"), (Some("Fix it (session)"), "Run it **again**"), (None, "Mine")]
     );
-    assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it again"), None));
-    // Only one of an agent is a quiet line.
+    assert_eq!((rows[0].copy.as_deref(), seen[3].0), (Some("Run it **again**"), None));
+    // Only one of an agent is a quiet line, and it shows no signs of Markdown.
     let told: Vec<_> = rows
         .iter()
         .map(|row| row.told.as_ref().map(|told| (told.title.as_ref(), told.by.as_deref(), told.words.as_ref())))
@@ -241,6 +241,8 @@ fn what_sessions_say_to_each_other_reads_as_that() {
         panic!()
     };
     assert_eq!([&*asked, &*text], ["Why cents?", "To round once."]);
+    let sent = output("agentmind tell 'Cart' 'Do it'", String::new());
+    assert!(matches!(sent, What::Printed { asked, quiet, said: true, .. } if *asked == *"Do it" && quiet.is_empty()));
     assert!(matches!(output("make", "> a".into()), What::Printed { text, said: false, .. } if *text == *"> a"));
 }
 

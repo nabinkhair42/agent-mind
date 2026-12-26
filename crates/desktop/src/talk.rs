@@ -186,7 +186,7 @@ pub fn printed(text: &str) -> (Option<String>, String) {
 }
 
 /// The title and the id of the agent session that wrote a message, from the name above it. None when a person did. An agent
-/// that does not say which session it is has no id.
+/// that does not say which session it is has no id, and an empty one when its name can lead to it.
 pub fn teller(name: &str) -> Option<(&str, Option<&str>)> {
     // The number of the work is only for that agent.
     let name =
@@ -214,7 +214,7 @@ pub fn find(sessions: &[Arc<Session>], id: &str) -> Option<Arc<Session>> {
 /// A session by a name that an agent used, as the command knows it too: by all of its title, or by the beginning of a part of
 /// it, when only one fits. Runs while the window draws, so it makes nothing new for each title.
 /// shortcut: earlier names of a session are not known here, so such a line leads there only once it is open.
-fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
+pub fn named(sessions: &[Arc<Session>], name: &str) -> Option<Arc<Session>> {
     fn words(text: &str) -> impl Iterator<Item = &str> {
         text.split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty() && !FILLERS.iter().any(|filler| word.eq_ignore_ascii_case(filler)))

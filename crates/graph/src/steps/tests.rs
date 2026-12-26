@@ -164,6 +164,15 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
         known("mcp__agentmind__read_session", json!({"session":"sign in","limit":10})),
         r#"Used agentmind read "sign in""#
     );
+    assert_eq!(
+        known("SendMessage", json!({"to":"Fix the cart [k3]","message":"it's `cents`\nnow","summary":"Cents"})),
+        "Used agentmind tell 'Fix the cart' 'it’s `cents`\nnow'"
+    );
+    assert_eq!(
+        known("SendMessage", json!({"to":"a0123456789abcdef","message":"long","summary":"Check the rest"})),
+        "Asked Check the rest"
+    );
+    assert_eq!(known("send_message", json!({"target":"a","message":"b"})), "Used send_message");
     // Its input is not written yet.
     assert_eq!((known("Bash", Value::Null), known("Read", json!({}))), ("Ran ".into(), "Read ".into()));
     assert_eq!(
