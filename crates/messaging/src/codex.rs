@@ -2,6 +2,7 @@
 
 mod commands;
 mod server;
+mod told;
 
 pub use commands::commands;
 use server::switch;
