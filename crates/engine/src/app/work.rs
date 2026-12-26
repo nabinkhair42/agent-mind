@@ -1,5 +1,6 @@
 //! The files that a session changed, and their lines.
 
+use super::wrote::wrote;
 use super::{App, Compare, Diff, FileChange, Reply, hide, text};
 use crate::graph;
 use agentmind::ingest::main_of_removed;
@@ -7,13 +8,20 @@ use agentmind::store::{Store, held};
 use agentmind_changes as changes;
 use agentmind_sync::Changed;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 impl App {
     pub fn changed_files(&self, session: &str, compare: &Compare) -> Reply<Vec<FileChange>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => self.team.ask(&computer, async |team| team.changed_files(&computer, &there, compare.clone()).await),
-            None => Ok(changed_files(&self.graph()?.main, session, compare)?.files),
+            None => {
+                let found = changed_files(&self.graph()?.main, session, compare)?;
+                if *compare == Compare::Session {
+                    // The transcript is not read once more for the diffs.
+                    *held(&self.known) = matches!(found.scope, Compare::Known(_)).then(|| (session.into(), found.scope));
+                }
+                Ok(found.files)
+            }
         }
     }
 
@@ -36,7 +44,8 @@ impl App {
                 diffs.into_iter().map(|diff| diff.map_err(text)).collect()
             }
             None => {
-                let (folder, compare) = compared(&self.graph()?.main, session, compare)?;
+                let known = held(&self.known).as_ref().filter(|(of, _)| of == session && *compare == Compare::Session).map(|(_, known)| known.clone());
+                let (folder, compare) = known.map_or_else(|| compared(&self.graph()?.main, session, compare), |known| Ok((PathBuf::new(), known)))?;
                 changes::diffs(&folder, &compare, files).map_err(text)?
             }
         };
@@ -89,7 +98,20 @@ fn elsewhere_committed(store: &Mutex<Store>, session: &str, compare: &Compare, f
     Ok((main, scope.ok_or(GONE)?))
 }
 
+/// What git finds, or else what the transcript tells: when the folder is gone, is no repository, or when others committed
+/// the work, so that nothing in it is this session's own any more.
 pub(crate) fn changed_files(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
+    let found = in_git(store, session, compare);
+    if *compare != Compare::Session || found.as_ref().is_ok_and(|found| !found.files.is_empty()) {
+        return found;
+    }
+    match wrote(store, session) {
+        Ok((files, diffs)) if !files.is_empty() => Ok(Changed { folder: PathBuf::new(), scope: Compare::Known(Arc::new(diffs)), files }),
+        _ => found,
+    }
+}
+
+pub(super) fn in_git(store: &Mutex<Store>, session: &str, compare: &Compare) -> Reply<Changed> {
     let (folder, scope) = compared(store, session, compare)?;
     let mut files = changes::changed_files(&folder, &scope).map_err(text)?;
     if *compare == Compare::Session {

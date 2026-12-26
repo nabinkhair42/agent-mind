@@ -38,6 +38,9 @@ pub use window_buttons::{WINDOW_BUTTON, window_button, window_buttons};
 /// "2 min" on a card must not stay "2 min".
 const CLOCK: Duration = Duration::from_secs(30);
 
+/// One step of an agent is told more than once: when it was read, and when the graph changed. All are one reading.
+const TOLD: Duration = Duration::from_millis(50);
+
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
 
@@ -124,6 +127,8 @@ impl Shell {
                     cx.background_executor().timer(FILLS).await;
                 } else {
                     let _ = changes.recv().await;
+                    cx.background_executor().timer(TOLD).await;
+                    let _ = changes.try_recv();
                 }
             }
         });
@@ -599,6 +604,7 @@ impl Render for Shell {
                 d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
+            .child(super::picture::place(cx))
             .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
     }
 }

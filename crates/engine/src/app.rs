@@ -8,6 +8,7 @@ mod queue;
 mod subscriptions;
 mod talk;
 mod work;
+mod wrote;
 
 use devices::too_old;
 pub use subscriptions::{Allowance, Span};
@@ -47,7 +48,7 @@ pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -61,8 +62,10 @@ pub struct App {
     /// What teammates' computers told about their messages, by the key here, and whether that is all there will be. It is
     /// in memory only.
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
-    /// The pictures of teammates' messages that were looked at last, by the key here. Also in memory only.
-    shown: Mutex<Vec<(i64, Vec<Picture>)>>,
+    /// The pictures of teammates' messages that were looked at last, by their ids. Also in memory only.
+    shown: Mutex<Vec<(String, Vec<Picture>)>>,
+    /// The changes that its transcript told of the session that was last looked at.
+    known: Mutex<Option<(String, Compare)>>,
     /// By the computer and the agent, the modes for a new task of an agent that has to be asked for them.
     task_modes: Mutex<HashMap<(String, &'static str), Vec<Mode>>>,
     /// The system frees it when the program ends, also after a crash.
@@ -224,7 +227,7 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), task_modes: Mutex::default(), _lock: lock }
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), known: Mutex::default(), task_modes: Mutex::default(), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -278,6 +281,8 @@ impl App {
         let rights = turns::rights(&store.conn).map_err(text)?;
         let paused = self.agents.paused(&store, &live).map_err(text)?;
         let (removed, mut last_open) = (store.removed().map_err(text)?, HashMap::new());
+        // Many sessions share a few folders.
+        let mut there: HashMap<PathBuf, bool> = HashMap::new();
         for session in &mut sessions {
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
@@ -325,7 +330,7 @@ impl App {
                     session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
                 } else {
                     match self.agents.goes_on(agent) {
-                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !folder.is_dir()) => {
+                        Ok(true) if session.folder.as_ref().is_some_and(|folder| !*there.entry(folder.clone()).or_insert_with(|| folder.is_dir())) => {
                             session.blocked = Some(Blocked::FolderGone.to_string());
                         }
                         Ok(true) if agent == Agent::Claude && !messaging::has_transcript(&store, id).map_err(text)? => {
@@ -410,7 +415,12 @@ impl App {
 
     /// How much a session changed. None when its folder has nothing to compare.
     pub fn size(&self, session: &str) -> Option<Size> {
-        let files = self.changed_files(session, &Compare::Session).ok().filter(|f| !f.is_empty())?;
+        let files = match self.elsewhere(session).ok()? {
+            Some(_) => self.changed_files(session, &Compare::Session).ok(),
+            // Not from its transcript: a board asks this for many sessions.
+            None => work::in_git(&self.graph().ok()?.main, session, &Compare::Session).ok().map(|found| found.files),
+        };
+        let files = files.filter(|files| !files.is_empty())?;
         let sum = |count: fn(&FileChange) -> u32| files.iter().map(|f| count(f) as usize).sum();
         Some(Size { files: files.len(), added: sum(|f| f.added), removed: sum(|f| f.removed) })
     }
@@ -455,7 +465,7 @@ impl App {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
                 self.takes_files(&computer)?;
-                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable)
+                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable).map_err(|why| self.only_mine(&computer, why))
             }
             None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
         }
@@ -465,14 +475,23 @@ impl App {
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
+        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await).map_err(|why| self.only_mine(&computer, why))
     }
 
     /// A file below the folder of a session on another computer. `known` is the stamp of what is here already.
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.takes_files(&computer)?;
-        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
+        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await).map_err(|why| self.only_mine(&computer, why))
+    }
+
+    /// A teammate's device gives only what a session changed. The words say what a person can do when it is their own.
+    fn only_mine(&self, computer: &str, why: String) -> String {
+        if !why.contains(sync::ONLY_MINE) {
+            return why;
+        }
+        let name = self.team.near().into_iter().find(|near| near.peer.id == computer).map_or("this".into(), |near| near.peer.name);
+        format!("Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices.")
     }
 
     /// Refuses at once what an older AgentMind on a teammate's computer does not know, and would only hang up on.

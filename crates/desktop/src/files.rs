@@ -1,7 +1,7 @@
-//! The files that an agent names in its text. A text is not to be trusted, so a path counts only below the session's folder.
+//! The files that an agent names in its text. A text is not to be trusted, so `agentmind_engine::files` says which of them open.
 
 use crate::app::{self, App, Diff, What};
-use crate::pictures;
+use crate::pictures::{self, Sent};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::files::{stamp, text};
 use gpui_kit::RenderImage;
@@ -41,7 +41,7 @@ impl Named {
 /// None for what is no file by its name, such as a branch, a commit or a piece of code. It says nothing about whether the
 /// file exists, so the look of a text never changes.
 pub fn named(text: &str) -> Option<Named> {
-    let text = text.strip_prefix("file://").unwrap_or(text);
+    let text = without_scheme(text);
     let (path, line) = without_line(text);
     let odd = |c: char| c.is_control() || " <>|*?\"'`$={},;".contains(c);
     if path.contains(odd) || path.contains("://") || path.starts_with("//") || path.starts_with("\\\\") {
@@ -56,10 +56,26 @@ pub fn named(text: &str) -> Option<Named> {
 
 /// The address of a Markdown link or picture, in which other signs are written as `%20`.
 pub fn linked(url: &str) -> Option<Named> {
-    let mut named = named(&url.replace("%20", "_").replace(' ', "_"))?;
-    let (path, _) = without_line(url.strip_prefix("file://").unwrap_or(url));
-    named.path = path.replace("%20", " ");
-    Some(named)
+    let (path, line) = without_line(without_scheme(url));
+    let path = decoded(path);
+    let named = named(&path.replace(|c: char| c == ' ' || "'$={},;".contains(c), "_"))?;
+    Some(Named { path, line, ..named })
+}
+
+/// `file:///C:/a.rs` begins with the drive after one more slash.
+fn without_scheme(text: &str) -> &str {
+    let path = text.strip_prefix("file://").unwrap_or(text);
+    path.strip_prefix('/').filter(|path| path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1) == Some(&b':')).unwrap_or(path)
+}
+
+fn decoded(text: &str) -> String {
+    let (mut bytes, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
+    while let Some((first, more)) = rest.split_first() {
+        let sign = (*first == b'%').then(|| u8::from_str_radix(std::str::from_utf8(more.get(..2)?).ok()?, 16).ok()).flatten();
+        bytes.push(sign.unwrap_or(*first));
+        rest = if sign.is_some() { &more[2..] } else { more };
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| text.into())
 }
 
 /// `a.rs:42`, `a.rs:42:7`, `a.rs:42-50` and `a.rs#L42`.
@@ -166,14 +182,19 @@ impl Root {
     }
 
     /// A picture that a text in the file `from` names.
-    pub fn picture(&self, from: &str, path: &str) -> Option<Arc<RenderImage>> {
-        let path = self.find(from, path).ok()??;
+    pub fn picture(&self, from: &str, path: &str) -> Result<Sent, String> {
+        const NONE: &str = "It is not there.";
+        let path = self.find(from, path)?.ok_or(NONE)?;
         match self {
-            Self::Here(folder) => pictures::read(&find(folder, &path)?, LONGEST),
-            Self::There(..) => match self.read(&path, None)?.1 {
-                Shown::Picture(picture) => Some(picture),
-                _ => None,
-            },
+            Self::Here(folder) => Ok(Sent::File(find(folder, &path).ok_or(NONE)?)),
+            Self::There(app, session) => {
+                let file = app.open_file(session, &path, None)?;
+                match file.what {
+                    What::Picture => Ok(Sent::Bytes(file.bytes)),
+                    What::Nothing(why) => Err(why),
+                    _ => Ok(Sent::Gone),
+                }
+            }
         }
     }
 }
@@ -189,7 +210,12 @@ pub fn among<'a>(changed: &'a [String], folder: Option<&Path>, path: &str) -> Op
     let path = folder.and_then(|folder| Path::new(path).strip_prefix(folder).ok()).map_or(path.into(), |inner| inner.to_string_lossy());
     let path = path.replace('\\', "/");
     let path = path.trim_start_matches("./");
-    let same = |file: &&String| file.replace('\\', "/").strip_suffix(path).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
+    let ends = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with('/'));
+    // The folder of another device is not known, so there a whole path ends with that of the file.
+    if folder.is_none() && (path.starts_with('/') || path.contains(':')) {
+        return changed.iter().filter(|file| ends(path, &file.replace('\\', "/"))).max_by_key(|file| file.len());
+    }
+    let same = |file: &&String| ends(&file.replace('\\', "/"), path);
     let mut found = changed.iter().filter(same);
     let first = found.next()?;
     let whole = changed.iter().find(|file| file.replace('\\', "/") == path);
@@ -236,6 +262,9 @@ mod tests {
         let spaced = linked("My%20shop/cart.rs#L4").unwrap();
         assert_eq!((spaced.parts(), spaced.line), (("My shop/", "cart.rs"), Some(4)));
         assert_eq!(linked("https://a.example/a.png"), None);
+        let linked = |url: &str| linked(url).map(|n| (n.path, n.line));
+        assert_eq!(linked("file:///C:/My%20shop/k%C3%A4se.rs#L4"), file("C:/My shop/käse.rs", Some(4)));
+        assert_eq!([linked("/C:/shop/cart.rs:7"), linked("file:///work/a%2Cb.png"), linked("100%.rs")], [file("C:/shop/cart.rs", Some(7)), file("/work/a,b.png", None), file("100%.rs", None)]);
     }
 
     #[test]
@@ -261,11 +290,12 @@ mod tests {
         assert_eq!(text("logo.svg"), "--- a/logo.svg\n+++ b/logo.svg\n@@ -1,1 +1,1 @@\n <svg/>\n");
         assert_eq!([text("logo.png"), text("a.bin"), text("bad.png")], ["40 wide", "This file is binary.", "This file is binary."]);
         assert_eq!([text("none.txt"), text("large.txt")], ["This file is empty.", "This file is too large to show."]);
-        assert_eq!([text("gone.rs"), text("../out.rs"), text("docs")], ["This file is no longer there.", "This file is no longer there.", "This file cannot be shown."]);
+        assert_eq!([text("gone.rs"), text("docs")], ["This file is no longer there.", "This file cannot be shown."]);
         // A document names files beside itself, or from the top.
         let named = |path: &str| find_from(&folder, "docs/guide.md", path);
         assert_eq!([named("a b.rs"), named("../a.bin"), named("a.bin")], [Some("docs/a b.rs".into()), Some("a.bin".into()), Some("a.bin".into())]);
-        assert_eq!([named("../../out.rs"), named("none.rs"), named("/a.bin")], [None, None, None]);
+        assert_eq!([named("none.rs"), named("/a.bin")], [None, None]);
+        assert!(named("../../out.rs").unwrap().ends_with("/out.rs"));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("out.rs"), folder.join("link.rs")).unwrap();
@@ -283,6 +313,8 @@ mod tests {
         assert_eq!(among("cart.rs"), None);
         assert_eq!(among("money.rs"), Some("money.rs"));
         assert_eq!(among("rt.rs"), None);
+        let there = |path: &str| super::among(&changed, None, path).map(String::as_str);
+        assert_eq!([there(r"C:\work\shop\src\cart.rs"), there("/work/shop/src/money.rs"), there("/work/shop/other.rs")], [Some("src/cart.rs"), Some("src/money.rs"), None]);
     }
 
     #[test]

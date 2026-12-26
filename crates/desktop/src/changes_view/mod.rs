@@ -80,6 +80,9 @@ pub struct Arranged {
     pub file_list: bool,
 }
 
+/// A file that was asked for has no changes, so it can only be read. With the line that was named.
+pub struct Unchanged(pub String, pub Option<u32>);
+
 /// The person wants the commits of the session instead.
 pub struct ShowCommits;
 
@@ -108,7 +111,7 @@ pub struct Changes {
     /// Why the last refresh did not work. What was read before it stays.
     failed: Option<SharedString>,
     /// A file that was asked for by name and is not in the list, or not yet.
-    wanted: Option<String>,
+    wanted: Option<(String, Option<u32>)>,
     diff: Entity<DiffState>,
     /// The next lines get their colors here, out of sight. Then the two change places.
     next_diff: Entity<DiffState>,
@@ -150,6 +153,7 @@ pub struct Changes {
 
 impl EventEmitter<Arranged> for Changes {}
 impl EventEmitter<ShowCommits> for Changes {}
+impl EventEmitter<Unchanged> for Changes {}
 
 impl Focusable for Changes {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -229,15 +233,18 @@ impl Changes {
     }
 
     /// Shows one file among what the session changed, now or once it has been read.
-    pub fn show_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.wanted = Some(path);
+    pub fn show_file(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        self.wanted = Some((path, line));
         self.choose(Compare::Session, window, cx);
         self.show_wanted(window, cx);
+        if self.wanted.is_some() && !self.reading {
+            self.read(window, cx);
+        }
         cx.notify();
     }
 
     fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.wanted.as_ref().filter(|_| !self.outdated) else { return };
+        let Some((path, _)) = self.wanted.as_ref().filter(|_| !self.outdated) else { return };
         let found = words::row_of(self.files().iter().map(|f| &f.row), path).map(|ix| self.files()[ix].diff.path().clone());
         if let Some(path) = found {
             self.wanted = None;
@@ -338,7 +345,14 @@ impl Changes {
             }
         }
         self.read_counts(cx);
+        self.unchanged(cx);
         cx.notify();
+    }
+
+    fn unchanged(&mut self, cx: &mut Context<Self>) {
+        if let Some((path, line)) = self.wanted.take() {
+            cx.emit(Unchanged(path, line));
+        }
     }
 
     /// Gives new lines their colors before they are seen.
@@ -407,6 +421,9 @@ impl Changes {
         (self.colored, self.next_task) = (None, Task::ready(()));
         (self.failed, self.outdated, self.slow, self.slow_task) = (None, false, false, Task::ready(()));
         self.show_wanted(window, cx);
+        if !self.reading {
+            self.unchanged(cx);
+        }
         cx.notify();
     }
 
@@ -548,8 +565,6 @@ impl Render for Changes {
         }
         let Some(shown) = self.content().cloned() else { return outside };
         let failed = self.failed.clone().map(|why| strip(IconName::TriangleAlert, format!("These changes may be out of date. {why}").into(), cx));
-        let gone = self.wanted.as_ref().filter(|_| !self.outdated && !self.reading);
-        let gone = gone.map(|path| strip(IconName::Info, format!("{} has no changes to show.", shown_path(path)).into(), cx));
         let body = v_flex()
             .id("changes")
             .flex_1()
@@ -572,7 +587,6 @@ impl Render for Changes {
                 }
             }))
             .children(failed)
-            .children(gone)
             .child(h_flex().items_start().flex_1().min_h_0().child(div().flex_1().min_w_0().h_full().child(self.lines(&shown, window, cx))).children(list));
         outside.child(toolbar).child(body)
     }

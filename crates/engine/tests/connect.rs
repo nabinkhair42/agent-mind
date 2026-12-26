@@ -463,7 +463,8 @@ fn files_open(root: &Path) {
     until("both are online", 20, || ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0));
 
     // A teammate gets none of them, and reads what to do.
-    let refused = |why: String| assert!(why.contains("My device"), "{why}");
+    let name = ana.app.computers()[1].name.clone();
+    let refused = |why: String| assert_eq!(why, format!("Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices."));
     refused(ana.app.session_files(&there).unwrap_err());
     refused(ana.app.find_file(&there, "", "cart.rs").unwrap_err());
     refused(ana.app.open_file(&there, "cart.rs", None).unwrap_err());
@@ -481,7 +482,12 @@ fn files_open(root: &Path) {
     let find = |from: &str, path: &str| ana.app.find_file(&there, from, path).unwrap();
     assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
     assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
-    assert_eq!([find("", "../outside.rs"), find("", &root.join("outside.rs").to_string_lossy())], [None, None]);
+    // What the conversation names outside of the project opens too, unless it can hold keys.
+    fs::write(root.join("key.pem"), "made up").unwrap();
+    let outside = find("", &root.join("outside.rs").to_string_lossy()).unwrap();
+    assert!(outside.ends_with("/outside.rs") && find("", "../outside.rs").as_ref() == Some(&outside));
+    assert_eq!(ana.app.open_file(&there, &outside, None).unwrap().what, What::Text { cut: false });
+    assert_eq!(find("", "../key.pem"), None);
 
     let file = ana.app.open_file(&there, "cart.rs", None).unwrap();
     let text = String::from_utf8(file.bytes).unwrap();
@@ -489,7 +495,7 @@ fn files_open(root: &Path) {
     assert_eq!(ana.app.open_file(&there, "cart.rs", file.stamp).unwrap().what, What::Same);
     let picture = ana.app.open_file(&there, "shop.png", None).unwrap();
     assert_eq!((picture.what, &picture.bytes[..]), (What::Picture, png));
-    assert!(matches!(ana.app.open_file(&there, "../outside.rs", None).unwrap().what, What::Nothing(_)));
+    assert!(matches!(ana.app.open_file(&there, "../key.pem", None).unwrap().what, What::Nothing(why) if why.contains("can hold keys")));
 }
 
 /// iroh first waits up to 3 seconds for an answer over UDP, which many networks do not let through, and takes a relay only

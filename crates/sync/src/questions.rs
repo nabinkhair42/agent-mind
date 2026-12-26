@@ -37,7 +37,7 @@ pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
 /// Ends the error of a request that may have arrived.
 pub const RETRY: &str = "It is safe to try again.";
-pub(crate) const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
+pub const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
 pub(crate) const MAX_REQUESTS: i64 = 1000;

@@ -3,6 +3,7 @@
 use super::{App, Reply, text};
 use crate::graph;
 use agentmind::pictures;
+use agentmind::store::held;
 use agentmind::team::from_computer;
 use agentmind_messaging as messaging;
 
@@ -25,6 +26,7 @@ impl App {
             copies.extend(pictures::copies_of(&store.conn, id).map_err(text)?);
         }
         store.delete(&ids).map_err(text)?;
+        held(&self.known).take_if(|(of, _)| sessions.contains(of));
         for id in &ids {
             let waited = messaging::forget(&store, id).map_err(text)?;
             copies.extend(waited.iter().flat_map(|said| pictures::taken(said).1).filter_map(|path| pictures::copy(&self.folders.data, &path)));

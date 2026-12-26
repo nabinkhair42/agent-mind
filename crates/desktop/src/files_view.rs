@@ -349,9 +349,9 @@ impl FilesView {
         }
     }
 
-    /// The tree stands beside the file.
+    /// The tree stands beside the file. Why there is none, the file says itself.
     fn beside(&self) -> bool {
-        self.width >= theme::WITH_FILE_LIST && self.shared.layout.get().file_list
+        !matches!(self.listed, Some(Err(_))) && self.width >= theme::WITH_FILE_LIST && self.shared.layout.get().file_list
     }
 
     fn in_place(&self) -> bool {
@@ -466,7 +466,7 @@ impl FilesView {
                 v_flex().id("reading").role(Role::Status).aria_label("Reading the files").pt(theme::BUTTON).children([0.4, 0.55, 0.35, 0.6, 0.45].map(row)).into_any_element()
             }),
             Some(Err(why)) if *why == GONE => note(None, "This session's folder is gone.", cx).into_any_element(),
-            Some(Err(why)) => note(Some("The files cannot be read"), why.clone(), cx).into_any_element(),
+            Some(Err(why)) => note((!why.contains("My device")).then_some("The files cannot be read"), why.clone(), cx).into_any_element(),
             Some(Ok(())) => {
                 let list = &self.list.0;
                 let full = self.full.then(|| {

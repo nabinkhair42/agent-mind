@@ -12,10 +12,10 @@ use repo::{COMMAND_CHARS, Repo, owned};
 use run::{Out, line};
 
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,9 @@ pub enum Scope {
     /// From one commit to another, or to the files on disk. Only `session_scope` makes it, and it is never sent.
     #[serde(skip)]
     Between { from: String, to: Option<String> },
+    /// Not from git: the diffs by path, as somebody else found them. It is never sent.
+    #[serde(skip)]
+    Known(Arc<HashMap<String, Diff>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -210,6 +213,9 @@ fn walk(folder: &Path) -> Vec<String> {
 }
 
 pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
+    if let Scope::Known(known) = scope {
+        return known.get(&file.path).cloned().ok_or("This file has no changes.".into());
+    }
     inside(file)?;
     let repo = Repo::open(folder)?;
     let (base, target) = repo.range(scope)?;
@@ -229,6 +235,9 @@ pub fn branches(folder: &Path) -> Res<(String, String)> {
 /// The same for many files, in their order, and much faster than one after the other. Where it is not too much, a diff
 /// has the whole file and not only the lines near a change.
 pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Result<Diff, String>>> {
+    if let Scope::Known(_) = scope {
+        return Ok(files.iter().map(|file| diff(folder, scope, file).map_err(|e| e.to_string())).collect());
+    }
     let repo = Repo::open(folder)?;
     let (base, target) = repo.range(scope)?;
     let untracked = match target {

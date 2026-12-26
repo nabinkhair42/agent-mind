@@ -539,7 +539,12 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
 
     fs::rename(&blog, root.join("away")).unwrap();
-    assert!(app.changed_files(&there, &Compare::Session).unwrap_err().ends_with(GONE), "a teammate's computer says it too");
+    assert!(app.changed_files(&there, &Compare::Uncommitted).unwrap_err().ends_with(GONE), "a teammate's computer says it too");
+    // The conversation there still has what it wrote.
+    let files = app.changed_files(&there, &Compare::Session).unwrap();
+    assert_eq!(files.iter().map(|f| (f.path.as_str(), f.added)).collect::<Vec<_>>(), [("post.md", 1)]);
+    let text = diff(&Compare::Session, &files[0]);
+    assert!(text.contains("Taken from the conversation") && text.contains("\n+x\n"), "{text}");
     fs::rename(root.join("away"), &blog).unwrap();
 
     let place = app.folders(&team[1].id).unwrap().remove(0);
