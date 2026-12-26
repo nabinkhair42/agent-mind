@@ -10,6 +10,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+/// The name of one whose task is not known.
+const UNTITLED: &str = "Untitled sub-agent";
+
 /// A sub-agent while its transcript is read.
 pub(crate) struct Subagent {
     /// `subagent:<session>/<its own id>`
@@ -25,7 +28,7 @@ pub(crate) struct Subagent {
     pub running: Option<u32>,
     /// Claude Code says so in the file beside the transcript.
     ended: bool,
-    /// What the graph calls it.
+    /// What the graph calls it. Empty when it has no name there.
     pub known: String,
     started: String,
     last: String,
@@ -92,7 +95,8 @@ impl Subagent {
         if self.role.is_empty() {
             self.role = role.into();
         }
-        (self.running, self.started, self.last, self.known) = (running, started, last, label);
+        (self.running, self.started, self.last) = (running, started, last);
+        self.known = if label == UNTITLED { String::new() } else { label };
         Ok(true)
     }
 
@@ -109,7 +113,7 @@ impl Subagent {
     /// `title` stands in for a task that is not known.
     pub fn save(&self, tx: &Transaction, title: &str) -> Result<()> {
         let line = |text: &str, max| clip(&clean(text).split_whitespace().collect::<Vec<_>>().join(" "), max);
-        let task = [&self.task, title, "Untitled sub-agent"].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());
+        let task = [&self.task, title, UNTITLED].into_iter().map(|text| line(text, 200)).find(|text| !text.is_empty());
         let running = self.running.filter(|_| !self.ended).map_or("ended".into(), |n| n.to_string());
         put_node(tx, &self.id, "subagent", &task.unwrap_or_default(), &format!("{running}\n{}", line(&self.role, 80)), &self.last)?;
         put_edge(tx, &self.id, "part_of", &self.session, &self.started)?;

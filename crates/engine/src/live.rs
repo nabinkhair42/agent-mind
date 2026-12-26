@@ -307,7 +307,7 @@ impl Page {
             self.said = self.said();
         }
         let Some(Source { agent, .. }) = self.source.as_ref().filter(|_| open && self.ask_again <= Instant::now()) else { return };
-        if *agent == Agent::Copilot && self.helper() {
+        if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor) && self.helper() {
             return; // Its stream is that of the session.
         }
         let (tell, stream) = channel();

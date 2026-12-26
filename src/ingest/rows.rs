@@ -8,7 +8,7 @@ use crate::secrets::clean;
 use crate::steps::{thought, thought_id};
 use crate::store::{Source, clean_body};
 use crate::turns::{Rights, Turn, Why};
-use crate::{kiro, pictures};
+use crate::{cursor, kiro, pictures};
 use regex::{Regex, bytes};
 use serde_json::Value;
 use std::io::{BufRead, Read};
@@ -176,6 +176,20 @@ pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<
             Some("subagent.completed" | "subagent.failed" | "abort") => None,
             Some("tool.execution_start") => Some(before.unwrap_or(0) + 1),
             Some("tool.execution_complete") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        // The transcript of the session can say before that it is over.
+        Agent::Kiro => match row["payload"]["type"].as_str() {
+            Some("tool_call") if row["payload"]["toolName"] == kiro::ANSWER => None,
+            Some("tool_call") => before.map(|n| n + 1),
+            Some("tool_result") => before.map(|n| n.saturating_sub(1)),
+            _ => before,
+        },
+        // It does not say when a tool ends. The next row is written then.
+        Agent::Cursor => match row["role"].as_str() {
+            Some("user") => Some(0),
+            Some("assistant") => Some(cursor::tools(row).count() as u32).filter(|tools| *tools > 0),
+            _ if row["type"] == "turn_ended" => None,
             _ => before,
         },
         _ => claude_running(row, before),

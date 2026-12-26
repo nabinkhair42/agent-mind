@@ -63,8 +63,11 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         rollout::forget_archived(&tx)?;
     }
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('copilot_agents', '1')", [])? > 0 {
-        // What the sub-agents of these said was left out, and it stands in the transcript of their session.
-        tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%events.jsonl'")?;
+        // What the sub-agents of Copilot, Kiro and Cursor said was left out. The first two tell of them in the transcript of the session.
+        tx.execute_batch(
+            "UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%events.jsonl' OR path LIKE '%messages.jsonl' OR path LIKE '%sub-executions%'
+               OR (path LIKE '%agent-transcripts%' AND path LIKE '%subagents%')",
+        )?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.

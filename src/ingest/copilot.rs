@@ -1,5 +1,5 @@
 //! Copilot writes what its sub-agents say and do into the transcript of their session. Here each row is read for the one
-//! that it belongs to.
+//! that it belongs to. Kiro has some rows about them in that of the session, too.
 
 use super::{Pass, said};
 use super::rows::Event;
@@ -32,7 +32,7 @@ pub fn helper(row: &Value) -> Option<String> {
 
 impl Pass {
     /// The next row belongs to this sub-agent, or to the session.
-    pub(super) fn turns_to(&mut self, conn: &Connection, who: Option<String>) -> Result<()> {
+    pub(crate) fn turns_to(&mut self, conn: &Connection, who: Option<String>) -> Result<()> {
         let who = who.unwrap_or_default();
         if who == self.whose {
             return Ok(());
@@ -62,7 +62,8 @@ impl Pass {
         Ok(())
     }
 
-    fn lead(&self) -> &str {
+    /// The agent's own id of the session.
+    pub(crate) fn lead(&self) -> &str {
         self.session.trim_start_matches("session:")
     }
 
@@ -185,6 +186,26 @@ mod tests {
             assert_eq!(rows(&store, "SELECT id FROM node UNION ALL SELECT path FROM source"), [String::new(); 0]);
             assert!(!Ingester::new().file(&mut store, Agent::Copilot, &path).unwrap());
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_graph_that_left_them_out_reads_these_transcripts_once_more() {
+        let dir = std::env::temp_dir().join(format!("agentmind-copilot-before-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("session-state/c1/events.jsonl");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let all = [row("", 1, "user.message", json!({ "content": "Build it" })), row("a", 2, "subagent.started", json!({ "toolCallId": "t" })), row("a", 3, "assistant.message", json!({ "content": "I look." }))];
+        std::fs::write(&path, all.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        let read = |store: &mut Store| Ingester::new().file(store, Agent::Copilot, &path).unwrap();
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        assert!(read(&mut store));
+        store.conn.execute_batch("DELETE FROM edge WHERE src GLOB 'sub*'; DELETE FROM node WHERE kind GLOB 'sub*'; DELETE FROM meta WHERE key = 'copilot_agents'").unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        assert!(read(&mut store) && !read(&mut store));
+        assert_eq!(rows(&store, "SELECT kind || ' ' || body FROM node WHERE kind GLOB '*message' ORDER BY kind"), ["message Build it", "submessage I look."]);
+        drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }
 

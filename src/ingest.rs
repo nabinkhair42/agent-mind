@@ -207,6 +207,7 @@ impl Ingester {
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
         let mut subagent = match agent {
             Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
+            Agent::Kiro | Agent::Cursor => parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None)),
             _ => started.and_then(Subagent::codex),
         };
         let unknown = match &mut subagent {
@@ -242,8 +243,9 @@ impl Ingester {
                 let stale = tx
                     .prepare("SELECT src, rel, dst FROM edge WHERE (src = ?1 AND rel IN ('in', 'edited', 'committed')) OR (dst = ?1 AND rel = 'said_in')")?
                     .query_map([owner], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                pass.stale.extend(stale);
+                    .collect::<Result<Vec<[String; 3]>, _>>()?;
+                // The first message of a sub-agent of Kiro comes from the transcript of its session.
+                pass.stale.extend(stale.into_iter().filter(|[said, ..]| !said.ends_with(&format!(":{}", kiro::PROMPT))));
             }
         }
         if rewritten && !pass.subagent {
@@ -272,6 +274,10 @@ impl Ingester {
             used
         });
         if agent == Agent::Kiro {
+            // Only the transcript of the session says what one is for.
+            if let Some(helper) = &pass.agent {
+                pass.src.title = helper.known.clone();
+            }
             pass.beside = Some(kiro::Beside::read(&tx, plain, state.1, &mut pass)?);
         }
         if agent == Agent::Cursor {
@@ -332,6 +338,9 @@ impl Ingester {
                 Agent::Cursor => cursor::events(&row, &pass.src.calls),
                 Agent::OpenCode => Vec::new(),
             };
+            if agent == Agent::Kiro && !pass.subagent {
+                kiro::starts(&tx, &mut pass, &row)?;
+            }
             if let Some(helper) = &mut pass.agent {
                 let at = row["timestamp"].as_str().unwrap_or_default();
                 helper.running = running(agent, &row, helper.running);
@@ -433,7 +442,10 @@ impl Ingester {
                 tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
             }
         }
-        if let Some(agent) = &pass.agent {
+        if let Some(agent) = &mut pass.agent {
+            if let Some(beside) = &pass.beside {
+                agent.seen(&beside.changed); // Rows of Cursor have no time.
+            }
             agent.save(&tx, &pass.src.title)?;
         }
         for aside in pass.aside.values() {
