@@ -532,6 +532,7 @@ fn mod_copy(data: &Path) -> Res<String> {
         (".claude-plugin/plugin.json", include_str!("../claude-mod/.claude-plugin/plugin.json")),
         ("hooks/hooks.json", include_str!("../claude-mod/hooks/hooks.json")),
         ("hooks/register.js", include_str!("../claude-mod/hooks/register.js")),
+        ("skills/sessions/SKILL.md", include_str!("../claude-mod/skills/sessions/SKILL.md")),
     ] {
         let file = folder.join(name);
         if std::fs::read(&file).is_ok_and(|there| there == text.as_bytes()) {

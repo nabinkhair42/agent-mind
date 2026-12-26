@@ -1,7 +1,9 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
+mod find;
 mod upgrade;
 
+pub use find::States;
 use upgrade::{clean_again, upgrade};
 
 use crate::models::Choice;
@@ -281,14 +283,7 @@ impl Store {
         // The id can come from another computer, and stands in a command.
         let id = own(&id);
         if id.trim_start_matches("session:").chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
-            mention += &format!(
-                "\nOnly if you need more than that, ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
-                 It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
-                 Run either of them outside of your sandbox if you have one."
-            );
-            if cfg!(windows) && program.starts_with('\'') {
-                mention += " In PowerShell, put & before them.";
-            }
+            mention += &format!("\nOnly if you need more than that, {}", how(&id, program));
         }
         Ok(Some(mention))
     }
@@ -375,6 +370,16 @@ pub const QUOTED: &str = "Another agent session, quoted by AgentMind.";
 /// What the first message of a session begins with that goes on with the work of another one. The name of that one follows,
 /// and its quote stands below.
 pub const GOES_ON: &str = "Continue the work of ";
+
+/// How an agent asks a session something and gives it work, as the rest of a sentence.
+fn how(id: &str, program: &str) -> String {
+    let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
+    format!(
+        "ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
+         It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
+         Run either of them outside of your sandbox if you have one.{shell}"
+    )
+}
 
 /// The id that a session has on its own computer.
 fn own(id: &str) -> String {

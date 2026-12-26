@@ -13,7 +13,7 @@ version=${version##*[#@]}
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/claude-mod"
 cp "$target/release/agentmind-desktop" "$target/release/agentmind" "$app/Contents/MacOS/"
-cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks "$app/Contents/Resources/claude-mod/"
+cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks crates/messaging/claude-mod/skills "$app/Contents/Resources/claude-mod/"
 cp packaging/icon/agentmind.icns LICENSE packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt \
     "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/Contents/Resources/"
 

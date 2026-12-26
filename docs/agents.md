@@ -360,6 +360,12 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
+**How an agent finds a session** that its person only speaks of, as in "ask the sign-in session": `agentmind sessions "<words>"`, or `find_session` of our MCP server. The answer says how to ask one of them or give it work, so nothing else has to be explained before.
+
+- Claude Code learns of the command from a skill in the add-on, `claude-mod/skills/sessions`. Only its description, one sentence, is always in the context; the rest is read when it is used. `${user_config.program}` in it becomes the path of the command ([documented](https://code.claude.com/docs/en/plugins-reference)). Not tried with a real session yet.
+- The others learn of it from the description of the MCP tool, when the person set the server up, or from the text behind a `#`. Nothing is added to any prompt.
+- Messages that Claude Code's own agents send each other have no documented form in the transcript, so AgentMind shows them as before.
+
 ## Stopping a turn
 
 Read in the public source and types in December 2026, and tried with stand-ins only.

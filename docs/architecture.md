@@ -121,6 +121,10 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 
 `agentmind ask` is a program of its own, and needs no engine for a session of this computer: it starts the copy itself (`crates/messaging/src/ask.rs`). Only the engine has the connection to the team. So for a session elsewhere the command writes a row into the table `question` and waits. The engine looks there every second, asks the other computer, and writes the answer into the row, which the command then deletes. After five seconds without an engine, after 110 seconds without an answer, or with any other reason, the command prints what the graph has. The other computer makes the copy with its own rules, two at a time at most, and cleans what it sends. It is cleaned here once more.
 
+`agentmind sessions` and the MCP tool `find_session` are programs of their own too (`src/store/find.rs`). Which sessions are open only the engine knows, so it notes that in the private table `meta`, under `states`: when it changes, and at least each minute. A note older than 150 seconds counts for nothing, and then the state is "not known". Our program only lists what fits. The agent that asked picks the session.
+
+The window recognizes `agentmind ask`, `tell` and `sessions` in the text of a step (`crates/desktop/src/talk.rs`). So the graph and what devices send each other stay as they are, and older sessions show it too.
+
 ## Window
 
 The window's thread only draws. It asks the engine in the background and gets finished data back. The parts that hold data and decide things have no window code in them, so they can be tested without one.

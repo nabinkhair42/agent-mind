@@ -35,7 +35,7 @@ cargo build --release --target "$triple" -p agentmind-desktop -p agentmind-cli \
 
 cp "$target/$triple/release/agentmind-desktop.exe" "$target/$triple/release/agentmind.exe" "$app/"
 mkdir "$app/claude-mod"
-cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks "$app/claude-mod/"
+cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks crates/messaging/claude-mod/skills "$app/claude-mod/"
 cp LICENSE packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
 version=$(cargo pkgid -p agentmind-desktop)
 version=${version##*[#@]}

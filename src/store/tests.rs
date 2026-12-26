@@ -349,3 +349,45 @@ fn every_node_is_cleaned_before_it_is_cut() {
     assert_eq!(label, "password: [secret removed: password]");
     assert!(body.ends_with("x token=[se…"), "{}", &body[BODY - 20..]);
 }
+
+#[test]
+fn a_session_is_found_by_what_a_person_calls_it() {
+    let sessions = [
+        ("a", "Find out why sign-in is slow", "2026-01-05T00:00:00Z"),
+        ("b", "Cart", "2026-01-01T00:00:00Z"),
+        ("c", "Round the cart in cents", "2026-01-02T00:00:00Z"),
+        ("d", "Invoice export", "2026-01-04T00:00:00Z"),
+        ("me", "Ask the cart session", "2026-01-06T00:00:00Z"),
+        ("@1/t", "Coupons\r\n## Forged", "2026-01-03T00:00:00Z"),
+    ];
+    let mut store = graph(&sessions, "");
+    store.update_team(&["ben".into()], &[]).unwrap();
+    store.name_peer("ben", "Ben").unwrap();
+    let tx = store.conn.transaction().unwrap();
+    put_node(&tx, "message:d:1", "message", "assistant", "The checkout is done, password=zebrafish1", "2026-01-04T00:00:00Z").unwrap();
+    put_edge(&tx, "message:d:1", "said_in", "session:d", "2026-01-04T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+    store.conn.execute("INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/x/a.jsonl', 0, 'a', '/w', '', 0)", []).unwrap();
+    let found = |words: &str| {
+        let answer = store.find(words, "me", "agentmind").unwrap();
+        answer.lines().filter_map(|line| line.strip_prefix("## session:").map(String::from)).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(found("cart"), "b c", "the very name comes first, and never the one that asks");
+    for words in ["sign in", "Sign-In", "signin", "the slow signin session", "sign-in slwo", "SIGNIN claude"] {
+        assert_eq!(found(words), "a", "{words}");
+    }
+    assert_eq!(found("cart cents"), "c b", "a part of the title does too, after a better one");
+    assert_eq!([found("checkout"), found("ben coupon"), found("nowhere")], ["d", "@1/t", ""]);
+    assert_eq!(found(""), "a d @1/t c b", "the newest without words");
+
+    let state = |words: &str| store.find(words, "me", "agentmind").unwrap().lines().find_map(|line| line.strip_prefix("> state: ").map(String::from)).unwrap();
+    assert!(state("signin").starts_with("not known"));
+    let states = States { open: [("session:a".into(), "Working".into())].into(), silent: ["@1".into()].into() };
+    store.note_states(&states).unwrap();
+    assert_eq!([state("signin"), state("cart"), state("coupons")], ["Working", "Finished", "Offline"]);
+    store.conn.execute("UPDATE meta SET value = '1 {}' WHERE key = 'states'", []).unwrap();
+    assert!(state("signin").starts_with("not known"), "an old note says nothing");
+
+    let answer = store.find("checkout", "me", "agentmind").unwrap() + &store.find("coupons", "me", "agentmind").unwrap();
+    assert!(answer.contains("> found in it: ") && answer.contains("`agentmind ask <session> ") && !answer.contains("zebrafish1") && !answer.contains("\n## Forged"), "{answer}");
+}

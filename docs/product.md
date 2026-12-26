@@ -112,6 +112,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Name files and folders of the project with `@`, here and on another computer | Built |
 | Name another session with `#` in a follow-up or a task, with a search in all titles, projects, computers, agents and messages: the agent gets its title, project and last answer as a quote, and its id for `read_session` | Built |
 | Ask such a session: the agent runs `agentmind ask <session> "<question>"`, and [a copy of that session answers](adr/0012-ask-a-session.md), which can change nothing and is saved nowhere. For Claude Code and Codex, here and on another computer of the team. Out of credit, without an answer in time or for another agent, the graph answers and says why | Built; tried with stand-in agents, and on macOS with Claude Code 2.1.352, Codex 0.178.0 and a stand-in model |
+| Find a session by what a person calls it: the agent runs `agentmind sessions "<words>"`, or `find_session` through MCP, and picks among at most ten. A Claude Code session with the add-on knows of it by itself; another agent needs the MCP server or a `#` | Built; tested with made-up sessions, not yet with a real agent |
+| The conversation shows what sessions say to each other: whom the agent asked, told or looked for, and a message from another agent as one line that opens | Built; looked at on macOS with made-up sessions |
 | Give such a session work: the agent runs `agentmind tell <session> "<text>"`. It waits in that session's queue like a follow-up, says which session it is from, and a person can remove it. One session can do that ten times in an hour | Built; tried with stand-in agents only |
 | Send pictures and files, with a follow-up or a new task | Built. [OpenCode and Copilot get a picture itself, Claude Code and Codex its path](agents.md#pictures). Tried only with stand-ins |
 | Send pictures and files to a session or a new task on another computer. They wait with the message while it is offline | Built. [Tested between two made-up computers](adr/0013-files-between-computers.md), not yet between a Mac and a Windows PC |
@@ -140,7 +142,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Reads Codex sessions that Codex has compressed | Built |
 | Says how much was imported from each agent and which files could not be read, and looks at all of them again when asked | Built |
 | Shows a removed secret as a grey bar in conversations and diffs; the real value is not kept in the graph and cannot be revealed | Built on macOS |
-| Agents ask it questions through MCP: recent work, search, and reading one session | Built |
+| Agents ask it questions through MCP: recent work, finding a session, search, and reading one session | Built |
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux, closing the window quits |

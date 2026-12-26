@@ -1,14 +1,14 @@
 //! How the rows of a conversation look.
 
-use super::rows::{Done, Row, Shown, What, copied, joined, live};
+use super::rows::{Done, Row, Shown, Told, What, copied, joined, live};
 use super::{ENDS, OpenFile, Tail, Transcript, actions};
 use crate::theme;
 use crate::ui::files::{chip, in_line, leads, sent_pictures};
 use crate::ui::links::Rich;
 use crate::ui::preview::on_rest;
 use crate::ui::{OpenSession, icons, parts, secret};
-use agentmind_desktop::graph::{Kind, Session};
-use agentmind_desktop::mention;
+use agentmind_desktop::graph::Kind;
+use agentmind_desktop::{mention, talk};
 use gpui_kit::*;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
@@ -18,7 +18,6 @@ use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use std::sync::Arc;
 
 /// One of the rows before a message, with all of them.
 pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> AnyElement {
@@ -50,13 +49,14 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
     let block = || div().mb(theme::CLOSE).px(theme::NEAR).py(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted)
         .font_family(mono.clone()).text_size(theme::SMALL).line_height(theme::CODE_LINE);
     let place = match &done.what {
-        What::Printed { asked, quiet, text } => {
+        What::Printed { asked, quiet, text, said } => {
             let words = div()
                 .children((!asked.is_empty()).then(|| div().text_color(cx.theme().foreground).child(secret::whole("asked", asked, cx))))
                 .children((!quiet.is_empty()).then(|| div().font_family(cx.theme().font_family.clone()).child(quiet.clone())))
                 .children((!text.is_empty()).then(|| secret::whole("printed", text, cx)));
             // The conversation takes the wheel from a plain area that scrolls, but not from one of the kit.
-            place.child(block().child(words.overflow_y_scrollbar().id(ElementId::from(format!("printed-{key}-{n}"))).max_h(theme::PRINTED)))
+            let block = block().when(*said, |d| d.font_family(cx.theme().font_family.clone()).text_size(theme::BODY));
+            place.child(block.child(words.overflow_y_scrollbar().id(ElementId::from(format!("printed-{key}-{n}"))).max_h(theme::PRINTED)))
         }
         What::Line { label, .. } => {
             let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(quiet).child(secret::line("worked", label, cx)).children(chevron);
@@ -83,9 +83,11 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .child(if step.runs { icons::runs(cx).into_any_element() } else { icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element() })
                 .child(div().flex_none().text_color(color).child(step.verb.clone()))
                 .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
+                .children(step.to.as_ref().map(|to| to_session(to, "another session", view, cx).0))
                 .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
                 .children(chevron);
-            let label = [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ");
+            let to = step.to.as_ref().map_or_else(SharedString::default, |to| to_session(to, "another session", view, cx).1);
+            let label = [&step.verb, &step.text, &to, &step.rest].map(|part| part.as_str()).join(" ");
             let words = match &step.file {
                 _ if done.open.is_some() => button(label).child(words).into_any_element(),
                 Some(path) if step.kind == Kind::Read => {
@@ -113,6 +115,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
 fn icon(step: &Shown) -> Icon {
     match step.kind {
         _ if step.failed => Icon::new(IconName::CircleX),
+        _ if step.to.is_some() => Icon::new(assets::IconName::MessageSquare),
         Kind::Thought => Icon::new(assets::IconName::Brain),
         Kind::Ran => Icon::new(IconName::SquareTerminal),
         Kind::Read => Icon::new(IconName::File),
@@ -122,6 +125,55 @@ fn icon(step: &Shown) -> Icon {
         Kind::Used => Icon::new(assets::IconName::Wrench),
         Kind::Committed => Icon::new(assets::IconName::GitCommitHorizontal),
     }
+}
+
+/// The title of a session in a line that opens, as a link to it, and the title alone. `or` stands there when this computer does
+/// not know the session.
+fn to_session(id: &str, or: &str, view: &Entity<Transcript>, cx: &App) -> (AnyElement, SharedString) {
+    let shared = view.read(cx).shared.clone();
+    let session = shared.sessions.borrow().iter().find(|session| talk::is(&session.id, id)).cloned();
+    let title = SharedString::from(session.as_ref().map_or(or, |session| &session.title).to_string());
+    let name = div().id("to-session").min_w_0().text_color(cx.theme().foreground).child(secret::line("to", &title, cx));
+    let Some(session) = session else { return (name.into_any_element(), title) };
+    let (view, open) = (view.clone(), OpenSession { id: session.id.clone(), hit: None });
+    let name = on_rest(name, session, shared, false).test_support().role(Role::Link).aria_label(title.clone()).cursor_pointer().hover(|d| d.underline());
+    let name = name.on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())));
+    // The line around it must not open too.
+    (div().min_w_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(name).into_any_element(), title)
+}
+
+/// A message of another agent session: one quiet line, which opens to all of it.
+fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &App) -> AnyElement {
+    let (row, quiet, open) = (&rows[ix], cx.theme().muted_foreground, view.read(cx).unfolded.contains(&rows[ix].key));
+    let (name, title) = match &told.by {
+        Some(by) => to_session(by, &told.title, view, cx),
+        None => (div().min_w_0().truncate().child(told.title.clone()).into_any_element(), told.title.clone()),
+    };
+    let words = h_flex()
+        .min_w_0()
+        .gap(theme::CLOSE)
+        .text_size(theme::BODY)
+        .text_color(quiet)
+        .child(Icon::new(assets::IconName::MessageSquare).with_size(theme::SMALL_ICON).flex_none())
+        .child(div().flex_none().child("Message from"))
+        .child(h_flex().min_w_0().child(name).when(!open, |d| d.max_w(relative(0.5)).flex_none().child(":")))
+        .when(!open, |d| d.child(secret::line("told-words", &told.words, cx)))
+        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(theme::BODY).flex_none());
+    let (key, page) = (row.key, view.clone());
+    let button = Button::new(("told", key as u64)).ghost().small().max_w_full().ml(-theme::CLOSE).px(theme::CLOSE);
+    let button = button.accessibility_label(format!("Message from {title}: {}", told.words)).aria_expanded(open).child(words);
+    let button = button.on_click(move |_, _, cx| page.update(cx, |this, cx| this.unfold_message(key, cx)));
+    let moment = row.moment.clone();
+    let time = div().id(("told-at", key as u64)).flex_none().text_size(theme::SMALL).text_color(quiet).child(row.time.clone());
+    let time = time.when(!moment.is_empty(), |d| d.tooltip(move |window, cx| Tooltip::new(moment.clone()).build(window, cx)));
+    let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(button)).child(time);
+    let whole = open.then(|| {
+        let text = div().px(theme::APART).py(theme::NEAR).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted);
+        text.text_size(theme::READING).line_height(relative(theme::READING_LINES)).child(text_of(row, view, cx))
+    });
+    let below = rows.get(ix + 1).map_or(px(0.), |next| between(true, next.asks()));
+    let said = v_flex().id("said").test_support().role(Role::Group).aria_label(format!("{title}, {}", row.time));
+    div().w_full().flex().justify_center().child(said.w_full().max_w(theme::MEASURE).pb(below).gap(theme::TIGHT).child(line).children(whole)).into_any_element()
 }
 
 /// The text of a row, which is ready near the view.
@@ -204,10 +256,7 @@ impl MarkdownPlugin for InSession {
 
     fn render_inline(&self, node: &MarkdownNode, at: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
         let id = node.data::<String>()?;
-        // The message has the id from the session's own computer. Here one of a teammate has the computer before it.
-        let theirs = id.strip_prefix("session:").map(|id| format!("/{id}"));
-        let here = |s: &&Arc<Session>| s.id == *id || s.id.starts_with("session:@") && theirs.as_ref().is_some_and(|end| s.id.ends_with(end.as_str()));
-        let session = self.0.read(cx).shared.sessions.borrow().iter().find(here).cloned();
+        let session = self.0.read(cx).shared.sessions.borrow().iter().find(|session| talk::is(&session.id, id)).cloned();
         let title = SharedString::from(node.as_text().to_string());
         let chip = chip("session", icons::agent(session.as_ref().and_then(|s| s.agent)), cx).font_family(cx.theme().font_family.clone()).text_size(theme::BODY);
         let chip = chip.role(Role::Link).aria_label(title.clone()).child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(title));
@@ -272,11 +321,14 @@ pub(super) fn message(rows: &[Row], ix: usize, names: (&'static str, Option<&'st
     if let Some(before) = &row.done {
         return done(rows, ix, before, view, cx);
     }
+    if let Some(told) = &row.told {
+        return letter(rows, ix, told, view, cx);
+    }
     // While the agent goes on, its last message is no answer yet, and the next one follows it.
     let this = view.read(cx);
     let goes_on = row.key >= 0 && ix + 1 == rows.len() && this.lives && this.tail.taken() == 0;
     let copy = copied(rows, ix).filter(|_| row.you || !goes_on);
-    let below = rows.get(ix + 1).map(|next| next.you).or(goes_on.then_some(false)).map_or(px(0.), |next| between(row.you, next));
+    let below = rows.get(ix + 1).map(Row::asks).or(goes_on.then_some(false)).map_or(px(0.), |next| between(row.you, next));
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
     let last = ix + 1 == rows.len();

@@ -17,7 +17,7 @@ mod tell;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
-pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
+pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};

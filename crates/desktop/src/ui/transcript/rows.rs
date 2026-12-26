@@ -5,11 +5,12 @@ use super::drawn::message;
 use crate::theme;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
-use agentmind_desktop::app::{Output, Steps, sender, sent_by, shown_path};
+use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, sender, sent_by, shown_path};
 use agentmind_desktop::drafts::plain;
 use agentmind_desktop::graph::{Kind, Page, Step};
 use agentmind_desktop::live::Now;
 use agentmind_desktop::pictures::split;
+use agentmind_desktop::talk::{Verb, printed as unquoted, talk, teller};
 use agentmind_desktop::{BODY, mention, words};
 use gpui_kit::*;
 use gpui_kit::base::ElementExt as _;
@@ -25,6 +26,8 @@ pub struct Row {
     pub(super) you: bool,
     /// The teammate or the agent session that wrote it, when that was not the person here.
     pub(super) from: Option<SharedString>,
+    /// Another agent session wrote it, so it is one quiet line.
+    pub(super) told: Option<Told>,
     pub(super) time: String,
     pub body: SharedString,
     /// How many pictures the person sent with it.
@@ -45,7 +48,22 @@ pub struct Row {
     pub done: Option<Done>,
 }
 
+/// The line for a message of another agent session.
+#[derive(Clone, PartialEq)]
+pub struct Told {
+    pub(super) title: SharedString,
+    /// The id of that session, when its agent told it.
+    pub(super) by: Option<String>,
+    /// How the message begins.
+    pub(super) words: SharedString,
+}
+
 impl Row {
+    /// It is a bubble, which has more space above it.
+    pub(super) fn asks(&self) -> bool {
+        self.you && self.told.is_none()
+    }
+
     pub(super) fn id(&self) -> (i64, usize) {
         (self.key, self.done.as_ref().map_or(0, |done| done.n))
     }
@@ -72,7 +90,8 @@ pub enum What {
     /// What a thought says, which is the body of its row.
     Text,
     /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
-    Printed { asked: SharedString, quiet: SharedString, text: SharedString },
+    /// `said` means that both are words of agents and nothing of a program.
+    Printed { asked: SharedString, quiet: SharedString, text: SharedString, said: bool },
     Note(SharedString),
 }
 
@@ -84,6 +103,8 @@ pub struct Shown {
     pub(super) failed: bool,
     pub(super) verb: SharedString,
     pub(super) text: SharedString,
+    /// The id of the session that it asks or tells something. Its title stands behind the text.
+    pub(super) to: Option<String>,
     pub(super) rest: SharedString,
     pub(super) took: SharedString,
     /// The last lines of a failed one.
@@ -129,6 +150,11 @@ pub(super) fn rows(page: Page) -> Rows {
     for m in page.messages {
         let you = m.who == "user";
         let sent = ["Follow-up", "Task"].into_iter().filter(|_| you).find_map(|what| sent_by(what, &m.body));
+        let told = sent.and_then(|(name, words)| {
+            let (title, by) = teller(name)?;
+            let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
+            Some(Told { title: shown_path(&hide(title)).into(), by: by.map(String::from), words: shown_path(&words).into() })
+        });
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
         // Not the quotes that AgentMind put below it.
@@ -149,7 +175,7 @@ pub(super) fn rows(page: Page) -> Rows {
         }));
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
-        rows.push(Row { key: m.key, you, from, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
+        rows.push(Row { key: m.key, you, from, told, time: words::clock(&m.at, &page.today), moment, body, pictures, copy, at: m.id, asked, plain, ended, done: None });
     }
     (rows, page.older, page.newer)
 }
@@ -218,7 +244,11 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
         Some(_) if output.cut > 0 => format!("… {}", words::count(output.cut, "earlier line")),
         Some(_) => String::new(),
     };
-    What::Printed { asked: output.asked.into(), quiet: quiet.into(), text: output.text.unwrap_or_default().into() }
+    let (talk, text) = (talk(Kind::Ran, &output.asked), output.text.unwrap_or_default());
+    // The tool of our MCP server has no command.
+    let said = talk.is_some() || text.starts_with(QUOTES);
+    let text = if said { unquoted(&text) } else { text };
+    What::Printed { asked: talk.map_or(output.asked, |talk| talk.says).into(), quiet: quiet.into(), text: text.into(), said }
 }
 
 pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
@@ -270,9 +300,14 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
 
 /// A step in words.
 fn in_words(step: &Step, runs: bool) -> Shown {
+    let talk = talk(step.kind, &step.text);
     // "Failed" stands before "running a command".
-    let bare = words::bare(step.kind, &step.text, runs || step.failed);
+    let bare = match &talk {
+        Some(talk) => Some(words::said(talk.verb, &talk.says, runs || step.failed)),
+        None => words::bare(step.kind, &step.text, runs || step.failed),
+    };
     let (text, rest) = match step.kind {
+        _ if let Some(talk) = talk.as_ref().filter(|talk| talk.verb == Verb::Find && !step.failed) => (shown_path(&talk.says), String::new()),
         _ if bare.is_some() => (bare.filter(|_| step.failed).map(str::to_lowercase).unwrap_or_default(), String::new()),
         Kind::Read | Kind::Changed => name_of(&step.text),
         Kind::Committed => (shown_path(&step.text), step.more.clone()),
@@ -284,8 +319,10 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         _ if step.failed => "Failed".into(),
         kind => bare.unwrap_or_else(|| words::step(kind, runs)).into(),
     };
+    let kind = talk.as_ref().map_or(step.kind, |talk| if talk.verb == Verb::Find { Kind::Searched } else { Kind::Asked });
     Shown {
-        kind: step.kind,
+        kind,
+        to: talk.map(|talk| talk.to).filter(|to| !to.is_empty()),
         runs,
         failed: step.failed,
         verb: verb.into(),

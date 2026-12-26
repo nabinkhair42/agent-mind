@@ -15,6 +15,7 @@ pub mod pictures;
 pub mod queue;
 pub mod settings;
 pub mod sidebar;
+pub mod talk;
 pub mod task;
 pub mod tree;
 pub mod update;

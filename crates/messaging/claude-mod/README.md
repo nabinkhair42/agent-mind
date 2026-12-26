@@ -4,6 +4,8 @@ Claude Code calls it a plugin with a mod inside; AgentMind calls it an add-on.
 
 AgentMind keeps a queue of follow-ups for each session. This plugin runs inside a Claude Code session, asks the `agentmind` command for the next follow-up when the session is ready, and submits it. A follow-up never interrupts a turn: one that you send "now" is read after the present step. Only the Stop button of AgentMind ends a turn, and only the one that was running when you clicked it. When you choose another model there, the plugin sends each step of this session with it and leaves your default as it is. While a page of AgentMind shows the session, the plugin also passes on what Claude thinks, writes and does, and the word that Claude Code shows meanwhile, on this computer only. One `agentmind` program runs beside each session and says when a follow-up is in the queue. Where that is not possible, before Claude Code 2.1.336, the plugin looks for one small file in `~/.agentmind/claude` every two seconds.
 
+The skill `sessions` tells Claude how to find another session when you speak of one, as in "ask the sign-in session". It adds one sentence to the context.
+
 A finished session needs no installation: AgentMind gives it a copy of this plugin when a follow-up starts it again. So do the sessions that AgentMind starts for a new task.
 
 It needs Claude Code 2.1.333 or later: older versions do not tell a plugin whether the session is idle, so nothing would ever be sent. From version 2.1.323 on, Claude Code itself refuses to load the plugin when it is too old for it. Claude Code's documentation says that plugins like this one also run in the Code tab of the Claude desktop app, except in WSL and SSH sessions, and in the VS Code extension.
