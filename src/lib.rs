@@ -15,7 +15,7 @@ pub mod steps;
 pub mod store;
 pub mod subagents;
 pub mod team;
-mod todo;
+pub mod todo;
 pub mod turns;
 pub mod usage;
 pub mod usage_by_time;

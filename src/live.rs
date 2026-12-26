@@ -8,6 +8,7 @@ mod turn;
 use crate::models::is_id;
 use crate::steps::{self, Kind, Step};
 use crate::store::{BODY, clean_body};
+use crate::todo::{self, Todo};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -81,6 +82,8 @@ pub struct Live {
     pub permission: Option<Permission>,
     /// What the agent itself says while it works, such as "Calculating…". Empty when it says nothing.
     pub word: String,
+    /// What it has to do in this turn, when it keeps a list. Empty for a computer with an older AgentMind.
+    pub todos: Vec<Todo>,
     /// Why nobody can say more, as a sentence. Only for a session on another computer.
     pub note: String,
 }
@@ -131,6 +134,7 @@ impl Live {
             turn: self.turn.filter(|turn| is_id(turn)),
             permission: self.permission.map(Permission::checked),
             word: line(&self.word),
+            todos: todo::checked(&self.todos),
             note: String::new(),
         }
     }

@@ -10,6 +10,8 @@ use agentmind::live::{Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
 use agentmind::secrets::clean;
 use agentmind::steps::{Kind, inside, transcript};
+use agentmind::todo::{List, State, UNKNOWN};
+pub use agentmind::todo::{self, Todo};
 use agentmind::store::{Store, clip, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
@@ -132,6 +134,11 @@ struct Page {
     without: Live,
     /// It worked when it was last heard of.
     ran: bool,
+    /// Its list of things to do. None until it works, because much of the transcript is read for it.
+    list: Option<List>,
+    /// The same as it is shown.
+    todos: Vec<Todo>,
+    look_at_list: Instant,
 }
 
 /// The session that a session or a sub-agent belongs to.
@@ -143,7 +150,7 @@ impl Page {
     fn new(id: &str) -> Self {
         let now = Instant::now();
         let (file, source) = (Turn::default(), None);
-        Self { id: id.into(), lead: lead(id), source, look_again: now, began: None, file, stream: None, streamed: None, ask_again: now, asks: false, said: 0, theirs: None, without: Live::default(), ran: false }
+        Self { id: id.into(), lead: lead(id), source, look_again: now, began: None, file, stream: None, streamed: None, ask_again: now, asks: false, said: 0, theirs: None, without: Live::default(), ran: false, list: None, todos: Vec::new(), look_at_list: now }
     }
 
     fn helper(&self) -> bool {
@@ -209,9 +216,17 @@ impl Page {
             // Nobody saw what it does, only that it is busy.
             let unseen = live.doing.is_none() && stream.is_none();
             let live = if unseen { Live { doing: Some(if asks { Doing::Asks } else { Doing::Works }), since: self.began, ..live } } else { live };
-            return (live, pause);
+            return (Live { todos: self.to_do(live.since), ..live }, pause);
         }
         (Live { words: live.words, ..Live::default() }, pause)
+    }
+
+    /// The list, when it is one of the turn that began then.
+    fn to_do(&self, since: Option<i64>) -> Vec<Todo> {
+        let changed = self.list.as_ref().and_then(|list| list.changed);
+        let open = self.todos.iter().any(|todo| todo.state != State::Done);
+        let now = changed.is_some_and(|at| if at == UNKNOWN { open } else { since.is_none_or(|since| at >= since) });
+        if now { self.todos.clone() } else { Vec::new() }
     }
 
     fn theirs(&mut self, app: &App) -> Live {
@@ -274,11 +289,25 @@ impl Page {
                 (self.file, self.source) = (Turn::since(self.began), Some(found));
             }
         }
+        let ours = |source: &&Source| source.agent == Agent::OpenCode;
+        if self.source.as_ref().is_some_and(|source| ours(&source)) && !self.streamed.as_ref().is_some_and(Turn::runs) {
+            self.todos.clear();
+        } else if let Some((db, session)) = self.source.as_ref().filter(ours).and_then(|source| source.path.rsplit_once('#'))
+            && self.look_at_list <= Instant::now()
+        {
+            self.look_at_list = Instant::now() + REST;
+            // It has no times. One without anything open is from an earlier turn, unless it was seen before.
+            let all = todo::of_opencode(db.as_ref(), session).unwrap_or_default();
+            let mine = !self.todos.is_empty() || all.iter().any(|todo| todo.state != State::Done);
+            self.todos = if mine { todo::checked(&all) } else { Vec::new() };
+            self.list = Some(List { changed: Some(i64::MAX - 1), ..List::default() });
+        }
         let Some(Source { agent, tail: Some(tail), .. }) = &mut self.source else { return };
         let (anew, rows) = tail.rows();
         if anew {
-            self.file = Turn::since(self.began);
+            (self.file, self.list) = (Turn::since(self.began), None);
         }
+        let mut changed = false;
         let own = self.id.split_once('/').filter(|_| tail.helper).map(|(_, own)| own);
         for row in rows {
             // Copilot has them all in one file.
@@ -287,6 +316,14 @@ impl Page {
             }
             let at = time(&row).unwrap_or_else(now);
             told(*agent, &row, tail.helper).into_iter().for_each(|did| self.file.take(did, at));
+            changed |= self.list.as_mut().is_some_and(|list| list.row(*agent, &row));
+        }
+        if self.list.is_none() && self.file.runs() && !tail.helper {
+            self.list = Some(List::until(*agent, &tail.path.to_string_lossy(), Some(tail.whole())));
+            changed = true;
+        }
+        if changed {
+            self.todos = self.list.as_ref().map(|list| todo::checked(&list.all)).unwrap_or_default();
         }
         if anew {
             self.said = self.said(); // The conversation has this already.
@@ -416,6 +453,11 @@ impl Tail {
     /// The new rows, and whether they are the first ones of what stands there now.
     fn rows(&mut self) -> (bool, Vec<Value>) {
         self.read().unwrap_or_default() // It may be gone, or compressed because it is old.
+    }
+
+    /// Where the last whole row ended.
+    fn whole(&self) -> u64 {
+        self.at.unwrap_or_default() - self.rest.len() as u64
     }
 
     fn read(&mut self) -> std::io::Result<(bool, Vec<Value>)> {
@@ -582,6 +624,16 @@ mod tests {
             until(&told, right);
             assert!(written.elapsed() < Duration::from_millis(500), "{part} took {:?}", written.elapsed());
         }
+        // Its list of things to do, first whole and then only what changed.
+        let plan = |input: Value| json!({ "type": "tool_use", "id": "p", "name": "mcp__ccd_turn__update_plan", "input": input, "stop_reason": "tool_use" });
+        let to_do = |live: &Live| todo::as_text(&live.todos);
+        add(&session, 0, "assistant", plan(json!({ "items": [{ "content": "Count", "status": "in_progress" }, { "content": "Say it", "status": "pending" }] })));
+        until(&told, &|live| to_do(live) == "- [~] Count\n- [ ] Say it\n");
+        add(&session, 0, "assistant", plan(json!({ "advance": true })));
+        until(&told, &|live| to_do(live) == "- [x] Count\n- [~] Say it\n");
+        let (again, tells) = follow(&format!("session:{lead}"));
+        until(&tells, &|live| to_do(live) == "- [x] Count\n- [~] Say it\n");
+        drop(again);
         add(&helper, 0, "assistant", runs("b", "wc -l basket"));
         until(&helps, &|live| live.doing == ran("wc -l basket"));
         // The list of agents gets the same from the reader, without another look at any file.

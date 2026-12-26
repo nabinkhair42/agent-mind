@@ -12,6 +12,7 @@ use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;
 use crate::talk::{Verb, talk};
 use crate::worktrees::Left;
+use crate::live::todo;
 use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
 
 /// None when nobody told this computer which agent it was.
@@ -423,10 +424,11 @@ pub fn bare(kind: Kind, text: &str, running: bool) -> Option<&'static str> {
         (Kind::Read, "") => ("Reading a file", "Read a file"),
         (Kind::Searched, "") => ("Searching", "Searched"),
         (Kind::Changed, "") => ("Changing a file", "Changed a file"),
-        (Kind::Used, name) => match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        (Kind::Used, name) => match todo::short(name).as_str() {
             "taskstop" | "killshell" | "killbash" => ("Stopping a background task", "Stopped a background task"),
             "taskoutput" | "bashoutput" => ("Reading the output of a background task", "Read the output of a background task"),
-            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" => ("Updating the plan", "Updated the plan"),
+            "wrapup" if name.starts_with("ccd_turn ") => ("Finishing", "Finished"),
+            "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos" | "managetodolist" => ("Updating the plan", "Updated the plan"),
             "taskget" | "tasklist" | "todoread" => ("Reading the plan", "Read the plan"),
             "toolsearch" => ("Looking for a tool", "Looked for a tool"),
             "skill" => ("Using a skill", "Used a skill"),

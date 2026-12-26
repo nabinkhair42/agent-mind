@@ -2,24 +2,28 @@
 //! somebody asks and never stored.
 
 use crate::ingest::{Agent, open_alone, packed};
+use crate::live::seconds;
+use crate::steps::{Kind, Step};
 use crate::{cursor, steps};
 use regex::{Regex, bytes};
 use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 use std::sync::LazyLock;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum State {
     Open,
     Now,
     Done,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Todo {
     /// By which a later row names it.
+    #[serde(skip)]
     id: String,
     pub text: String,
     pub state: State,
@@ -35,22 +39,84 @@ pub fn todos(conn: &Connection, session: &str) -> Vec<Todo> {
     if agent == Agent::OpenCode {
         return path.rsplit_once('#').and_then(|(db, id)| of_opencode(Path::new(db), id).ok()).unwrap_or_default();
     }
-    let mut list = List::default();
-    let Some(file) = steps::file(&path) else { return list.all };
-    let from = if packed(&file) { 0 } else { file.metadata().map_or(0, |meta| meta.len()).saturating_sub(BACK) };
-    let Ok(mut rows) = open_alone(&file, from) else { return list.all };
-    static NAMES: LazyLock<bytes::Regex> = LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").unwrap());
-    let mut line = Vec::new();
-    while rows.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
-        if NAMES.is_match(&line) {
-            list.row(agent, &serde_json::from_slice(&line).unwrap_or_default());
-        }
-        line.clear();
-    }
-    list.all
+    List::until(agent, &path, None).all
 }
 
-fn of_opencode(db: &Path, session: &str) -> rusqlite::Result<Vec<Todo>> {
+/// The name of a tool without the program that brings it, when that is the app of Claude Code.
+pub fn short(name: &str) -> String {
+    let name = name.trim_start_matches("mcp__").trim_start_matches("ccd_turn").trim_start_matches("__");
+    name.trim().to_ascii_lowercase().replace(['_', '-'], "")
+}
+
+/// Whether a step only changed the list.
+pub fn changed(step: &Step) -> bool {
+    step.kind == Kind::Used && matches!(short(&step.text).as_str(), "todowrite" | "taskcreate" | "taskupdate" | "updateplan" | "updatetodo" | "updatetodos" | "managetodolist")
+}
+
+/// Whether a step is one with which the app of Claude Code ends a turn. It says nothing to a person.
+pub fn ends(step: &Step) -> bool {
+    step.kind == Kind::Used && step.text.starts_with("ccd_turn ") && short(&step.text) == "wrapup"
+}
+
+/// The most of a list that is shown.
+const MOST: usize = 100;
+
+/// The list as it may be shown: without secrets, and never long.
+pub fn checked(all: &[Todo]) -> Vec<Todo> {
+    let line = |text: &str| steps::checked(Step::new(Kind::Used, text)).text;
+    all.iter().take(MOST).map(|todo| Todo { id: String::new(), text: line(&todo.text), state: todo.state }).collect()
+}
+
+/// The list as Markdown, for the step that changed it, and back.
+pub fn as_text(all: &[Todo]) -> String {
+    let mark = |state| match state {
+        State::Open => ' ',
+        State::Now => '~',
+        State::Done => 'x',
+    };
+    all.iter().map(|todo| format!("- [{}] {}\n", mark(todo.state), todo.text)).collect()
+}
+
+pub fn from_text(text: &str) -> Vec<Todo> {
+    let lines = text.lines().filter_map(|line| line.trim().strip_prefix("- [")).filter_map(|line| line.split_once("] "));
+    let state = |mark| match mark {
+        "x" | "X" => State::Done,
+        "~" => State::Now,
+        _ => State::Open,
+    };
+    lines.map(|(mark, text)| Todo { id: String::new(), text: text.into(), state: state(mark) }).collect()
+}
+
+/// When the list changed, for an agent whose rows have no time.
+pub const UNKNOWN: i64 = i64::MAX;
+
+impl List {
+    /// The list as the rows of a transcript say it that begin before `end`.
+    pub fn until(agent: Agent, path: &str, end: Option<u64>) -> Self {
+        let Some(file) = steps::file(path) else { return Self::default() };
+        let last = file.metadata().map_or(0, |meta| meta.len()).min(end.unwrap_or(u64::MAX));
+        let from = if packed(&file) { 0 } else { last.saturating_sub(BACK) };
+        open_alone(&file, from).map_or_else(|_| Self::default(), |rows| Self::read(agent, rows, from, end))
+    }
+
+    /// The same for `rows` that begin at `at`.
+    pub(crate) fn read(agent: Agent, mut rows: impl BufRead, mut at: u64, end: Option<u64>) -> Self {
+        let (mut list, mut line) = (Self::default(), Vec::new());
+        while end.is_none_or(|end| at < end) && rows.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+            if NAMES.is_match(&line) {
+                list.row(agent, &serde_json::from_slice(&line).unwrap_or_default());
+            }
+            at += line.len() as u64;
+            line.clear();
+        }
+        list
+    }
+}
+
+static NAMES: LazyLock<bytes::Regex> = LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").unwrap());
+
+/// The list of a session of OpenCode, which its database keeps.
+pub fn of_opencode(db: &Path, session: &str) -> rusqlite::Result<Vec<Todo>> {
     let theirs = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     let mut stmt = theirs.prepare("SELECT content, status FROM todo WHERE session_id = ?1 ORDER BY position")?;
     let all = stmt.query_map([session], |r| Ok(Todo { id: String::new(), text: r.get(0)?, state: state(&r.get::<_, String>(1)?) }))?;
@@ -65,15 +131,29 @@ fn state(name: &str) -> State {
     }
 }
 
+/// The list while the rows of a transcript come in.
 #[derive(Default)]
-struct List {
-    all: Vec<Todo>,
+pub struct List {
+    pub all: Vec<Todo>,
+    /// When it changed last, in seconds since 1970.
+    pub changed: Option<i64>,
     /// The calls that make a new one and have not come back with its number.
     made: Vec<String>,
 }
 
 impl List {
-    fn row(&mut self, agent: Agent, row: &Value) {
+    /// Whether the row changed the list.
+    pub fn row(&mut self, agent: Agent, row: &Value) -> bool {
+        let before = self.all.clone();
+        self.take(agent, row);
+        let changed = self.all != before;
+        if changed {
+            self.changed = Some(row["timestamp"].as_str().and_then(seconds).unwrap_or(UNKNOWN));
+        }
+        changed
+    }
+
+    fn take(&mut self, agent: Agent, row: &Value) {
         let parts = |kind: &'static str| row["message"]["content"].as_array().into_iter().flatten().filter(move |part| part["type"] == kind);
         match agent {
             Agent::Claude if row["isSidechain"] == true => {}
@@ -100,7 +180,7 @@ impl List {
     fn tool(&mut self, name: &str, call: &str, input: &Value) {
         let text = |value: &Value, names: &[&str]| names.iter().find_map(|name| value[*name].as_str()).unwrap_or_default().to_string();
         let id = |value: &Value| value.as_str().map_or_else(|| value.to_string(), String::from);
-        match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        match short(name).as_str() {
             "taskcreate" => {
                 self.made.push(call.into());
                 self.all.push(Todo { id: format!("call {call}"), text: text(input, &["subject", "description"]), state: State::Open });
@@ -115,12 +195,12 @@ impl List {
                 }
             }
             "todowrite" | "updateplan" | "updatetodo" | "managetodolist" | "updatetodos" => {
-                let list = ["todos", "plan", "todoList"].iter().find_map(|name| input[*name].as_array());
+                let list = ["todos", "plan", "todoList", "items"].iter().find_map(|name| input[*name].as_array());
                 let Some(list) = list else {
-                    // As Markdown.
-                    let lines = input["todos"].as_str().unwrap_or_default().lines().filter_map(|line| line.trim().strip_prefix("- ["));
-                    let lines = lines.filter_map(|line| line.split_once("] "));
-                    self.all = lines.map(|(mark, text)| Todo { id: String::new(), text: text.into(), state: state(if mark == "x" { "done" } else { "" }) }).collect();
+                    match input["todos"].as_str() {
+                        Some(text) => self.all = from_text(text),
+                        None => self.advance(input),
+                    }
                     return;
                 };
                 let new = list.iter().map(|one| Todo { id: id(&one["id"]), text: text(one, &["content", "step", "title"]), state: state(one["status"].as_str().unwrap_or_default()) });
@@ -137,6 +217,23 @@ impl List {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The app of Claude Code sends the list once and then only what is over and what begins, by their places from 1 on.
+    fn advance(&mut self, input: &Value) {
+        let place = |value: &Value| value.as_u64().and_then(|n| usize::try_from(n).ok()?.checked_sub(1));
+        if input["advance"] == true {
+            self.all.iter_mut().filter(|todo| todo.state == State::Now).for_each(|todo| todo.state = State::Done);
+            if let Some(next) = self.all.iter_mut().find(|todo| todo.state == State::Open) {
+                next.state = State::Now;
+            }
+        }
+        for done in input["done"].as_array().into_iter().flatten().filter_map(place) {
+            self.all.get_mut(done).into_iter().for_each(|todo| todo.state = State::Done);
+        }
+        if let Some(next) = place(&input["start"]).and_then(|at| self.all.get_mut(at)) {
+            next.state = State::Now;
         }
     }
 
@@ -158,7 +255,9 @@ mod tests {
 
     fn read(agent: Agent, rows: &[Value]) -> String {
         let mut list = List::default();
-        rows.iter().for_each(|row| list.row(agent, row));
+        for row in rows {
+            list.row(agent, row);
+        }
         let sign = |state: &State| match state {
             State::Open => "-",
             State::Now => ">",
@@ -184,6 +283,16 @@ mod tests {
             json!({"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"f","name":"TodoWrite","input":{"todos":[]}}]}}),
         ];
         assert_eq!(read(Agent::Claude, &rows), "xTests >Docs");
+        // The app of Claude Code.
+        let plan = |input: Value| uses("p", "mcp__ccd_turn__update_plan", input);
+        let first = plan(json!({"intro":"Then","items":[{"content":"Tests","status":"in_progress"},{"content":"Docs","status":"pending"},{"content":"Ship","status":"pending"}]}));
+        assert_eq!(read(Agent::Claude, &[first.clone(), plan(json!({"advance":true}))]), "xTests >Docs -Ship");
+        assert_eq!(read(Agent::Claude, &[first.clone(), plan(json!({"done":[1,2],"start":3}))]), "xTests xDocs >Ship");
+        assert_eq!(read(Agent::Claude, &[first, plan(json!({"done":[0,3,9],"start":0}))]), ">Tests -Docs xShip");
+        assert_eq!(as_text(&from_text("- [x] Tests\n- [~] Docs\nand\n- [ ] Ship")), "- [x] Tests\n- [~] Docs\n- [ ] Ship\n");
+        let used = |text: &str| Step::new(Kind::Used, text);
+        assert!(changed(&used("ccd_turn update_plan")) && changed(&used("TodoWrite")) && ends(&used("ccd_turn wrap_up")));
+        assert!(!changed(&used("linear update_plan")) && !ends(&used("wrap_up")));
         let plan = json!({"plan":[{"step":"Tests","status":"completed"},{"step":"Docs","status":"pending"}]}).to_string();
         assert_eq!(read(Agent::Codex, &[json!({"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":plan}})]), "xTests -Docs");
         let copilot = |input: Value| json!({"type":"tool.execution_start","data":{"toolName":"update_todo","arguments":input}});

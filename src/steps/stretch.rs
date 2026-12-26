@@ -5,6 +5,7 @@ use crate::cursor;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
 use crate::opencode;
+use crate::todo;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -55,11 +56,27 @@ impl Stretch {
         let mut found = Found { helper: self.helper.is_some(), ..Found::default() };
         let there = if self.agent == Agent::OpenCode { self.parts(&mut found)? } else { self.rows(&mut found)? };
         let mut steps = found.steps();
+        self.with_todos(&mut steps);
         // Agents name a file that they read by its whole path. One that they changed has the name that the graph knows.
         for step in steps.iter_mut().filter(|step| step.kind == Kind::Read) {
             step.text = inside(&step.text, &self.cwd).into();
         }
         Ok(there.then_some(steps))
+    }
+
+    /// One line for the list of things to do, which opens to what it said in the end.
+    fn with_todos(&self, steps: &mut Vec<Step>) {
+        steps.retain(|step| !todo::ends(step));
+        let Some(last) = steps.iter().rposition(todo::changed) else { return };
+        let to = self.to.split_once('.').and_then(|(row, _)| row.parse::<u64>().ok());
+        let rows = file(&self.path).filter(|_| self.helper.is_none()).zip(to).and_then(|(path, to)| Some((open(&path, 0).ok()?, to)));
+        let list = rows.map(|(rows, to)| todo::List::read(self.agent, rows, 0, Some(to + 1)).all).unwrap_or_default();
+        if list.is_empty() {
+            return;
+        }
+        (steps[last].more, steps[last].id) = (todo::as_text(&todo::checked(&list)), String::new());
+        let mut ix = 0..;
+        steps.retain(|step| ix.next() == Some(last) || step.failed || !todo::changed(step));
     }
 
     fn parts(&self, found: &mut Found) -> Res<bool> {

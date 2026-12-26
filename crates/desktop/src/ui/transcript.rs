@@ -3,6 +3,7 @@
 mod actions;
 mod drawn;
 mod rows;
+pub mod todos;
 
 pub use actions::Edited;
 use actions::EditBox;

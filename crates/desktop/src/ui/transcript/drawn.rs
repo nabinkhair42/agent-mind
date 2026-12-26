@@ -1,7 +1,7 @@
 //! How the rows of a conversation look.
 
 use super::rows::{Done, Row, Shown, Told, What, copied, joined, live};
-use super::{ENDS, OpenFile, Tail, Transcript, actions};
+use super::{ENDS, OpenFile, Tail, Transcript, actions, todos};
 use crate::theme;
 use crate::ui::files::{chip, in_line, leads, sent_pictures};
 use crate::ui::links::Rich;
@@ -64,6 +64,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
             // As high as the button, because the one can become the other.
             if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words.h_6()) }
         }
+        What::Todos(list) => place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx))),
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {
             let text = text_of(row, view, cx);
@@ -122,6 +123,7 @@ fn icon(step: &Shown) -> Icon {
         Kind::Searched | Kind::Looked => Icon::new(IconName::Search),
         Kind::Changed => Icon::new(assets::IconName::Pencil),
         Kind::Asked => Icon::new(assets::IconName::Bot),
+        Kind::Used if step.list => Icon::new(assets::IconName::ListChecks),
         Kind::Used => Icon::new(assets::IconName::Wrench),
         Kind::Committed => Icon::new(assets::IconName::GitCommitHorizontal),
     }

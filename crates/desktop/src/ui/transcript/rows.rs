@@ -8,7 +8,7 @@ use crate::ui::{Backend, secret};
 use agentmind_desktop::app::{Output, QUOTES, Steps, clip, hide, own_words, sender, sent_by, shown_path};
 use agentmind_desktop::drafts::plain;
 use agentmind_desktop::graph::{Kind, Page, Step};
-use agentmind_desktop::live::Now;
+use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::talk::{Verb, printed as unquoted, talk, teller};
 use agentmind_desktop::{BODY, mention, words};
@@ -95,6 +95,8 @@ pub enum What {
     /// `said` means that both are words of agents and nothing of a program.
     Printed { asked: SharedString, quiet: SharedString, text: SharedString, said: bool },
     Note(SharedString),
+    /// What the agent had to do, and how far it came.
+    Todos(Vec<Todo>),
 }
 
 /// One step in the words of the window, such as "Changed", "cart.rs" and "in src".
@@ -113,6 +115,8 @@ pub struct Shown {
     pub(super) last: SharedString,
     /// The path of the file, as the graph has it.
     pub(super) file: Option<String>,
+    /// It only changed the list of things to do.
+    pub(super) list: bool,
     /// By which what came back is read when somebody opens the step.
     pub opens: Option<String>,
 }
@@ -129,6 +133,7 @@ pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<
     let words: Vec<Row> = live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
     let steps = live.steps(&said);
     let line = live.line(!steps.is_empty(), view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
+    let todos = live.todos(cx).map(|card| div().w_full().flex().justify_center().pb(theme::NEAR).child(card.max_w(theme::MEASURE)));
     let steps = (0..steps.len()).map(|ix| message(&steps, ix, names, view, window, cx)).collect::<Vec<_>>();
     // The steps led to the last words, or came after all of them.
     let before = if live.picture.told || line.is_none() { words.len().saturating_sub(1) } else { words.len() };
@@ -141,7 +146,7 @@ pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<
     let space = if before == words.len() { theme::CLOSE } else { theme::COPY };
     let above = texts.by_ref().take(before).collect::<Vec<_>>();
     let below = v_flex().w_full().when(before < words.len(), |d| d.pb(space)).children(texts);
-    (v_flex().w_full().children(above).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
+    (v_flex().w_full().children(above).children(todos).children(line).children(steps).child(below).on_prepaint(move |bounds, _, _| place.borrow_mut().live = Some(bounds.top())).into_any_element(), space)
 }
 
 type Rows = (Vec<Row>, bool, bool);
@@ -274,6 +279,8 @@ pub fn steps(key: i64, steps: &[Now]) -> Vec<Row> {
     let one = |depth: usize, ix: usize| {
         let Now { step, runs } = &steps[ix];
         let says = (step.kind == Kind::Thought && !step.more.is_empty()).then(|| text(key, 3 * ix + 3, depth + 1, step));
+        let list = todo::changed(step).then(|| todo::from_text(&step.more)).filter(|list| !step.failed && !list.is_empty());
+        let says = says.or(list.map(|list| self::row(key, 3 * ix + 3, depth + 1, What::Todos(list), Vec::new())));
         let mut row = row(key, 3 * ix + 2, depth, What::Step(in_words(step, *runs)), says.into_iter().collect());
         if let Some(Done { what: What::Step(Shown { opens: Some(_), .. }), open, .. }) = &mut row.done {
             *open = Some(false);
@@ -333,6 +340,7 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         kind,
         to: talk.map(|talk| talk.to).filter(|to| !to.is_empty()),
         runs,
+        list: todo::changed(step),
         failed: step.failed,
         verb: verb.into(),
         text: text.into(),

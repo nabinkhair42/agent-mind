@@ -265,7 +265,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), permission: self.asks.first().cloned(), word: self.word.clone(), note: String::new() }
+        Live { doing: self.doing(), todos: Vec::new(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), permission: self.asks.first().cloned(), word: self.word.clone(), note: String::new() }
     }
 }
 

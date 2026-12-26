@@ -1,12 +1,13 @@
 //! The end of an open conversation while its agent works: a line with a mark that moves and a word, the steps since its
 //! last message, and the words it is writing. The page of a session and that of a sub-agent have the same.
 
+use super::transcript::todos;
 use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::graph::{Doing, Kind, Permission, Step};
-use agentmind_desktop::live::{Live, Now};
+use agentmind_desktop::live::{Live, Now, Todo, todo};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
@@ -50,11 +51,15 @@ pub struct Picture {
     /// What names the turn for a stop.
     pub turn: Option<String>,
     pub permission: Option<Permission>,
+    /// What it has to do in this turn.
+    todos: Vec<Todo>,
 }
 
 impl Picture {
     pub fn of(live: Live) -> Self {
         let mut steps = live.steps;
+        // The list itself stands there.
+        steps.retain(|now| !todo::ends(&now.step) && (live.todos.is_empty() || !todo::changed(&now.step)));
         if !live.thought.is_empty() {
             let title = if let Some(Doing::Thinks(title)) = &live.doing { title } else { "" };
             steps.push(Now { step: Step { more: live.thought, ..Step::new(Kind::Thought, title) }, runs: true });
@@ -80,6 +85,7 @@ impl Picture {
             waited: live.waited,
             turn: live.turn,
             permission: live.permission,
+            todos: live.todos,
         }
     }
 }
@@ -258,6 +264,11 @@ impl Following {
         } else {
             row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words.h_6()))
         })
+    }
+
+    /// The list of what it has to do, above that line.
+    pub fn todos(&self, cx: &App) -> Option<Stateful<Div>> {
+        (self.picture.line.is_some() && !self.picture.todos.is_empty()).then(|| todos::card("to-do", &self.picture.todos, cx))
     }
 
     pub fn fold(&mut self) {
