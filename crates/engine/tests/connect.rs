@@ -557,6 +557,7 @@ fn files_open(root: &Path) {
     refused(ana.app.open_file(&there, "cart.rs", None).unwrap_err());
 
     ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
+    assert_eq!((ben.app.overview().unwrap().own, ana.app.overview().unwrap().own), (vec![1], vec![]));
     until("ben's files open", 20, || {
         ana.app.find_file(&there, "", "cart.rs").inspect_err(|why| println!("{why}")).is_ok()
     });

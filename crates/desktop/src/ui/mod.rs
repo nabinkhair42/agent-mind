@@ -16,6 +16,7 @@ mod marks;
 pub mod menu;
 mod model_menu;
 mod new_task;
+pub mod notify;
 pub mod panel;
 pub mod parts;
 mod picker;
@@ -28,7 +29,7 @@ mod session_menu;
 mod session_view;
 mod settings;
 mod shell;
-mod sidebar;
+pub mod sidebar;
 pub mod terminal;
 pub mod transcript;
 #[cfg(windows)]

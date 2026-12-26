@@ -1,25 +1,30 @@
-//! The look, what closing the window does, what sessions may do on their own, and new versions.
+//! The look, what closing the window does, what sessions may do on their own, notifications, and new versions.
 
+use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
-use super::{Page, card, choice, heading, line, row};
+use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
-use agentmind_desktop::layout::Look;
+use agentmind_desktop::layout::{Look, Tell};
 use agentmind_desktop::settings::CLOSING;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const AWAKE: &str = "Keep this device awake";
 const AFTER_RESET: &str = "Continue after a limit resets";
+const FINISHED: &str = "Finished turns";
+const NEEDS_YOU: &str = "Needs you";
 
-pub fn page(shared: &Shared, cx: &App) -> Div {
+pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let cards = v_flex()
         .gap(theme::NEAR)
         .child(window(shared.clone(), cx))
         .child(sessions(shared.clone(), cx))
+        .child(notifications(shared.clone(), page, cx))
         .child(versions(shared.clone(), cx));
     v_flex().child(heading(Page::General, cx)).child(cards)
 }
@@ -74,6 +79,43 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         cx,
     );
     card("Sessions", None, [after, awake].map(IntoElement::into_any_element), None, cx)
+}
+
+fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
+    let now = shared.layout.get();
+    let kept = shared.clone();
+    let rows = move |_: &Entity<Settings>, _: &mut App| {
+        let row = |(name, tell): (&'static str, Tell)| {
+            let shared = kept.clone();
+            let take = move |window: &mut Window, cx: &mut App| {
+                shared.keep_layout(|layout| layout.tell_finished = tell, cx);
+                window.refresh();
+            };
+            let now = kept.layout.get().tell_finished == tell;
+            Row::Item(Item { name: name.into(), now, take: Some(Rc::new(take)), ..Item::default() })
+        };
+        Tell::ALL.map(row).into()
+    };
+    let name = now.tell_finished.name();
+    let button = parts::small(parts::normal("finished-turns", name))
+        .dropdown_caret(true)
+        .accessibility_label(format!("{FINISHED}: {name}"));
+    let menu = Opens::new("finished-turns", FINISHED, page, rows, button).anchor(Anchor::TopRight);
+    let finished = row("finished-note", FINISHED, Ok("Also when one stops with an error or a limit.".into()), menu, cx);
+    let switch = Switch::new("needs-you").accessibility_label(NEEDS_YOU).checked(now.tell_needs).on_click(
+        move |on, window, cx| {
+            shared.keep_layout(|layout| layout.tell_needs = *on, cx);
+            window.refresh();
+        },
+    );
+    let needs = row(
+        "needs-you-note",
+        NEEDS_YOU,
+        Ok("When a session waits for you while you are in another app.".into()),
+        switch,
+        cx,
+    );
+    card("Notifications", None, [finished, needs].map(IntoElement::into_any_element), None, cx)
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {

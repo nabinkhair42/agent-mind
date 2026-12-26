@@ -10,6 +10,7 @@ pub mod kept;
 pub mod layout;
 pub mod marks;
 pub mod mention;
+pub mod notify;
 pub mod paste;
 pub mod pictures;
 pub mod queue;

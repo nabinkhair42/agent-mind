@@ -207,6 +207,14 @@ Only our mark moves, and nothing turns: a light goes from its first tile to its 
 - The action is a small grey button, not a blue one as in Tallwatch, because blue belongs to the page.
 - Archive has one with Undo, a new task has one while its page is not on screen, and so have a folder or VS Code that did not open, and something in Settings that failed after its page was left.
 
+**Notifications of the system.** For a session of the person, on this device or on one they called theirs, and never for a sub-agent.
+
+- The title is the name of the session. Below it stands what happened in the words of the board, and the project: "Finished · shop", "Needs your permission · shop", "Out of credit until 14:05 · shop". Never what the agent said or wants to run, because a locked screen shows it too.
+- One comes when the session stayed that way for two seconds. A newer one for the same session takes the place of the older one, except on Linux.
+- None comes for what was so before AgentMind saw the session, or for a turn that the person stopped.
+- General has a panel for them: Finished turns, with a menu of Never, In the background and Always, and a switch for Needs you. "In the background" is the default, after Codex. Needs you comes only while another app is in front, because the window shows it already.
+- A click brings the window to the front, or opens it, with that session. The system is asked for its permission when the first one comes, not at the start.
+
 **Loading.** What takes longer than 150 ms shows its shape: columns and cards on the board, a question and an answer in a session, lines in the changes, commits, Settings and Search. A shorter wait shows nothing. The shapes fade in and out quietly, and stand still when the system asks for less motion. They never move what is there already.
 
 ## The panel

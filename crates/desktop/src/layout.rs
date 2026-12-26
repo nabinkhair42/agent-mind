@@ -21,6 +21,27 @@ impl Look {
     pub const ALL: [(&str, Self); 3] = [("System", Self::System), ("Light", Self::Light), ("Dark", Self::Dark)];
 }
 
+/// When the system tells that a session finished.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tell {
+    Never,
+    Always,
+    /// Only while the person is in another app. Also what a value from a later version means here.
+    #[default]
+    #[serde(other)]
+    Behind,
+}
+
+impl Tell {
+    pub const ALL: [(&str, Self); 3] =
+        [("Never", Self::Never), ("In the background", Self::Behind), ("Always", Self::Always)];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.into_iter().find(|(_, tell)| *tell == self).map_or("", |(name, _)| name)
+    }
+}
+
 /// Where the window was. Its corner counts from the same point as the area of its screen.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Place {
@@ -67,6 +88,10 @@ pub struct Layout {
     pub awake: bool,
     /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
     pub after_reset: Option<i64>,
+    /// When a notification of the system comes for a session that finished.
+    pub tell_finished: Tell,
+    /// One also comes for a session that needs the person.
+    pub tell_needs: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
     /// None until the window was moved or got another size.
@@ -87,6 +112,8 @@ impl Default for Layout {
             updates: true,
             awake: false,
             after_reset: None,
+            tell_finished: Tell::Behind,
+            tell_needs: true,
             cost: false,
             window: None,
         }
@@ -161,6 +188,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept.window, Some(was(1., 2., 3., 4.)));
+    }
+
+    #[test]
+    fn what_the_system_tells_is_kept_and_begins_with_the_quiet_choice() {
+        let read = |file: &str| serde_json::from_str::<Layout>(file).map(|l| (l.tell_finished, l.tell_needs)).unwrap();
+        assert_eq!(read("{}"), (Tell::Behind, true));
+        assert_eq!(read(r#"{"tell_finished":"sometimes","tell_needs":false}"#), (Tell::Behind, false));
+        for (_, tell_finished) in Tell::ALL {
+            let saved = serde_json::to_string(&Layout { tell_finished, ..Layout::default() }).unwrap();
+            assert_eq!(read(&saved), (tell_finished, true));
+        }
     }
 
     #[test]

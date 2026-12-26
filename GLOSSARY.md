@@ -186,7 +186,7 @@ A short line beside the conversation that stands for one message a person sent, 
 _Avoid_: Tick, minimap, bookmark
 
 **Side panel**:
-The part of the session view that shows the session's changes, commits and sub-agents.
+The part of the session view that shows the session's changes, commits, files, terminal and sub-agents.
 _Avoid_: Drawer, inspector
 
 **Terminal**:
