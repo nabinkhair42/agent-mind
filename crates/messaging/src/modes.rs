@@ -11,25 +11,32 @@ use std::path::Path;
 /// What a teammate gets who chooses one. Their words go by the rules of ADR 0003, and those know no other mode.
 pub const NOT_YOURS: &str = "Only the person at that computer can choose the mode.";
 
+const ELSEWHERE: &str = "Open in a program that keeps its mode. Change it there.";
+
 /// Can take ten seconds. Whether a follow-up still can is looked at again when it goes.
 pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
-    let modes = |now: Option<&str>, can: bool| Modes { now: now.and_then(|id| modes::known(agent, id)), all: if can { modes::offered(agent) } else { Vec::new() } };
+    let modes = |now: Option<&str>, can: bool| Modes { now: now.and_then(|id| modes::known(agent, id)), all: if can { modes::offered(agent) } else { Vec::new() }, ..Modes::default() };
     match agent {
-        Agent::Claude => {
-            let now = claude::present(path);
-            Ok(Modes { all: claude::choices(&homes.data, session, path, now.as_deref()), ..modes(now.as_deref(), false) })
+        Agent::Claude => Ok(claude::choices(&homes.data, session, path)),
+        Agent::Codex => {
+            let can = codex::can_choose(&homes.codex, session).map_err(|why| why.to_string());
+            let found = modes(codex::present(path), can.is_ok());
+            let open = can.is_err_and(|why| why == codex::ELSEWHERE);
+            Ok(if open { Modes { all: found.now.iter().cloned().collect(), note: ELSEWHERE.into(), ..found } } else { found })
         }
-        Agent::Codex => Ok(modes(codex::present(path), codex::can_choose(&homes.codex, session).is_ok())),
         Agent::OpenCode => opencode::modes(&homes.opencode, session),
-        Agent::Copilot if vscode::wrote(path) => vscode::modes(&homes.vscode, session),
         Agent::Copilot => {
             let last = last(path, "session.mode_changed").and_then(|row| modes::known(agent, row["data"]["newMode"].as_str()?));
-            let all = acp::session_modes(agent, session);
+            if vscode::wrote(path) {
+                let closed = |_| Modes { all: last.iter().cloned().collect(), now: last, note: "Open it in VS Code to change the mode.".into() };
+                return Ok(vscode::modes(&homes.vscode, session).unwrap_or_else(closed));
+            }
+            let all = acp::session_modes(&homes.data, agent, session);
             Ok(Modes { now: all.now.or(last), ..all })
         }
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => Ok(acp::session_modes(agent, session)),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => Ok(acp::session_modes(&homes.data, agent, session)),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Modes::default()),
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::claude::{self, MODE};
 use crate::{Agent, AgentState, Blocked, FollowUps, Homes, LiveSession, Res};
-use crate::{acp, codex, delivery};
+use crate::{acp, codex, delivery, free};
 use agentmind::models::{self, Choice, Model, is_id};
 use agentmind::store::held;
 use serde_json::{Value, json};
@@ -379,6 +379,9 @@ pub fn start_claude(data: &Path, folder: &Path, from: Option<&str>, sender: Opti
     args.extend(["--", text]);
     let printed = run("claude", &args, Some(folder), SLOW)?.checked()?;
     let short = short(&printed);
+    if free::frees(choice) && !short.is_empty() {
+        free::note(data, short, true)?; // The rest of its id can stay unknown.
+    }
     let deadline = Instant::now() + SLOW;
     while !short.is_empty() && Instant::now() < deadline {
         let rows = claude_rows(&["--all"]).unwrap_or_default();
@@ -395,7 +398,7 @@ pub(crate) fn claude_choice(choice: &Choice) -> Vec<String> {
     [("model", &choice.model), ("effort", &choice.effort)].iter().filter_map(|(option, id)| Some(format!("--{option}={}", id.as_ref()?))).collect()
 }
 
-pub const OPENCODE_OFF: &str = "OpenCode's background server does not start on this computer. Open OpenCode here, then send this again.";
+pub const OPENCODE_OFF: &str = "OpenCode's background server does not start. Open OpenCode, then try again.";
 
 /// OpenCode's window starts the same server, and uses this one when it is opened later.
 pub fn start_opencode() -> Res<()> {
@@ -452,9 +455,9 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
             // Codex has no option for it. In quotes it stays a text, and an id has none of its own.
             command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         }
-        if let Some([sandbox, _, reviewer]) = mode {
+        if let Some([sandbox, _, asks, reviewer]) = mode {
             // `codex exec resume` has no options for them either, and one that is left out would stay as it was.
-            for setting in [format!("sandbox_mode=\"{sandbox}\""), "approval_policy=\"on-request\"".into(), format!("approvals_reviewer=\"{reviewer}\"")] {
+            for setting in [format!("sandbox_mode=\"{sandbox}\""), format!("approval_policy=\"{asks}\""), format!("approvals_reviewer=\"{reviewer}\"")] {
                 command.args(["-c", &setting]);
             }
         }

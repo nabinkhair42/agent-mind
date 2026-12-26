@@ -5,7 +5,9 @@
 use crate::agents::{ask, client};
 use crate::ask::run;
 use crate::local::uuid;
-use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, goes_on, has_transcript, is_id, known_project, opencode, start_in};
+use crate::delivery::with_pictures;
+use crate::vscode::{self, Keep, Said};
+use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, free, goes_on, has_transcript, is_id, known_project, opencode, start_in};
 use agentmind::ingest::{Ingester, open};
 use agentmind::models::Choice;
 use agentmind::pictures::{self, Picture};
@@ -88,6 +90,7 @@ fn message<'a>(store: &Store, session: &'a str, key: &'a str) -> Res<Message<'a>
 fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Choice, without: bool) -> Res<String> {
     check(text)?;
     let agent = Agent::of_source(&message.path);
+    let choice = &free::copied(&homes.data, agent, message.session, Path::new(&message.path), choice);
     if matches!(agent, Agent::Claude | Agent::Codex) && !goes_on(agent)? {
         return Err(format!("{} is not on this computer.", if agent == Agent::Claude { "Claude Code" } else { "Codex" }).into());
     }
@@ -108,6 +111,17 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
             let (db, id) = message.path.rsplit_once('#').ok_or(GONE)?;
             let before = if without { Some(message.key.into()) } else { agentmind::opencode::next(Path::new(db), id, message.key)? };
             (opencode::fork(&homes.opencode, message.session, before.as_deref())?, None)
+        }
+        Agent::Copilot if vscode::wrote(Path::new(&message.path)) => {
+            if !without && message.who == "user" {
+                return Err("VS Code can go on after an answer, not after a question.".into());
+            }
+            let row = row(message, Path::new(&message.path))?.1;
+            let said = Said { at: &message.at, words: row["data"]["content"].as_str() };
+            let keep = if without { Keep::Before(said) } else { Keep::With(said) };
+            let (text, pictures) = with_pictures(&homes.data, text, None)?;
+            // It has no name before its first answer, so the words cannot wait for it in the queue.
+            return vscode::fork(&homes.vscode, message.session, &known_project(store, &message.cwd)?, keep, &text, &pictures, choice);
         }
         _ => return Err("AgentMind cannot do this with a session of this agent.".into()),
     };

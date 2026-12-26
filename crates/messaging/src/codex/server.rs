@@ -89,14 +89,14 @@ fn connect(home: &Path) -> Res<Option<Host>> {
 }
 
 /// A connection to the server that has the session open. To resume another one would open it there.
-fn with(home: &Path, session: &str) -> Res<Option<Host>> {
+pub(super) fn with(home: &Path, session: &str) -> Res<Option<Host>> {
     let Some(mut host) = connect(home)? else { return Ok(None) };
     let read = host.call("thread/read", json!({ "threadId": session, "includeTurns": false }));
     let open = |read: Value| matches!(read["thread"]["status"]["type"].as_str(), Some("idle" | "active" | "systemError"));
     Ok(read.is_ok_and(open).then_some(host))
 }
 
-const ELSEWHERE: &str = "This session is open in a program that keeps its model and its mode. Change them there.";
+pub const ELSEWHERE: &str = "This session is open in a program that keeps its model and its mode. Change them there.";
 
 pub fn has(home: &Path, session: &str) -> Res<()> {
     with(home, session)?.map(drop).ok_or(ELSEWHERE.into())
@@ -113,8 +113,8 @@ pub fn switch(home: &Path, session: &str, choice: &Choice) -> Res<()> {
         }
     }
     if let Some(mode) = &choice.mode {
-        let [_, profile, reviewer] = super::settings(mode)?;
-        (settings["permissions"], settings["approvalPolicy"], settings["approvalsReviewer"]) = (profile.into(), "on-request".into(), reviewer.into());
+        let [_, profile, asks, reviewer] = super::settings(mode)?;
+        (settings["permissions"], settings["approvalPolicy"], settings["approvalsReviewer"]) = (profile.into(), asks.into(), reviewer.into());
     }
     host.call("thread/settings/update", settings).map(drop)
 }

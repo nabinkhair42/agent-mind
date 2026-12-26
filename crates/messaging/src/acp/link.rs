@@ -40,10 +40,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// Starts the program of a provider in a folder. Its output is for `read`.
-    pub fn open(provider: &Provider, folder: &Path) -> Res<(Self, ChildStdout)> {
+    /// Starts the program of a provider in a folder, with some more options. Its output is for `read`.
+    pub fn open(provider: &Provider, more: &[&str], folder: &Path) -> Res<(Self, ChildStdout)> {
         let mut child = launch(&provider.place(), &|command| {
-            command.args(provider.args).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            command.args(provider.args).args(more).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
             Ok(())
         })?;
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return Err("The program has no input or output.".into()) };

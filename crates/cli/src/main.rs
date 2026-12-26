@@ -129,7 +129,7 @@ fn run() -> Res<()> {
             let (node, ..) = store.about(&id)?.ok_or(messaging::UNKNOWN)?;
             let answer = match store.owner(&node)? {
                 Some((computer, _, there)) => messaging::answer_there(&store, &computer, &there, &question),
-                None => messaging::answer(&store, node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),
+                None => messaging::answer(&store, &folders.homes(), node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),
             };
             print!("{}", messaging::answered(&store, &node, answer)?)
         }

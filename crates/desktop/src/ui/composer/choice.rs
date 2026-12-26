@@ -3,8 +3,9 @@
 use super::Composer;
 use crate::ui::model_menu;
 use crate::ui::popup::Row;
-use agentmind_desktop::app::Mode;
+use agentmind_desktop::app::{Mode, from_computer};
 use agentmind_desktop::task::Picked;
+use agentmind_desktop::words;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -50,6 +51,7 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
     let now = composer.mode().or(modes.now.clone());
+    let risk = words::without_checks(composer.session.as_ref().and_then(|session| session.agent), from_computer(&id).is_none());
     let this = this.clone();
     let pick = move |mode: Option<Mode>, cx: &mut App| {
         this.update(cx, |this, cx| {
@@ -60,5 +62,5 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             cx.notify();
         });
     };
-    model_menu::modes(&modes.all, now.as_ref().map(|mode| mode.id.as_str()), None, Rc::new(pick))
+    model_menu::modes(&modes.all, now.as_ref().map(|mode| mode.id.as_str()), None, &risk, &modes.note, Rc::new(pick))
 }

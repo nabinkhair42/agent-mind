@@ -363,6 +363,7 @@ pub mod tests {
             was_open: false,
             goes_on: false,
             needs_app: false,
+            copies: false,
             joinable: false,
             paused: None,
             rights: None,

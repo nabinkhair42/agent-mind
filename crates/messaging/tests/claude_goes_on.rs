@@ -4,7 +4,7 @@ use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Blocked, Homes, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models, session_modes};
+use agentmind_messaging::{Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, enqueue, enqueue_command, enqueue_from, enqueue_with, queued, session_models, session_modes, tell};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -63,11 +63,13 @@ fn claude(args: &[String]) {
             assert_eq!([true, false].map(|busy| claude_next(&store, &args[1], busy).unwrap()), [None, None]);
             match fs::read_to_string(file("answer")).unwrap_or_default().as_str() {
                 "untrusted" => fails("Workspace not trusted. Run `claude` in /made/up once and accept the trust prompt, then retry."),
+                "warning" => fails("--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively."),
                 "copy" => println!("backgrounded · 99999999\n  claude agents"),
                 "silent" => {}
-                _ => {
+                answer => {
+                    let bypass = answer != "switched off" && args.windows(2).any(|two| two == ["--permission-mode", "bypassPermissions"]);
                     let transcript = file("projects/shop").join(format!("{}.jsonl", args[1]));
-                    fs::File::options().append(true).open(transcript).unwrap().write_all(row("acceptEdits", args.last().unwrap()).as_bytes()).unwrap();
+                    fs::File::options().append(true).open(transcript).unwrap().write_all(row(if bypass { "bypassPermissions" } else { "acceptEdits" }, args.last().unwrap()).as_bytes()).unwrap();
                     println!("Starting background service…\nbackgrounded · {} · name\n  claude agents", &args[1][..8]);
                 }
             }
@@ -219,8 +221,8 @@ fn a_finished_session_goes_on_once_as_itself() {
     let another = "99999999-0000-4000-8000-00000000000a";
     fs::write(transcript(another), row("plan", "Fix the cart")).unwrap();
     reader.file(&mut store, Agent::Claude, &transcript(another)).unwrap();
-    assert_eq!((modes(&store, another), modes(&store, IDS[2])), ((Some("Plan".into()), 4), (Some("Accept edits".into()), 4)));
-    for never in ["bypassPermissions", "dontAsk", "made-up"] {
+    assert_eq!((modes(&store, another), modes(&store, IDS[2])), ((Some("Plan".into()), 5), (Some("Accept edits".into()), 5)));
+    for never in ["dontAsk", "made-up"] {
         again();
         enqueue_with(&store, another, "never", &plan(never)).unwrap();
         assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), last(&store, another).status.contains("does not offer")), (0, true), "{never}");
@@ -245,7 +247,9 @@ fn a_finished_session_goes_on_once_as_itself() {
     write(&alive, "joins 2");
     let open = |kind: &str, status: &str| write("rows", &json!([{ "id": "99999999", "sessionId": another, "pid": 1, "kind": kind, "status": status }]).to_string());
     open("interactive", "idle");
-    assert_eq!(session_modes(&store, &homes, another).unwrap().all.iter().map(|mode| mode.id.as_str()).collect::<Vec<_>>(), ["acceptEdits", "plan"]);
+    let few = session_modes(&store, &homes, another).unwrap();
+    assert_eq!(few.all.iter().map(|mode| mode.id.as_str()).collect::<Vec<_>>(), ["acceptEdits", "plan"]);
+    assert_eq!(few.note, "Open in Claude Code. Change other modes there with Shift+Tab.");
     enqueue_with(&store, another, "four", &plan("plan")).unwrap();
     assert!(claude_next(&store, another, false).unwrap().unwrap().contains(r#""mode":"plan""#));
     claude_done(&store, last(&store, another).id, "sent", "").unwrap();
@@ -256,7 +260,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     fs::create_dir_all(root.join("jobs/99999999")).unwrap();
     write("jobs/99999999/state.json", &json!({ "respawnFlags": [] }).to_string());
     open("background", "busy");
-    assert_eq!(session_modes(&store, &homes, another).unwrap().all.len(), 4);
+    assert_eq!(session_modes(&store, &homes, another).unwrap().all.len(), 5);
     again();
     enqueue_with(&store, another, "six", &plan("auto")).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), claude_next(&store, another, false).unwrap()), (0, None));
@@ -285,6 +289,56 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue_from(&store, IDS[4], &sam, "one", &Choice::default()).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert_eq!(started().unwrap()["args"][4], "default");
+    // The mode without checks, after a yes of the person. Claude Code can want one too, and then nothing is remembered.
+    let free = "99999999-0000-4000-8000-00000000000d";
+    fs::write(transcript(free), row("default", "Fix the cart")).unwrap();
+    reader.file(&mut store, Agent::Claude, &transcript(free)).unwrap();
+    let mut goes = |store: &mut Store| {
+        let _ = fs::remove_file(root.join("started"));
+        let given = deliver(store, &homes, Agent::Claude).unwrap();
+        reader.file(store, Agent::Claude, &transcript(free)).unwrap();
+        deliver(store, &homes, Agent::Claude).unwrap(); // Sees that it arrived.
+        started().filter(|_| given == 1).map(|did| did["args"][4].as_str().unwrap().to_string())
+    };
+    write("answer", "warning");
+    enqueue_with(&store, free, "one", &plan("bypassPermissions")).unwrap();
+    assert_eq!((goes(&mut store), why(&store, free)), (None, Some(Blocked::WarningFirst)));
+    write("answer", "switched off");
+    enqueue_with(&store, free, "two", &plan("bypassPermissions")).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
+    let off = session_modes(&store, &homes, free).unwrap();
+    assert!(off.now.unwrap().name == "Accept edits" && off.note.contains("switched it off"), "{}", off.note);
+    enqueue(&store, free, "three").unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
+    write("answer", "");
+    enqueue_with(&store, free, "four", &plan("bypassPermissions")).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
+    // It stays in it for the person, and nobody else gets a word in, whether it is finished or open.
+    enqueue(&store, free, "five").unwrap();
+    assert_eq!((goes(&mut store).as_deref(), session_modes(&store, &homes, free).unwrap().now.unwrap().name), (Some("bypassPermissions"), "Bypass permissions".into()));
+    let refused = format!("failed: {KEPT}");
+    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
+    tell(&store, None, "/made/up", free, "from an agent").unwrap();
+    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "another agent");
+    let alive = format!("data/claude/{free}.alive");
+    write(&alive, "joins 2");
+    enqueue_from(&store, free, &sam, "again", &Choice::default()).unwrap();
+    tell(&store, None, "/made/up", free, "again").unwrap();
+    enqueue(&store, free, "from here").unwrap();
+    let next = claude_next(&store, free, false).unwrap().unwrap();
+    assert!(next.contains("from here") && queued(&store, free).unwrap().iter().rev().skip(1).take(2).all(|q| q.status == refused), "{next}");
+    claude_done(&store, last(&store, free).id, "sent", "").unwrap();
+    fs::remove_file(root.join(&alive)).unwrap();
+    // Another mode ends that for everybody.
+    enqueue_with(&store, free, "six", &plan("acceptEdits")).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
+    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("default"));
+    // One that the person had in it only in Claude Code asks again.
+    fs::write(transcript(free), row("bypassPermissions", "Fix the cart")).unwrap();
+    assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Manual");
+
     // A teammate chooses no mode, and another computer of the same person does. That ends with "My device".
     assert!(enqueue_from(&store, IDS[4], &sam, "one", &plan("plan")).unwrap_err().to_string().contains("Only the person at that computer"));
     store.update_team(&["pc".into()], &[]).unwrap();

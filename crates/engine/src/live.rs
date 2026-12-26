@@ -8,8 +8,9 @@ use crate::team::Theirs;
 use agentmind::ingest::{Agent, copilot_helper};
 use agentmind::live::{Did, Turn, now, seconds, told};
 pub use agentmind::live::{Doing, Live, Now};
+use agentmind::secrets::clean;
 use agentmind::steps::{Kind, inside, transcript};
-use agentmind::store::{Store, held};
+use agentmind::store::{Store, clip, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
 use rusqlite::Connection;
@@ -335,6 +336,28 @@ impl Source {
     }
 }
 
+/// What a session that needs a permission wants to do, from the end of its transcript: a tool that was called and has no
+/// answer yet. None when several run, because nothing says which of them waits.
+pub(crate) fn wants(conn: &Connection, session: &str) -> Option<String> {
+    let Source { agent, tail, cwd, .. } = Source::find(conn, session)?;
+    let mut turn = Turn::default();
+    for row in tail?.rows().1 {
+        let at = time(&row).unwrap_or_else(now);
+        told(agent, &row, false).into_iter().for_each(|did| turn.take(did, at));
+    }
+    let mut runs = turn.steps(None).into_iter().filter(|now| now.runs).map(|now| now.step);
+    let step = runs.next().filter(|step| runs.next().is_none() && !step.text.trim().is_empty())?;
+    let verb = match step.kind {
+        Kind::Ran => "run",
+        Kind::Changed => "change",
+        Kind::Read => "read",
+        Kind::Searched => "search for",
+        _ => "use",
+    };
+    let about = clean(inside(&step.text, &cwd).lines().next()?);
+    Some(format!("Wants to {verb} {}", clip(&about, 60)))
+}
+
 /// When the person last said something in a session, or somebody gave a sub-agent its task.
 fn asked(conn: &Connection, id: &str) -> Option<i64> {
     conn.prepare_cached(
@@ -537,6 +560,7 @@ mod tests {
         let ran = |command: &str| Some(Doing::Uses(Kind::Ran, command.into()));
         add(&session, 0, "assistant", runs("a", "ls basket"));
         until(&told, &|live| live.doing == ran("ls basket"));
+        assert_eq!(wants(&store.conn, &format!("session:{lead}")).as_deref(), Some("Wants to run ls basket"));
         // There is no add-on, and the reader does not run. Each row is on the page in time, and what was done stays there.
         let answer = |id: &str, failed: bool, text: &str| json!({ "type": "tool_result", "tool_use_id": id, "is_error": failed, "content": text });
         let read_file = json!({ "type": "tool_use", "id": "c", "name": "Read", "input": { "file_path": "/none/shop/src/cart.rs" } });

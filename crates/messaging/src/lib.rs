@@ -8,30 +8,34 @@ mod claude;
 mod codex;
 mod cut;
 mod delivery;
+mod free;
 pub mod github;
 mod local;
 mod modes;
 mod opencode;
 mod outgoing;
 mod queue;
+mod sizes;
 mod tell;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
 pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
-pub use begin::{REFUSED, again, can_start, fork, has_transcript, refuses, start, start_from, start_in, start_modes, task_models, task_modes};
+pub use begin::{REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, task_models, task_modes};
 pub use vscode::OFF as VSCODE_OFF;
 pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
 use delivery::{Sent, UNSURE, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
+pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
 use queue::{check, check_session, insert, offered, signed};
 pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
+pub use sizes::note_sizes;
 pub use tell::{UNKNOWN, tell};
 
 use agentmind::live::Did;
@@ -111,6 +115,8 @@ pub enum Blocked {
     BackgroundOff,
     /// It ran in the background before, and would go on with more rights than it had last.
     OtherRights,
+    /// Claude Code starts its mode without checks only after the person accepted its own warning once.
+    WarningFirst,
 }
 
 /// What this computer has of an agent.
@@ -146,7 +152,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -160,6 +166,7 @@ impl Blocked {
         Self::OpenElsewhere,
         Self::BackgroundOff,
         Self::OtherRights,
+        Self::WarningFirst,
     ];
 
     /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
@@ -185,6 +192,7 @@ impl std::fmt::Display for Blocked {
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
             Self::BackgroundOff => "Background sessions are switched off in Claude Code, so AgentMind cannot go on with a finished session.",
             Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
+            Self::WarningFirst => "Claude Code wants you to accept its warning about this mode first. Run claude --dangerously-skip-permissions once in a terminal and say yes, then send this again.",
         })
     }
 }
@@ -411,6 +419,11 @@ pub fn starts_again(store: &Store, session: &str) -> Res<bool> {
         Agent::Copilot if vscode::wrote(Path::new(&path)) => true,
         _ => acp::takes(&path),
     }))
+}
+
+/// Whether a transcript is of a Copilot session in VS Code, and not of one in a terminal.
+pub fn of_vscode(transcript: &str) -> bool {
+    Agent::of_source(transcript) == Agent::Copilot && vscode::wrote(Path::new(transcript))
 }
 
 /// Whether AgentMind runs a program for a session itself when it goes on, so no other app has to be open.

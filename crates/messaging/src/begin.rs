@@ -2,7 +2,8 @@
 
 use super::queue::{check, enqueue, may_choose, named};
 use super::delivery::with_pictures;
-use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, is_id, opencode, vscode};
+use super::modes::NOT_YOURS;
+use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, free, is_id, opencode, runs_itself, vscode};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -59,15 +60,19 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
         modes::check(agent, choice.mode.as_deref())?;
     }
     let taken = || with_pictures(&homes.data, text, sender);
-    match agent {
+    let session = match agent {
         Agent::Claude => agents::start_claude(&homes.data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
         // A teammate's task would run with nobody beside it who can answer what the agent asks.
         _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
         Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
         Agent::Copilot if in_vscode(homes, agent) => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, text, choice),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, None, text, choice),
+    }?;
+    if agent != Agent::OpenCode && free::frees(choice) {
+        free::note(&homes.data, &session, true)?;
     }
+    Ok(session)
 }
 
 /// Whether a new task can start with an agent on this computer. Can take ten seconds.
@@ -126,6 +131,9 @@ pub fn again(store: &Store) -> Res<Vec<(Agent, bool, String)>> {
 pub fn start_from(store: &Store, homes: &Homes, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
+    if told && choice.mode.is_some() {
+        return Err(NOT_YOURS.into());
+    }
     // What the person sent from another computer of theirs may read what one typed here may.
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
     start_for(homes, agent, &known_project(store, cwd)?, sender, &text, choice)
@@ -137,21 +145,33 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
     let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
     let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
     let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    let path = super::source(store, session)?.unwrap_or_default().0;
+    let choice = free::copied(&homes.data, agent, session, Path::new(&path), &Choice::default());
     // The task would begin without it.
     if agent == Agent::Claude && !has_transcript(store, session)? {
         return Err(Blocked::TranscriptGone.into());
     }
     match agent {
-        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &Choice::default()),
-        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &choice),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session, None)?;
             // Through the queue, so an answer that gets lost makes no second copy.
             enqueue(store, &copy, text)?;
             Ok(copy)
         }
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot fork a session of this agent.".into()),
+        Agent::Copilot if !runs_itself(store, session)? => {
+            let (text, pictures) = with_pictures(&homes.data, text, None)?;
+            vscode::fork(&homes.vscode, session, &known_project(store, cwd)?, vscode::Keep::All, &text, &pictures, &Choice::default())
+        }
+        _ if !runs_itself(store, session)? => Err("This agent cannot copy this session.".into()),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default()),
     }
+}
+
+/// Whether `fork` can go on from a session of Copilot or of an agent of ADR 0022. `open` says that it is open now.
+pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {
+    if runs_itself(store, session)? { Ok(acp::copies(&homes.data, agent)) } else { Ok(open && agent == Agent::Copilot) }
 }
 
 /// Whether Claude Code still has the transcript of a session. Those of its helpers carry its id too.

@@ -134,11 +134,13 @@ impl App {
             }
         };
         match Agent::of_source(&path) {
-            Agent::Copilot => Some("Not in Copilot"),
+            Agent::Copilot if !messaging::of_vscode(&path) => Some("Not in Copilot in a terminal"),
+            // The editor makes the copy.
+            Agent::Copilot if self.agents.open(session).is_none() => Some("Open the session in VS Code first"),
             Agent::Antigravity => Some("Not in Antigravity"),
             Agent::Kiro => Some("Not in Kiro"),
             Agent::Cursor => Some("Not in Cursor"),
-            Agent::Claude | Agent::Codex | Agent::OpenCode => {
+            Agent::Claude | Agent::Codex | Agent::OpenCode | Agent::Copilot => {
                 self.agents.open(session).is_some_and(|open| open.busy == Some(true) || open.needs_you.is_some()).then_some("While it works")
             }
         }

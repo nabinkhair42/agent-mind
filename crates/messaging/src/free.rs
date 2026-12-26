@@ -1,0 +1,88 @@
+//! The sessions that AgentMind put into a mode without checks after their person said yes (ADR 0016). Such a session goes on
+//! in it with the words of that person. What a teammate or another agent writes never runs there, and a copy asks again.
+
+use crate::delivery::{Claimed, source};
+use crate::{Agent, Blocked, Homes, Res, acp, claude, codex, vscode};
+use agentmind::live::seconds;
+use agentmind::models::Choice;
+use agentmind::modes::unchecked;
+use agentmind::store::Store;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+pub const KEPT: &str = "This session works without checks, so only its person can write to it.";
+
+/// Claude Code names a session first by the beginning of its id, and can fail to say the rest.
+fn marks(data: &Path, session: &str) -> [PathBuf; 2] {
+    [session, session.split('-').next().unwrap_or(session)].map(|name| data.join("free").join(name))
+}
+
+pub(crate) fn note(data: &Path, session: &str, free: bool) -> Res<()> {
+    let marks = marks(data, session);
+    if free {
+        std::fs::create_dir_all(data.join("free"))?;
+        return Ok(std::fs::write(&marks[0], "")?);
+    }
+    marks.iter().for_each(|mark| drop(std::fs::remove_file(mark)));
+    Ok(())
+}
+
+/// When AgentMind last gave a session such a mode, in seconds since 1970.
+pub(crate) fn since(data: &Path, session: &str) -> Option<i64> {
+    let at = marks(data, session).iter().find_map(|mark| mark.metadata().ok()?.modified().ok())?;
+    Some(at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64)
+}
+
+pub(crate) fn frees(choice: &Choice) -> bool {
+    choice.mode.as_deref().is_some_and(unchecked)
+}
+
+/// Notes the mode of `choice` around what gives it to a session: before it, when it is one without checks.
+pub(crate) fn around<T>(data: &Path, session: &str, choice: &Choice, give: impl FnOnce() -> Res<T>) -> Res<T> {
+    let before = since(data, session).is_some();
+    if frees(choice) {
+        note(data, session, true)?;
+    }
+    let done = give();
+    // Only then is it certain that the session does not work in it.
+    if !before && done.as_ref().is_err_and(|e| e.is::<Blocked>()) {
+        note(data, session, false)?;
+    }
+    let done = done?;
+    if choice.mode.is_some() && !frees(choice) {
+        note(data, session, false)?;
+    }
+    Ok(done)
+}
+
+/// Whether a session works without checks because of a choice in AgentMind. The person can have changed it in the agent.
+pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) -> bool {
+    let Some(since) = since(data, session) else { return false };
+    match agent {
+        Agent::Claude => claude::present(transcript).is_none_or(|mode| unchecked(&mode)),
+        // Its server can have the new mode while the transcript still ends with a turn in the old one.
+        Agent::Codex => codex::present(transcript).is_none_or(unchecked) || codex::last_turn(transcript).and_then(|at| seconds(&at)).is_none_or(|at| at <= since),
+        _ => true,
+    }
+}
+
+/// Refuses what somebody else than the person wrote for a session that works without checks.
+pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
+    if followup.by_person() || agent == Agent::OpenCode {
+        return Ok(());
+    }
+    let path = source(store, session)?.unwrap_or_default().0;
+    // An editor can keep such a session open for which it never told the id, so there it counts whoever chose it.
+    let free = if agent == Agent::Copilot && vscode::wrote(Path::new(&path)) {
+        vscode::modes(&homes.vscode, session)?.now.is_some_and(|mode| mode.is_unchecked())
+    } else {
+        acp::is_free(session) || runs(&homes.data, agent, session, Path::new(&path))
+    };
+    if free { Err(KEPT.into()) } else { Ok(()) }
+}
+
+/// What a copy of a session begins with. Codex would give it the rights of the first one.
+pub(crate) fn copied(data: &Path, agent: Agent, session: &str, transcript: &Path, choice: &Choice) -> Choice {
+    let again = agent == Agent::Codex && choice.mode.is_none() && runs(data, agent, session, transcript);
+    Choice { mode: if again { Some("workspace".into()) } else { choice.mode.clone() }, ..choice.clone() }
+}

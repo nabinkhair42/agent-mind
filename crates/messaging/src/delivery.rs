@@ -2,7 +2,7 @@
 
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
-use super::{Agent, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, live_sessions, modes, opencode, runs_itself, unsure, vscode};
+use super::{Agent, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, data_folder, free, live_sessions, modes, opencode, runs_itself, unsure, vscode};
 use crate::queue::THEIRS;
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
@@ -69,9 +69,13 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     live.extend(finished.into_iter().filter(|s| caught_up(store, &s.session)));
     deliver_to(store, &live, |session, followup @ Claimed { key, text, now, choice, .. }| match session.agent {
         // The person took "My device" back while it waited.
-        _ if followup.sender.is_some() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
+        _ if !followup.by_person() && choice.mode.is_some() => Err(modes::NOT_YOURS.into()),
+        agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
         Agent::Codex if *now && codex::join(&homes.codex, &session.session, key, text)? => Ok(()),
-        Agent::Codex => codex::send(&homes.codex, session, text, followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?, choice),
+        Agent::Codex => {
+            let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
+            free::around(&homes.data, &session.session, choice, || codex::send(&homes.codex, session, text, may_start, choice))
+        }
         _ if runs_itself(store, &session.session)? => acp::send(store, &homes.data, session, followup, followup.sender.is_none()),
         Agent::OpenCode | Agent::Copilot => {
             offered(text, || commands(homes, session.agent, &session.session))?;
@@ -291,6 +295,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
+            Some(c) if !c.by_person() && works_free(store, session)? => set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?,
             Some(c) => match holds(store, session, &c.choice)? {
                 Holds::Yes => break Some(c),
                 Holds::Later => {
@@ -306,6 +311,11 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
         let (command, args) = command(&c.text).filter(|_| c.sender.is_none()).unzip();
         serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() && !c.told, "now": c.now, "command": command, "args": args, "model": c.choice.model, "effort": c.choice.effort, "mode": c.choice.mode }).to_string()
     }))
+}
+
+fn works_free(store: &Store, session: &str) -> Res<bool> {
+    let path = source(store, session)?.unwrap_or_default().0;
+    Ok(data_folder(store).is_some_and(|data| free::runs(data, Agent::Claude, session, Path::new(&path))))
 }
 
 /// Why an open Claude Code session cannot be changed from here: its mod is an old one, or it is open in a window and would
@@ -383,7 +393,7 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
         )?;
         let others = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'waiting')";
         // What a teammate may not do says nothing about the next one.
-        let stops = status.starts_with("failed") && !status.ends_with(REFUSED);
+        let stops = status.starts_with("failed") && !status.ends_with(REFUSED) && !status.ends_with(free::KEPT);
         if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
         }
@@ -508,6 +518,13 @@ pub(super) struct Claimed {
     pub(super) now: bool,
     /// What the session has to work with from this one on.
     pub(super) choice: Choice,
+}
+
+impl Claimed {
+    /// Whether the person of this computer wrote it, here or on another computer of theirs.
+    pub(super) fn by_person(&self) -> bool {
+        self.sender.is_none() && !self.told
+    }
 }
 
 /// Takes the session's first waiting row, unless its queue is paused. One statement, so only one process can win it; a

@@ -37,7 +37,7 @@ pub fn can_fork(session: &Session) -> bool {
         Some(Agent::Claude | Agent::Codex) => true,
         // Its background server makes the copy, and an open session shows that it runs.
         Some(Agent::OpenCode) => session.state != State::Finished,
-        _ => false,
+        _ => session.copies,
     }
 }
 

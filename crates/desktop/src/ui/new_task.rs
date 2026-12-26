@@ -447,6 +447,9 @@ impl NewTask {
             }
             let stage = started.as_ref().map_or(Stage::Writing, |id| Stage::Started(id.clone()));
             let ended = this.update_in(cx, |this, window, cx| {
+                if runs {
+                    this.agent.update(cx, |menu, cx| menu.started(cx));
+                }
                 match started {
                     Ok(_) => this.stage = stage,
                     Err(e) if runs => this.finish(Some(Ok(e)), window, cx),

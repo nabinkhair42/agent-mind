@@ -1,7 +1,7 @@
 //! Asks sessions through stand-ins for `claude` and `codex`: copies of this program.
 
 use agentmind::store::{Store, put_edge, put_node};
-use agentmind_messaging::{answer, answered};
+use agentmind_messaging::{Homes, answer, answered};
 use serde_json::json;
 use std::io::Read;
 use std::path::Path;
@@ -90,7 +90,7 @@ fn a_copy_answers_or_else_the_graph() {
 
     let question = "--what was \"$(wrong)\"?\nSay it.";
     let does = |what: &str| fs::write(root.join("does"), what).unwrap();
-    let ask = |id: &str| answer(&store, id, question, Duration::from_secs(20));
+    let ask = |id: &str| answer(&store, &Homes::default(), id, question, Duration::from_secs(20));
     let started = || {
         let row: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("asked")).unwrap()).unwrap();
         fs::remove_file(root.join("asked")).unwrap();
@@ -121,7 +121,7 @@ fn a_copy_answers_or_else_the_graph() {
     assert_eq!(ask(CLAUDE), Err("Claude Code gave no answer. error: unknown option '--safe-mode'".into()));
 
     does("hangs");
-    assert_eq!(answer(&store, CLAUDE, question, Duration::from_secs(1)), Err("It did not answer within 1 seconds.".into()));
+    assert_eq!(answer(&store, &Homes::default(), CLAUDE, question, Duration::from_secs(1)), Err("It did not answer within 1 seconds.".into()));
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
 
@@ -133,7 +133,7 @@ fn a_copy_answers_or_else_the_graph() {
     for (id, why) in [("-p", "not on this computer"), ("@1/theirs", "not on this computer"), ("gone", "not on this computer"), ("kilo", "cannot answer from a copy")] {
         assert!(ask(id).unwrap_err().contains(why), "{id}");
     }
-    assert!(answer(&store, CLAUDE, " ", Duration::from_secs(1)).is_err());
+    assert!(answer(&store, &Homes::default(), CLAUDE, " ", Duration::from_secs(1)).is_err());
     fs::remove_file(&transcript).unwrap();
     assert!(ask(CLAUDE).unwrap_err().contains("no longer has"));
     assert!(!root.join("asked").exists());

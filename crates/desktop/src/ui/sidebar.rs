@@ -12,7 +12,7 @@ use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::sidebar::{Line, Unfolded, hold, lines};
+use agentmind_desktop::sidebar::{Line, Unfolded, fold, hold, lines};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -115,9 +115,9 @@ impl Sidebar {
 
     /// `now` when the person asked for what is new.
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, now: bool, cx: &mut Context<Self>) {
-        self.sessions = sessions;
+        let before = std::mem::replace(&mut self.sessions, sessions);
         // The marks stay true; the order waits until the pointer has left.
-        if !now && self.pointed && hold(&mut self.lines, &self.sessions) {
+        if !now && self.pointed && hold(&mut self.lines, &before, &self.sessions) {
             return cx.notify();
         }
         self.arrange(cx);
@@ -172,7 +172,8 @@ impl Sidebar {
             Go::Project(name) => (None, Some(name.as_str())),
             _ => (None, None),
         };
-        let new = lines(&self.sessions, &self.shared.kept().pinned, current, project, &self.unfolded);
+        let mut new = lines(&self.sessions, &self.shared.kept().pinned, current, project, &self.unfolded);
+        fold(&mut new, &self.shared.kept().folded, current);
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -227,6 +228,16 @@ impl Sidebar {
                 if !self.unfolded.sessions.remove(&project) {
                     self.unfolded.sessions.insert(project);
                 }
+            }
+            // Its board comes, and its sessions go or come back.
+            Go::Project(name) => {
+                self.shared.kept().fold(&name);
+                self.shared.save_kept(cx);
+                let within = |id: &String| self.sessions.iter().any(|s| s.id == *id && s.project == name);
+                if matches!(&self.page, Go::Session(id) if within(id)) {
+                    self.page = Go::Project(name.clone());
+                }
+                cx.emit(Go::Project(name));
             }
             go => return cx.emit(go),
         }
@@ -358,16 +369,18 @@ impl Sidebar {
             Line::Project { name, open } => {
                 let go = Go::Project(name.clone());
                 let short = words::project(name).to_string();
-                let shows = matches!(self.lines.get(ix + 1), Some(Line::Session(_)));
+                let (key, folded) = (project_pin(name), self.shared.kept().folded.contains(name));
+                let shows = !folded && matches!(self.lines.get(ix + 1), Some(Line::Session(_)));
                 let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
-                let key = project_pin(name);
                 let pinned = self.shared.kept().pinned.contains(&key);
                 let (lit, over) = (self.lit(&go, window), self.over(&key, window));
                 // A pin at rest would look like the button of the row below the pointer.
                 let pin = (lit || over).then(|| self.buttons(&key, &[What::Pin], lit, cx));
-                let room = self.shared.sidebar() - BESIDE - theme::ICON - theme::CLOSE - if pin.is_some() { theme::CLOSE + BUTTON } else { px(0.) };
+                let mark = if folded && pin.is_none() { self.behind(name, cx) } else { None };
+                let beside = if pin.is_some() { theme::CLOSE + BUTTON } else if mark.is_some() { theme::CLOSE + theme::SMALL_ICON } else { px(0.) };
+                let room = self.shared.sidebar() - BESIDE - theme::ICON - theme::CLOSE - beside;
                 let label = format!("{short}, {}{open} open", if pinned { "pinned, " } else { "" });
-                let button = self.button(ElementId::Name(key.clone().into()), go, label, over, window, cx);
+                let button = self.button(ElementId::Name(key.clone().into()), go, label, over, window, cx).aria_expanded(!folded);
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
                 self.follow(row.pt(theme::CLOSE), key, false, cx)
                     .child(
@@ -375,6 +388,7 @@ impl Sidebar {
                             .child(Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())))
                             .child(div().flex_1().min_w_0().child(title))
                             .children(pin.map(|pin| div().flex_none().child(pin)))
+                            .children(mark.map(|mark| div().flex_none().w(theme::SMALL_ICON).flex().justify_center().child(mark)))
                             .when(cut, |d| in_full(d, short.into(), self.shared.sidebar()))
                             .test_support(),
                     )
@@ -422,6 +436,20 @@ impl Sidebar {
                 self.follow(row.relative(), session.id.clone(), true, cx).children(card).child(button).into_any_element()
             }
         }
+    }
+
+    /// The mark of a folded project: that of the hidden session which matters most.
+    fn behind(&self, project: &str, cx: &App) -> Option<AnyElement> {
+        let kept = self.shared.kept();
+        let hidden = self.sessions.iter().filter(|s| s.project == project && !kept.pinned.contains(&s.id) && self.page != Go::Session(s.id.clone()));
+        let rank = |s: &&Arc<Session>| match Column::of(s) {
+            Column::NeedsYou => 0,
+            _ if kept.unread.contains(&s.id) => 1,
+            Column::Working => 2,
+            _ => 3,
+        };
+        let first = hidden.min_by_key(rank)?;
+        state(first, kept.unread.contains(&first.id), cx)
     }
 
     /// Pin and Archive, in place of the mark of a row.

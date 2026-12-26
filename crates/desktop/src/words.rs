@@ -40,6 +40,11 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     })
 }
 
+/// What a mode without checks means, for the question before it is turned on. `here` is for this device.
+pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
+    format!("{} then changes files and runs commands on {} device without asking you. Nobody stops a mistake.", speaker(agent), if here { "this" } else { "that" })
+}
+
 /// How hard a model thinks, from the agent's own word for it.
 pub fn effort(name: &str) -> String {
     let mut letters = name.chars();
@@ -329,7 +334,8 @@ pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
 /// What a person sees of it at once, beside its title.
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
-        Column::NeedsYou => asks(session).unwrap_or(Column::NeedsYou.name()),
+        // What it wants to do can be long, and has its place on the card and above the prompt box.
+        Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| if asks.starts_with("Wants to ") { "Needs your permission" } else { asks }),
         _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",

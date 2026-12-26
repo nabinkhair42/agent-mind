@@ -87,7 +87,7 @@ pub const TRAFFIC_LIGHTS: Point<Pixels> = Point { x: px(16.), y: px(19.) };
 pub const PANEL_HEADER: Pixels = px(40.);
 /// The longest title of a session in the header, and the width of its menu.
 pub const TITLE: Pixels = px(280.);
-/// At most this much of the name of a branch in the header.
+/// At most this much of the name of a branch in the header, and of a mode at the prompt box.
 pub const BRANCH: Pixels = px(180.);
 /// The card beside a session in the sidebar.
 pub const CARD: Pixels = px(300.);
@@ -212,6 +212,7 @@ pub const USAGE_TOTAL: Pixels = px(260.);
 pub const TOTAL: Pixels = px(40.);
 pub const TOTAL_LINE: Pixels = px(48.);
 pub const SUM: Pixels = px(18.);
+pub const SUM_LINE: Pixels = px(28.);
 pub const CHART: Pixels = px(240.);
 pub const LEAST_CHART: Pixels = px(360.);
 pub const CHART_NAMES: Pixels = px(40.);
@@ -219,7 +220,6 @@ pub const CHART_NAME: Pixels = px(80.);
 /// Its bar by type, the least that a part of it is wide, and the columns of its table.
 pub const KINDS: Pixels = px(10.);
 pub const LEAST_KIND: Pixels = px(3.);
-pub const KIND: Pixels = px(120.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
 /// The same for money.

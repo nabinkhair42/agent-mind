@@ -73,8 +73,12 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                                     "workingDirectories": ["file:///Users/me/my%20shop"], "defaultChat": format!("ahp-chat:/{n}") })
                         };
                         let old = "2026-01-02T03:04:05.000Z";
+                        let mut first = row(1, "copilotcli", 1, &now);
+                        let calls = calls.lock().unwrap();
+                        let copies = calls.iter().filter(|c| c["method"] == "createChat").map(|c| json!({ "resource": c["params"]["chat"], "origin": c["params"]["source"], "status": 8 }));
+                        first["chats"] = [json!({ "resource": "ahp-chat:/1", "status": 1 })].into_iter().chain(copies).collect();
                         let rows = [
-                            row(1, "copilotcli", 1, &now), row(2, "copilotcli", 24, old), row(3, "copilotcli", 65, &now),
+                            first, row(2, "copilotcli", 24, old), row(3, "copilotcli", 65, &now),
                             row(4, "claude", 1, &now), row(5, "copilotcli", 8, &now), row(6, "copilotcli", 1, old),
                         ];
                         json!({ "id": id, "result": { "items": rows } })
@@ -84,10 +88,27 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                         if chat == "ahp-root://" {
                             let effort = json!({ "properties": { EFFORT: { "enum": ["low", "high"], "default": "low" } } });
                             let models = json!([
-                                { "id": "gpt-6-sol", "configSchema": effort }, { "id": "glm-6" }, { "id": "off", "policyState": "disabled" }
+                                { "id": "gpt-6-sol", "configSchema": effort }, { "id": "glm-6", "maxContextWindow": 90_000 }, { "id": "off", "policyState": "disabled" }
                             ]);
                             let agents = json!([{ "provider": "claude", "models": [{ "id": "other" }] }, { "provider": "copilotcli", "models": models }]);
                             write(&mut stream, &json!({ "id": id, "result": { "snapshot": { "state": { "agents": agents } } } }).to_string());
+                            continue;
+                        }
+                        if name == "cut" {
+                            let calls = calls.lock().unwrap();
+                            let copy = calls.iter().find(|c| c["method"] == "createChat" && c["params"]["chat"] == chat).map(|c| c["params"]["source"].clone());
+                            let turn = |id: &str, at: u8, text: &str, by: &str| {
+                                let used = json!({ "_meta": { "vscode.modelCall": { "sdkSessionId": by } } });
+                                json!({ "id": id, "startedAt": format!("2026-01-02T03:04:0{at}.000Z"), "message": { "text": text }, "usage": used })
+                            };
+                            let old = format!("cut-{}", if copy.is_some() { "1" } else { &chat[10..] });
+                            let mut turns = vec![turn("a", 1, "one", &old), turn("b", 5, "two", &old)];
+                            // This editor does not find the second turn, and copies everything.
+                            turns.truncate(if copy.as_ref().is_some_and(|copy| copy["turnId"] == "a") { 1 } else { 2 });
+                            let words = calls.iter().find(|c| c["method"] == "dispatchAction" && c["params"]["channel"] == chat).map(|c| &c["params"]["action"]["message"]["text"]);
+                            turns.extend(words.filter(|words| *words != "broken").map(|_| turn("c", 9, "three", "sdk-new")));
+                            let state = json!({ "turns": turns, "origin": copy });
+                            write(&mut stream, &json!({ "id": id, "result": { "snapshot": { "state": state } } }).to_string());
                             continue;
                         }
                         // A new session. This editor lets nobody go on by itself.
@@ -113,8 +134,9 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                             state["queuedMessages"].as_array_mut().unwrap().extend(taken.cloned());
                             // This editor lets nobody go on by itself.
                             let changed = calls.iter().rev().filter_map(|c| c["params"]["action"]["config"]["mode"].as_str()).find(|mode| *mode != "autopilot");
+                            let level = calls.iter().rev().find_map(|c| c["params"]["action"]["config"]["autoApprove"].as_str());
                             if name == "sdk" {
-                                state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": "default" } });
+                                state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": level.unwrap_or("default") } });
                             }
                         }
                         json!({ "id": id, "result": { "snapshot": { "state": state } } })
@@ -132,13 +154,14 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                     _ => json!({ "id": id, "result": { "serverSeq": 1 } }),
                 };
                 write(&mut stream, &answer.to_string());
-                if request["params"]["channel"] == "ahp-chat:/new" && request["method"] == "dispatchAction" {
+                let chat = request["params"]["channel"].as_str().unwrap_or_default();
+                if (chat == "ahp-chat:/new" || name == "cut") && request["method"] == "dispatchAction" {
                     let told = |chat: &str, action: Value| json!({ "method": "action", "params": { "channel": chat, "action": action } }).to_string();
                     let used = |id: &str| json!({ "type": "chat/usage", "usage": { "_meta": { "vscode.modelCall": { "sdkSessionId": id } } } });
                     write(&mut stream, &told("ahp-chat:/1", used("another")));
                     match request["params"]["action"]["message"]["text"].as_str().unwrap() {
-                        "broken" => write(&mut stream, &told("ahp-chat:/new", json!({ "type": "chat/error", "part": { "error": { "message": "No credit" } } }))),
-                        _ => write(&mut stream, &told("ahp-chat:/new", used("sdk-new"))),
+                        "broken" => write(&mut stream, &told(chat, json!({ "type": "chat/error", "part": { "error": { "message": "No credit" } } }))),
+                        _ => write(&mut stream, &told(chat, used("sdk-new"))),
                     }
                 }
                 if name == "live" && !request["params"]["view"].is_null() {
@@ -193,6 +216,7 @@ fn sessions_are_listed_and_follow_ups_queued_through_the_editor() {
     let offered: Vec<_> = models(&dir, "sdk-1").unwrap().into_iter().map(|m| (m.id, m.name, m.efforts.len(), m.effort)).collect();
     assert_eq!(offered, [("gpt-6-sol".into(), "GPT 6 Sol".into(), 2, Some("low".into())), ("glm-6".into(), "GLM 6".into(), 0, None)]);
     assert!(models(&dir, "nope").is_err());
+    assert_eq!(sizes(&dir, ["sdk-1", "nope"].map(|id| (id.into(), String::new())).to_vec()), [("sdk-1".into(), 90_000)]);
     send(&dir, "sdk-6", "k5", "think", false, false, &[], &Choice::new(Some("gpt-6-sol"), Some("high"))).unwrap();
     for odd in [Choice::new(Some("off"), None), Choice::new(Some("glm-6"), Some("high"))] {
         assert!(send(&dir, "sdk-6", "k6", "never", false, false, &[], &odd).unwrap_err().to_string().contains("nothing was sent"));
@@ -235,15 +259,20 @@ fn a_chat_changes_its_mode_before_it_gets_the_text() {
     let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("sdk", calls.clone()) });
     std::fs::write(entries.join("sdk.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
     let now = || modes(&dir, "sdk-1").map(|modes| (modes.now.unwrap().name, modes.all.len())).unwrap();
-    assert_eq!(now(), ("Interactive".into(), 3));
+    assert_eq!(now(), ("Interactive".into(), 4));
     let with = |id: &str| send(&dir, "sdk-1", "k", id, false, false, &[], &Choice { mode: Some(id.into()), ..Choice::default() }).map_err(|e| e.to_string());
     with("plan").unwrap();
-    assert_eq!(now(), ("Plan".into(), 3));
-    assert!(with("autopilot").unwrap_err().contains("did not change the mode") && with("allow-all").unwrap_err().contains("does not offer"));
+    assert_eq!(now(), ("Plan".into(), 4));
+    with("allow-all").unwrap();
+    assert_eq!(now(), ("Allow all".into(), 4));
+    with("plan").unwrap();
+    assert_eq!(now(), ("Plan".into(), 4), "the checks are back");
+    assert!(with("autopilot").unwrap_err().contains("did not change the mode") && with("full-access").unwrap_err().contains("does not offer"));
     std::fs::remove_dir_all(&dir).unwrap();
     let calls = calls.lock().unwrap();
     let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").map(|c| &c["params"]["action"]).collect();
-    assert_eq!(actions.len(), 3, "no words go in another mode");
+    assert_eq!(actions.len(), 7, "no words go in another mode");
+    assert_eq!((&actions[2]["config"], &actions[4]["config"]), (&json!({ "autoApprove": "autoApprove" }), &json!({ "mode": "plan", "autoApprove": "default" })));
     assert_eq!((actions[0], &actions[1]["message"]["text"]), (&json!({ "type": "chat/configChanged", "config": { "mode": "plan" } }), &json!("plan")));
 }
 
@@ -399,4 +428,31 @@ fn a_task_starts_in_the_folder_itself_and_its_first_answer_names_it() {
     let sent: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").map(|c| &c["params"]["action"]).collect();
     assert_eq!((sent.len(), &sent[0]["kind"]), (2, &json!("queued")), "no words go in another mode");
     assert_eq!((&sent[0]["message"]["model"]["config"], &sent[0]["message"]["attachments"][0]["data"]), (&json!({ "thinkingLevel": "high" }), &json!("b25l")));
+}
+
+#[test]
+fn a_copy_ends_at_a_turn_and_goes_on_with_other_words() {
+    let dir = std::env::temp_dir().join(format!("agentmind-vscode-cut-{}", std::process::id()));
+    let entries = dir.join("agent-host").join("local-endpoint").join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("cut", calls.clone()) });
+    std::fs::write(entries.join("a.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
+    let copy = |keep: Keep, text: &str| fork(&dir, "cut-1", Path::new("/shop"), keep, text, &[], &Choice::default()).map_err(|e| e.to_string());
+    let said = |at: &'static str, words: Option<&'static str>| Said { at, words };
+    let listed = || sessions(&dir, &[]).unwrap().into_iter().map(|s| (s.session, s.busy)).filter(|(id, _)| !["cut-2", "cut-5"].contains(&id.as_str())).collect::<Vec<_>>();
+
+    // One that failed has no name of its own yet, so it is not taken for the old one.
+    assert_eq!(copy(Keep::With(said("2026-01-02T03:04:02.000Z", None)), "broken").unwrap_err(), "Copilot stopped with an error: No credit");
+    assert_eq!(listed(), [("cut-1".to_string(), Some(false))]);
+    assert_eq!(copy(Keep::Before(said("2026-01-02T03:04:05.030Z", Some("two"))), "three").unwrap(), "sdk-new");
+    assert_eq!(listed(), [("cut-1".to_string(), Some(false)), ("sdk-new".to_string(), Some(true))]);
+    assert!(fork(&dir, "nope", Path::new("/shop"), Keep::All, "three", &[], &Choice::default()).unwrap_err().to_string().contains("Open this session"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let calls = calls.lock().unwrap();
+    let made: Vec<_> = calls.iter().filter(|c| c["method"] == "createChat").map(|c| &c["params"]).collect();
+    assert_eq!((made.len(), &made[1]["channel"], &made[1]["source"]), (2, &json!("ahp-session:/1"), &json!({ "kind": "fork", "chat": "ahp-chat:/1", "turnId": "a" })));
+    let sent = calls.iter().rfind(|c| c["method"] == "dispatchAction").unwrap();
+    assert_eq!((&sent["params"]["channel"], &sent["params"]["action"]["message"]["text"]), (&made[1]["chat"], &json!("three")));
 }

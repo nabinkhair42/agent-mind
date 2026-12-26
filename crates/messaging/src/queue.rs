@@ -2,7 +2,7 @@
 
 use super::delivery::{change, confirm, fail_abandoned, goes, signal, waiting};
 use super::outgoing::fail_old;
-use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, data_folder, is_id, modes, opencode, vscode};
+use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, modes, opencode, vscode};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::Store;
@@ -31,6 +31,9 @@ pub(super) const THEIRS: &str = "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FR
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
+    if told && choice.mode.is_some() {
+        return Err(modes::NOT_YOURS.into());
+    }
     insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
 }
 
@@ -65,7 +68,7 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
 }
 
 /// Saves a command that this computer's user typed for a session here, such as `/compact`. For Claude Code only one that
-/// `commands` names: it can read any other as plain text. For OpenCode and VS Code `deliver` looks.
+/// `commands` names: it can read any other as plain text. For the others `deliver` looks.
 pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check_command(text)?;
     insert(store, session, text.trim(), None, None, choice)
@@ -79,8 +82,8 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
         Agent::Claude => agents::claude_commands(&homes.data, session),
         Agent::OpenCode => opencode::commands(&homes.opencode, session).unwrap_or_default(),
         Agent::Copilot => vscode::commands(&homes.vscode, session),
-        // `codex queue` hands over text, and Codex looks for commands only in what is typed into it.
-        Agent::Codex | Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
+        Agent::Codex => codex::commands(&homes.codex, session),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
     }
 }
 

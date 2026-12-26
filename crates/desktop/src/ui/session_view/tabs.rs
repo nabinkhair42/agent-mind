@@ -40,7 +40,6 @@ impl SessionView {
         use assets::IconName::*;
         let agents = self.agents.read(cx).count();
         let mut tabs = vec![(Tab::Changes, "Changes", FileDiff, self.changes.read(cx).count()), (Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count())];
-        // The files of another computer are not here.
         tabs.extend(self.files.read(cx).here().then_some((Tab::Files, "Files", Folder, 0)));
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| (Tab::Agents, "Agents", Bot, count)));
@@ -66,14 +65,16 @@ impl SessionView {
             self.tab_scroll.scroll_to_item(open);
         }
         let tabs = list.into_iter().map(|(tab, name, icon, count)| self.tab(tab, name, icon, count, names, cx)).collect::<Vec<_>>();
-        let row = h_flex().id("tabs").role(Role::TabList).aria_label("Changes, commits, files, agents and context").w_full().gap(theme::TIGHT).p(theme::TIGHT);
+        let row = h_flex().id("tabs").role(Role::TabList).aria_label("Changes, commits, files, agents and context").min_w_0().gap(theme::TIGHT).p(theme::TIGHT);
         let row = row.overflow_x_scroll().track_scroll(&self.tab_scroll).children(tabs);
         let (canvas, gone) = (cx.theme().title_bar, -self.tab_scroll.offset().x);
         let fade = |angle: f32| div().absolute().top_0().h_full().w(theme::TAB_FADE).bg(linear_gradient(angle, linear_color_stop(canvas, 0.), linear_color_stop(canvas.opacity(0.), 1.)));
         let view = cx.entity();
         let scroll = self.tab_scroll.clone();
         // The space around the tabs is for the focus ring.
-        let row = div().relative().flex_1().min_w_0().ml(-theme::TIGHT).child(row).on_prepaint(move |bounds, window, _| {
+        // Around the whole row, so that the wheel still reaches it. It is as wide as the tabs: beside them the bar moves the window.
+        let row = in_bar(row).flex().flex_shrink_1().min_w_0();
+        let row = h_flex().relative().flex_1().min_w_0().ml(-theme::TIGHT).child(row).on_prepaint(move |bounds, window, _| {
             let now = (bounds.size.width - theme::TIGHT, scroll.max_offset().x);
             if now != (room, more) {
                 window.on_next_frame(move |_, cx| {
@@ -98,7 +99,7 @@ impl SessionView {
             .child(in_bar(self.toggle(window, cx)))
     }
 
-    fn tab(&self, tab: Tab, name: &'static str, icon: assets::IconName, count: usize, names: Named, cx: &mut Context<Self>) -> Div {
+    fn tab(&self, tab: Tab, name: &'static str, icon: assets::IconName, count: usize, names: Named, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (here, theme) = (self.tab == tab, cx.theme());
         let quiet = theme.muted_foreground;
         let says = SharedString::from(if count > 0 { format!("{name}, {}", words::number(count)) } else { name.into() });
@@ -121,7 +122,7 @@ impl SessionView {
             .when(!shown, |b| b.tooltip(says))
             .child(words)
             .on_click(cx.listener(move |this, _, window, cx| this.open_tab(tab, window, cx)));
-        in_bar(button)
+        div().flex_none().child(button)
     }
 
     fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {

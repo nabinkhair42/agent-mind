@@ -1,10 +1,9 @@
 //! The pages of a conversation: its messages, with what the agent did before each, and the questions of the person.
 
 use super::Commit;
-use super::sessions::lines;
+use super::sessions::{lines, typed};
 use super::work::commit;
 use agentmind::ingest::Agent;
-use agentmind::pictures;
 use agentmind::steps;
 use agentmind::store::{self, clip};
 use agentmind::team::told_agent;
@@ -181,9 +180,13 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     messages.iter_mut().for_each(|message| message.agent = of);
     // A teammate's id has `:@` in it.
     let here = session.starts_with("session:") && !session.contains(":@");
-    let agent = of.filter(|agent| here && matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode));
-    // Codex cuts only between two turns.
-    let inside = |message: &Message| agent == Some(Agent::Codex) && message.who != "user" && message.ended.is_none();
+    let vscode = || Ok::<_, rusqlite::Error>(steps::transcript(conn, session)?.0.is_some_and(|path| agentmind_messaging::of_vscode(&path)));
+    let agent = match of.filter(|_| here) {
+        Some(Agent::Copilot) if vscode()? => Some(Agent::Copilot),
+        of => of.filter(|agent| matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode)),
+    };
+    // These two cut only between two turns.
+    let inside = |message: &Message| matches!(agent, Some(Agent::Codex | Agent::Copilot)) && message.who != "user" && message.ended.is_none();
     messages.iter_mut().filter(|message| agent.is_none() || inside(message)).for_each(|message| message.id = None);
     Ok(Page { today, messages, older, newer })
 }
@@ -304,7 +307,7 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
     asked
         .map(|(ix, &(key, _))| {
             let ask = body(key)?;
-            let ask = pictures::words(store::own_words(&ask));
+            let ask = typed(&ask);
             let answer = said.get(ix + 1).filter(|(_, you)| !you).map_or(Ok(String::new()), |&(key, _)| body(key))?;
             Ok(Question {
                 key,

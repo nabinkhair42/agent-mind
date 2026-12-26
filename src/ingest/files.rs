@@ -2,6 +2,7 @@
 
 use crate::{cursor, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -79,18 +80,31 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
 }
 
 fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>) {
-    // Kiro keeps copies of files and long outputs further down, which would only cost time.
-    let deepest = if agent == Agent::Kiro { 3 } else { 8 };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth < deepest {
+            if wanted_folder(agent, &entry.file_name(), depth) {
                 collect(&path, agent, depth + 1, out);
             }
         } else if wanted_file(agent, &path, depth) && (entry.file_type().is_ok_and(|t| t.is_file()) || path.exists()) {
             // A link can point at a transcript that is gone.
             out.push((agent, path));
         }
+    }
+}
+
+/// Whether a transcript can lie in a folder or below it. The agents keep thousands of others there, such as copies of files
+/// and long outputs, and all of this is looked through every second or so.
+fn wanted_folder(agent: Agent, name: &OsStr, depth: u8) -> bool {
+    match (agent, depth) {
+        (Agent::Claude, 2) => name == "subagents",
+        (Agent::Claude, _) => depth < 8,
+        (Agent::Antigravity, 1) => name == ".system_generated",
+        (Agent::Antigravity, 2) => name == "logs",
+        (Agent::Copilot, _) => depth < 1,
+        (Agent::Cursor, _) => depth < 2,
+        (Agent::Codex | Agent::Kiro | Agent::Antigravity, _) => depth < 3,
+        (Agent::OpenCode, _) => false,
     }
 }
 
