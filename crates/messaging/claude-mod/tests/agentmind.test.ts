@@ -28,7 +28,7 @@ function fakes(on, { drop = undefined, status = 'idle' as string | undefined } =
   on('session.info', () => ({ value: world.status === undefined ? {} : { state: { status: world.status } } }))
   on('fs.exists', ($, e) => ({ value: e.path.endsWith('/.agentmind/claude/s1.waiting') && world.queue.length > 0 }))
   on('fs.write', ($, e) => {
-    if (e.path.endsWith('/.agentmind/claude/s1.alive') && e.text === 'joins') world.beats++
+    if (e.path.endsWith('/.agentmind/claude/s1.alive') && e.text === 'joins 2') world.beats++
     if (e.path.endsWith('.state')) world.signs.push(e.path)
     if (e.path.endsWith('/.agentmind/claude/s1.commands')) world.commands = e.text
     return { value: undefined }
@@ -260,6 +260,43 @@ test('a page hears the turn from the beginning of the present answer, and nothin
   await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
   await world.clock.advance(1)
   expect(told()).toHaveLength(6)
+})
+
+test('a model that is chosen in AgentMind goes with each step, until the person changes it in Claude Code', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  const kept = new Map<string, unknown>()
+  on('state.get', ($, e) => ({ value: { value: e.key === 'mode' ? (world.ran.length > 0 ? 'plan' : 'default') : kept.get(e.key), version: 1 } }) as never)
+  on('state.set', ($, e) => { kept.set(e.key, e.value); return { value: undefined } as never })
+  const sent: object[] = []
+  on('turn.step', async function* ($, e) {
+    sent.push({ model: e.model, effort: e.effort })
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  const step = async (more: object) => {
+    for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'own', messageCount: 1, ...more } as never));
+    return sent.at(-1)
+  }
+  const give = async (words: object) => {
+    world.queue.push({ id: 1, text: 'x', asUser: true, now: false, ...words })
+    said.say('look\n')
+    await world.clock.advance(2)
+  }
+  await $.session.start(start)
+  said.say('live\n')
+  await world.clock.advance(1)
+  expect(await step({})).toEqual({ model: 'own', effort: undefined })
+  expect(world.told).toContain('"turn":"t"')
+  await give({ model: 'opus', effort: 'high', mode: null })
+  expect(await step({})).toEqual({ model: 'opus', effort: 'high' })
+  expect(await step({ agentId: 'a1' })).toEqual({ model: 'own', effort: undefined })
+  await give({ effort: 'low', model: null })
+  expect(await step({})).toEqual({ model: 'opus', effort: 'low' })
+  expect(await step({ model: 'other' })).toEqual({ model: 'other', effort: 'low' })
+  await give({ mode: 'plan' })
+  expect(world.ran).toEqual([{ command: 'plan', args: '' }])
+  expect(world.submitted).toHaveLength(3)
 })
 
 test('a stop names the running turn, and Claude Code is asked for that one only', async ($, on) => {

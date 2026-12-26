@@ -87,6 +87,9 @@ impl Composer {
             }
             return self.reword(id, Edit { now: text, ..edit }, named, window, cx);
         }
+        if let Some(other) = self.other() {
+            return self.send_to_other(other, text, named, window, cx);
+        }
         let choice = Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() };
         let first = self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);

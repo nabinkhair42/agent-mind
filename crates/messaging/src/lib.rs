@@ -21,9 +21,10 @@ pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, tol
 use begin::known_project;
 pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};
 pub use claude::{follow as claude_follow, in_shell};
+pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
-pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, signs};
-use delivery::{Sent, UNSURE, caught_up, change, claim, plugin_alive, set_status, signal, source};
+pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
+use delivery::{Sent, UNSURE, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
@@ -403,7 +404,7 @@ fn data_folder(store: &Store) -> Option<&Path> {
 pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Model>> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     match Agent::of_source(&path) {
-        Agent::Claude => claude::can_choose(&homes.data, session).and_then(|()| models(Agent::Claude)),
+        Agent::Claude => claude::can_choose(&homes.data, session, Path::new(&path)).and_then(|()| models(Agent::Claude)),
         Agent::Codex => codex::can_choose(&homes.codex, session).and_then(|()| models(Agent::Codex)),
         Agent::OpenCode => opencode::models(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(Path::new(&path)) => vscode::models(&homes.vscode, session),

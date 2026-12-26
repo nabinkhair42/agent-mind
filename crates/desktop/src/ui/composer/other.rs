@@ -1,0 +1,159 @@
+//! The same work with another agent: the next message starts that one in the folder of the session, with all it needs to know,
+//! and the page goes on with it.
+
+use super::{Composer, Did};
+use crate::ui::popup::{Item, Row};
+use crate::ui::{icons, model_menu};
+use agentmind_desktop::app::{HERE, Model, RUNNING, Reply, hide};
+use agentmind_desktop::drafts::{Sessions, whole};
+use agentmind_desktop::graph::Agent;
+use agentmind_desktop::mention;
+use agentmind_desktop::task::{self, Picked, works_with};
+use agentmind_desktop::words;
+use gpui_kit::*;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// A new session has a page only when it was read, which can take so long.
+const PATIENCE: Duration = Duration::from_secs(20);
+const LOOK: Duration = Duration::from_millis(100);
+
+impl Composer {
+    /// The agent that the next message goes to, when it is not the one of the session.
+    pub(super) fn other(&self) -> Option<(Agent, Picked)> {
+        let (agent, picked) = self.shared.drafts().others.get(&self.session.as_ref()?.id).cloned()?;
+        Some((agent, picked.among(self.others.iter().find(|(other, _)| *other == agent).map(|(_, models)| models))))
+    }
+
+    /// Those that could go on with the work of this session.
+    pub(super) fn others(&self) -> Vec<Agent> {
+        self.session.as_ref().map(|session| self.shared.next_agents(session)).unwrap_or_default()
+    }
+
+    pub(super) fn ask_others(&mut self, cx: &mut Context<Self>) {
+        let (backend, agents) = (self.shared.backend.clone(), self.others());
+        self.asking_others = cx.spawn(async move |this, cx| {
+            for agent in agents {
+                let backend = backend.clone();
+                let models = cx.background_spawn(async move { backend.models(HERE, agent) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.others.retain(|(other, _)| *other != agent);
+                    this.others.push((agent, models));
+                    cx.notify();
+                });
+            }
+        });
+    }
+
+    fn take_other(&mut self, other: Option<(Agent, Picked)>, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        {
+            let mut drafts = self.shared.drafts();
+            match other {
+                Some(other) => drafts.others.insert(id, other),
+                None => drafts.others.remove(&id),
+            };
+        }
+        cx.notify();
+    }
+
+    /// Starts the other agent with this text. The text comes back when it does not start.
+    pub(super) fn send_to_other(&mut self, (agent, picked): (Agent, Picked), text: String, mut named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else { return };
+        let Some(folder) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
+        let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
+        let task = task::go_on_with(&name, &text, None);
+        named.retain(|(_, known, _)| *known != id);
+        named.push((name, id.clone(), None));
+        self.starting = Some((id.clone(), agent));
+        {
+            let mut drafts = self.shared.drafts();
+            drafts.forgive(&id);
+            drafts.write(&id, String::new());
+        }
+        self.fill(window, cx);
+        cx.notify();
+        let shared = self.shared.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (backend, old) = (shared.backend.clone(), id.clone());
+            let started = cx
+                .background_spawn(async move {
+                    let task = whole(&task, &named, |id| if id == old { backend.hand_over(id) } else { backend.mention(id, true) })?;
+                    backend.start_task(HERE, agent, &folder, &task, &picked.choice())
+                })
+                .await;
+            let since = Instant::now();
+            let known = |id: &String| shared.sessions.borrow().iter().any(|session| session.id == *id);
+            while started.as_ref().is_ok_and(|new| !known(new)) && since.elapsed() < PATIENCE {
+                cx.background_executor().timer(LOOK).await;
+            }
+            {
+                let mut drafts = shared.drafts();
+                match &started {
+                    Ok(_) => drop(drafts.others.remove(&id)),
+                    // It runs, so the text must not go out again.
+                    Err(why) if why.contains(RUNNING) => drafts.trouble(&id, words::plainly(why)),
+                    Err(why) => {
+                        drafts.give_back(&id, &text);
+                        drafts.trouble(&id, format!("{} did not start. {}", words::agent(Some(agent)).unwrap_or_default(), words::plainly(why)));
+                    }
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.starting.take_if(|(starting, _)| *starting == id);
+                shared.save_drafts(cx);
+                // Someone who went on to another page stays there.
+                if this.id().as_ref() == Some(&id) {
+                    match started {
+                        Ok(new) if known(&new) => cx.emit(Did::Moved(new)),
+                        _ => this.refill(window, cx),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// The agents, and below them the models of the one that is chosen, as in the menu of a new task.
+pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
+    let composer = this.read(cx);
+    let Some(session) = composer.session.clone() else { return Vec::new() };
+    let (other, others) = (composer.other(), composer.others());
+    let chosen = other.as_ref().map(|(agent, _)| *agent);
+    let agents = std::iter::once(None).chain(others.iter().copied().map(Some)).map(|agent| {
+        let (of, this) = (agent.or(session.agent), this.clone());
+        let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.take_other(agent.map(|agent| (agent, Picked::default())), cx));
+        Item { now: agent == chosen, ..Item::new(words::agent(of).unwrap_or("Its own agent"), icons::agent(of), take) }
+    });
+    let mut rows: Vec<Row> = if others.is_empty() { Vec::new() } else { agents.map(Row::Item).chain([Row::Rule]).collect() };
+    let this = this.clone();
+    let list = |list: Option<&Reply<Vec<Model>>>, of: Option<Agent>, picked: &Picked, pick: model_menu::Pick| match list {
+        None => vec![Row::Line("Looking for models".into())],
+        Some(Err(why)) => vec![Row::Line(words::plainly(why).into())],
+        Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{} decides which model it uses", words::speaker(of)).into())],
+        Some(Ok(all)) => model_menu::models(all, picked, pick),
+    };
+    rows.extend(match other {
+        Some((agent, picked)) => {
+            let models = composer.others.iter().find(|(other, _)| *other == agent).map(|(_, models)| models);
+            let pick = move |picked: Picked, cx: &mut App| this.update(cx, |this, cx| this.take_other(Some((agent, picked)), cx));
+            list(models, Some(agent), &picked, Rc::new(pick))
+        }
+        None => {
+            let models = composer.models.as_ref();
+            let now = composer.picked().or_else(|| Some(works_with(&session, models?.as_ref().ok()?))).unwrap_or_default();
+            let (of, session) = (session.agent, session.clone());
+            let pick = move |picked: Picked, cx: &mut App| {
+                this.update(cx, |this, cx| {
+                    this.shared.drafts().choose(&session, picked);
+                    this.shared.save_drafts(cx);
+                    cx.notify();
+                });
+            };
+            list(models, of, &now, Rc::new(pick))
+        }
+    });
+    rows
+}

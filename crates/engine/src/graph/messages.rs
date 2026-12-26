@@ -6,7 +6,7 @@ use super::work::commit;
 use agentmind::ingest::Agent;
 use agentmind::pictures;
 use agentmind::steps;
-use agentmind::store::clip;
+use agentmind::store::{GOES_ON, clip};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
 pub(crate) const PAGE: usize = 60;
@@ -89,8 +89,48 @@ pub fn today(conn: &Connection) -> Result<String> {
     conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
-/// One page of a session, oldest message first.
+/// The session of the same computer whose work this one goes on with, as its first message says. It began earlier, so
+/// nothing goes round in a circle.
+pub fn before(conn: &Connection, session: &str) -> Result<Option<String>> {
+    let first = "SELECT n.body, n.at FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' ORDER BY e.at, n.rowid LIMIT 1";
+    let Some((said, at)) = conn.prepare_cached(first)?.query_row([session], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()? else { return Ok(None) };
+    let named = pictures::words(&said).trim_start().strip_prefix(GOES_ON).and_then(|said| said.lines().find_map(|line| line.strip_prefix("> session: session:")));
+    let Some(named) = named else { return Ok(None) };
+    let id = match session.strip_prefix("session:@").and_then(|id| id.split_once('/')) {
+        Some((computer, _)) => format!("session:@{computer}/{}", named.trim()),
+        None => format!("session:{}", named.trim()),
+    };
+    let earlier = "SELECT 1 FROM edge WHERE dst = ?1 AND rel = 'said_in' AND at < ?2 LIMIT 1";
+    Ok(conn.prepare_cached(earlier)?.exists([&id, &at])?.then_some(id))
+}
+
+/// One page of a session, oldest message first. Above its own messages stand those of the session `before` it.
 pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> {
+    if let Place::Before(key) = place {
+        let from = owner(conn, key)?;
+        let own = if from.is_empty() || from == session { page(conn, session, place)? } else { earlier(page(conn, &from, place)?) };
+        if own.messages.is_empty()
+            && let Some(last) = before(conn, if from.is_empty() { session } else { &from })?
+        {
+            let last_page = page(conn, &last, Place::Latest)?;
+            let older = last_page.older || before(conn, &last)?.is_some();
+            return Ok(earlier(Page { older, newer: true, ..last_page }));
+        }
+        let from = if from.is_empty() { session } else { &from };
+        return Ok(Page { older: own.older || before(conn, from)?.is_some(), ..own });
+    }
+    let own = page(conn, session, place)?;
+    // Without a message nobody could ask for what stands before it.
+    Ok(Page { older: own.older || !own.messages.is_empty() && before(conn, session)?.is_some(), ..own })
+}
+
+/// Nothing of an earlier session can be edited, or branched from, in the one that goes on.
+fn earlier(mut page: Page) -> Page {
+    page.messages.iter_mut().for_each(|message| message.id = None);
+    page
+}
+
+fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     let today = today(conn)?;
     let (read, older, newer) = match place {
         Place::Latest => {

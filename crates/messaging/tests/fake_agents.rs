@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, queued, remove_mod, send_now, session_models, session_modes, start, start_from, stop, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, claude_next, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -382,6 +382,14 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(!joins(), "an older mod waits for the end of the turn");
     fs::write(root.join("claude/7c5dcf5d-full.alive"), "joins").unwrap();
     assert!(joins());
+    // It names no turns yet, so it is loaded again once, before anything else goes to the session.
+    renew_mods(&root).unwrap();
+    assert!(claude_next(&store, "7c5dcf5d-full", true).unwrap().is_none());
+    assert!(claude_next(&store, "7c5dcf5d-full", false).unwrap().unwrap().contains("reload-plugins"));
+    assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
+    fs::write(root.join("claude/7c5dcf5d-full.alive"), "joins 2").unwrap();
+    renew_mods(&root).unwrap();
+    assert!(joins() && !root.join("claude/7c5dcf5d-full.renew").exists());
     let given = || queued(&store, id).unwrap().iter().map(|q| (q.status.clone(), q.given)).collect::<Vec<_>>();
     let (taken, waits) = (("waiting".to_string(), Some(Given::NotStarted)), ("waiting".to_string(), None));
     assert_eq!([deliver(), deliver()], [1, 0]);

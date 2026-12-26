@@ -17,7 +17,10 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
     let modes = |now: Option<&str>, can: bool| Modes { now: now.and_then(|id| modes::known(agent, id)), all: if can { modes::offered(agent) } else { Vec::new() } };
     match agent {
-        Agent::Claude => Ok(modes(claude::present(path).as_deref(), claude::can_choose(&homes.data, session).is_ok())),
+        Agent::Claude => {
+            let now = claude::present(path);
+            Ok(Modes { all: claude::choices(&homes.data, session, path, now.as_deref()), ..modes(now.as_deref(), false) })
+        }
         Agent::Codex => Ok(modes(codex::present(path), codex::can_choose(&homes.codex, session).is_ok())),
         Agent::OpenCode => opencode::modes(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(path) => vscode::modes(&homes.vscode, session),

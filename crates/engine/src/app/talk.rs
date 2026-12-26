@@ -77,6 +77,16 @@ impl App {
     /// What came back from one step of a session or a sub-agent, by `Step::id`. It is read from the agent's transcript now,
     /// on the computer where the agent ran, and nothing keeps it. None when it is no longer there.
     pub fn output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
+        let (mut found, mut owner) = (self.own_output(owner, step)?, owner.to_string());
+        // The step can stand above, in a session that this one goes on with.
+        while found.is_none() {
+            let Some(before) = graph::before(&self.graph()?.store().conn, &owner).map_err(text)? else { break };
+            (found, owner) = (self.own_output(&before, step)?, before);
+        }
+        Ok(found)
+    }
+
+    fn own_output(&self, owner: &str, step: &str) -> Reply<Option<steps::Output>> {
         let (origin, record) = {
             let store = self.graph()?.store();
             (store.origin(owner).map_err(text)?, steps::record(&store.conn, owner).map_err(text)?)

@@ -36,7 +36,7 @@ pub fn claude_sessions(data: &Path) -> Res<Vec<LiveSession>> {
     for session in &mut found {
         session.can_send = crate::plugin_alive(data, &session.session);
         // Written by the first mod that asks for something new while a turn runs.
-        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says == b"joins");
+        session.joins = session.can_send && std::fs::read(crate::signal(data, &session.session, "alive")).is_ok_and(|says| says.starts_with(b"joins"));
         session.blocked = match session.can_send {
             true => None,
             false => Some(no_plugin()),
@@ -450,7 +450,7 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
         let printed = String::from_utf8_lossy(&std::fs::read(log)?).into_owned();
         if let Some(id) = thread_id(&printed) {
             let running = id.clone();
-            codex::began(&running);
+            codex::began(&running, child.id());
             std::thread::spawn(move || {
                 let _ = child.wait(); // Collects the process when it ends.
                 codex::ended(&running);
@@ -607,6 +607,23 @@ pub fn launch(program: &str, setup: Setup) -> Res<Child> {
         ErrorKind::NotFound => NotFound(program.into()).into(),
         _ => format!("Could not run {program}: {e}").into(),
     })
+}
+
+/// Ends a program of `launch` with everything it started: what npm installs is a script, and the agent behind it would go on.
+/// Windows knows only one way to do that, whatever `how` says.
+pub(crate) fn end_all(program: u32, how: &str) {
+    // `find` gave it a group of its own.
+    #[cfg(unix)]
+    let mut all = Command::new("/bin/kill");
+    #[cfg(unix)]
+    all.args([how, "--", &format!("-{program}")]);
+    #[cfg(windows)]
+    let mut all = Command::new("taskkill");
+    #[cfg(windows)]
+    let _ = how;
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(all.args(["/T", "/F", "/PID", &program.to_string()]), 0x0800_0000); // CREATE_NO_WINDOW
+    let _ = all.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 /// The PATH of the user's shell, and when it was asked.

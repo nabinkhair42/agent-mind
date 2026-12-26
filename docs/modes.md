@@ -4,7 +4,7 @@ A mode says what an agent may do without a question, or how it goes about its wo
 
 | Agent | What the prompt box offers | New task | Next follow-up |
 |---|---|---|---|
-| Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | yes | a finished session that never ran in the background |
+| Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | yes | a finished session, and one in the background; in one that is open in a window only Plan |
 | Codex 0.178.0 | Read only, Workspace, Approve for me | yes | a finished session, or one in Codex's shared server |
 | OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | AgentMind starts none | yes, while its server runs |
 | Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | AgentMind starts none | yes, while it is open in the editor |
@@ -25,7 +25,8 @@ Its own windows show the mode [at the prompt box](https://code.claude.com/docs/e
 
 - **Set:** `--permission-mode <mode>` (`claude --help`), at a start with `--bg` and beside `--resume <id> --bg`. AgentMind writes `default` for Manual, as the transcript does.
 - **Read:** `permissionMode` on the newest row of the transcript that has one.
-- **Not possible:** a session that ran in the background before, so also each task that AgentMind started, because [any option makes a copy of it](https://code.claude.com/docs/en/agent-view). An open one changes only by Shift+Tab, and the mod has nothing for it.
+- **In the background,** so also each task that AgentMind started: when it is free, it is taken out of Claude Code's list and started again in the other mode, as the same session. [How, and when not](agents.md#models-and-efforts).
+- **Open in a window of the person:** the add-on can turn on Plan with `/plan` and nothing else (tried). Out of Plan, and into any other mode, only Shift+Tab leads. Closing the window to start the session again is no way.
 - Without a choice, a task in the background begins in the person's own default. Since 2.1.283 that is Auto until they choose another.
 
 ## Codex

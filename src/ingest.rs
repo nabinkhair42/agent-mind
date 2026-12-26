@@ -24,7 +24,7 @@ use crate::pictures;
 use crate::rollout;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked};
-use crate::store::{Source, Store, clip, index_later, index_now, load_source, put_edge, put_node, save_source};
+use crate::store::{GOES_ON, Source, Store, clip, index_later, index_now, load_source, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use crate::turns::Turn;
@@ -464,7 +464,10 @@ pub(crate) fn said_in(tx: &Transaction, pass: &mut Pass, who: &str, text: &str, 
         let text = pictures::noted(text);
         let text = pictures::words(&text);
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
-        pass.src.title = clip(&clean(words.lines().next().unwrap_or_default()), 80);
+        // Work that goes on in another session keeps its name.
+        let first = words.lines().next().unwrap_or_default();
+        let first = first.strip_prefix(GOES_ON).map_or(first, |name| name.trim().trim_start_matches('@').trim_matches('"'));
+        pass.src.title = clip(&clean(first), 80);
     }
     let (id, kind, whose) = match &pass.agent {
         Some(agent) => (format!("{}:{n}", agent.id.replacen("subagent", "submessage", 1)), "submessage", agent.id.clone()),

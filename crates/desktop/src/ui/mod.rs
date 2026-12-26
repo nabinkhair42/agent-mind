@@ -41,7 +41,7 @@ use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Look};
-use agentmind_desktop::task::next_agent;
+use agentmind_desktop::task::{next_agent, next_agents};
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
@@ -150,6 +150,10 @@ impl Shared {
     /// The other agent that can go on with the work of a session.
     pub fn next_agent(&self, session: &Session) -> Option<Agent> {
         next_agent(session, &self.starters.borrow(), &self.last.borrow().agent)
+    }
+
+    pub fn next_agents(&self, session: &Session) -> Vec<Agent> {
+        next_agents(session, &self.starters.borrow())
     }
 
     pub fn save_kept(&self, cx: &App) {

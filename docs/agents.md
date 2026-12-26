@@ -367,10 +367,15 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 | Agent | How | What it checks |
 |---|---|---|
 | Claude Code | `$.turn.abort({ turnId })` in the add-on, with the `turnId` of `turn.start`. Running tools are stopped. It leaves no row `[Request interrupted`, so only the add-on says that the turn was stopped (`turn.complete` with the reason `aborted`) | Refuses when another turn runs |
+| Codex, a task or a finished session that this AgentMind started | It runs as `codex exec`, which takes no word from outside, so AgentMind ends that program: first as Ctrl+C does, which lets Codex note it, and after four seconds for good. On Windows only for good. After a restart AgentMind no longer knows the program, and then the button is not there | The turn is named by the process id, and the process is still ours |
 | Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
 | OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
 | Copilot in VS Code | The action [`chat/turnCancelled`](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/actions.ts) with the `turnId`, which a client may send | VS Code 1.151.1 stops whatever runs in that chat, so AgentMind looks at `activeTurn` first |
 | Antigravity, Kiro, Cursor, Copilot in a terminal | No public way in | |
+
+Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
+
+**A session keeps the add-on it started with**, also after an update of it. One from before AgentMind 0.3.0 names no turn, so nothing could be stopped there. The add-on writes `joins 2` into its `.alive` file when it does. For a session that says less, AgentMind leaves a `.renew` file, and the add-on then runs `/reload-plugins` once, when the session is free. That shows as one line in the session. Tried with 2.1.352, in a window and in the background.
 
 The add-on's module does not load when it reads `$.turn.abort` without calling it. The call exists in every Claude Code that takes the add-on and was tried here (2.1.337, 2.1.345 and 2.1.352).
 
@@ -424,7 +429,8 @@ The add-on's module does not load when it reads `$.turn.abort` without calling i
 
 | Agent | When | How |
 |---|---|---|
-| Claude Code | A finished session that never ran in the background | `--model=<id> --effort=<effort>` beside `--resume <id> --bg`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
+| Claude Code | Open, with the add-on | The add-on changes `model` and `effort` of each `turn.step`. Tried with 2.1.352: the request goes to the other model and the transcript names it, while the line at the bottom of Claude Code still shows the own one. When the person changes it there, theirs counts |
+| Claude Code | A finished session | `--model=<id> --effort=<effort>` beside `--resume <id> --bg`. ["To resume on a model you choose, pass `--model`"](https://code.claude.com/docs/en/model-config) |
 | Codex | A finished session | `codex exec resume` with `--model=<id>` and `-c model_reasoning_effort="<effort>"` |
 | Codex | Open in Codex's shared server | [`thread/settings/update`](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md) with `model` and `effort`, and `codex queue` only after its answer. It is marked experimental |
 | OpenCode 2 | Free, while its server runs | [`POST /api/session/<id>/model`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts), then the message. The list is `GET /api/model` for the session's folder |
@@ -432,11 +438,13 @@ The add-on's module does not load when it reads `$.turn.abort` without calling i
 
 Not possible, and the window says so:
 
-- **An open Claude Code session.** No command changes it. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), and the mod can otherwise only read the model.
-- **A Claude Code session that ran in the background before**, so also one that AgentMind continued once: any option beside `--resume` [makes a copy of it](https://code.claude.com/docs/en/agent-view) instead of going on.
+- **An open Claude Code session without the add-on**, or with one from before 0.3.1. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), so AgentMind never does that.
+- **A Claude Code session in the background with a worktree that Claude Code made itself**, for what only a new start can change. See below.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
 - **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
 - **Cursor.** AgentMind only reads its sessions.
+
+**A Claude Code session from the background goes on with other options only after it left the list there.** Any option beside `--resume` [makes a copy](https://code.claude.com/docs/en/agent-view) of a session that is still in it. So AgentMind runs `claude stop <short id>`, `claude rm <short id>` and then `claude --resume <id> --bg` with the options. Tried with 2.1.352: the id and the conversation stay, and it takes about three seconds. `claude rm` deletes a worktree that Claude Code made for the session, so there AgentMind refuses. It refuses too when the session was started without any check, or with a mod or settings that are not ours.
 
 What surprised:
 

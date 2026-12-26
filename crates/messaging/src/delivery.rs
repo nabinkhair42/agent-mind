@@ -273,6 +273,10 @@ pub(super) fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)
 /// in the running turn. The plugin sends one at a time, so a row still marked "sending" here was interrupted.
 pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<String>> {
     store.conn.execute_batch(SCHEMA)?;
+    // No row has this id, so what comes of it is not noted.
+    if !busy && data_folder(store).is_some_and(|data| std::fs::remove_file(signal(data, session, "renew")).is_ok()) {
+        return Ok(Some(serde_json::json!({ "id": 0, "text": "", "command": "reload-plugins", "args": "" }).to_string()));
+    }
     change(store, session, |db| {
         db.execute(&format!("UPDATE follow_up SET status = 'failed: {UNSURE}' WHERE session = ?1 AND status = 'sending'"), [session])?;
         // The turn that it went into is over, also when nobody reads the transcripts now.
@@ -280,31 +284,46 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
-            Some(c) if !holds(store, session, &c.choice)? => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
-            next => break next,
+            Some(c) => match holds(store, session, &c.choice)? {
+                Holds::Yes => break Some(c),
+                Holds::Later => {
+                    set_status(store, session, c.id, "waiting")?;
+                    break None;
+                }
+                Holds::No => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
+            },
+            None => break None,
         }
     };
     Ok(next.map(|c| {
         let (command, args) = command(&c.text).filter(|_| c.sender.is_none()).unzip();
-        serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() && !c.told, "now": c.now, "command": command, "args": args }).to_string()
+        serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() && !c.told, "now": c.now, "command": command, "args": args, "model": c.choice.model, "effort": c.choice.effort, "mode": c.choice.mode }).to_string()
     }))
 }
 
-/// Why nothing can change an open Claude Code session: `/model` there also changes the model of every new one, and no mod
-/// can change the mode.
+/// Why an open Claude Code session cannot be changed from here: its mod is an old one, or it is open in a window and would
+/// need another mode than Plan.
 pub const CLAUDE_KEEPS: &str = "Change its model in Claude Code with /model, and its mode with Shift+Tab.";
 
-/// Whether an open Claude Code session works with this choice already. Its transcript says the mode, which can change there
-/// at any time.
-fn holds(store: &Store, session: &str, choice: &Choice) -> Res<bool> {
+enum Holds {
+    Yes,
+    /// After `claude::deliver` started it again in the other mode.
+    Later,
+    No,
+}
+
+/// Whether an open Claude Code session can work with this choice. Its transcript says the mode, which can change there at
+/// any time.
+fn holds(store: &Store, session: &str, choice: &Choice) -> Res<Holds> {
+    let able = data_folder(store).is_some_and(|data| mod_is_new(data, session));
     if let Some(mode) = &choice.mode {
         let now = source(store, session)?.and_then(|(path, _)| claude::present(Path::new(&path)));
-        if now.as_ref() != Some(mode) {
-            return Ok(false);
+        if now.as_ref() != Some(mode) && !(able && mode == claude::PLAN) {
+            return Ok(if claude::in_background(session) { Holds::Later } else { Holds::No });
         }
     }
-    let last = if choice.model.is_some() || choice.effort.is_some() { given_last(store, session)? } else { Choice::default() };
-    Ok((&choice.model, &choice.effort) == (&last.model, &last.effort))
+    let last = if able || choice.model.is_none() && choice.effort.is_none() { return Ok(Holds::Yes) } else { given_last(store, session)? };
+    Ok(if (&choice.model, &choice.effort) == (&last.model, &last.effort) { Holds::Yes } else { Holds::No })
 }
 
 /// The choice that the session was started with. Then what waits behind that follow-up, for the same model, may go too.
@@ -374,6 +393,12 @@ pub(super) fn next() -> String {
     )
 }
 
+/// The mode that the one which goes next was sent with.
+pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
+    let sql = format!("SELECT choice FROM follow_up WHERE id = ({})", next());
+    Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
+}
+
 /// The one that the person wants in the running turn.
 const NEXT_NOW: &str = "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND now = 1 ORDER BY coalesce(place, id) LIMIT 1";
 
@@ -391,7 +416,7 @@ pub(super) fn change<T>(store: &Store, session: &str, apply: impl FnOnce(&Connec
     // The mod only runs beside sessions of this computer.
     if let Some(folder) = data_folder(store).filter(|_| !session.starts_with('@')) {
         let file = signal(folder, session, "waiting");
-        if goes(&tx, session)? {
+        if goes(&tx, session)? || signal(folder, session, "renew").exists() {
             std::fs::create_dir_all(folder.join("claude"))?;
             std::fs::write(file, "")?;
         } else {
@@ -414,7 +439,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     })
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live` and `.stop`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop` and `.renew`.
 pub(super) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -423,6 +448,25 @@ pub(super) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
 pub(super) fn plugin_alive(data: &Path, session: &str) -> bool {
     let written = signal(data, session, "alive").metadata().and_then(|m| m.modified());
     written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
+}
+
+/// Whether that is one which names its turns and takes a model, see `beat` in the mod.
+pub(super) fn mod_is_new(data: &Path, session: &str) -> bool {
+    plugin_alive(data, session) && std::fs::read(signal(data, session, "alive")).is_ok_and(|says| says == b"joins 2")
+}
+
+/// Lets each open session that still runs the mod of an older AgentMind load it again as soon as it is free. Claude Code does
+/// that only when told: until then such a session could not be stopped from here.
+pub fn renew_mods(data: &Path) -> Res<()> {
+    claude::renew_copy(data)?;
+    for file in std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if let Some(session) = name.strip_suffix(".alive").filter(|session| plugin_alive(data, session) && !mod_is_new(data, session)) {
+            std::fs::write(signal(data, session, "renew"), "")?;
+            std::fs::write(signal(data, session, "waiting"), "")?;
+        }
+    }
+    Ok(())
 }
 
 /// A follow-up that is being sent.

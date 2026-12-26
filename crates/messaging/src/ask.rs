@@ -1,7 +1,7 @@
 //! Asks a session. A copy of it answers: it can use no tool, nothing of it is saved, and the session itself is neither
 //! interrupted nor changed. The computer that has the session makes the copy. When none can answer, the knowledge graph does.
 
-use crate::agents::{collect, launch, read};
+use crate::agents::{collect, end_all, launch, read};
 use crate::{Agent, Blocked, MAX_BYTES, Res, has_transcript, is_id, known_project};
 use agentmind::store::{Store, clip, quote};
 use agentmind::turns::{self, Why};
@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 /// Below the two minutes after which Claude Code ends a command of its own, so that the answer of the graph still arrives.
@@ -185,18 +185,8 @@ pub(crate) fn run(program: &str, args: &[&str], folder: &Path, input: &str, limi
     Ok((collect(out), collect(err)))
 }
 
-/// Ends a program with everything it started: what npm installs is a script, and the agent behind it would go on.
 fn end(child: &mut Child) {
-    // `launch` gave it a group of its own.
-    #[cfg(unix)]
-    let mut all = Command::new("/bin/kill");
-    #[cfg(unix)]
-    all.args(["-KILL", "--", &format!("-{}", child.id())]);
-    #[cfg(windows)]
-    let mut all = Command::new("taskkill");
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(all.args(["/T", "/F", "/PID", &child.id().to_string()]), 0x0800_0000); // CREATE_NO_WINDOW
-    let _ = all.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    end_all(child.id(), "-KILL");
     let _ = child.kill();
     let _ = child.wait();
 }

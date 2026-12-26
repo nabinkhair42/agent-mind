@@ -44,6 +44,7 @@ People run several agents at once, on several computers. They lose track of whic
 | Fork a session of this computer: a new one goes on from it, for Claude Code, Codex and OpenCode | Built; tried with stand-in agents only |
 | Branch from one answer, and edit something the person wrote: both go on in a new session that ends there, for Claude Code, Codex and OpenCode, on this computer only | The engine is built; tried on macOS with the real programs, invented sessions and a stand-in for the model. Not tried on Windows. The window is built and was looked at on macOS with made-up sessions. In it, only an edit of the first message was sent, with a stand-in for Claude Code |
 | Continue in another agent: a new task in the same folder, with what the person asked, the last messages, the edited files and the commits of the session. From the session menu, and from a card that is out of credit | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
+| Change the agent inside the prompt box of a session of this device: the next message goes to Claude Code or Codex, the page goes on there, and the old conversation stands above | Built; looked at on macOS with made-up sessions, tried with stand-in agents only |
 | Show the agents a session started: their task, state, conversation and edited files | Built on macOS for Claude Code and OpenCode |
 | Search sessions, messages, commits and files from every page | Built: each session once with its three best lines, and commands such as New task |
 | A session that stopped with an error says so in red on its card and on its page | Built; looked at on macOS |
@@ -100,7 +101,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again. Signed in to another account with the agent's own program, the person clicks Continue and the same session goes on | Built; tested with made-up sessions, not with two real accounts |
 | Send one waiting follow-up into the running turn, for Claude Code, OpenCode, Copilot in VS Code, and Codex in its shared server | Built; tried with stand-in models on macOS |
-| Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on, Codex in its shared server, OpenCode, and Copilot in VS Code. The queue then waits. An offline computer never gets it later | Built; tried with stand-ins only, and not looked at in the window |
+| Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on, Codex in its shared server or started by AgentMind, OpenCode, and Copilot in VS Code. Elsewhere the button is dimmed and says why. The queue then waits. An offline computer never gets it later | Built; tried with stand-ins only, and not looked at in the window |
 | Say that nobody knows what a session does while its agent does not answer | Built |
 | Show each step of a running Claude Code session within half a second of the transcript having it, also without the add-on. Claude Code writes an answer down only when it is complete, so a long thought shows late | Built; tried with made-up transcripts on macOS |
 | Follow what a Claude Code session with the add-on thinks, writes and does at this moment, piece by piece, with the word that Claude Code itself shows meanwhile, also when a follow-up started it again. A finished Codex session shows whole thoughts and messages | Built; tried with Claude Code 2.1.352 and a stand-in model on macOS. The word only in the add-on's own tests |
@@ -115,8 +116,8 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to a GitHub Copilot session in a terminal | Planned, once Copilot's extensions are no longer experimental |
 | Say why a session cannot receive follow-ups, and what it waits for | Built |
 | Choose the model and the effort of a new task, and see what a session last used | Built, also for teammates' sessions; tried with stand-in agents |
-| Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a finished Claude Code session that never ran in the background; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
-| Choose the [mode](modes.md) of a new task in Claude Code and Codex, and of what is sent next to a session, also on a person's own other device: the same sessions of Claude Code and Codex as for a model, OpenCode, and Copilot in VS Code. Modes without any check are not offered | Built. Codex was tried with 0.178.0 and a stand-in model on macOS, the others with stand-in agents only |
+| Choose another model and effort for what is sent next to a session that exists, also on a teammate's computer: a Claude Code session, open with the add-on or finished; a Codex session that is finished or open in Codex's shared server; an OpenCode session; Copilot in VS Code | Built; tried with stand-in agents only |
+| Choose the [mode](modes.md) of a new task in Claude Code and Codex, and of what is sent next to a session, also on a person's own other device: the same sessions of Claude Code and Codex as for a model, though one that is open in a window of Claude Code only goes into Plan, OpenCode, and Copilot in VS Code. Modes without any check are not offered | Built. Codex was tried with 0.178.0 and a stand-in model on macOS, the others with stand-in agents only |
 | Keep what was typed for each session and for a new task, also after a restart | Built |
 | Show a message from Enter until the agent's own record has it | Built |
 | Start a task in any folder of this computer, chosen in the folder dialog of the system | Built; the start is tested with a stand-in for Codex, the dialog was not opened yet |
@@ -236,3 +237,4 @@ Search does not meet a target yet. A rare word takes about 20 ms, and a word tha
 - [A branch and an edit go on in a copy, and the old session stays](adr/0015-a-copy-goes-on.md)
 - [Only the person of a computer chooses the mode of an agent](adr/0016-modes.md)
 - [A person says which other computers are theirs](adr/0017-my-other-computer.md)
+- [Another agent goes on in a new session that shows the old one above it](adr/0018-another-agent-goes-on.md)

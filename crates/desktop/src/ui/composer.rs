@@ -5,12 +5,14 @@
 mod choice;
 pub mod chooser;
 mod looks;
+mod other;
 mod pieces;
 mod queue;
 mod send;
 
-use choice::{mode_rows, rows};
+use choice::mode_rows;
 use chooser::{Chooser, Target};
+use other::rows;
 pub use pieces::{field, known, problem, send_button, shelf, tipped, writing};
 use pieces::{hint, outline, outside, ring, small_button};
 use queue::Lift;
@@ -22,7 +24,7 @@ use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_me
 use crate::theme;
 use agentmind_desktop::app::{Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Step};
@@ -45,6 +47,8 @@ pub enum Did {
     Sent,
     /// The queue was read again.
     Read,
+    /// The work goes on in this session, with another agent.
+    Moved(String),
 }
 
 pub struct Composer {
@@ -74,6 +78,11 @@ pub struct Composer {
     models: Option<Reply<Vec<Model>>>,
     asking: Task<()>,
     opener: Entity<Opener>,
+    /// The models of the other agents, as far as they said them.
+    others: Vec<(Agent, Reply<Vec<Model>>)>,
+    asking_others: Task<()>,
+    /// The session whose text starts another agent now.
+    starting: Option<(String, Agent)>,
     /// The mode of this session, and those that it can go on with. None until its agent has said it.
     modes: Option<Modes>,
     asking_modes: Task<()>,
@@ -140,6 +149,9 @@ impl Composer {
             models: None,
             asking: Task::ready(()),
             opener: cx.new(Opener::new),
+            others: Vec::new(),
+            asking_others: Task::ready(()),
+            starting: None,
             modes: None,
             asking_modes: Task::ready(()),
             mode_opener: cx.new(Opener::new),
@@ -177,6 +189,7 @@ impl Composer {
         }
         if ask {
             self.ask_models(cx);
+            self.ask_others(cx);
         }
         if moved {
             self.ask_modes(cx);
@@ -294,7 +307,8 @@ impl Composer {
 
     /// Whether the box takes text, and so should have the cursor.
     pub fn open(&self) -> bool {
-        self.edited().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok())
+        let starts = self.starting.as_ref().map(|(id, _)| id) == self.session.as_ref().map(|s| &s.id);
+        self.edited().is_some() || !starts && (self.other().is_some() || self.session.as_ref().is_some_and(|s| words::sending(s).is_ok()))
     }
 
     /// The page around the box, where files can be dropped too.
@@ -362,9 +376,17 @@ impl Render for Composer {
             Err(why) => (Some(why), false),
         };
         let (editing, open) = (self.edited().is_some(), self.open());
+        let starting = self.starting.as_ref().filter(|(id, _)| *id == session.id).map(|(_, agent)| format!("Starting {}", words::agent(Some(*agent)).unwrap_or_default()));
+        let other = self.other().filter(|_| !editing);
+        // What the present agent waits for or cannot do does not matter to the next one.
+        let (sentence, takes) = match &starting {
+            Some(starting) => (Some(starting.clone()), false),
+            None if other.is_some() => (None, true),
+            None => (sentence, takes),
+        };
         let held = words::held(&session, &self.queue, &self.today);
         // Nothing is said twice.
-        let notice = words::notice(&session).filter(|notice| notice.step.is_some() || held.is_none());
+        let notice = words::notice(&session).filter(|_| other.is_none() && starting.is_none()).filter(|notice| notice.step.is_some() || held.is_none());
         let trouble = {
             let drafts = self.shared.drafts();
             drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
@@ -398,15 +420,18 @@ impl Render for Composer {
             chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
         let picked = self.picked();
+        let some = matches!(&self.models, Some(Ok(models)) if open && !models.is_empty()) || !self.others().is_empty();
         let doer = match &self.models {
-            Some(Ok(models)) if open && !editing && !models.is_empty() => {
-                let shown = picked.unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
-                let name = shown.model.map(|model| model.name).or(session.model.clone());
-                let name = name.as_deref().map_or("Model", words::model).to_string();
+            _ if some && !editing && starting.is_none() => {
+                let (agent, own) = (other.as_ref().map(|(agent, _)| *agent), || picked.unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() }));
+                let shown = other.as_ref().map_or_else(own, |(_, picked)| picked.clone());
+                let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
+                // Without a model the agent decides.
+                let name = name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
                 let effort = shown.effort.as_deref().map(words::effort);
                 let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
                 let words = model_menu::label(name, effort, cx);
-                let button = picker::button("Model", icons::agent(session.agent), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
+                let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
                 Some(div().min_w_0().ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
             }
             models => {
@@ -423,8 +448,8 @@ impl Render for Composer {
                 })
             }
         };
-        let can = open && !editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
-        let mode = (can || mode.is_some()).then(|| {
+        let can = open && !editing && other.is_none() && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
+        let mode = (other.is_none() && (can || mode.is_some())).then(|| {
             let (id, name) = mode.map_or((None, "Mode".to_string()), |mode| (Some(mode.id), mode.name));
             if can {
                 return model_menu::mode_button(&self.mode_opener, &cx.entity(), mode_rows, id.as_deref(), name, self.narrow, false, cx).into_any_element();
@@ -474,14 +499,18 @@ impl Render for Composer {
             why.text_size(theme::READING).line_height(relative(theme::READING_LINES)).text_color(theme.muted_foreground).children(sentence.map(|why| known(words::brief(&why), why))).into_any_element()
         };
         let (adding, stops) = (self.chooser.read(cx).adding(), self.turn.is_some() && empty && !editing);
-        let sends = match () {
-            _ if stops => "Stop the agent",
-            _ if editing => "Save the follow-up",
-            _ => "Send the follow-up",
+        // It works, and nobody can stop it from here.
+        let kept = !stops && empty && open && !editing && other.is_none() && (session.state == State::Working || session.needs_you.is_some());
+        let sends: SharedString = match &other {
+            _ if stops => "Stop the agent".into(),
+            _ if kept => words::stop_there(&session).into(),
+            _ if editing => "Save the follow-up".into(),
+            Some((agent, _)) => format!("Go on with {}", words::agent(Some(*agent)).unwrap_or_default()).into(),
+            None => "Send the follow-up".into(),
         };
-        let send = send_button(sends, if stops { !stopping } else { open && !empty && !adding }, cx)
+        let send = send_button(sends.clone(), if stops { !stopping } else { open && !empty && !adding }, cx)
             .when(editing, |b| b.icon(IconName::Check))
-            .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
+            .when(stops || kept, |b| b.icon(Icon::empty().path("stop.svg")))
             .on_click(cx.listener(move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) }));
         let cancel = editing.then(|| small_button("stop-editing", "Cancel", cx).on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx))));
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)

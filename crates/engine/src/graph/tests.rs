@@ -40,6 +40,41 @@ fn graph(name: &str) -> Graph {
 }
 
 #[test]
+fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
+    let graph = graph("goes-on");
+    let mut store = graph.store();
+    let tx = store.conn.transaction().unwrap();
+    let say = |session: &str, n: usize, text: &str| {
+        let (id, at) = (format!("message:{session}:{n}"), format!("2026-03-0{n}T00:00"));
+        put_node(&tx, &id, "message", if n % 2 == 1 { "user" } else { "assistant" }, text, &at).unwrap();
+        put_edge(&tx, &id, "said_in", &format!("session:{session}"), &at).unwrap();
+    };
+    let on = |id: &str| format!("Continue the work of @x \n\nGo\n\n@x\nAnother agent session, quoted by AgentMind.\n> session: session:{id}\n> title: x");
+    say("b", 1, &on("a"));
+    say("b", 2, "Done");
+    say("c", 3, &on("b"));
+    // One that names a session that began later, or itself, has nothing above it.
+    say("@7/x", 5, &on("b"));
+    tx.commit().unwrap();
+    let read = |session: &str, place| messages(&store.conn, session, place).unwrap();
+    let last = read("session:c", Place::Latest);
+    assert_eq!((last.messages.len(), last.older), (1, true));
+    let middle = read("session:c", Place::Before(last.messages[0].key));
+    assert_eq!((middle.messages.len(), middle.older, middle.newer), (2, true, true));
+    assert!(middle.messages.iter().all(|message| message.id.is_none()));
+    let (mut key, mut count) = (middle.messages[0].key, 0);
+    loop {
+        let page = read("session:c", Place::Before(key));
+        (key, count) = (page.messages[0].key, count + page.messages.len());
+        if !page.older {
+            break;
+        }
+    }
+    assert_eq!(count, 150);
+    assert!(!read("session:@7/x", Place::Latest).older, "another computer's session is another one");
+}
+
+#[test]
 fn sessions_are_newest_first_with_their_state_and_latest_line() {
     let graph = graph("sessions");
     let live = LiveMap::from([(

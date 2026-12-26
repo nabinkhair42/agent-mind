@@ -7,7 +7,7 @@ use gpui_kit::assets::Assets;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable as _, tooltip::Tooltip};
 use gpui_kit::*;
 use std::borrow::Cow;
-use std::f32::consts::FRAC_PI_4;
+use std::f32::consts::PI;
 use std::time::Duration;
 
 #[derive(rust_embed::RustEmbed)]
@@ -15,7 +15,6 @@ use std::time::Duration;
 #[include = "agents/*.svg"]
 #[include = "agentmind.svg"]
 #[include = "stop.svg"]
-#[include = "working-*.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
@@ -51,16 +50,13 @@ pub fn runs(cx: &App) -> impl IntoElement + use<> {
     svg().path(IconName::LoaderCircle.path()).size(theme::SMALL_ICON).flex_none().text_color(cx.theme().foreground).with_timed_transformation(turns)
 }
 
-/// The sign of an agent that works: a small star of ours whose long and short rays change places. `moves` is false while it
-/// waits. See `runs` for what the motion costs.
+/// The sign of an agent that works: the mark of AgentMind, which makes half a turn, rests and goes on. It looks the same after
+/// each. `moves` is false while it waits. See `runs` for what the motion costs.
 pub fn works(moves: bool, cx: &App) -> impl IntoElement + use<> {
-    let ray = |path: &'static str, from: f32, to: f32| {
-        let pose = |size_of: f32, turn: f32| Transformation::scale(size(size_of, size_of)).with_rotation(radians(turn));
-        let changes = TimedTransformation::new(Duration::from_millis(2400)).from(pose(from, 0.)).to(pose(to, FRAC_PI_4)).with_easing(Easing::EaseInOut).alternate();
-        let color = if moves { cx.theme().link } else { cx.theme().muted_foreground };
-        svg().path(path).absolute().size_full().text_color(color).with_timed_transformation(if moves { changes } else { pose(from, 0.).into() })
-    };
-    div().relative().flex_none().size(theme::SMALL_ICON).child(ray("working-long.svg", 1., 0.55)).child(ray("working-short.svg", 0.55, 1.))
+    let turn = |by: f32| Transformation::rotate(radians(by));
+    let turns = TimedTransformation::new(Duration::from_millis(1800)).from(turn(0.)).to(turn(PI)).with_easing(Easing::EaseInOut);
+    let mark = svg().path("agentmind.svg").size(theme::SMALL_ICON).flex_none();
+    if moves { mark.text_color(cx.theme().link).with_timed_transformation(turns) } else { mark.text_color(cx.theme().muted_foreground) }
 }
 
 /// This computer, or another one.

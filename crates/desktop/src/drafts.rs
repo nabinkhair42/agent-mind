@@ -2,7 +2,7 @@
 //! are kept on this computer over a restart, each through the secret filter.
 
 use crate::app::{Choice, Followup, Mode, Model, Modes, QUOTED, Reply, hide, sent_by};
-use crate::graph::{Session, State};
+use crate::graph::{Agent, Session, State};
 use crate::pictures::{cleaned, noted, split};
 use crate::task::Picked;
 use crate::{kept, words};
@@ -174,6 +174,9 @@ pub struct Drafts {
     /// By session.
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
+    /// By session: the other agent that its next text goes to, and with which model.
+    #[serde(skip)]
+    pub others: BTreeMap<String, (Agent, Picked)>,
     /// By session. The draft waits meanwhile and comes back.
     #[serde(skip)]
     pub edits: BTreeMap<String, Edit>,

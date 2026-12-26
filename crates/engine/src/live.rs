@@ -191,6 +191,8 @@ impl Page {
         }
         if self.helper() {
             live.turn = None; // A sub-agent ends with the turn of its session.
+        } else if live.turn.is_none() && matches!(self.source, Some(Source { agent: Agent::Codex, .. })) {
+            live.turn = messaging::codex_turn(self.lead.rsplit(':').next().unwrap_or_default());
         }
         let cwd = self.source.as_ref().map_or("", |source| &source.cwd);
         for now in live.steps.iter_mut().filter(|now| matches!(now.step.kind, Kind::Read | Kind::Changed)) {

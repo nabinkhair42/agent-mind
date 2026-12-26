@@ -117,7 +117,14 @@ impl App {
     /// As `messaging::move_mod`. Nothing to say when it fails: Settings show what the add-on needs.
     pub fn move_claude_mod(&self, folder: &Path, program: &Path) {
         let _ = messaging::move_mod(folder, program);
+        self.renew_claude_mods();
         self.agents.wake();
+    }
+
+    /// As `messaging::renew_mods`. It writes a few small files, and without it only a stop and a choice of the model wait for
+    /// the next start of those sessions.
+    pub fn renew_claude_mods(&self) {
+        let _ = messaging::renew_mods(&self.folders.data);
     }
 
     pub fn remove_claude_mod(&self) -> Reply<()> {

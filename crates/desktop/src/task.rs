@@ -1,6 +1,6 @@
 //! What a new task needs before it can start.
 
-use crate::app::{Choice, Computer, HERE, MAX_BYTES, Model, Reply};
+use crate::app::{Choice, Computer, GOES_ON, HERE, MAX_BYTES, Model, Reply};
 use crate::graph::{Agent, Folder, Session, State};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -44,18 +44,22 @@ pub fn can_fork(session: &Session) -> bool {
 /// The agents that AgentMind can start a task with.
 pub const STARTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
-/// The other agent that can go on with the work of a session of this computer, of those that are installed. The one that
-/// the person chose last comes first.
+/// The other agents that can go on with the work of a session of this computer, of those that are installed.
+pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
+    let can = session.folder.is_some() && session.computer.is_none();
+    installed.iter().copied().filter(|agent| can && Some(*agent) != session.agent).collect()
+}
+
+/// One of them: the one that the person chose last comes first.
 pub fn next_agent(session: &Session, installed: &[Agent], last: &str) -> Option<Agent> {
-    session.folder.as_ref().filter(|_| session.computer.is_none())?;
-    let others = || installed.iter().copied().filter(|agent| Some(*agent) != session.agent);
-    others().find(|agent| agent.name() == last).or_else(|| others().next())
+    let others = next_agents(session, installed);
+    others.iter().find(|agent| agent.name() == last).or(others.first()).copied()
 }
 
 /// The words with which a task goes on with the session of this `name`, and what the box held below them. `before` is the
 /// name of the one that stood there: when nothing was written to it, the new one takes its place.
 pub fn go_on_with(name: &str, held: &str, before: Option<&str>) -> String {
-    let words = |name: &str| format!("Continue the work of {name}");
+    let words = |name: &str| format!("{GOES_ON}{name}");
     let held = held.trim();
     if held.is_empty() || [Some(name), before].into_iter().flatten().any(|name| held == words(name)) {
         return words(name) + " ";

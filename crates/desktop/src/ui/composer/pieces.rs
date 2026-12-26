@@ -148,8 +148,9 @@ impl Render for Outside {
 }
 
 /// A button of the box that is only an icon, with its words above it.
-pub fn tipped(words: &'static str, button: impl IntoElement) -> impl IntoElement {
-    outside(div().id(words).flex_none().child(button), words.into())
+pub fn tipped(words: impl Into<SharedString>, button: impl IntoElement) -> impl IntoElement {
+    let words = words.into();
+    outside(div().id(words.clone()).flex_none().child(button), words)
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
@@ -158,7 +159,7 @@ pub(super) fn small_button(id: &'static str, label: &'static str, _: &App) -> Bu
 }
 
 /// The round button at the end of the box. Grey while there is nothing to send, but always a button.
-pub fn send_button(words: &'static str, ready: bool, cx: &App) -> Button {
+pub fn send_button(words: impl Into<SharedString>, ready: bool, cx: &App) -> Button {
     let theme = cx.theme();
     Button::new("send")
         .primary()

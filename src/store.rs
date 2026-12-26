@@ -372,6 +372,10 @@ impl Store {
 /// What the quote of a session begins with, by which it is found again in a text.
 pub const QUOTED: &str = "Another agent session, quoted by AgentMind.";
 
+/// What the first message of a session begins with that goes on with the work of another one. The name of that one follows,
+/// and its quote stands below.
+pub const GOES_ON: &str = "Continue the work of ";
+
 /// The id that a session has on its own computer.
 fn own(id: &str) -> String {
     match id.strip_prefix("session:@").and_then(|id| id.split_once('/')) {

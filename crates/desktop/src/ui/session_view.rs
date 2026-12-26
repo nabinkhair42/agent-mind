@@ -94,6 +94,7 @@ impl SessionView {
                 }
                 Did::Sent => this.read(window, cx),
                 Did::Read => this.follow(cx),
+                Did::Moved(id) => cx.emit(OpenSession { id: id.clone(), hit: None }),
             }),
             // The record can show a message that was on its way, in the same moment.
             cx.observe(&transcript, |this, _, cx| this.follow(cx)),

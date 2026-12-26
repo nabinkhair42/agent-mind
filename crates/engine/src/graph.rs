@@ -13,7 +13,7 @@ pub use agentmind::turns::Rights;
 pub use agentmind::worktree::Worktree;
 pub use agentmind_messaging::Agent;
 pub(crate) use messages::PAGE;
-pub use messages::{Ended, Message, Page, Place, Question, Thought, messages, node_id, owner, questions, today};
+pub use messages::{before, Ended, Message, Page, Place, Question, Thought, messages, node_id, owner, questions, today};
 use rusqlite::{InterruptHandle, Result};
 pub use search::{Found, Hit};
 pub use sessions::{Folder, Latest, LiveMap, Paused, Session, State, folder, folders, projects, refusal, sources};

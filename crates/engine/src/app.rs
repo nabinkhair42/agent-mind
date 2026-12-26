@@ -20,7 +20,7 @@ pub use agentmind_changes::is_full;
 use crate::team::{Others, last_open_on};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::steps::Output;
-pub use agentmind::store::{QUOTED, clip};
+pub use agentmind::store::{GOES_ON, QUOTED, clip};
 pub use agentmind::team::from_computer;
 pub use agentmind::team::sent_by;
 pub use crate::agents::sender;

@@ -45,6 +45,7 @@ fn run() -> Res<()> {
         let team = store::Store::open(&folders.graph())?.peers()?;
         let engine = App::open(folders)?;
         engine.start(|| {});
+        engine.renew_claude_mods();
         // It has no window to show, so an AgentMind that is not newer waits.
         engine.on_start(move |newer| newer && give_way.send(()).is_ok());
         match command {

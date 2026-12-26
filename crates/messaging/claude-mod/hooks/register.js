@@ -11,6 +11,8 @@ let shown = '' // What Claude Code's own line says while the turn runs.
 let passed = Promise.resolve() // One piece after the other.
 let ended = Promise.resolve() // AgentMind knows how the last turn ended.
 let isPaused = false // Claude Code refuses prompts after a Stop, until the user's next turn.
+// The model and the effort that the person chose in AgentMind. It lasts longer than this module, which can be loaded again.
+const choice = { plugin: 'agentmind', key: 'choice' }
 
 async function signal($, session, name) {
   // Git Bash can set HOME to another folder, so ask for the one agentmind uses on Windows first.
@@ -91,7 +93,9 @@ async function tick($, program) {
 async function beat($, session) {
   // Without it nothing could ever be sent, as in Claude Code before 2.1.333.
   if ((await $.session.info()).state === undefined) return
-  await $.fs.write(await signal($, session, 'alive'), 'joins') // It can write into a running turn.
+  // It can write into a running turn, and `2` says that it names each turn and takes a model. AgentMind lets a session load
+  // the mod again that says less.
+  await $.fs.write(await signal($, session, 'alive'), 'joins 2')
   await tellCommands($, session).catch(() => {}) // Without them only commands cannot be sent.
 }
 
@@ -118,10 +122,36 @@ async function tellCommands($, session) {
   listed = now
 }
 
-async function submit($, program, { id, text, asUser, now, command, args }) {
+// Claude Code lets a mod turn on this mode and no other one.
+async function plan($) {
+  await $.command.run({ command: 'plan', args: '' })
+  return (await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'plan'
+}
+
+// What a step of the session itself goes with, changed to what the person chose in AgentMind. When somebody changes the
+// model or the effort in Claude Code after that, theirs counts.
+async function chosen($, e) {
+  const { value } = await $.state.get(choice)
+  const picked = Object.entries(value ?? {}).filter(([name, { was }]) => was === undefined || was === (e[name] ?? null))
+  if (picked.some(([, { was }]) => was === undefined)) {
+    await $.state.set(choice, Object.fromEntries(picked.map(([name, pick]) => [name, { ...pick, was: e[name] ?? null }])))
+  }
+  return { ...e, ...Object.fromEntries(picked.map(([name, { id }]) => [name, id])) }
+}
+
+// A strength without a model is for the model that was chosen before. Claude Code itself leaves it out for a model that has none.
+async function choose($, model, effort) {
+  const { value } = await $.state.get(choice)
+  await $.state.set(choice, { ...(model ? { model: { id: model } } : value), ...(effort ? { effort: { id: effort } } : {}) })
+}
+
+async function submit($, program, { id, text, asUser, now, command, args, model, effort, mode }) {
   let outcome
   try {
-    if (command) {
+    if (model || effort) await choose($, model, effort)
+    if (mode === 'plan' && !(await plan($))) {
+      outcome = ['dropped', 'it did not go into plan mode']
+    } else if (command) {
       await $.command.run({ command, args })
       outcome = ['sent']
     } else {
@@ -155,8 +185,10 @@ export function register(on, options) {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
     turn = turn.filter(({ kind }) => kind === 'began' || kind === 'word')
+    // This mod was loaded in the middle of the turn.
+    if (!turn.some(({ kind }) => kind === 'began')) tell($, { kind: 'began', at: await $.clock.now(), turn: e.turnId })
     tell($, { kind: 'step', step: e.index })
-    const answer = next(e)
+    const answer = next(await chosen($, e).catch(() => e))
     for await (const piece of answer) {
       const { kind, index, text, id, name, json } = piece
       if (['thinking', 'text', 'tool', 'input', 'stop'].includes(kind)) tell($, { kind, index, text, id, name, json })

@@ -3,7 +3,7 @@
 mod queue;
 mod time;
 
-pub use queue::{CURSOR_ONLY_READ, KIRO_ONLY_READ, AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, waits};
+pub use queue::{CURSOR_ONLY_READ, KIRO_ONLY_READ, AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
 
 use crate::app::{Tokens, Window, shown_path, unsure};

@@ -3,13 +3,13 @@
 mod server;
 
 use server::switch;
-pub use server::{join, listen, note_joins, stop};
+pub use server::{join, listen, note_joins};
 
 use crate::agents::{self, codex_exec, older};
 use crate::{Agent, AgentState, Blocked, LiveSession, REFUSED, Res};
 use agentmind::{ingest, models::Choice, modes, store::Store, turns};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::io::BufRead;
 use std::path::Path;
@@ -65,21 +65,48 @@ fn first_row(path: &Path) -> Option<Value> {
 /// Says which open sessions work, from the turns in their transcripts. Codex itself does not say it.
 pub fn note_busy(store: &Store, live: &mut [LiveSession]) -> Res<()> {
     for session in live.iter_mut().filter(|session| session.agent == Agent::Codex) {
-        session.busy = if ours().contains(&session.session) { Some(true) } else { turns::busy(&store.conn, &session.session)? };
+        session.busy = if ours().contains_key(&session.session) { Some(true) } else { turns::busy(&store.conn, &session.session)? };
     }
     Ok(())
 }
 
 /// The sessions that a `codex exec` of ours runs. It takes nothing from Codex's queue: a message that waits there when it
 /// ends is started and cut off. So such a session is busy until the program has ended, also after its last row.
-static OURS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// With each of them the id of that program.
+static OURS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 
-fn ours() -> MutexGuard<'static, BTreeSet<String>> {
+fn ours() -> MutexGuard<'static, BTreeMap<String, u32>> {
     OURS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn began(session: &str) {
-    ours().insert(session.into());
+pub fn began(session: &str, program: u32) {
+    ours().insert(session.into(), program);
+}
+
+/// The name of the turn that a program of ours runs in this session, for `stop`. Codex itself tells it to nobody.
+pub fn our_turn(session: &str) -> Option<String> {
+    ours().get(session).map(|program| format!("run-{program}"))
+}
+
+/// Ends the turn with this name. False when it was over before.
+pub fn stop(home: &Path, session: &str, turn: &str) -> Res<bool> {
+    let Some(program) = turn.strip_prefix("run-") else { return server::stop(home, session, turn) };
+    let runs = || our_turn(session).as_deref() == Some(turn);
+    if !runs() {
+        return Ok(false);
+    }
+    // First as Ctrl+C does it, so that Codex notes in the session how the turn ended.
+    for how in ["-INT", "-KILL"] {
+        agents::end_all(program.parse()?, how);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if !runs() {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Err("Codex did not stop. Look at the session.".into())
 }
 
 pub fn ended(session: &str) {
@@ -118,7 +145,7 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
          WHERE s.session IN (SELECT session FROM follow_up WHERE status = 'waiting' AND computer IS NULL) GROUP BY s.session",
     )?;
     let waiting = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, String, String)>, _>>()?;
-    let open = |id: &String| live.iter().any(|open| open.session == *id) || ours().contains(id);
+    let open = |id: &String| live.iter().any(|open| open.session == *id) || ours().contains_key(id);
     let waiting: Vec<_> = waiting.into_iter().filter(|(id, _, path)| Agent::of_source(path) == Agent::Codex && !open(id)).collect();
     if waiting.is_empty() || goes_on() != Ok(true) {
         return Ok(Vec::new());
@@ -201,6 +228,22 @@ mod tests {
     use super::*;
     use crate::FollowUps;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_task_of_ours_is_stopped_by_the_name_of_its_turn() {
+        let mut child = agents::launch("sleep", &|command| Ok(drop(command.arg("60")))).unwrap();
+        began("ours", child.id());
+        let turn = our_turn("ours").unwrap();
+        let ends = std::thread::spawn(move || {
+            let _ = child.wait();
+            ended("ours");
+        });
+        assert!(!stop(Path::new("/none"), "ours", "run-1").unwrap(), "another turn");
+        assert!(stop(Path::new("/none"), "ours", &turn).unwrap());
+        ends.join().unwrap();
+        assert!(our_turn("ours").is_none() && !stop(Path::new("/none"), "ours", &turn).unwrap());
+    }
+
     #[test]
     fn open_sessions_are_the_locked_ones() {
         let home = std::env::temp_dir().join(format!("agentmind-codex-{}", std::process::id()));
@@ -264,7 +307,7 @@ mod tests {
                ('works', strftime('%Y-%m-%dT%H:%M:%fZ'), ''), ('free', '2026-01-02T03:04:05.000Z', '2026-01-02T03:05:05.000Z')",
         ).unwrap();
         assert_eq!(["works", "free", "never read"].map(busy), [Some(true), Some(false), None]);
-        began("free");
+        began("free", 0);
         assert_eq!(busy("free"), Some(true), "its last row is there, but the program has not ended");
         ended("free");
         assert_eq!(busy("free"), Some(false));

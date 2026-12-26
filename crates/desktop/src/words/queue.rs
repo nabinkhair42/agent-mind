@@ -64,6 +64,11 @@ fn rights(rights: Rights) -> &'static str {
     }
 }
 
+/// Where the person can stop what cannot be stopped from here.
+pub fn stop_there(session: &Session) -> String {
+    format!("Stop it in {}{}", program(session), there(session))
+}
+
 /// What will happen to a follow-up, or why it cannot be sent.
 pub fn sending(session: &Session) -> Result<Option<String>, String> {
     let who = who(session);

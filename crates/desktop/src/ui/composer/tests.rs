@@ -34,7 +34,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         cx.run_until_parked();
         cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string())
     };
-    assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Send the follow-up", "Stop the agent", "Send the follow-up"]);
+    assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Stop it in its agent", "Stop the agent", "Send the follow-up"]);
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
     std::fs::remove_dir_all(data).unwrap();
 }
