@@ -261,7 +261,7 @@ fn place(cwd: String, worktree: String) -> PathBuf {
 /// The agent and folder of every session whose transcript is on this computer.
 /// The graph does not name the agent, but each agent's transcripts are named its own way.
 pub fn sources(conn: &Connection) -> Result<HashMap<String, (Agent, PathBuf)>> {
-    conn.prepare_cached("SELECT session, path, cwd, worktree FROM source")?
+    conn.prepare_cached("SELECT session, path, cwd, worktree FROM source ORDER BY modified")?
         .query_map([], |r| {
             let (session, path): (String, String) = (r.get(0)?, r.get(1)?);
             Ok((format!("session:{session}"), (Agent::of_source(&path), place(r.get(2)?, r.get(3)?))))
@@ -353,7 +353,7 @@ pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
 pub fn folder(store: &Mutex<Store>, session: &str) -> Result<Option<PathBuf>> {
     let found = held(store)
         .conn
-        .prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' LIMIT 1")?
+        .prepare_cached("SELECT cwd, worktree FROM source WHERE 'session:' || session = ?1 AND cwd <> '' ORDER BY modified DESC LIMIT 1")?
         .query_row([session], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     Ok(found.map(|(cwd, worktree)| place(cwd, worktree)))

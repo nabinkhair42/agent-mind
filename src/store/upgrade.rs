@@ -1,9 +1,11 @@
 //! Brings a graph of an older version up to date.
 
 use super::{clean_body, triggers};
+use crate::ingest::Agent;
 use crate::{rollout, secrets, usage};
 use crate::store::LATEST_TIME;
-use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
+use std::path::Path;
 
 /// Adds the columns that graphs made by the first version lack. Without a hash, every transcript is read again.
 /// Also takes out times that are too far ahead, from before they were refused or from a clock that was corrected.
@@ -68,6 +70,9 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
             "UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%events.jsonl' OR path LIKE '%messages.jsonl' OR path LIKE '%sub-executions%'
                OR (path LIKE '%agent-transcripts%' AND path LIKE '%subagents%')",
         )?;
+    }
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('relocated', '1')", [])? > 0 {
+        reread_moved(&tx)?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
     // The messaging crate makes this table with the first follow-up.
@@ -163,6 +168,21 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
             "INSERT INTO meta VALUES ('secret_rules', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [secrets::RULES.to_string()],
         )?;
+    }
+    Ok(())
+}
+
+/// Has the transcripts of Claude Code read again that lie in the folder of another place than the one noted. It names that
+/// folder after the place, with a `-` for everything but letters and digits.
+fn reread_moved(tx: &Transaction) -> Result<()> {
+    let mut all = tx.prepare("SELECT path, cwd FROM source WHERE path LIKE '%.jsonl' AND cwd <> ''")?;
+    let all = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>>>()?;
+    for (path, cwd) in all {
+        let named = cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let its = Path::new(&path).parent().and_then(Path::file_name).is_some_and(|folder| folder.to_string_lossy() == named);
+        if Agent::of_source(&path) == Agent::Claude && !its {
+            tx.execute("UPDATE source SET size = -1, hash = 0 WHERE path = ?1", [path])?;
+        }
     }
     Ok(())
 }

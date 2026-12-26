@@ -224,7 +224,7 @@ impl Ingester {
             tail.clear();
             reader = open(path, 0)?;
         }
-        let (start, homeless) = (src.offset, src.cwd.is_empty());
+        let (start, before) = (src.offset, src.cwd.clone());
         if src.session.is_empty() {
             src.session = session_id(agent, plain);
         }
@@ -437,9 +437,15 @@ impl Ingester {
             put_node(&tx, &project_id, "project", &project.label, "", &last_at)?;
             put_node(&tx, &session, "session", title, &used.body(), &last_at)?;
             pass.link(&tx, &session, "in", &project_id, &last_at)?;
-            if homeless && !pass.src.cwd.is_empty() {
-                // It was filed under an unknown project until it told its folder.
-                tx.execute("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2", [&session, &project_id])?;
+            if before != pass.src.cwd {
+                // It was filed under an unknown project until it told its folder, or under that of the folder it left.
+                let left = tx
+                    .prepare_cached("DELETE FROM edge WHERE src = ?1 AND rel = 'in' AND dst <> ?2 RETURNING dst")?
+                    .query_map([&session, &project_id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                for project in left {
+                    tx.execute("DELETE FROM node WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edge WHERE dst = ?1)", [project])?;
+                }
             }
         }
         if let Some(agent) = &mut pass.agent {
@@ -475,6 +481,16 @@ impl Ingester {
         self.tail = tail;
         (pass.src.size, pass.src.modified) = state;
         save_source(&tx, &key, &pass.src)?;
+        if start == 0 && agent == Agent::Claude && !pass.subagent {
+            // Where the transcript lay before the session moved to another folder.
+            let others = tx
+                .prepare_cached("SELECT path FROM source WHERE session = ?1 AND path <> ?2")?
+                .query_map([pass.src.session.as_str(), &*key], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            for gone in others.iter().filter(|path| !Path::new(path).exists()) {
+                tx.execute("DELETE FROM source WHERE path = ?1", [gone])?;
+            }
+        }
         tx.commit()?;
         Ok(changed)
     }

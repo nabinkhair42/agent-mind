@@ -303,6 +303,10 @@ impl App {
                     if session.goes_on && near.is_some_and(|near| near.live.refuses.iter().any(|refused| refused == there)) {
                         (session.goes_on, session.blocked) = (false, Some(messaging::REFUSED.into()));
                     }
+                    let stuck = near.and_then(|near| near.live.stuck.iter().find(|(_, stuck)| stuck.iter().any(|stuck| stuck == there)));
+                    if let Some(why) = stuck.and_then(|(why, _)| Blocked::named(why)).filter(|_| session.goes_on) {
+                        (session.goes_on, session.blocked) = (false, Some(why.to_string()));
+                    }
                     session.goes_on |= near.is_some_and(|near| near.mine && near.live.again.iter().any(|again| again == there));
                 } else if session.state == State::Elsewhere {
                     session.blocked = match link {

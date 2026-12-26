@@ -34,7 +34,7 @@ pub(crate) enum Event {
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
     static CODEX: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).unwrap());
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
@@ -69,6 +69,12 @@ pub(super) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
             pass.src.custom_title = true;
         }
         Some("ai-title") if !pass.src.custom_title => pass.src.title = clean(row["aiTitle"].as_str().unwrap_or_default()),
+        // Claude Code moved the transcript along, and resumes the session only from there.
+        Some("relocated") if !pass.subagent => {
+            if let Some(now) = row["relocatedCwd"].as_str().filter(|now| !now.is_empty()) {
+                pass.src.cwd = now.into();
+            }
+        }
         // Written while the agent was busy.
         Some("attachment") => {
             let queued = &row["attachment"];

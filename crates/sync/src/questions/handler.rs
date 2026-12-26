@@ -11,6 +11,7 @@ use agentmind::usage::{Breakdown, Limit};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use tokio::sync::watch;
@@ -38,6 +39,9 @@ pub struct Live {
     /// Finished sessions of these agents that only the person there can go on with.
     #[serde(default)]
     pub refuses: Vec<String>,
+    /// Finished sessions of these agents that nobody can go on with, under the sentence that says why.
+    #[serde(default)]
+    pub stuck: BTreeMap<String, Vec<String>>,
     /// Finished sessions of the other agents that a computer of the same person can go on with.
     #[serde(default)]
     pub again: Vec<String>,

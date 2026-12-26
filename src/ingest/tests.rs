@@ -986,6 +986,39 @@ fn files_have_one_id_on_every_system() {
 }
 
 #[test]
+fn a_session_that_moved_goes_on_from_its_new_folder() {
+    let (dir, mut store) = setup("relocated");
+    let at = now(&store);
+    let said = |folder: &str| {
+        let mut row = user(&at, "Go on");
+        row["cwd"] = json!(folder);
+        row
+    };
+    let moved = |folder: &str| json!({"type":"relocated","relocatedCwd":folder,"sessionId":A});
+    let (first, second) = (dir.join(format!("-none-scratch/{A}.jsonl")), dir.join(format!("-none-shop/{A}.jsonl")));
+    let places = |store: &Store| column(store, "SELECT cwd FROM source");
+    let projects = |store: &Store| column(store, "SELECT p.label FROM edge e JOIN node p ON p.id = e.dst WHERE e.rel = 'in' UNION SELECT label FROM node WHERE kind = 'project'");
+    write(&first, &[said("/none/scratch")]);
+    Ingester::new().file(&mut store, Agent::Claude, &first).unwrap();
+    assert_eq!((places(&store), projects(&store)), (vec!["/none/scratch".into()], vec!["local/scratch".into()]));
+    // Claude Code moves the transcript along. The rows from before keep their folder.
+    std::fs::remove_file(&first).unwrap();
+    let rows = [said("/none/scratch"), moved("/none/other"), moved("/none/shop"), said("/none/shop/src")];
+    write(&second, &rows);
+    Ingester::new().file(&mut store, Agent::Claude, &second).unwrap();
+    assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
+
+    // A graph from before this still has the first folder.
+    store.conn.execute_batch("UPDATE source SET cwd = '/none/scratch'; DELETE FROM meta WHERE key = 'relocated'").unwrap();
+    drop(store);
+    let mut store = Store::open(&dir.join("t.db")).unwrap();
+    Ingester::new().file(&mut store, Agent::Claude, &second).unwrap();
+    assert_eq!((places(&store), projects(&store)), (vec!["/none/shop".into()], vec!["local/shop".into()]));
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_session_in_a_worktree_belongs_to_the_repository() {
     let (dir, mut store) = setup("in worktrees");
     let dir = if cfg!(unix) { dir.canonicalize().unwrap() } else { dir };
