@@ -1,6 +1,6 @@
 //! The follow-ups on the tray behind the box: what each one waits for, and changing, removing and moving them.
 
-use super::{Composer, Did, hint, problem, shelf, small_button};
+use super::{Composer, Did, hint, refused, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::graph::State;
@@ -292,7 +292,8 @@ impl Composer {
             // Wherever the pointer lets go.
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
+        let folder = self.session.as_ref().filter(|session| session.computer.is_none()).and_then(|session| session.folder.clone());
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0 || trouble.is_some() || question.is_some()).then(|| shelf(cx).children(question).children((count > 0).then_some(list)).children(trouble.map(|why| problem(why, cx))).child(said))
+        (count > 0 || trouble.is_some() || question.is_some()).then(|| shelf(cx).children(question).children((count > 0).then_some(list)).children(trouble.map(|why| refused(why, folder, cx))).child(said))
     }
 }

@@ -7,7 +7,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Show its sessions | yes | yes | yes | yes | yes | yes | yes | yes |
 | Follow an answer as it is written | yes | yes | yes | yes | no | no | no | no |
 | Start a task | yes | yes | yes | yes | no | no | no | no |
-| Another provider's chat goes on in it | yes | yes | no | no | no | no | no | no |
+| Another provider's chat goes on in it | yes | yes | yes | yes | no | no | no | no |
 | Send a follow-up | yes | yes | yes | yes | no | no | no | no |
 | Send now, into the running turn | yes | yes | yes | yes | no | no | no | no |
 | Stop | yes | yes | yes | yes | no | no | no | no |

@@ -3,8 +3,8 @@
 use super::chooser::Chooser;
 use super::{chooser, looks};
 use crate::theme;
-use crate::ui::parts;
-use agentmind_desktop::app::Usage;
+use crate::ui::{folder, parts};
+use agentmind_desktop::app::{Usage, VSCODE_OFF};
 use agentmind_desktop::words;
 use gpui_kit::*;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,6 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The tray behind the top edge of the box.
@@ -81,6 +82,13 @@ pub fn problem(why: String, cx: &App) -> impl IntoElement {
         .child(Icon::new(IconName::CircleAlert).with_size(theme::SMALL_ICON).flex_none())
         .child(div().flex_1().min_w_0().truncate().child(why.clone()))
         .tooltip(hint(why.into()))
+}
+
+/// The same, with the button that helps when `folder` is one of this computer and only VS Code is missing.
+pub fn refused(why: String, folder: Option<PathBuf>, cx: &App) -> impl IntoElement {
+    let folder = folder.filter(|_| why.contains(VSCODE_OFF) && folder::has_code());
+    let open = folder.map(|path| small_button("open-code", "Open VS Code", cx).on_click(move |_, window, cx| folder::open_in_code(path.clone(), window, cx)));
+    h_flex().child(div().flex_1().min_w_0().child(problem(why, cx))).children(open)
 }
 
 /// What the person should know now. It never adds a line, so the box keeps its height when it changes. `whole` is the
@@ -155,7 +163,7 @@ pub fn tipped(words: impl Into<SharedString>, button: impl IntoElement) -> impl 
 }
 
 /// A small button beside the text. Its grey is see-through, so it is a button on the tray, on a lit row and in the box.
-pub fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
+pub(super) fn small_button(id: &'static str, label: &'static str, _: &App) -> Button {
     parts::small(parts::normal(id, label))
 }
 

@@ -1,14 +1,14 @@
 //! The New task page: what to do, on which computer, in which project and with which agent.
 
 use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
-use super::composer::{field, known, problem, send_button, shelf, small_button, tipped, writing};
+use super::composer::{field, known, refused, send_button, shelf, tipped, writing};
 use super::agent_menu::AgentMenu;
 use super::parts;
 use super::picker::{Choice, Chosen, Picker};
 use super::session_menu::{self, What};
-use super::{Shared, folder, header, icons, secret};
+use super::{Shared, header, icons, secret};
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply, VSCODE_OFF};
+use agentmind_desktop::app::{App as Backend, Computer, HERE, RUNNING, Reply};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Agent, Folder, Session};
 use agentmind_desktop::{task, words};
@@ -565,11 +565,9 @@ impl Render for NewTask {
                 line.child(known(words::brief(good), good.clone())).into_any_element()
             }
             Err(why) => {
-                // Copilot starts only there. On another device nobody can open it from here.
                 let here = self.at(cx).is_some_and(|computer| computer.id == HERE);
-                let code = self.folder(cx).filter(|_| here && why == VSCODE_OFF && folder::has_code()).map(|f| PathBuf::from(&f.path));
-                let open = code.map(|path| small_button("open-code", "Open VS Code", cx).on_click(move |_, window, cx| folder::open_in_code(path.clone(), window, cx)));
-                h_flex().child(div().flex_1().min_w_0().child(problem(why.clone(), cx))).children(open).into_any_element()
+                let folder = self.folder(cx).filter(|_| here).map(|folder| PathBuf::from(&folder.path));
+                refused(why.clone(), folder, cx).into_any_element()
             }
         });
         let line = h_flex()

@@ -6,6 +6,7 @@ use crate::local::{gone, uuid};
 use crate::{Res, Sent};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Mode;
+use agentmind::store::{GOES_ON, clip};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -56,6 +57,10 @@ pub fn start(state: &Path, folder: &Path, text: &str, pictures: &[Sent], choice:
 pub(super) fn start_with(state: &Path, folder: &Path, text: &str, pictures: &[Sent], choice: &Choice, start: impl Fn() -> Res<()>) -> Res<String> {
     let folder = folder.to_str().ok_or("OpenCode cannot read the name of this folder.")?;
     let mut body = json!({ "location": { "directory": folder } });
+    // Work that goes on keeps its name. Otherwise OpenCode's model makes one up.
+    if let Some(name) = text.strip_prefix(GOES_ON).and_then(|rest| rest.lines().next()) {
+        body["title"] = clip(name.trim().trim_start_matches('@').trim_matches('"'), 80).into();
+    }
     if let Some(mode) = &choice.mode {
         // It would also take a helper agent, or one that is not there.
         let offers = |listed: &Value| listed_modes(listed).iter().any(|known| known.id == *mode);

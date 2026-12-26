@@ -452,14 +452,14 @@ fn a_task_starts_with_what_its_folder_offers_and_leaves_no_empty_session() {
     });
     let begin = |text: &str, choice: &Choice| begin::start_with(&dir, Path::new("/my shop"), text, &[], choice, || Err("it runs".into())).map_err(|e| e.to_string());
     let with = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::new(Some("made/m"), Some("high")) };
-    assert_eq!(begin("hello", &with("careful")).unwrap(), "ses_new");
+    assert_eq!(begin("Continue the work of @\"Red cart\" \n\nhello", &with("careful")).unwrap(), "ses_new");
     assert!(begin("hello", &Choice::new(Some("made/gone"), None)).unwrap_err().contains("nothing was sent"));
     assert!(begin("hello", &with("helper")).unwrap_err().contains("nothing was sent"));
     assert!(begin("refused", &Choice::default()).unwrap_err().contains("refused"));
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
     let made: Value = serde_json::from_str(requests[0].strip_prefix("POST /api/session ").unwrap()).unwrap();
-    assert_eq!(made, json!({ "location": { "directory": "/my shop" }, "agent": "careful", "model": { "id": "m", "providerID": "made", "variant": "high" } }));
+    assert_eq!(made, json!({ "location": { "directory": "/my shop" }, "title": "Red cart", "agent": "careful", "model": { "id": "m", "providerID": "made", "variant": "high" } }));
     assert!(requests[1].starts_with("POST /api/session/ses_new/prompt ") && requests[1].contains("hello"));
     assert_eq!((requests.len(), requests[5].as_str()), (6, "DELETE /api/session/ses_new "), "{requests:?}");
 }
