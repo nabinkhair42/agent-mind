@@ -44,6 +44,29 @@ fn way_out(why: &str) -> Error {
     ))
 }
 
+fn two_teams() -> Error {
+    way_out("Both devices already have a team, and two teams cannot be connected.")
+}
+
+/// Why the computer that made an invite let nobody in, if it said so.
+fn turned_away(conn: &Connection, they: &str) -> Option<Error> {
+    Some(match () {
+        _ if closed_with(conn, TWO_TEAMS) => two_teams(),
+        _ if closed_with(conn, USED) => "This invite was already used. Each invite lets in one device. Make a new one on the other device.".into(),
+        _ if closed_with(conn, DISCONNECTED) => format!("{they} is not connected to this one. Press Reconnect there.").into(),
+        _ if closed_with(conn, RAN_OUT) => "This invite ran out after 10 minutes. Make a new one on the other device.".into(),
+        _ if closed_with(conn, REFUSED) => "This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other device.".into(),
+        _ => return None,
+    })
+}
+
+/// Asks to be let in. The answer is the name of the other computer, and whether it knew this one.
+async fn say(conn: &Connection, knock: &Knock) -> Res<(String, bool)> {
+    let (mut tx, mut rx) = conn.open_bi().await?;
+    send(&mut tx, knock).await?;
+    receive(&mut rx, MAX_SHORT, MESSAGE_WAIT).await
+}
+
 /// What became of an invite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Invited {
@@ -153,21 +176,9 @@ impl Team {
         let they = if nearby { "The other device" } else { "The device that made this invite" };
         let (addr, secret) = read_invite(invite)?;
         let id = addr.id.to_string();
-        let inviter = id.clone();
-        let look = self.db(move |s| Ok((s.removed()?.contains(&inviter), s.teammates("")? == 0 && !s.refused_by(&inviter)?)));
-        let (removed, unsure) = look.await?;
-        if removed {
-            // If it removed this one too, the invite that is made here next has to name a new key. That one learns where this
-            // computer is, so it is asked only when the answer matters.
-            if unsure && self.is_refused_at(&addr).await.unwrap_or(false) {
-                self.db(move |s| Ok(s.note_refusal(&id, true)?)).await?;
-            }
-            let or = if nearby { ", or press Connect on the other one" } else { "" };
-            return Err(format!("{they} was removed from the team. Make the invite on this device instead{or}.").into());
-        }
+        self.did_not_remove(&addr, they, nearby).await?;
         let together = self.touch(&id, |t| t.link.online());
         let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
-        let two_teams = || Err(way_out("Both devices already have a team, and two teams cannot be connected."));
         let mut renewed = false;
         let mut was_alone = false;
         for tries_left in (0..3).rev() {
@@ -186,34 +197,14 @@ impl Team {
             let team = self.db(move |s| Ok(s.other_team(&inviter)?)).await?;
             // Somebody joined between two tries, and the inviter perhaps let this one in while it was alone.
             if was_alone && team > 0 && self.peer(&id).await?.is_none() {
-                return two_teams();
+                return Err(two_teams());
             }
             let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint), team };
-            let reply = timeout(HELLO_WAIT, async {
-                let (mut tx, mut rx) = conn.open_bi().await?;
-                send(&mut tx, &knock).await?;
-                receive::<(String, bool)>(&mut rx, MAX_SHORT, MESSAGE_WAIT).await
-            });
-            let (name, known) = match reply.await {
+            let (name, known) = match timeout(HELLO_WAIT, say(&conn, &knock)).await {
                 Ok(Ok((name, known))) => (clean_name(&name), known),
                 // This computer was removed once, and its old key stays shut out for good.
                 _ if closed_with(&conn, REMOVED) && !renewed => {
-                    // With a new key, the present team would not know this computer any more.
-                    let inviter = id.clone();
-                    let refused = self.db(move |s| {
-                        if s.cursor(&inviter).is_ok() {
-                            s.note_refusal(&inviter, true)?;
-                        }
-                        Ok(s.other_team(&inviter)?)
-                    });
-                    if refused.await? > 0 {
-                        return Err(way_out(&format!(
-                            "{they} once removed this one, so this one needs a new key. To keep its present team, remove this \
-                             device on another one of that team, wait until every device of that team has been online, join again \
-                             with an invite from there, and then try this again."
-                        )));
-                    }
-                    self.renew_key().await?;
+                    self.come_back(&id, they).await?;
                     renewed = true;
                     continue;
                 }
@@ -223,13 +214,7 @@ impl Team {
                     sleep(Duration::from_secs(2)).await;
                     continue;
                 }
-                _ if closed_with(&conn, TWO_TEAMS) => return two_teams(),
-                _ if closed_with(&conn, USED) => return Err("This invite was already used. Each invite lets in one device. Make a new one on the other device.".into()),
-                _ if closed_with(&conn, DISCONNECTED) => return Err(format!("{they} is not connected to this one. Press Reconnect there.").into()),
-                _ if closed_with(&conn, RAN_OUT) => return Err("This invite ran out after 10 minutes. Make a new one on the other device.".into()),
-                _ if closed_with(&conn, REFUSED) => {
-                    return Err("This invite no longer works. It was cancelled, or AgentMind was closed there. Make a new one on the other device.".into());
-                }
+                _ if let Some(why) = turned_away(&conn, they) => return Err(why),
                 // The invite lets in the same computer again, so nothing can go wrong twice.
                 _ if tries_left > 0 => {
                     drop(one_at_a_time);
@@ -247,15 +232,51 @@ impl Team {
             self.db(move |s| Ok(s.note_refusal(&inviter, false)?)).await?;
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
-            if together && known && nearby {
-                return Err(Error::Whole("Both devices are already in one team.".into()));
-            }
-            if together && known {
-                return Err(format!("{name} is already in your team. The invite can still be used for another device.").into());
-            }
-            return Ok(name);
+            return match together && known {
+                true if nearby => Err(Error::Whole("Both devices are already in one team.".into())),
+                true => Err(format!("{name} is already in your team. The invite can still be used for another device.").into()),
+                false => Ok(name),
+            };
         }
         Err("This invite does not work on this device. Ask for a new one.".into())
+    }
+
+    /// Refuses the invite of a computer that was removed here, and finds out whether it removed this one too.
+    async fn did_not_remove(&self, addr: &EndpointAddr, they: &str, nearby: bool) -> Res<()> {
+        let id = addr.id.to_string();
+        let inviter = id.clone();
+        let look = self.db(move |s| Ok((s.removed()?.contains(&inviter), s.teammates("")? == 0 && !s.refused_by(&inviter)?)));
+        let (removed, unsure) = look.await?;
+        if !removed {
+            return Ok(());
+        }
+        // If it removed this one too, the invite that is made here next has to name a new key. That one learns where this
+        // computer is, so it is asked only when the answer matters.
+        if unsure && self.is_refused_at(addr).await.unwrap_or(false) {
+            self.db(move |s| Ok(s.note_refusal(&id, true)?)).await?;
+        }
+        let or = if nearby { ", or press Connect on the other one" } else { "" };
+        Err(format!("{they} was removed from the team. Make the invite on this device instead{or}.").into())
+    }
+
+    /// Takes a new key, because `inviter` once removed this computer. With it, the present team would not know this one any
+    /// more, so it fails when there is one.
+    async fn come_back(&self, inviter: &str, they: &str) -> Res<()> {
+        let inviter = inviter.to_string();
+        let team = self.db(move |s| {
+            if s.cursor(&inviter).is_ok() {
+                s.note_refusal(&inviter, true)?;
+            }
+            Ok(s.other_team(&inviter)?)
+        });
+        if team.await? > 0 {
+            return Err(way_out(&format!(
+                "{they} once removed this one, so this one needs a new key. To keep its present team, remove this \
+                 device on another one of that team, wait until every device of that team has been online, join again \
+                 with an invite from there, and then try this again."
+            )));
+        }
+        self.renew_key().await
     }
 
     /// Asks a computer that this one removed whether it removed this one too.
