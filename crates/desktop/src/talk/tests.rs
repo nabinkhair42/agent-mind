@@ -126,16 +126,7 @@ fn a_line_shows_the_name_that_was_used_and_leads_to_the_only_session_with_it() {
 }
 
 #[test]
-fn a_message_of_an_agent_is_told_from_one_of_a_person() {
-    assert_eq!(teller("Fix (the) cart (session:a-1) on Ana's Mac"), Some(("Fix (the) cart", Some("a-1"))));
-    assert_eq!(teller("an agent session in shop on Ana's Mac"), Some(("an agent session in shop on Ana's Mac", None)));
-    assert_eq!(teller("Cart (session:a-1) in the project shop on Ana's Mac, tell:3"), Some(("Cart", Some("a-1"))));
-    assert_eq!(
-        teller("an agent session in shop on Ana's Mac, tell:3"),
-        Some(("an agent session in shop on Ana's Mac", None))
-    );
-    assert_eq!(teller("Cart (session:)"), Some(("Cart", Some(""))), "Claude Code says only the name");
-    assert_eq!(teller("Ana's Mac"), None);
+fn a_session_is_the_same_on_every_computer() {
     assert!(is("session:a-1", "a-1") && is("session:@2/a-1", "session:a-1") && is("session:a-1", "session:@7/a-1"));
     assert!(!is("session:@2/a-1", "session:1") && !is("session:a", ""));
 }

@@ -433,3 +433,20 @@ fn made_up_computers_keep_nobody_out_and_nobody_in() {
     }
     assert_eq!(count(&b), (1000, 1001), "naming and removing them makes no room for more");
 }
+
+#[test]
+fn a_message_of_an_agent_is_told_from_one_of_a_person() {
+    assert_eq!(teller("Fix (the) cart (session:a-1) on Ana's Mac"), Some(("Fix (the) cart", Some("a-1"))));
+    assert_eq!(teller("an agent session in shop on Ana's Mac"), Some(("an agent session in shop on Ana's Mac", None)));
+    assert_eq!(teller("Cart (session:a-1) in the project shop on Ana's Mac, tell:3"), Some(("Cart", Some("a-1"))));
+    assert_eq!(
+        teller("an agent session in shop on Ana's Mac, tell:3"),
+        Some(("an agent session in shop on Ana's Mac", None))
+    );
+    assert_eq!(teller("Cart (session:)"), Some(("Cart", Some(""))), "Claude Code says only the name");
+    assert_eq!(teller("Ana's Mac"), None);
+    let twice =
+        signed("Follow-up", "Ana", &signed("Follow-up", "Cart (session:a) on Ana's Mac", "Look").unwrap()).unwrap();
+    assert_eq!(writer(&twice), (Some("Cart (session:a) on Ana's Mac"), "Look"));
+    assert_eq!(writer("Look"), (None, "Look"));
+}

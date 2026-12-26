@@ -185,18 +185,6 @@ pub fn printed(text: &str) -> (Option<String>, String) {
     (if let [id] = ids[..] { Some(id.into()) } else { None }, bare(&shown))
 }
 
-/// The title and the id of the agent session that wrote a message, from the name above it. None when a person did. An agent
-/// that does not say which session it is has no id, and an empty one when its name can lead to it.
-pub fn teller(name: &str) -> Option<(&str, Option<&str>)> {
-    // The number of the work is only for that agent.
-    let name =
-        name.rsplit_once(", tell:").filter(|(_, number)| number.parse::<u64>().is_ok()).map_or(name, |(name, _)| name);
-    if let Some((title, rest)) = name.rsplit_once(" (session:") {
-        return Some((title, rest.split_once(')').map(|(id, _)| id)));
-    }
-    name.starts_with("an agent session in ").then_some((name, None))
-}
-
 /// Whether a session has this id on its own computer. Here, one of a teammate has the number of its computer before it.
 fn is(session: &str, id: &str) -> bool {
     fn own(id: &str) -> &str {

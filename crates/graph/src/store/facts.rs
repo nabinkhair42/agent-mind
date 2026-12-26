@@ -9,7 +9,7 @@ use crate::live::{self, Doing, Turn, seconds, told};
 use crate::pictures;
 use crate::secrets::clean;
 use crate::steps::{self, Kind};
-use crate::team::{sent_by, told_agent};
+use crate::team::{teller, told_agent, writer};
 use crate::todo::{self, State, Todo, todos};
 use crate::turns::{self, Why};
 use rusqlite::{Connection, OptionalExtension, Result, params};
@@ -62,12 +62,12 @@ enum By {
 
 impl Asked {
     fn new(body: &str, at: String) -> Self {
-        let (mut by, mut text) = (By::Person, body);
-        // What an agent on another person's device wrote is signed twice.
-        while let Some((name, words)) = sent_by("Follow-up", text).or_else(|| sent_by("Task", text)) {
-            let agent = name.contains(" (session:") || name.starts_with("an agent session in ");
-            (by, text) = (if agent { By::Agent(name.into()) } else { By::Teammate(name.into()) }, words);
-        }
+        let (name, text) = writer(body);
+        let by = match name {
+            None => By::Person,
+            Some(name) if teller(name).is_some() => By::Agent(name.into()),
+            Some(name) => By::Teammate(name.into()),
+        };
         let own = pictures::words(own_words(text));
         let quotes = own.find(&format!("\n{QUOTED}")).map(|at| own[..at].rfind("\n\n").unwrap_or(at));
         let own = own[..quotes.unwrap_or(own.len())].trim();

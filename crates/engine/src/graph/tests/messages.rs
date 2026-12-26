@@ -169,6 +169,14 @@ fn questions_come_with_the_start_of_their_answer() {
     assert_eq!(read(None)[1..], next[..]);
     assert_eq!(read(Some(-1)), read(None));
     assert_eq!(questions(&graph.store().conn, "session:a", None).unwrap().len(), 150);
+
+    // Of another agent session, which says no id here, and of a teammate.
+    let from = |name: &str, words: &str| agentmind::team::signed("Follow-up", name, words).unwrap();
+    say("6", "user", &from("Cart (session:)", "Look at it"), "10:06:00");
+    say("7", "assistant", "Looked", "10:07:00");
+    say("8", "user", &from("Ana", "And the tax?"), "10:08:00");
+    let last = read(Some(next[1].key));
+    assert_eq!(text(&last), [pair("Next", "Looked"), pair("And the tax?", "")]);
 }
 
 #[test]

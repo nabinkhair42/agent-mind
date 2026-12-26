@@ -49,6 +49,28 @@ pub fn sent_by<'a>(what: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
     (!name.contains('\n')).then_some((name, words.strip_suffix(BY_AGENT).unwrap_or(words)))
 }
 
+/// The name above a message, and the words below it. What an agent on another person's device wrote is signed twice, and
+/// then it is the name of that agent.
+pub fn writer(text: &str) -> (Option<&str>, &str) {
+    let (mut by, mut words) = (None, text);
+    while let Some((name, below)) = sent_by("Follow-up", words).or_else(|| sent_by("Task", words)) {
+        (by, words) = (Some(name), below);
+    }
+    (by, words)
+}
+
+/// The title and the id of the agent session that wrote a message, from the name above it. None when a person did. An agent
+/// that does not say which session it is has no id, and an empty one when its name can lead to it.
+pub fn teller(name: &str) -> Option<(&str, Option<&str>)> {
+    // The number of the work is only for that agent.
+    let name =
+        name.rsplit_once(", tell:").filter(|(_, number)| number.parse::<u64>().is_ok()).map_or(name, |(name, _)| name);
+    if let Some((title, rest)) = name.rsplit_once(" (session:") {
+        return Some((title, rest.split_once(')').map(|(id, _)| id)));
+    }
+    name.starts_with("an agent session in ").then_some((name, None))
+}
+
 /// A text with the name of its sender above it, as `sent_by` reads it. None without a name.
 pub fn signed(what: &str, name: &str, text: &str) -> Option<String> {
     // Room for the title of a session, its id and the name of its computer.

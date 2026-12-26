@@ -34,7 +34,7 @@ pub use agentmind::secrets::clean as hide;
 pub use agentmind::steps::Output;
 pub use agentmind::store::{FILLERS, GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
-pub use agentmind::team::sent_by;
+pub use agentmind::team::{sent_by, teller};
 use agentmind::usage;
 pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
