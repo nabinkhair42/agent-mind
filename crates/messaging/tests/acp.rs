@@ -351,9 +351,14 @@ fn sessions_run_over_the_protocol() {
                 enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
                 deliver(&store, &homes, agent).unwrap();
                 assert!(status(session) == format!("failed: {KEPT}") || ended && status(session).contains("Only the person"), "{}", status(session));
-                tell(&store, None, "/made/up", session, "from an agent").unwrap();
-                deliver(&store, &homes, agent).unwrap();
-                assert_eq!(status(session), format!("failed: {KEPT}"), "{ended}");
+                // Only the process that runs it knows its mode for sure before it is delivered.
+                match tell(&store, &Homes::default(), None, "/made/up", session, "from an agent") {
+                    Err(why) => assert!(why.to_string().contains(KEPT), "{why}"),
+                    Ok(_) => {
+                        deliver(&store, &homes, agent).unwrap();
+                        assert_eq!(status(session), format!("failed: {KEPT}"), "{ended}");
+                    }
+                }
             }
             enqueue(&store, session, "still free").unwrap();
             go_on(&store, session).unwrap();
@@ -366,7 +371,7 @@ fn sessions_run_over_the_protocol() {
             next();
             assert!(has(name, "prompt checked") == 1 && now().is_none_or(|mode| !mode.is_unchecked()));
             assert!(agent != Agent::Copilot || got(name).iter().rfind(|row| row.contains("allow_all")).unwrap().ends_with(" off"));
-            tell(&store, None, "/made/up", session, "from an agent").unwrap();
+            tell(&store, &Homes::default(), None, "/made/up", session, "from an agent").unwrap();
             deliver(&store, &homes, agent).unwrap();
             assert_eq!((status(session).as_str(), frees()), ("sent", 2));
             next();

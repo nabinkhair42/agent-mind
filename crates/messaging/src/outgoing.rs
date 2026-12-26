@@ -1,7 +1,7 @@
 //! Follow-ups on their way to other computers, and what is known about them there.
 
 use super::delivery::change;
-use super::queue::{GONE, check, chosen, kept, order};
+use super::queue::{GONE, check, chosen, kept, numbered, order};
 use super::{Outcome, Outgoing, Res, SCHEMA};
 use crate::delivery::UNSURE;
 use agentmind::models::Choice;
@@ -23,6 +23,7 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
         // Checked in the same step, because the computer can be removed at this very moment.
         let sql = "INSERT INTO follow_up(session, text, computer, choice, told, request, at) SELECT ?1, ?2, ?3, ?4, ?5, lower(hex(randomblob(32))), unixepoch()
                    WHERE EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed) RETURNING id";
+        let text = if told.is_some() { numbered(db, text)? } else { text.into() };
         db.query_row(sql, params![session, text, computer, choice, told], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| format!("{name} is no longer in the team.").into())

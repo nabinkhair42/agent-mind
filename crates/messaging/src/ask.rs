@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 pub const ANSWER_TIME: Duration = Duration::from_secs(100);
 /// Longest answer, in characters. A few sentences are asked for.
 const ANSWER: usize = 8000;
-/// How many messages the graph answers with, as `read_session` does.
-const MESSAGES: u32 = 30;
+/// How many messages the graph answers with, besides what is known about the session.
+const MESSAGES: u32 = 10;
 /// How long a question for another computer waits for the engine, which looks every second, and then for the answer. The
 /// two together stay below the two minutes as well.
 const ENGINE: Duration = Duration::from_secs(5);
@@ -32,8 +32,10 @@ const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
 
-/// Stands above an answer.
+/// Stood above an answer until it was said which session answers, and as of when. Old conversations still have it.
 pub const ANSWERS: &str = "A copy of the session answers:";
+/// Stands there now, before the id of the session.
+pub const COPY: &str = "A copy of ";
 
 /// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
 /// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
@@ -211,8 +213,12 @@ fn end(child: &mut Child) {
 /// that the session has in the graph.
 pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Res<String> {
     Ok(match answer {
-        Ok(answer) => format!("{}\n\n{ANSWERS}\n{}", mcp::QUOTES, quote(&answer)),
-        Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what the knowledge graph has:\n\n{}", mcp::QUOTES, store.session(node, MESSAGES)?),
+        Ok(answer) => {
+            let title = store.about(node)?.unwrap_or_default().1;
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{}\n\n{COPY}{node} answers. It knows what that session wrote down until {}:\n{}", mcp::QUOTES, store.as_of(node)?, quote(&format!("title: {title}\n\n{answer}")))
+        }
+        Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what AgentMind knows:\n\n{}", mcp::QUOTES, store.all_known(node, None, Some(MESSAGES))?),
     })
 }
 

@@ -2,6 +2,7 @@
 //! the queue and the transcript say, so nobody is asked and no credit is used.
 
 use super::find::States;
+use super::tells;
 use super::{GOES_ON, QUOTED, Store, clip, how, known, line, own, own_words, quote};
 use crate::ingest::{Agent, open_alone, packed};
 use crate::live::{self, Doing, Turn, seconds, told};
@@ -76,9 +77,12 @@ impl Asked {
 
 impl Store {
     /// All of it for an agent that looks at a session by its id or by what its person calls it, with the last `messages` if
-    /// it wants them. When the name is not clear, the sessions that it can mean. `me` is the agent's own id of the session
+    /// it wants them, or at a piece of work that it gave one. When the name is not clear, the sessions that it can mean. `me` is the agent's own id of the session
     /// that looks.
     pub fn read(&self, session: &str, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
+        if let Some(number) = tells::number(session) {
+            return self.tell(number, program);
+        }
         let id = match self.about(&format!("session:{}", session.trim().trim_start_matches("session:")))? {
             Some((id, ..)) => id,
             None => match self.clear(session, me)? {
@@ -86,16 +90,27 @@ impl Store {
                 None => return self.find(session, me, program),
             },
         };
-        self.look_at(&id, None, messages, program)
+        self.look_at(&id, None, messages, me, program)
     }
 
     /// The same for a session that was found, by the `name` that fits better than its title.
-    pub(super) fn look_at(&self, id: &str, name: Option<&str>, messages: Option<u32>, program: &str) -> Result<String> {
-        let said = messages.map(|limit| self.messages(id, limit)).transpose()?.map_or(String::new(), |said| format!("\nThe last messages:\n\n{said}"));
+    pub(super) fn look_at(&self, id: &str, name: Option<&str>, messages: Option<u32>, me: &str, program: &str) -> Result<String> {
+        let told = self.told_last(id.trim_start_matches("session:"), me, program)?;
         // It can come from another computer, and stands in a command.
         let safe = id.chars().all(|c| c.is_ascii_alphanumeric() || "-_:@/".contains(c));
-        let facts = quote(&self.facts(id, name, &FULL)?);
-        Ok(format!("## {}\n{facts}{said}\nThis was free. To learn more, {}", line(id, 120), how(if safe { id } else { "<session>" }, program)))
+        Ok(format!("{}\n{told}This was free. To learn more, {}", self.all_known(id, name, messages)?, how(if safe { id } else { "<session>" }, program)))
+    }
+
+    /// When something last happened in a session.
+    pub fn as_of(&self, id: &str) -> Result<String> {
+        let at: Option<String> = self.conn.query_row(&format!("SELECT {} FROM node WHERE id = ?1", known("at")), [id], |r| r.get(0)).optional()?;
+        Ok(ago(at.as_deref().unwrap_or_default()))
+    }
+
+    /// The facts about a session, and its last messages.
+    pub fn all_known(&self, id: &str, name: Option<&str>, messages: Option<u32>) -> Result<String> {
+        let said = messages.map(|limit| self.messages(id, limit)).transpose()?.map_or(String::new(), |said| format!("\nThe last messages:\n\n{said}"));
+        Ok(format!("## {}\n{}{said}", line(id, 120), quote(&self.facts(id, name, &FULL)?)))
     }
 
     /// What tells an agent about a session that a person names in a prompt. It says enough without our MCP server, because
@@ -145,14 +160,8 @@ impl Store {
             out += &format!("its work went on in: {}\n", line(&own(&next), 120));
         }
         out += &can(agent, states.as_ref().and_then(|states| states.blocked.get(&id)));
-        let mut paused = turns::paused(&self.conn)?;
-        if let Some(pause) = here.and_then(|id| paused.remove(id)).filter(|pause| !pause.over) {
-            let until = pause.until.map(|until| self.conn.query_row("SELECT ' until ' || strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get::<_, String>(0))).transpose()?;
-            out += &match pause.why {
-                Why::Stopped => "its person stopped it, so its follow-ups wait until they let it go on\n".into(),
-                Why::Error => "its last turn ended with an error, so its follow-ups wait until its person lets it go on\n".into(),
-                Why::Credit => format!("it is out of credit{}, so its follow-ups wait\n", until.unwrap_or_default()),
-            };
+        if let Some(why) = here.map(|id| self.held_back(id)).transpose()?.flatten() {
+            out += &format!("{why}\n");
         }
 
         let (asked, others) = self.asked(&id)?;
@@ -176,7 +185,7 @@ impl Store {
         };
         let since = asked.as_ref().map_or("", |asked| &asked.at);
         for (what, rel) in [("commits", "committed"), ("files changed", "edited")] {
-            out += &self.since(&id, rel, since, size.list)?.map_or(String::new(), |all| format!("{what} since its person asked: {all}\n"));
+            out += &self.since(&id, rel, (since, "~"), size.list)?.map_or(String::new(), |all| format!("{what} since its person asked: {all}\n"));
         }
         out += &to_do(&does.to_do, size.list);
         let bare = id.trim_start_matches("session:");
@@ -185,6 +194,17 @@ impl Store {
             out += &format!("follow-ups that wait for it: {count}{first}\n");
         }
         Ok(out)
+    }
+
+    /// Why the follow-ups of a session here wait although it is free.
+    pub(super) fn held_back(&self, session: &str) -> Result<Option<String>> {
+        let Some(pause) = turns::paused(&self.conn)?.remove(session).filter(|pause| !pause.over) else { return Ok(None) };
+        let until = pause.until.map(|until| self.conn.query_row("SELECT ' until ' || strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')", [until], |r| r.get::<_, String>(0))).transpose()?;
+        Ok(Some(match pause.why {
+            Why::Stopped => "its person stopped it, so its follow-ups wait until they let it go on".into(),
+            Why::Error => "its last turn ended with an error, so its follow-ups wait until its person lets it go on".into(),
+            Why::Credit => format!("it is out of credit{}, so its follow-ups wait", until.unwrap_or_default()),
+        }))
     }
 
     /// The last thing that a person said to a session, and what another agent told it after that.
@@ -209,10 +229,10 @@ impl Store {
         self.conn.prepare_cached(sql)?.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()
     }
 
-    /// The names of what a session committed or changed after a time, the newest first.
-    fn since(&self, id: &str, rel: &str, at: &str, most: usize) -> Result<Option<String>> {
-        let sql = "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = ?2 AND e.at >= ?3 ORDER BY e.at DESC, n.label";
-        let all = self.conn.prepare_cached(sql)?.query_map(params![id, rel, at], |r| r.get(0))?.collect::<Result<Vec<String>>>()?;
+    /// The names of what a session committed or changed in a time, the newest first.
+    pub(super) fn since(&self, id: &str, rel: &str, (from, to): (&str, &str), most: usize) -> Result<Option<String>> {
+        let sql = "SELECT n.label FROM edge e JOIN node n ON n.id = e.dst WHERE e.src = ?1 AND e.rel = ?2 AND e.at BETWEEN ?3 AND ?4 ORDER BY e.at DESC, n.label";
+        let all = self.conn.prepare_cached(sql)?.query_map(params![id, rel, from, to], |r| r.get(0))?.collect::<Result<Vec<String>>>()?;
         let more = all.len().saturating_sub(most);
         let named: Vec<String> = all.iter().take(most).map(|name| line(name, 100)).collect();
         let more = if more > 0 { format!(" and {more} more") } else { String::new() };
@@ -228,7 +248,7 @@ fn can(agent: Option<Agent>, blocked: Option<&String>) -> String {
 }
 
 /// Not more than so many characters and lines, and never half of a secret.
-fn short(text: &str, (chars, lines): (usize, usize)) -> String {
+pub(super) fn short(text: &str, (chars, lines): (usize, usize)) -> String {
     let text = clean(text.trim());
     let mut all = text.lines().filter(|line| !line.trim().is_empty());
     let first = clip(&all.by_ref().take(lines).collect::<Vec<_>>().join("\n"), chars);
@@ -237,7 +257,7 @@ fn short(text: &str, (chars, lines): (usize, usize)) -> String {
 }
 
 /// How long ago something was, and when.
-fn ago(at: &str) -> String {
+pub(super) fn ago(at: &str) -> String {
     let Some(then) = seconds(at) else { return "at an unknown time".into() };
     let many = |n: i64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
     let ago = match live::now() - then {
@@ -299,8 +319,12 @@ fn waits(conn: &Connection, session: &str) -> Result<Option<(i64, String)>> {
 }
 
 impl States {
+    /// Whether the device of a session is offline.
+    pub(super) fn offline(&self, session: &str) -> bool {
+        crate::team::from_computer(session).is_some_and(|n| self.silent.contains(&format!("@{n}")))
+    }
+
     pub(super) fn of(&self, session: &str, agent: Option<Agent>) -> String {
-        let there = crate::team::from_computer(session).map(|n| format!("@{n}"));
         match self.open.get(session) {
             // For the agent that reads this, "you" would be somebody else.
             Some(state) if state == "Needs you" => match self.waits.get(session) {
@@ -308,8 +332,8 @@ impl States {
                 None => "Waits for its person".into(),
             },
             Some(state) => line(state, 40),
-            None if there.as_ref().is_some_and(|there| self.silent.contains(there)) => "Offline, so this can be old".into(),
-            None if there.is_none() && agent.is_some_and(|agent| self.silent.contains(agent.name())) => "not known, its agent does not answer".into(),
+            None if self.offline(session) => "Offline, so this can be old".into(),
+            None if crate::team::from_computer(session).is_none() && agent.is_some_and(|agent| self.silent.contains(agent.name())) => "not known, its agent does not answer".into(),
             None => "Finished".into(),
         }
     }

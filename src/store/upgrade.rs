@@ -112,6 +112,9 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if !lacks("follow_up", "id")? && lacks("follow_up", "told")? {
         tx.execute_batch("ALTER TABLE follow_up ADD COLUMN told TEXT")?;
     }
+    if !lacks("follow_up", "id")? && lacks("follow_up", "ended")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN ended TEXT")?;
+    }
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(

@@ -20,7 +20,7 @@ mod tell;
 mod vscode;
 
 pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, move_mod, remove_mod};
-pub use ask::{ANSWER_TIME, ANSWERS, Asked, answer, answer_there, answered, questions, told};
+pub use ask::{ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{REFUSED, again, can_start, copies, fork, has_transcript, refuses, start, start_from, start_in, start_modes, stuck, task_models, task_modes};
 pub use vscode::OFF as VSCODE_OFF;
@@ -292,7 +292,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   now INTEGER, -- set when the person wants it in the running turn
   again INTEGER, -- id of the failed one that was sent again with it
   choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
-  told TEXT); -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
+  told TEXT, -- id of the agent session here that wrote it, empty when that is not known, NULL when a person did
+  ended TEXT); -- how the work that an agent session here gave ended, when and why, see `Store::note_ends`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN

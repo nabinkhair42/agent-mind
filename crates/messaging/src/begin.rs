@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What a teammate gets for a finished session that only its person may start again.
-pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
+pub use agentmind::store::REFUSED;
 
 /// Whether a teammate's follow-up may start a finished session again: only where it is known that the session then has no
 /// full access, because nobody is beside it. An open session takes what teammates write.

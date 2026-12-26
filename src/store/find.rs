@@ -143,7 +143,7 @@ impl Store {
     /// command in its shell.
     pub fn find(&self, text: &str, me: &str, program: &str) -> Result<String> {
         let (says, found) = match self.look(text, me)? {
-            Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, program),
+            Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, me, program),
             Found::Several(all) => ("Several sessions fit. Ask the person which one is meant.\n\n", all),
             Found::Close(all) if all.is_empty() => return Ok(NOTHING.into()),
             Found::Close(all) => ("No session has that name. These come closest. Ask the person if none is clearly meant.\n\n", all),

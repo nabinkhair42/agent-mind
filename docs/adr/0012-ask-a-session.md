@@ -6,7 +6,9 @@ It is a command because every agent can run one, and nobody sets up our MCP serv
 
 A session on another computer of the team answers in the same way. The question goes over the team's connection, the computer that has the session makes the copy there, and the answer comes back. Nothing of it is shared or enters the graph. There, at most two such copies run at a time.
 
-Work is something else than a question. `agentmind tell <session> "<text>"` puts a follow-up into the session's own queue, where it waits until the session is free. It begins with a line that says which session it is from and that no person typed it.
+Work is something else than a question. `agentmind tell <session> "<text>"` puts a follow-up into the session's own queue, where it waits until the session is free. It begins with a line that says which session it is from and that no person typed it, and ends with one that says that it approves nothing.
+
+Such a piece of work has a number, as in `tell:42`, which the asking agent gets at once. `agentmind read tell:42` says how far it is and what came of it, for free: Waiting, Working, Needs its person, Answered, Stopped, Failed, Refused or Removed. The last five are final. The result is what the session said last in that turn, with the commits and files of that session in it. Nothing comes back by itself, and nobody polls: the agent looks when it needs the answer. The number is that of the follow-up in the queue, and it stands in the first line of the words, so they are found again in the conversation, on whatever device it is. There is no second table.
 
 ## Considered options
 
@@ -14,7 +16,7 @@ Work is something else than a question. `agentmind tell <session> "<text>"` puts
 - **Only the graph:** rejected as the first answer. It has what was said and changed, but not what the agent read and thought, and it answers no question. It stays the second answer, because it costs nothing and is always there.
 - **A copy that may read files:** rejected. It would answer better about the code of today, but what it may read without a question depends on the person's settings, and it would take longer. The agent that asks can read files itself.
 - **A copy that is saved, and deleted after the answer** (the forks of OpenCode, Copilot in VS Code and Antigravity): rejected. It would show up in the agent's own list and on the board, and a copy that cannot be deleted because of a crash would stay. The copies of the last two could also use tools. Copilot, Cursor, Antigravity and Kiro are answered by the graph.
-- **A2A, the open protocol between agents:** not now. It expects every agent to be a web service with an address, and none of these is one. A command and our own encrypted connection do the same with nothing to set up.
+- **A2A, the open protocol between agents:** not now. It expects every agent to be a web service with an address, and none of these is one. A command and our own encrypted connection do the same with nothing to set up. We took over [its model](https://a2a-protocol.org/latest/specification/) where it fits, because it was thought through for the same case: a question leaves nothing behind and work is a task with an id, a task that ended never starts again and more work is a new one that names it, and the result stands apart from the talk. Only its person can bring a failed or refused one back, by sending it again from the queue, and it keeps its number then.
 - **`ask` as a tool of our MCP server:** not now. The server answers one request after the other and knows only the graph, so a question would hold it up for a minute and a half.
 
 ## Consequences

@@ -143,8 +143,9 @@ fn run() -> Res<()> {
         }
         "tell" => {
             let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let title = messaging::tell(&store, mcp::asker().as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
-            println!("This waits in the queue of \"{title}\", and goes when that session is free. Its person can remove it until then.");
+            let (number, node) = messaging::tell(&store, &folders.homes(), mcp::asker().as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
+            let title = store.about(&node)?.unwrap_or_default().1;
+            println!("{}\n\nTold {node}:\n{}{}", mcp::QUOTES, store::quote(&format!("title: {title}")), store.tell_begins(number, &messaging::in_shell())?);
         }
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),

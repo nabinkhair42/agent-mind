@@ -319,12 +319,15 @@ fn a_finished_session_goes_on_once_as_itself() {
     let refused = format!("failed: {KEPT}");
     enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
-    tell(&store, None, "/made/up", free, "from an agent").unwrap();
+    assert!(tell(&store, &homes, None, "/made/up", free, "from an agent").unwrap_err().to_string().contains(KEPT));
+    // It can get the mode while the work waits.
+    let before = Homes::default();
+    tell(&store, &before, None, "/made/up", free, "from an agent").unwrap();
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "another agent");
     let alive = format!("data/claude/{free}.alive");
     write(&alive, "joins 2");
     enqueue_from(&store, free, &sam, "again", &Choice::default()).unwrap();
-    tell(&store, None, "/made/up", free, "again").unwrap();
+    tell(&store, &before, None, "/made/up", free, "again").unwrap();
     enqueue(&store, free, "from here").unwrap();
     let next = claude_next(&store, free, false).unwrap().unwrap();
     assert!(next.contains("from here") && queued(&store, free).unwrap().iter().rev().skip(1).take(2).all(|q| q.status == refused), "{next}");

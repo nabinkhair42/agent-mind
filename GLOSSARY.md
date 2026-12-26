@@ -164,8 +164,8 @@ What an agent does to another session when it needs to know something from it. A
 _Avoid_: Query, consult
 
 **Tell**:
-What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from.
-_Avoid_: Delegate, hand off
+What an agent does to give another session work, when its person wants that. It becomes a follow-up there, which names the session it is from, and has a number such as `tell:42`. It is Waiting, Working, or Needs its person, and at the end Answered, Stopped, Failed, Refused, or Removed when a person took it out of the queue. Then it stays so.
+_Avoid_: Delegate, hand off, job
 
 **Continue in another agent**:
 To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. Both are one chat from then on.

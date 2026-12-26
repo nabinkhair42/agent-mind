@@ -405,6 +405,15 @@ After 100 seconds the copy is ended together with all that it started, because C
 
 `agentmind tell <session> <text>` needs to know who tells. Claude Code gives its commands `CLAUDE_CODE_SESSION_ID` ([documented](https://code.claude.com/docs/en/env-vars)), and Codex `CODEX_THREAD_ID` ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/shell_environment.rs)). For another agent the text only says "an agent session", with the folder it runs in.
 
+**How far such work is** says `agentmind read tell:<number>` (`src/store/tells.rs`). Until its agent has it, that comes from the queue. After that the message with the number in its first line is looked for in the conversation, and these say how its turn ended, the first that is there:
+
+1. A stop, an error or used-up credit after it (`turn`). The engine notes that on the follow-up at once, because it is forgotten when the session goes on.
+2. The end of the turn as the agent wrote it down (`turn_time.exact`). A session on another device does not send that.
+3. For an agent that writes none, the next message of its person.
+4. The session is not working and has said nothing for ten seconds. Two minutes when its agent usually writes the end down, or does not say whether it works.
+
+The commits and files are those that its transcript shows in that time. They are never compared with git, so what a program changed by itself is not among them.
+
 **How an agent finds a session** that its person only speaks of, as in "ask the sign-in session": `agentmind sessions "<words>"`, or `find_session` of our MCP server. All [names of a session](#names-of-a-session) count, with one mistake in a word. When exactly one session fits best and every word was found, the answer is that one alone, with all that is known about it. When several fit equally well, it lists those, from the project of the asking session first, and says to ask the person. When none has all the words, it lists at most four that come close and says so. A chat that went on with another agent is found by all its parts and counts as its newest one.
 
 **What an agent gets for free** about one session: `agentmind read <session> [messages]`, or `read_session`, by id or by name (`src/store/facts.rs`). Nothing is started, and no credit is used. The state comes from a note that the engine brings up to date each second, so it is missing when AgentMind does not run. Why a finished session takes no work comes from the board (`App::overview`), so it is as new as the last time a window showed it (`crates/engine/src/states.rs`). What the session does now and what it still has to do are read from the end of its transcript (`src/live/told.rs`, `src/todo.rs`). Another device sends both along with its open sessions, at most ten seconds old:

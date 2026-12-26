@@ -91,6 +91,7 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
         let (done, told) = says(look);
         assert!(done && told.contains("> title: Fix the coupon\n> project: unknown\n") && told.contains("The last messages") == messages, "{told}");
     }
+    assert!(says(&["read", "tell:7"]).1.contains("There is no tell:7."));
     for id in ["gone", "--help", ""] {
         assert!(!says(&["ask", id, "What?"]).0 && !says(&["tell", id, "Go on"]).0, "{id}");
     }

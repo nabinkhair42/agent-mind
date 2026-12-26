@@ -10,7 +10,7 @@ use agentmind::store::Store;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-pub const KEPT: &str = "This session works without checks, so only its person can write to it.";
+pub use agentmind::store::KEPT;
 
 /// Claude Code names a session first by the beginning of its id, and can fail to say the rest.
 fn marks(data: &Path, session: &str) -> [PathBuf; 2] {
@@ -68,17 +68,21 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
 
 /// Refuses what somebody else than the person wrote for a session that works without checks.
 pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
-    if followup.by_person() || agent == Agent::OpenCode {
-        return Ok(());
+    if !followup.by_person() && is_free(store, homes, agent, session)? { Err(KEPT.into()) } else { Ok(()) }
+}
+
+/// Whether a session works without checks now, as far as this process can know. Can take ten seconds for VS Code.
+pub(crate) fn is_free(store: &Store, homes: &Homes, agent: Agent, session: &str) -> Res<bool> {
+    if agent == Agent::OpenCode {
+        return Ok(false);
     }
     let path = source(store, session)?.unwrap_or_default().0;
     // An editor can keep such a session open for which it never told the id, so there it counts whoever chose it.
-    let free = if agent == Agent::Copilot && vscode::wrote(Path::new(&path)) {
+    Ok(if agent == Agent::Copilot && vscode::wrote(Path::new(&path)) {
         vscode::modes(&homes.vscode, session)?.now.is_some_and(|mode| mode.is_unchecked())
     } else {
         acp::is_free(session) || runs(&homes.data, agent, session, Path::new(&path))
-    };
-    if free { Err(KEPT.into()) } else { Ok(()) }
+    })
 }
 
 /// What a copy of a session begins with. Codex would give it the rights of the first one.

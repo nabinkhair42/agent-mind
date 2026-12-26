@@ -5,7 +5,7 @@ use super::outgoing::fail_old;
 use super::{Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, acp, agents, codex, data_folder, is_id, modes, opencode, vscode};
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
-use agentmind::store::Store;
+use agentmind::store::{Store, TELL};
 use agentmind::team::{BELOW, NOT_TYPED, Peer};
 use agentmind::turns::Why;
 use agentmind::usage;
@@ -250,9 +250,20 @@ pub(super) fn insert(store: &Store, session: &str, text: &str, sender: Option<&s
         if by_person {
             turns::speaks(db, session)?;
         }
+        let text = if told.is_some() && sender.is_none() { numbered(db, text)? } else { text.into() };
         db.query_row(sql, params![session, text, sender, choice, told], |r| r.get(0)).optional()
     })?;
     saved.ok_or_else(|| "The computer that sent this is not in the team.".into())
+}
+
+/// Where the number of a piece of work goes that `tell` gives, and what the name above its words ends with.
+pub(super) const NUMBER: &str = "tell:?";
+
+/// The text with the number that its row gets, inside the step that saves it.
+pub(super) fn numbered(db: &Connection, text: &str) -> rusqlite::Result<String> {
+    let next: i64 = db.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'follow_up'), 0) + 1", [], |r| r.get(0))?;
+    // No name has such a quotation mark in it, see `signed`.
+    Ok(text.replacen(&format!("{NUMBER}\""), &format!("{TELL}{next}\""), 1))
 }
 
 /// A choice as the table keeps it. It can come from another computer, and ends on a command line.
@@ -320,6 +331,7 @@ pub fn tend(store: &Store) -> Res<()> {
     confirm(store)?;
     fail_abandoned(store, data_folder(store))?;
     fail_old(store)?;
+    store.note_ends()?;
     // The reader can have found that a session stopped or answered, and time ends a hold and some pauses.
     if let Some(folder) = data_folder(store) {
         for session in sessions {

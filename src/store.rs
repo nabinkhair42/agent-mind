@@ -4,6 +4,7 @@ mod delete;
 mod facts;
 mod find;
 mod goes_on;
+mod tells;
 mod names;
 mod upgrade;
 
@@ -11,6 +12,7 @@ pub use delete::is_deleted;
 pub(crate) use delete::take_out;
 pub use facts::{Does, does};
 pub use find::States;
+pub use tells::{KEPT, REFUSED, TELL};
 pub use goes_on::{before, began_before, named_before, own_words};
 pub(crate) use names::put_names;
 use upgrade::{clean_again, upgrade};
