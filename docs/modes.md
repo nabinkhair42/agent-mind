@@ -12,6 +12,7 @@ A mode says what an agent may do without a question, or how it goes about its wo
 | Antigravity | Default, Accept edits, Auto, Plan | Always proceed | yes | the same |
 | Kiro 3 | Default, Spec, Quick spec, Bug fix, Plan | Allow all | yes | the same |
 | Cursor | Agent, Plan, Ask | not offered | yes | the same |
+| Grok Build | none: its server names none that is known | not offered | | |
 
 "Tried" below means with the real program, a made-up home and a stand-in model. The rest is from the documentation or the source, and was run with stand-ins only.
 
@@ -31,6 +32,7 @@ The agent does everything without asking. The mode stands last in the menu, in r
 - **Claude Code can refuse it.** Until the person accepted its warning once, it starts nothing, and AgentMind says which command shows the warning. Where `disableBypassPermissionsMode` is set, it starts in another mode without a word; the menu then says that the mode was switched off. Both tried.
 - **OpenCode** has no such mode. What its agents may do is in the person's own rules.
 - **Cursor** has `--force` for its command line, but nothing public says how to set it over the Agent Client Protocol.
+- **Grok Build** has `grok agent --always-approve` in the guide of version 1 only, and nothing says whether version 2 still takes it there.
 - A Codex session copied from one with Full access begins in Workspace.
 - All but Claude Code were tested with stand-ins only.
 

@@ -114,7 +114,7 @@ fn start_for(
         Agent::Copilot if in_vscode(homes, agent) => {
             taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice))
         }
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
             acp::start(&homes.data, agent, folder, None, text, choice)
         }
     }?;
@@ -232,7 +232,7 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
             )
         }
         _ if !runs_itself(store, session)? => Err("This agent cannot copy this session.".into()),
-        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
             acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default())
         }
     }

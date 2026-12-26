@@ -1,4 +1,4 @@
-//! Sessions of Cursor, Antigravity, Kiro and Copilot's command line, which a program of AgentMind runs over the Agent Client
+//! Sessions of Cursor, Antigravity, Kiro, Grok Build and Copilot's command line, which a program of AgentMind runs over the Agent Client
 //! Protocol (ADR 0022). Each session has a program of its own. It lives as long as the session works and a little longer.
 //! After that, or after AgentMind ended, it is a finished session that goes on with the next follow-up.
 
@@ -83,6 +83,7 @@ fn begin(data: &Path, session: &Arc<Session>) -> Res<()> {
     if session.provider.agent == Agent::Cursor {
         session.write_down(data)?;
     }
+    provider::note_ours(data, session.provider.agent, &session.id())?;
     note_copies(data, session);
     held(&OURS).insert(session.id(), session.clone());
     Ok(())
@@ -129,7 +130,7 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
                 return Err(Blocked::FolderGone.into());
             }
             if again.is_none() {
-                provider.alone(&live.session, Path::new(&path))?;
+                provider.alone(data, &live.session, Path::new(&path))?;
             }
             let session = Session::open(provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
             begin(data, &session).inspect_err(|_| session.close())?;
@@ -329,6 +330,7 @@ pub fn delete(data: &Path, session: &str) {
         session.close();
     }
     log::remove(data, session);
+    provider::forget_ours(data, session);
 }
 
 /// Ends every program, when AgentMind ends. What their agents wrote down stays, and so does each session.

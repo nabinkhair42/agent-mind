@@ -30,19 +30,21 @@ pub(crate) fn wanted_file(path: &Path, depth: u8) -> bool {
         0 => !path.with_extension("").join(&file).exists(), // The older layout.
         1 => name(path, 1) == id,
         // One with the id of its session is a copy of it.
-        2 => name(path, 1) == HELPERS && name(path, 2) != id,
+        2 => name(path, 1) == HELPERS && name(path, 2) != id && !path.with_extension("").join(&file).exists(),
+        // Only Grok Build gives a sub-agent a folder of its own.
+        3 => name(path, 2) == HELPERS && name(path, 1) == id && name(path, 3) != id,
         _ => false,
     }
 }
 
 /// Whether a transcript is one of Cursor's, from its path in the form of any system.
 pub(crate) fn owns(path: &str) -> bool {
-    path.rsplit(['/', '\\']).skip(1).take(3).any(|folder| folder == LOGS)
+    path.rsplit(['/', '\\']).skip(1).take(4).any(|folder| folder == LOGS)
 }
 
 /// The session that started a sub-agent, for the sub-agent's transcript.
 pub(crate) fn parent(path: &Path) -> Option<String> {
-    (name(path, 1) == HELPERS).then(|| name(path, 2))
+    (1..3).find(|n| name(path, *n) == HELPERS).map(|n| name(path, n + 1))
 }
 
 /// Where the sub-agents of a session are.

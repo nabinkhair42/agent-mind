@@ -43,8 +43,16 @@ pub fn can_fork(session: &Session) -> bool {
 
 /// The agents that AgentMind can start a task with, in the order of the menu. Which of them can on one computer, `App::can_start`
 /// says.
-pub const STARTS: [Agent; 7] =
-    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Cursor, Agent::Antigravity, Agent::Kiro, Agent::Copilot];
+pub const STARTS: [Agent; 8] = [
+    Agent::Claude,
+    Agent::Codex,
+    Agent::OpenCode,
+    Agent::Cursor,
+    Agent::Antigravity,
+    Agent::Kiro,
+    Agent::Grok,
+    Agent::Copilot,
+];
 
 /// The other agents that can go on with the work of a session of this computer, of those that are installed.
 pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
@@ -318,9 +326,16 @@ mod tests {
             forks(&with(Some(Agent::OpenCode), State::Ready)) && !forks(&with(Some(Agent::OpenCode), State::Finished))
         );
         assert!(
-            [Some(Agent::Copilot), Some(Agent::Antigravity), Some(Agent::Kiro), Some(Agent::Cursor), None]
-                .into_iter()
-                .all(|agent| !forks(&with(agent, State::Ready)))
+            [
+                Some(Agent::Copilot),
+                Some(Agent::Antigravity),
+                Some(Agent::Kiro),
+                Some(Agent::Cursor),
+                Some(Agent::Grok),
+                None
+            ]
+            .into_iter()
+            .all(|agent| !forks(&with(agent, State::Ready)))
         );
         assert!(!forks(&Session { computer: Some("Studio".into()), ..with(Some(Agent::Claude), State::Ready) }));
     }

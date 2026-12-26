@@ -1,6 +1,6 @@
 //! Where the agents keep their transcripts, and how one is opened.
 
-use crate::{cursor, kiro, rollout};
+use crate::{cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -16,6 +16,8 @@ pub enum Agent {
     Antigravity,
     Kiro,
     Cursor,
+    /// Grok Build, the command line. Its app is Cursor's under a new name.
+    Grok,
 }
 
 impl Agent {
@@ -29,22 +31,33 @@ impl Agent {
             Self::Antigravity => "antigravity",
             Self::Kiro => "kiro",
             Self::Cursor => "cursor",
+            Self::Grok => "grok",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex, Self::OpenCode, Self::Copilot, Self::Antigravity, Self::Kiro, Self::Cursor]
-            .into_iter()
-            .find(|agent| agent.name() == name)
+        [
+            Self::Claude,
+            Self::Codex,
+            Self::OpenCode,
+            Self::Copilot,
+            Self::Antigravity,
+            Self::Kiro,
+            Self::Cursor,
+            Self::Grok,
+        ]
+        .into_iter()
+        .find(|agent| agent.name() == name)
     }
 
-    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro and Cursor are
+    /// The agent whose transcript a `source` row names. Only Codex names its files `rollout-…`, Kiro, Grok Build and Cursor are
     /// known by their folders, the others have one file name each, and OpenCode's rows name its database.
     pub fn of_source(path: &str) -> Self {
         let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
         match file {
             _ if file.starts_with("rollout-") => Self::Codex,
             _ if kiro::owns(path) => Self::Kiro,
+            _ if grok::owns(path) => Self::Grok,
             _ if cursor::owns(path) => Self::Cursor,
             "events.jsonl" => Self::Copilot,
             "transcript.jsonl" | "transcript_full.jsonl" => Self::Antigravity,
@@ -74,6 +87,9 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
             }
             Agent::Kiro => collect(&home.join("sessions"), agent, 0, &mut found),
             Agent::Cursor => cursor::logs(home).for_each(|logs| collect(&logs, agent, 0, &mut found)),
+            Agent::Grok => std::iter::once(grok::sessions(home))
+                .chain(grok::logs(home))
+                .for_each(|logs| collect(&logs, agent, 0, &mut found)),
             Agent::OpenCode => {} // A database, read by `crate::opencode`.
         }
     }
@@ -105,6 +121,9 @@ fn wanted_folder(agent: Agent, name: &OsStr, depth: u8) -> bool {
         (Agent::Antigravity, 2) => name == "logs",
         (Agent::Copilot, _) => depth < 1,
         (Agent::Cursor, _) => depth < 2,
+        // The folder of a sub-agent has its id. Version 1 has others there, with what commands printed.
+        (Agent::Grok, 2) => name.len() == 36,
+        (Agent::Grok, _) => depth < 2,
         (Agent::Codex | Agent::Kiro | Agent::Antigravity, _) => depth < 3,
         (Agent::OpenCode, _) => false,
     }
@@ -127,6 +146,7 @@ fn wanted_file(agent: Agent, path: &Path, depth: u8) -> bool {
         }
         Agent::Kiro => kiro::wanted_file(path, depth),
         Agent::Cursor => cursor::wanted_file(path, depth),
+        Agent::Grok => grok::wanted_file(path, depth),
         Agent::OpenCode => false,
     }
 }
@@ -200,6 +220,7 @@ pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
         // `brain/<id>/.system_generated/logs/transcript.jsonl`
         Agent::Antigravity => folder(3),
         Agent::Kiro => kiro::session_id(plain),
+        Agent::Grok => grok::session_id(plain),
         Agent::Codex if let Some(session) = rollout::edited(plain) => session,
         _ => {
             let stem = plain.file_stem().unwrap_or_default().to_string_lossy();

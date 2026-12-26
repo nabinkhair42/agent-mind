@@ -151,6 +151,7 @@ impl App {
             Agent::Antigravity => Some("Not in Antigravity"),
             Agent::Kiro => Some("Not in Kiro"),
             Agent::Cursor => Some("Not in Cursor"),
+            Agent::Grok => Some("Not in Grok Build"),
             Agent::Claude | Agent::Codex | Agent::OpenCode | Agent::Copilot => self
                 .agents
                 .open(session)

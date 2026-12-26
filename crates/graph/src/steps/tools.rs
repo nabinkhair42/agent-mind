@@ -17,7 +17,7 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
     let field = |names: &[&str]| names.iter().find_map(|name| fields[*name].as_str()).unwrap_or_default().to_string();
     let (kind, text) = match name.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
         "bash" | "shell" | "powershell" | "execcommand" | "shellcommand" | "localshell" | "runcommand"
-        | "executebash" => {
+        | "executebash" | "runterminalcommand" | "runterminalcmd" => {
             // As a list it is a program and its arguments, mostly a shell and what it runs.
             let list: Vec<&str> =
                 fields["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -30,9 +30,10 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             };
             (Kind::Ran, text)
         }
-        "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => {
-            (Kind::Read, field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url"]))
-        }
+        "read" | "readfile" | "view" | "viewfile" | "notebookread" | "webfetch" => (
+            Kind::Read,
+            field(&["file_path", "filePath", "path", "Path", "AbsolutePath", "notebook_path", "url", "target_file"]),
+        ),
         "grep" | "glob" | "rg" | "search" | "websearch" | "grepsearch" | "searchweb" => {
             (Kind::Searched, field(&["pattern", "query", "Query", "glob_pattern", "search_term"]))
         }
@@ -45,7 +46,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
             (Kind::Changed, patched(&unescape_patch(patch)).collect::<Vec<_>>().join(", "))
         }
         "edit" | "multiedit" | "write" | "notebookedit" | "editfile" | "writefile" | "create" | "strreplace"
-        | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" => (
+        | "fswrite" | "fsappend" | "deletefile" | "delete" | "editnotebook" | "multistrreplace" | "searchreplace"
+        | "hashlineedit" => (
             Kind::Changed,
             field(&[
                 "file_path",

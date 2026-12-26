@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Of Cursor only the first messages of `cursor-agent acp` 2026.11.22 were tried. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro and Cursor: their parts come from public source code. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Of Cursor only the first messages of `cursor-agent acp` 2026.11.22 were tried. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro, Cursor and Grok Build: their parts come from public source code and documentation. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -17,8 +17,11 @@ AgentMind depends on how other companies' programs behave, and those can change 
 | Kiro's command line, version 2 | `~/.kiro/sessions/cli/<id>.jsonl` | the file name |
 | Cursor's editor and command line | `~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl`, in older versions `agent-transcripts/<id>.jsonl` | the file name |
 | Cursor's sub-agents | `subagents/<id>.jsonl` in the folder of the session | the name of the session's folder |
+| Grok Build's command line, version 2 | `~/.grok/agent-host/projects/<project>/agent-transcripts/<id>/<id>.jsonl` | the file name |
+| Its sub-agents | `subagents/<id>/<id>.jsonl` in the folder of the session, or `subagents/<id>.jsonl` | the name of the session's folder |
+| Grok Build's command line, version 1, sub-agents too | `~/.grok/sessions/<folder>/<id>/updates.jsonl` | the folder's name. `parent_session_id` in `summary.json` names the session of a sub-agent |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `KIRO_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME`, `KIRO_HOME` and `GROK_HOME` move these folders. The row formats are not something to rely on: read them defensively and skip what is unknown.
 
 Things that surprised us in real history:
 
@@ -85,6 +88,8 @@ Thoughts, steps and turns. AgentMind keeps only that there was a thought, its ti
 | Antigravity | `thinking` of a `PLANNER_RESPONSE`. Google does not document it; [programs that read real transcripts](https://github.com/Kewton/CommandMate/blob/c813e22766c46748b6808fa00bf4fd8ebe9c3a4c/docs/design/antigravity-transcript-reader.md) name it | `tool_calls`. Nothing says how one ended | Not known |
 | Kiro | An `assistant` row with the `operationType` `Reasoning`, from public source code only | `tool_call`, or `toolUse` in version 2. Whether one failed and how long it took is not used, because one source only names it | Not used, for the same reason |
 | Cursor | Not in the transcript | `tool_use`. Nothing says how one ended | A `turn_ended` row, but only after some turns ([CursorDump](https://github.com/lpalbou/CursorDump/tree/492ea3686ba13220564bceb4942e8eac42252c08)), so not used |
+| Grok Build 1 | `agent_thought_chunk`, in parts | `tool_call`, then `tool_call_update` with its `status` and the exit code | `turn_completed`, with `elapsed_ms` and why it ended |
+| Grok Build 2 | As Cursor | As Cursor | As Cursor |
 
 - Never keep or show `encrypted_content`, `reasoningOpaque`, `signature` or `native`: they are for the model's maker only.
 - A script that Codex runs (`exec`) starts commands that have rows of their own. AgentMind shows those and not the script.
@@ -117,6 +122,15 @@ Cursor, **not tried with a real Cursor**. Its maker documents no format, but say
 - Known from one source only, so not used: notices of sub-agents inside `<user_query>`, which therefore show as the person's words, and `CURSOR_DATA_DIR`, which moves the transcripts. Harness Notes alone says that Cursor writes a transcript anew after it compacts. The graph then forgets what the new one lacks.
 - Not read: chats without a transcript, such as older ones, those that are not of an agent, and those of a person who [switched transcripts off](https://docs.grok.com/build/agents-window/hooks); older transcripts in `.txt`; chats on another machine through SSH, WSL or a container; `acp-sessions/`; and those in Cursor's cloud.
 
+Grok Build's command line, **not tried with a real Grok Build**. Two versions keep their sessions in different forms, and both can be on one computer. The sources are the [public source of version 1](https://github.com/xai-org/grok-build/tree/2bdd1d6a), the readers [Beacon](https://github.com/asymptote-labs/agent-beacon) (which read files of 2.0.15) and [CodeBurn](https://github.com/getagentseal/codeburn), and the [maker's documentation](https://docs.x.ai/build/features/sessions).
+
+- **Version 2 writes the rows of Cursor's transcripts**, so `crates/graph/src/cursor.rs` reads both, and what is missing there is missing here. `agent-host/sessions/<id>/meta.json` has the title, the folders and the times, and `usage.json` the tokens and the model of each turn.
+- **Version 1 writes what it tells over the Agent Client Protocol**, one `session/update` in a row. A message can come in several rows, which AgentMind joins. `summary.json` beside it has the title, the folder and the model.
+- **Not each prompt of version 1 is the person's.** The program writes one when a command in the background or a sub-agent ended. It marks them with `hideFromScrollback` or `hostTurn`, or by the first letters of the `promptId`, such as `task-completed-`. They are left out.
+- A file beside the transcript that is missing or damaged hides nothing: the title is then the first words, and the project "unknown".
+- Messages that the person took back in version 1 still show. Pictures in a prompt of version 1 do not.
+- Not read: chats of the renamed app in `~/.grok/agent-host-daemon/sessions/`, which are in another format (see Cursor above), and those in the cloud.
+
 ### Names of a session
 
 A session has more than one name, and a person speaks of it by the one they remember. The graph shows the name that the provider's own list shows, and the private table `called` keeps every other one: what the title was before, and what a transcript said in passing (`crates/graph/src/store/names.rs`). The name that a person gives a session in AgentMind stays in `sessions.json` beside the graph, and the search for a session reads it there.
@@ -125,7 +139,7 @@ A session has more than one name, and a person speaks of it by the one they reme
 |---|---|
 | Claude Code | `ai-title`, which it makes up, and `custom-title` and `agent-name`, which come from the person. AgentMind takes them in the order `custom-title`, `agent-name`, `ai-title` |
 | Codex, Antigravity | none that AgentMind reads: the first line of the first message |
-| OpenCode, Kiro, Cursor | one title, from its database or from the file beside the transcript. When it changes, the old one goes into `called` |
+| OpenCode, Kiro, Cursor, Grok Build | one title, from its database or from the file beside the transcript. When it changes, the old one goes into `called` |
 | Copilot | the first line of the first message |
 
 Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a made-up home and no server, wrote `custom-title` and `agent-name` with the same name at the start of the transcript and again at its end. The [documentation](https://code.claude.com/docs/en/sessions) says that the list shows the name the person set before the title that Claude Code makes up. Not known: whether the two rows can ever differ, and whether `agent-name` can hold the name that Claude Code gives a session by itself, such as `my-app-3f`. That is why `custom-title` goes first. A name in the middle of a transcript of more than a megabyte, read before AgentMind knew these rows, is only found when Claude Code repeated it at the end.
@@ -138,7 +152,7 @@ Known of `agent-name`: `claude -n <name> -p …` of version 2.1.352, run with a 
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
-| Copilot in the terminal, Antigravity, Kiro, Cursor | their server, for a session that [AgentMind runs](#over-the-agent-client-protocol) | whether it is busy, and whether it asks. In a window of their own nothing is read, and they show as Finished |
+| Copilot in the terminal, Antigravity, Kiro, Cursor, Grok Build | their server, for a session that [AgentMind runs](#over-the-agent-client-protocol) | whether it is busy, and whether it asks. In a window of their own nothing is read, and they show as Finished |
 
 ### The open page
 
@@ -151,7 +165,7 @@ The page on screen, and nothing else, also follows what its agent does at this m
 | Codex, in its shared server | that server | the summary, while it is written | yes | yes |
 | Codex elsewhere, also a finished session that a follow-up started again | the end of the transcript | the summary, when it is over | no, whole messages | yes |
 | Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
-| Copilot in the terminal, Antigravity, Kiro, Cursor, while AgentMind runs them | `session/update` of their server | where they send it | yes | yes |
+| Copilot in the terminal, Antigravity, Kiro, Cursor, Grok Build, while AgentMind runs them | `session/update` of their server | where they send it | yes | yes |
 | Copilot in the terminal and Antigravity elsewhere | the end of the transcript | when it is over | no | yes |
 | OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
 | A teammate's session | that computer's list of open sessions | no | no | only that it works |
@@ -258,7 +272,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 | Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
-| Copilot in the terminal, Antigravity's `agy`, Kiro 3, and Cursor sessions that began in AgentMind | Their program [with the protocol](#over-the-agent-client-protocol). `workspace.yaml` beside Copilot's transcript tells one of the terminal from one of VS Code, whose `client_name` is `vscode-agent-host` |
+| Copilot in the terminal, Antigravity's `agy`, Kiro 3, Grok Build 1, and sessions of Cursor and Grok Build 2 that began in AgentMind | Their program [with the protocol](#over-the-agent-client-protocol). `workspace.yaml` beside Copilot's transcript tells one of the terminal from one of VS Code, whose `client_name` is `vscode-agent-host` |
 
 ### After a stop, an error or used-up credit
 
@@ -288,20 +302,22 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 
 `crates/messaging/src/acp` runs one program for each session, see [ADR 0022](adr/0022-agent-client-protocol.md). **Tried with a real program: only Cursor's first messages, without a login.** The rest is from the [protocol](https://agentclientprotocol.com/protocol/schema), from public source and from rows that [Kiro Crew](https://github.com/kirodotdev/KiroCrew) recorded.
 
-| | Cursor | Antigravity | Kiro | Copilot in the terminal |
-|---|---|---|---|---|
-| Program | `cursor-agent acp` | `agy acp` | `kiro-cli acp --agent-engine=v3` | `copilot --acp --stdio` |
-| Sessions that go on | those that began over the protocol, kept in `~/.cursor/acp-sessions/` | those of `agy`, not of the App or the editor | those of version 3 | all of the terminal |
-| Open in its own window | cannot happen | `agy conversations list` says `active`. A message to such a one would be lost without a word | it refuses by itself ([report](https://github.com/kirodotdev/Kiro/issues/12853)) | `inuse.<pid>.lock` beside the transcript, while that process lives. Not documented |
-| Send now | no: a second prompt ends the running turn | a second prompt | `_session/steer`, and `steering_injected` says that the agent read it | a second prompt, since 1.0.125 |
-| Models | plain names only with `_meta.parameterizedModelPicker` | `session/set_model` or an option | an option | an option |
+| | Cursor | Antigravity | Kiro | Copilot in the terminal | Grok Build |
+|---|---|---|---|---|---|
+| Program | `cursor-agent acp` | `agy acp` | `kiro-cli acp --agent-engine=v3` | `copilot --acp --stdio` | `grok --no-auto-update agent stdio` |
+| Sessions that go on | those that began over the protocol, kept in `~/.cursor/acp-sessions/` | those of `agy`, not of the App or the editor | those of version 3 | all of the terminal | version 1: all. Version 2: those that began in AgentMind |
+| Open in its own window | cannot happen | `agy conversations list` says `active`. A message to such a one would be lost without a word | it refuses by itself ([report](https://github.com/kirodotdev/Kiro/issues/12853)) | `inuse.<pid>.lock` beside the transcript, while that process lives. Not documented | version 1 lists open ones with their `pid` in `active_sessions.json`. For version 2 nothing is known |
+| Send now | no: a second prompt ends the running turn | a second prompt | `_session/steer`, and `steering_injected` says that the agent read it | a second prompt, since 1.0.125 | no: version 1 keeps a second prompt until the turn is over |
+| Models | plain names only with `_meta.parameterizedModelPicker` | `session/set_model` or an option | an option | an option | an option, or `session/set_model` |
 
-- **Not signed in** is the error `-32000`. Kiro uses that number also for a session that it does not find. AgentMind never calls `authenticate`: Cursor's opens a browser.
+- **Not signed in** is the error `-32000`. Kiro uses that number also for a session that it does not find. AgentMind calls `authenticate` only for Grok Build: Cursor's opens a browser.
 - **The commands** come in `available_commands_update`. Those that change what the agent may do, such as `/yolo`, are left out.
 - **A permission** names its options with a `kind`. Kiro's does not repeat what the tool gets, so that comes from the `tool_call` before it. A question of Cursor's comes as a permission with several ways to allow it, and gets no buttons.
 - **`session/load`** tells the whole conversation again. That is no news and is left out.
 - **Models for a new task** are named only by an open session. AgentMind keeps what the last one named for a week, in `~/.agentmind/acp`. Without that it opens an empty session there and asks the server to delete it.
 - **Cursor** does not end when its input does, so AgentMind ends the program. A chosen model becomes Cursor's default for later sessions over the protocol. It writes no transcript for them, so AgentMind keeps one in `~/.agentmind/cursor`.
+- **Grok Build** wants `authenticate` before a session, with a method that it named itself: `xai.api_key` when `XAI_API_KEY` is set, else `cached_token`, the login that is already there ([documentation](https://docs.x.ai/build/cli/headless-scripting#acp)). AgentMind never begins a login. When neither is offered, it says to run `grok login`.
+- **Not confirmed for Grok Build:** how one sees that a session of version 2 is open in a terminal, so only those that began in AgentMind go on; whether the server of version 2 finds those of a terminal at all; which modes it names; and whether `--no-auto-update` may still stand before `agent stdio`. `grok agent --always-approve`, without checks, stands only in the guide of version 1, so it is not offered.
 - **Antigravity** also has `agentapi send-message`, from a small program that its app starts after the person allows it. By one user's report that joins the running turn of an open session. Not built.
 
 **Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
@@ -350,7 +366,7 @@ AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pic
 |---|---|
 | OpenCode 2.6.4 | The picture itself. The same prompt request has [`files: [{uri, name}]`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/prompt-input.ts), where `uri` can be a `data:` address, up to 20 MB, also with `delivery: "queue"` |
 | Copilot in VS Code | The picture itself. By its source, a message has [`attachments`](https://microsoft.github.io/agent-host-protocol/reference/chat.html) of the type `embeddedResource` with base64 `data` |
-| Copilot in the terminal, Cursor, Antigravity, Kiro | The picture itself, as a part `image` of the [prompt](https://agentclientprotocol.com/protocol/content), where the server says that it takes them. Else a path in the text |
+| Copilot in the terminal, Cursor, Antigravity, Kiro, Grok Build | The picture itself, as a part `image` of the [prompt](https://agentclientprotocol.com/protocol/content), where the server says that it takes them. Else a path in the text |
 | Claude Code | A path in the text, which it reads with its own tool. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
 | Codex | A path in the text, which it opens with its tool `view_image`. `codex queue` "does not support image attachments". Its app server does, but is experimental |
 
@@ -389,7 +405,7 @@ The command in the text has its full path, because an app is on nobody's `PATH`.
 | Codex | `codex exec --json --ephemeral --ignore-user-config --skip-git-repo-check --sandbox=read-only -c approval_policy="never" -c web_search="disabled" --disable=shell_tool --disable=apps --disable=plugins --disable=hooks --disable=multi_agent fork <id> -` | `codex exec --help`, `codex features list`, [source of 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/lib.rs) |
 | OpenCode | `POST /api/session/<id>/generate` with `prompt`, to its server. "Generate transient text from the current session context without mutating session history" | its own `/openapi.json`, [source of 2.6.4](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/session/generate.ts) |
 | Copilot | none, the graph answers. Its `/ask` uses no tools and saves nothing, but opens a dialog of its own terminal, and what needs one [does not run over the protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). VS Code saves every chat, and a chat cannot be told to use no tools | [side questions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/ask-a-side-question), source of VS Code 1.151.1 |
-| Cursor, Antigravity, Kiro | none, the graph answers. The protocol has no request without tools, and what is asked is saved | [protocol](https://agentclientprotocol.com/protocol/schema) |
+| Cursor, Antigravity, Kiro, Grok Build | none, the graph answers. The protocol has no request without tools, and what is asked is saved | [protocol](https://agentclientprotocol.com/protocol/schema) |
 
 Tried with OpenCode 2.6.4, a made-up home and a stand-in model that asked for a shell command: with every tool allowed in the configuration, the same words as a prompt made a file, and as a question they made none. The messages of the session stayed the same, also when a turn ran at that moment.
 
@@ -426,10 +442,11 @@ The commits and files are those that its transcript shows in that time. They are
 | Copilot | `update_todo` with Markdown, `manage_todo_list` with a list; from memory as well |
 | Cursor | `TodoWrite`, with `merge` for a part of the list; from memory as well |
 | OpenCode | the table `todo` of its database |
+| Grok Build | `todo_write` in version 1, with `merge` for a part of the list; `TodoWrite` in version 2, as Cursor |
 | Antigravity, Kiro | none known |
 
 - Claude Code learns of the command from a skill in the add-on, `claude-mod/skills/sessions`. Only its description, one sentence, is always in the context; the rest is read when it is used. `${user_config.program}` in it becomes the path of the command ([documented](https://code.claude.com/docs/en/plugins-reference)). Not tried with a real session yet.
-- Copilot in a terminal, Cursor, Antigravity and Kiro get our MCP server with each session that AgentMind runs over the Agent Client Protocol: [every agent has to take one that speaks over stdio](https://agentclientprotocol.com/protocol/session-setup), by its full path. Codex gets it with `-c mcp_servers.agentmind…` for the turns that AgentMind starts as a program of their own ([documented for single values](https://developers.openai.com/codex/config-advanced)). `codex mcp list` of the real program showed the server with these arguments, in a made-up folder. Neither was tried in a turn with a real agent. No setting of the person changes, and nothing is passed on when `agentmind` is not installed beside the program.
+- Copilot in a terminal, Cursor, Antigravity, Kiro and Grok Build get our MCP server with each session that AgentMind runs over the Agent Client Protocol: [every agent has to take one that speaks over stdio](https://agentclientprotocol.com/protocol/session-setup), by its full path. Codex gets it with `-c mcp_servers.agentmind…` for the turns that AgentMind starts as a program of their own ([documented for single values](https://developers.openai.com/codex/config-advanced)). `codex mcp list` of the real program showed the server with these arguments, in a made-up folder. Neither was tried in a turn with a real agent. No setting of the person changes, and nothing is passed on when `agentmind` is not installed beside the program.
 - OpenCode, Copilot in VS Code, Codex in its shared server and every session in a provider's own window learn of it only when the person set the server up, or from the text behind a `#`. Nothing is added to any prompt.
 - The command finds out which session runs it from a variable that the agent sets for its commands: `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID` (seen in OpenCode 2.6.4) and `CURSOR_CONVERSATION_ID` (seen in Cursor's program, never tried). For the others the work says "an agent session in" and the project.
 - Messages that Claude Code's own agents send each other have no documented form in the transcript, so AgentMind shows them as before.
@@ -445,7 +462,7 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 | Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
 | OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
 | Copilot in VS Code | The action [`chat/turnCancelled`](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/actions.ts) with the `turnId`, which a client may send | VS Code 1.151.1 stops whatever runs in that chat, so AgentMind looks at `activeTurn` first |
-| Antigravity, Kiro, Cursor, Copilot in the terminal, while AgentMind runs them | [`session/cancel`](https://agentclientprotocol.com/protocol/prompt-turn). When the turn still runs after six seconds, AgentMind ends the program, and the session stays | Nothing: a turn has no name. AgentMind numbers them, and it is the only one that writes |
+| Antigravity, Kiro, Cursor, Grok Build, Copilot in the terminal, while AgentMind runs them | [`session/cancel`](https://agentclientprotocol.com/protocol/prompt-turn). When the turn still runs after six seconds, AgentMind ends the program, and the session stays | Nothing: a turn has no name. AgentMind numbers them, and it is the only one that writes |
 | The same in a window of their own | No public way in | |
 
 Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
@@ -517,6 +534,7 @@ For OpenCode and Copilot tried with OpenCode 2.6.4 and the agent host of VS Code
 | Copilot | [`session.start`, `session.resume`, `session.model_change`](https://github.com/github/copilot-sdk/blob/main/go/rpc/zsession_events.go) | `selectedModel` or `newModel`; then `model` of `assistant.message` | `reasoningEffort` |
 | Antigravity | nothing known | | |
 | Cursor | none; `lastUsedModel` in `store.db`, or `modelConfig` in the row of the editor | the name | nothing known |
+| Grok Build | none; `current_model_id` in `summary.json` of version 1, `primaryModelId` in `usage.json` of version 2 | the name | `reasoning_effort` in `summary.json`; nothing known for version 2 |
 
 - The name of Claude Code's `effort` field was read in the program of 2.1.352, and the others in public source. None was compared with a real transcript.
 - The session's node holds both in its `body`, the model on the first line. So teammates get them too, and an older AgentMind ignores them.
@@ -538,7 +556,7 @@ Not possible, and the window says so:
 - **An open Claude Code session without the add-on**, or with one from before 0.3.1. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), so AgentMind never does that.
 - **A Claude Code session in the background with a worktree that Claude Code made itself**, for what only a new start can change. See below.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
-- **Copilot in the terminal, Antigravity, Kiro and Cursor** in a window of their own. In a session that AgentMind runs or starts again, the server names what can be chosen.
+- **Copilot in the terminal, Antigravity, Kiro, Cursor and Grok Build** in a window of their own. In a session that AgentMind runs or starts again, the server names what can be chosen.
 
 **A Claude Code session from the background goes on with other options only after it left the list there.** Any option beside `--resume` [makes a copy](https://code.claude.com/docs/en/agent-view) of a session that is still in it. So AgentMind runs `claude stop <short id>`, `claude rm <short id>` and then `claude --resume <id> --bg` with the options. Tried with 2.1.352: the id and the conversation stay, and it takes about three seconds. `claude rm` deletes a worktree that Claude Code made for the session, so there AgentMind refuses. It refuses too when the session was started without any check, or with a mod or settings that are not ours.
 
@@ -564,6 +582,8 @@ What surprised:
 | Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows no sums. In a session that AgentMind runs, [`usage_update`](https://agentclientprotocol.com/protocol/schema) says how full the window is, for this and any other server that sends it |
 | Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
 | Cursor | not in the transcripts. By [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), the numbers in the database of the editor stay 0 | shows nothing |
+| Grok Build 1 | `usage` of `turn_completed`, by model | One row for each turn, not for each answer. `inputTokens` includes the cache. `_meta.totalTokens` of a row says how full the window is |
+| Grok Build 2 | `turns` in `usage.json` | One entry for each turn, those of sub-agents too, whose `turnId` begins with `usage:` |
 
 What would be counted wrongly:
 
@@ -572,12 +592,14 @@ What would be counted wrongly:
 - **`token_count` of Codex repeats** when only the limits of the subscription changed. The running total tells whether it is new. A fork and a sub-agent begin with the `token_count` rows of the other thread, but a sub-agent without its records, so these events count only in transcripts from before 0.153.0 and until the first record.
 - **The sums of Copilot are for the whole session.** They count only while there is no record of an answer. A session of an older version that never ended shows nothing.
 - **OpenCode's fork copies messages under new ids** but with their times, which are the key. Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
+- **The numbers of Grok Build's `turn_completed` are those of one turn**, not a running total, as some readers say. The source of version 1 starts them anew with each prompt, and in Beacon's sample of 1.0.106 the turns together make up the total of the session. A turn includes the sub-agents that it started, so their own transcripts are not counted. One that ends after its turn is missing. A fork repeats the turns with the same `promptId`, which is the key.
 
 **What they cost.** `crates/graph/src/usage/price.rs` has one table with the public API prices of Anthropic and OpenAI, with its date and its sources. AgentMind works the cost out when somebody asks, so a new price needs no new count. A model that is not in the table has no price, and a total says how many tokens it leaves out.
 
 - Claude Code says in `usage.cache_creation` how much stays in the cache for an hour, which costs more than five minutes, and in `usage.speed` that an answer came in the fast mode.
 - Some models cost more when the prompt is long, Haiku 5.5 from 100,000 tokens and GPT from 272,000. The sums in Copilot's `session.shutdown` do not say how long each prompt was, so a sum beyond that step has no price.
 - OpenCode writes the cost of an answer itself, in `cost`, and that number counts. A 0 beside tokens counts as not said.
+- Grok Build 1 writes its cost in `costUsdTicks`, 10,000,000,000 for a dollar, and that number counts. Version 2 writes none, and its models have no price in the table.
 - Left out: Gemini, whose prices change on 1 January 2027, the search fee, the surcharge for `inference_geo` and OpenAI's priority tier.
 
 **What is left of a subscription.** The table `allowance` keeps the newest numbers of each provider: how long each window is, how much of it is used and when it begins anew. AgentMind reads no login and asks no server for them.
@@ -610,6 +632,7 @@ A fork is a new session that goes on from another one, which stays as it is. Age
 | Copilot in VS Code | `createChat` with `source: {kind: "fork", chat, turnId}` in the session of that chat, then `moveChat` to a session of its own. The text follows like the first one of a task | [the protocol](https://microsoft.github.io/agent-host-protocol/reference/chat.html), and the program of 1.151.1 |
 | Antigravity | `session/fork` of its ACP server with the id and the folder. The answer names the copy, which takes a prompt at once | [its documentation of ACP](https://antigravity.google/docs/cli/acp), [the request](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md) |
 | Copilot in a terminal | impossible: only `/fork` inside its terminal, and [no option for it](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | |
+| Grok Build | impossible: `--fork-session` is only for its terminal, and nothing public names a `fork` of its server | |
 | Cursor, Kiro | impossible: `cursor-agent acp`, asked on macOS, names no `fork` among what it can do, and Kiro's documentation of its server names none | |
 
 - Codex can also fork without a prompt: `codex exec fork <id>` then ends without asking a model. AgentMind does not use that, because an untouched copy looks exactly like the first session.
@@ -633,7 +656,7 @@ A branch and an edit begin with a copy that ends at one message (`crates/messagi
 | OpenCode | `POST /api/session/<id>/fork` with `{"before": <message>}`, which leaves that message out too | the server's own description of its interface |
 | Copilot in VS Code | The same `createChat`, with the last turn that stays | as above |
 | Antigravity | impossible for now: its server cuts at a message only for a client with "fork points", which are [a draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md#the-fork-point) of the protocol | |
-| Copilot in a terminal, Kiro, Cursor | impossible: no documented way | |
+| Copilot in a terminal, Kiro, Cursor, Grok Build | impossible: no documented way | |
 
 - **`claude --bg` ignores `--resume-session-at`** without a word and copies everything. Only `-p` knows it.
 - Claude Code saves a copy only when something is written into it. A user row with `"shouldQuery": false` and `"isSynthetic": true` does that and asks no model. It is stored with `isMeta`, so the reader leaves it out.

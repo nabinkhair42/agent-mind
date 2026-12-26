@@ -4,7 +4,7 @@
 use crate::ingest::{Agent, open_alone, packed};
 use crate::live::seconds;
 use crate::steps::{Kind, Step};
-use crate::{cursor, steps};
+use crate::{cursor, grok, steps};
 use regex::{Regex, bytes};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -188,6 +188,7 @@ impl List {
                 self.tool(row["data"]["toolName"].as_str().unwrap_or_default(), "", &row["data"]["arguments"]);
             }
             Agent::Cursor => cursor::tools(row).for_each(|tool| self.tool(tool.name, tool.id, tool.input)),
+            Agent::Grok => grok::tools(row).for_each(|tool| self.tool(tool.name, tool.id, tool.input)),
             _ => {}
         }
     }

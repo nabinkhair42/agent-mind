@@ -1,11 +1,12 @@
 //! Runs tasks, follow-ups, a stop and a permission over the Agent Client Protocol against stand-ins for `cursor-agent`,
-//! `agy`, `kiro-cli` and `copilot`: copies of this program.
+//! `agy`, `kiro-cli`, `grok` and `copilot`: copies of this program.
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind::live::{Did, Permission};
 use agentmind::models::Choice;
+use agentmind::modes::Mode;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::{steps, usage};
@@ -26,7 +27,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match me.file_stem().unwrap().to_str().unwrap() {
         "shell" => print!("{}", root().join("bin").display()),
-        name @ ("cursor-agent" | "agy" | "kiro-cli" | "copilot") => agent(name, &args),
+        name @ ("cursor-agent" | "agy" | "kiro-cli" | "grok" | "copilot") => agent(name, &args),
         _ if args.iter().any(|a| a == "--list") => println!("sessions_run_over_the_protocol: test"),
         _ => sessions_run_over_the_protocol(),
     }
@@ -61,15 +62,17 @@ fn agent(name: &str, args: &[String]) {
             return print!("{}", fs::read_to_string(root().join("listed")).unwrap());
         }
         ("agy", "acp --dangerously-skip-permissions") => note(name, "runs free"),
-        ("cursor-agent" | "agy", "acp") | ("kiro-cli", "acp --agent-engine=v3") | ("copilot", "--acp --stdio") => {
-            note(name, "runs")
-        }
+        ("cursor-agent" | "agy", "acp")
+        | ("kiro-cli", "acp --agent-engine=v3")
+        | ("grok", "--no-auto-update agent stdio")
+        | ("copilot", "--acp --stdio") => note(name, "runs"),
         other => panic!("{other:?}"),
     }
     let (first, modes) = match name {
         "cursor-agent" => ("made-cursor", ["agent", "plan"]),
         "agy" => ("made-agy", ["default", "plan"]),
         "kiro-cli" => ("sess_kiro", ["vibe", "autonomous"]),
+        "grok" => ("made-grok", ["none", "none"]),
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
     let session = std::cell::Cell::new(first);
@@ -77,8 +80,10 @@ fn agent(name: &str, args: &[String]) {
     let all_allowed = std::cell::Cell::new(false);
     let options = |mode: &str, model: &str| {
         let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
+        // Grok Build names no modes.
+        let mode = json!({ "id": "mode", "category": if name == "grok" { "other" } else { "mode" }, "type": "select", "currentValue": mode, "options": all(modes) });
         json!({ "configOptions": [
-            { "id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": all(modes) },
+            mode,
             { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
             { "id": if name == "copilot" { "allow_all" } else { "other" }, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
         ] })
@@ -94,6 +99,7 @@ fn agent(name: &str, args: &[String]) {
     let says = |text: &str| {
         update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }))
     };
+    let mut signed_in = name != "grok";
     let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let got: Value = serde_json::from_str(&line).unwrap();
@@ -106,11 +112,19 @@ fn agent(name: &str, args: &[String]) {
             "initialize" => {
                 println!("not JSON");
                 let can = if name == "agy" { json!({ "fork": {} }) } else { json!({}) };
+                let ways =
+                    if name == "grok" { json!([{ "id": "grok.com" }, { "id": "cached_token" }]) } else { json!([]) };
                 answer(
-                    json!({ "protocolVersion": 1, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
+                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
                 );
             }
             _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
+            "authenticate" => {
+                note(name, &format!("signs in {}", params["methodId"].as_str().unwrap()));
+                signed_in = true;
+                answer(json!({}));
+            }
+            _ if !signed_in => refuse(-32000, "Authentication required"),
             "session/new" => {
                 note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
                 let mut result = opened(false);
@@ -234,7 +248,7 @@ fn sessions_run_over_the_protocol() {
     for dir in [&bin, &project] {
         fs::create_dir_all(dir).unwrap();
     }
-    for name in ["shell", "cursor-agent", "agy", "kiro-cli", "copilot"] {
+    for name in ["shell", "cursor-agent", "agy", "kiro-cli", "grok", "copilot"] {
         fs::copy(env::current_exe().unwrap(), bin.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
@@ -245,6 +259,7 @@ fn sessions_run_over_the_protocol() {
         env::set_var("SHELL", bin.join("shell"));
         env::set_var("PATH", &bin);
         env::set_var("LOCALAPPDATA", &root);
+        env::remove_var("XAI_API_KEY");
     }
     let got = |name: &str| {
         fs::read_to_string(root.join(name)).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>()
@@ -264,7 +279,11 @@ fn sessions_run_over_the_protocol() {
     };
     source("t", "s");
     let none = Choice::default();
-    let choose = |mode: &str| Choice { model: Some("big".into()), mode: Some(mode.into()), ..Choice::default() };
+    let choose = |mode: &str| Choice {
+        model: Some("big".into()),
+        mode: Some(mode).filter(|mode| !mode.is_empty()).map(Into::into),
+        ..Choice::default()
+    };
 
     let all = [
         (
@@ -288,6 +307,14 @@ fn sessions_run_over_the_protocol() {
             "made-copilot",
             "interactive",
             "/h/.copilot/session-state/made-copilot/events.jsonl",
+        ),
+        // It names no modes. This is version 2, which goes on because AgentMind began it.
+        (
+            Agent::Grok,
+            "grok",
+            "made-grok",
+            "",
+            "/h/.grok/agent-host/projects/w/agent-transcripts/made-grok/made-grok.jsonl",
         ),
     ];
     let status = |session: &str| queued(&store, session).unwrap().last().map(|q| q.status.clone()).unwrap_or_default();
@@ -322,7 +349,7 @@ fn sessions_run_over_the_protocol() {
         let modes = task_modes(&homes, agent).unwrap();
         assert!(
             can_start(&homes, agent)
-                && modes.iter().any(|known| known.id == mode)
+                && (mode.is_empty() || modes.iter().any(|known| known.id == mode))
                 && modes.iter().all(|mode| mode.id != "autopilot")
         );
         assert_eq!(task_models(&homes, agent).unwrap().len(), 2);
@@ -427,16 +454,16 @@ fn sessions_run_over_the_protocol() {
         }
         next();
         assert!(!session_modes(&store, &homes, session).unwrap().all.iter().any(|mode| mode.id == "autopilot"));
-        enqueue_with(&store, session, "more", &Choice { mode: Some(mode.into()), ..none.clone() }).unwrap();
+        enqueue_with(&store, session, "more", &Choice { model: None, ..choose(mode) }).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!(status(session), "sent");
         next();
 
-        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor has no such mode.
-        let free = task_modes(&homes, agent).unwrap().pop().unwrap();
-        if agent == Agent::Cursor {
-            assert!(!free.is_unchecked());
-        } else {
+        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor and Grok
+        // Build have no such mode.
+        let free = task_modes(&homes, agent).unwrap().pop().filter(Mode::is_unchecked);
+        assert_eq!(free.is_none(), matches!(agent, Agent::Cursor | Agent::Grok));
+        if let Some(free) = free {
             let frees = || match agent {
                 Agent::Antigravity => has(name, "runs free"),
                 Agent::Kiro => has(name, r#"preset ["allow-all"]"#),

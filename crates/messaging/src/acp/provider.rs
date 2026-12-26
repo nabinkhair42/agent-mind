@@ -20,7 +20,7 @@ pub struct Provider {
     sign_in: &'static str,
 }
 
-const ALL: [Provider; 4] = [
+const ALL: [Provider; 5] = [
     Provider {
         agent: Agent::Cursor,
         name: "Cursor",
@@ -52,6 +52,14 @@ const ALL: [Provider; 4] = [
         args: &["--acp", "--stdio"],
         windows: "",
         sign_in: "copilot login",
+    },
+    Provider {
+        agent: Agent::Grok,
+        name: "Grok Build",
+        program: "grok",
+        args: &["--no-auto-update", "agent", "stdio"],
+        windows: "",
+        sign_in: "grok login",
     },
 ];
 
@@ -119,13 +127,29 @@ impl Provider {
         }
     }
 
+    /// How the program signs in with what it knows already, for one that waits for that before its first session. The other ways
+    /// open a browser, so they are left to the person. `hello` is its answer to the first request.
+    pub fn signs_in(&self, hello: &Value) -> Res<Option<&'static str>> {
+        let ways: Vec<&str> =
+            hello["authMethods"].as_array().into_iter().flatten().filter_map(|way| way["id"].as_str()).collect();
+        if self.agent != Agent::Grok || ways.is_empty() {
+            return Ok(None);
+        }
+        let key = std::env::var_os("XAI_API_KEY").is_some_and(|key| !key.is_empty());
+        let known = [("xai.api_key", key), ("cached_token", true)];
+        let known = known.into_iter().find(|(way, there)| *there && ways.contains(way));
+        known.map(|(way, _)| Some(way)).ok_or_else(|| self.signed_out().into())
+    }
+
+    fn signed_out(&self) -> String {
+        format!("{} is not signed in on this device. Run {} in a terminal, then try again.", self.name, self.sign_in)
+    }
+
     /// Why a request failed, for a person. `what` is what did not happen.
     pub fn why(&self, failed: Failed, what: &str) -> String {
         let name = self.name;
         match failed {
-            Failed::Refused(code, words) if code == -32000 && !words.contains("not found") => {
-                format!("{name} is not signed in on this device. Run {} in a terminal, then try again.", self.sign_in)
-            }
+            Failed::Refused(code, words) if code == -32000 && !words.contains("not found") => self.signed_out(),
             Failed::Refused(_, words) => format!("{name} could not {what}: {words}"),
             Failed::Silent => format!("{name} did not answer in time, so it did not {what}. Try again in a moment."),
             Failed::Gone => format!("{name} ended before it could {what}. Update {} and try again.", self.program),
@@ -134,9 +158,18 @@ impl Provider {
 
     /// Refuses a session that is open in the provider's own window, or of which that cannot be known. Kiro refuses such a
     /// session itself, and only AgentMind has those of Cursor.
-    pub fn alone(&self, session: &str, transcript: &Path) -> Res<()> {
+    pub fn alone(&self, data: &Path, session: &str, transcript: &Path) -> Res<()> {
         match self.agent {
             Agent::Copilot if locks(transcript).into_iter().any(runs) => Err(Blocked::OpenElsewhere.into()),
+            Agent::Grok if transcript.ends_with("updates.jsonl") => {
+                if opened(transcript, session).is_none_or(|open| open.into_iter().any(runs)) {
+                    return Err(Blocked::OpenElsewhere.into());
+                }
+                Ok(())
+            }
+            Agent::Grok if !ours(data, self.agent, session).exists() => Err(
+                "Grok Build 2 does not say whether this session is open in a terminal, so only those that began in AgentMind go on here. Nothing was sent.".into(),
+            ),
             Agent::Antigravity => {
                 let listed = run(&self.place(), &["conversations", "list", "--limit", "0"], None, QUICK)?.checked()?;
                 match state(&listed, session) {
@@ -161,6 +194,7 @@ pub fn takes(path: &str) -> bool {
         // The App and the editor keep theirs to themselves.
         Agent::Antigravity => has("antigravity-cli"),
         Agent::Copilot => !vscode::wrote(Path::new(path)),
+        Agent::Grok => true,
         _ => false,
     }
 }
@@ -172,6 +206,17 @@ fn locks(transcript: &Path) -> Vec<u32> {
     files
         .filter_map(|file| file.file_name().to_str()?.strip_prefix("inuse.")?.strip_suffix(".lock")?.parse().ok())
         .collect()
+}
+
+/// The programs in which version 1 of Grok Build has a session open, from its own list of them.
+/// None when there is a list that cannot be read: then it could be open.
+fn opened(transcript: &Path, session: &str) -> Option<Vec<u32>> {
+    // The transcript is `sessions/<folder>/<id>/updates.jsonl`.
+    let list = transcript.ancestors().nth(4).map(|home| home.join("active_sessions.json"));
+    let Some(text) = list.and_then(|list| std::fs::read(list).ok()) else { return Some(Vec::new()) };
+    let list: Vec<Value> = serde_json::from_slice(&text).ok()?;
+    let here = list.iter().filter(|one| one["session_id"] == session);
+    Some(here.filter_map(|one| one["pid"].as_u64()?.try_into().ok()).collect())
 }
 
 /// Whether a program with this number runs. A crash leaves the file of one behind.
@@ -200,7 +245,7 @@ fn state(listed: &str, session: &str) -> Option<bool> {
     }
 }
 
-/// The modes in which nobody would stop a mistake, by the names of all four.
+/// The modes in which nobody would stop a mistake, by the names of all five.
 pub fn unchecked(mode: &str) -> bool {
     matches!(mode, "autopilot" | "autonomous" | "yolo" | "bypass" | "bypassPermissions")
 }
@@ -213,6 +258,26 @@ pub fn frees(command: &str) -> bool {
 /// Where AgentMind keeps its own notes about these providers.
 pub fn notes(data: &Path) -> PathBuf {
     data.join("acp")
+}
+
+/// Where it stands that AgentMind began a session, or went on with it.
+fn ours(data: &Path, agent: Agent, session: &str) -> PathBuf {
+    notes(data).join(agent.name()).join(session)
+}
+
+/// Notes that, for the one provider of which nothing else tells it.
+pub fn note_ours(data: &Path, agent: Agent, session: &str) -> Res<()> {
+    if agent == Agent::Grok {
+        std::fs::create_dir_all(notes(data).join(agent.name()))?;
+        std::fs::write(ours(data, agent, session), "")?;
+    }
+    Ok(())
+}
+
+pub fn forget_ours(data: &Path, session: &str) {
+    if crate::is_id(session) {
+        let _ = std::fs::remove_file(ours(data, Agent::Grok, session));
+    }
 }
 
 #[cfg(test)]
@@ -231,9 +296,22 @@ mod tests {
         let copilot = provider(Agent::Copilot).unwrap();
         let open = |program: u32| {
             std::fs::write(folder.join(format!("inuse.{program}.lock")), "").unwrap();
-            copilot.alone("a", &folder.join("events.jsonl")).is_err()
+            copilot.alone(&folder, "a", &folder.join("events.jsonl")).is_err()
         };
         assert_eq!([open(3_999_999), open(std::process::id())], [false, true], "a crash leaves the file behind");
+        let (grok, log) =
+            (provider(Agent::Grok).unwrap(), folder.join("sessions").join("x").join("a").join("updates.jsonl"));
+        let open = |program: u32| {
+            let list = json!([{"session_id": "b", "pid": std::process::id()}, {"session_id": "a", "pid": program}]);
+            std::fs::write(folder.join("active_sessions.json"), list.to_string()).unwrap();
+            grok.alone(&folder, "a", &log).is_err()
+        };
+        assert_eq!([open(3_999_999), open(std::process::id())], [false, true]);
+        std::fs::write(folder.join("active_sessions.json"), "{").unwrap();
+        assert!(grok.alone(&folder, "a", &log).is_err(), "it could be open");
+        let second = |session| grok.alone(&folder, session, Path::new("/h/.grok/agent-host/a.jsonl")).is_ok();
+        note_ours(&folder, Agent::Grok, "a").unwrap();
+        assert_eq!([second("a"), second("b")], [true, false], "version 2 does not say it");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -243,6 +321,7 @@ mod tests {
             "/d/cursor/projects/agentmind-acp/agent-transcripts/a/a.jsonl",
             "/h/.kiro/sessions/0a/sess_a/messages.jsonl",
             "/h/.gemini/antigravity-cli/brain/a/.system_generated/logs/transcript.jsonl",
+            "/h/.grok/sessions/%2Fw/a/updates.jsonl",
         ];
         let stays = [
             "/h/.cursor/projects/shop/agent-transcripts/a/a.jsonl",

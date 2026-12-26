@@ -49,10 +49,10 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
             let all = acp::session_modes(&homes.data, agent, session);
             Ok(Modes { now: all.now.or(last), ..all })
         }
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => {
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok if acp::takes(&path.to_string_lossy()) => {
             Ok(acp::session_modes(&homes.data, agent, session))
         }
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Modes::default()),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Ok(Modes::default()),
     }
 }
 
