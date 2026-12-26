@@ -88,7 +88,6 @@ pub struct Question {
     pub answer: String,
 }
 
-/// The local date.
 pub fn today(conn: &Connection) -> Result<String> {
     conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }

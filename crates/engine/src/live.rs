@@ -104,7 +104,6 @@ type Stream = (Receiver<(Did, i64)>, Arc<()>);
 struct Source {
     agent: Agent,
     path: String,
-    /// The folder of the session.
     cwd: String,
     /// OpenCode has a database instead.
     tail: Option<Tail>,

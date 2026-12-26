@@ -113,7 +113,6 @@ struct Matches {
     count: usize,
 }
 
-/// A message that matches.
 struct Match {
     /// Lower is better.
     rank: f64,
