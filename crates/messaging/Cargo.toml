@@ -4,6 +4,9 @@ version.workspace = true
 edition = "2024"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 agentmind.workspace = true
 data-encoding.workspace = true

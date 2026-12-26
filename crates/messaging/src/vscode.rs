@@ -226,7 +226,7 @@ fn message(text: &str, pictures: &[Sent], choice: &Choice) -> Value {
 /// when the session is idle. With `now` the running turn reads it. The same `key` replaces a message that still waits there.
 /// `go_on` says that the person wants a failed turn repeated, which then goes first. A chosen model belongs to the
 /// message, and the editor changes the one of the chat with the turn that it begins. A chosen mode changes the chat first.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "all that a message can have")]
 pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, go_on: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
     modes::check(Agent::Copilot, choice.mode.as_deref())?;
     let (wanted, id, words, choice) = (session.to_string(), format!("agentmind-{key}"), text.to_string(), choice.clone());

@@ -75,10 +75,10 @@ fn replace(re: &Regex, text: &str, judge: impl Fn(&Captures) -> Verdict) -> Stri
 fn shapes(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         let all: Vec<String> = SHAPES.iter().map(|(_, pattern)| format!("((?-u:{pattern}))")).collect();
-        Regex::new(&all.join("|")).unwrap()
+        Regex::new(&all.join("|")).expect("a valid pattern")
     });
     replace(&RE, text, |c| {
-        let (rule, found) = (1..c.len()).find_map(|i| Some((i - 1, c.get(i)?))).unwrap();
+        let (rule, found) = (1..c.len()).find_map(|i| Some((i - 1, c.get(i)?))).expect("a match is of one rule");
         let only_words = rule == SHAPES.len() - 1 && !c[0].contains(|x: char| x.is_ascii_digit() || x.is_ascii_uppercase());
         if only_words { Err(found.end()) } else { Ok((found.range(), SHAPES[rule].0)) }
     })
@@ -109,13 +109,13 @@ fn key_lines(text: &str) -> String {
 fn urls(text: &str) -> String {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         // Up to the last `@`, so a password that holds `@` or `/` goes whole.
-        Regex::new(&format!(r#"(?i)(\b[a-z][a-z0-9+.-]*)?://(?:([^\s/:@"'`]*):({CHAR}*@|{CHAR}+)|([\w-]{{20,}})@)"#)).unwrap()
+        Regex::new(&format!(r#"(?i)(\b[a-z][a-z0-9+.-]*)?://(?:([^\s/:@"'`]*):({CHAR}*@|{CHAR}+)|([\w-]{{20,}})@)"#)).expect("a valid pattern")
     });
     replace(&RE, text, |c| {
         if let Some(token) = c.get(4) {
             return Ok((token.range(), "token"));
         }
-        let (user, found) = (&c[2], c.get(3).unwrap());
+        let (user, found) = (&c[2], c.get(3).expect("a match without a token has a password"));
         let scheme = c.get(1).map_or("", |m| m.as_str()).to_lowercase();
         let (value, login) = found.as_str().strip_suffix('@').map_or((found.as_str(), false), |v| (v, true));
         let digits = value.len() - value.trim_start_matches(|x: char| x.is_ascii_digit()).len();
@@ -152,7 +152,7 @@ const NAME: &str = r#"(?-u: # ASCII word boundaries, because Unicode ones are tw
 /// word, and the rest of a line in which a telling name stands. A key block is covered from its first line on.
 // shortcut: text without spaces, such as Chinese, comes line by line, cut it at letters no secret has if that is too slow.
 pub fn unfinished(text: &str) -> String {
-    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).unwrap());
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?ix)(?:{NAME}|\bcookie["']?:\s*)([^\n]*)\z"#)).expect("a valid pattern"));
     let word = text.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(at, c)| at + c.len_utf8());
     let value = OPEN.captures(text).and_then(|found| found.get(1)).map_or(word, |value| value.start());
     clean(&text[..word.min(value)])
@@ -165,10 +165,10 @@ fn named(text: &str) -> String {
             r#"(?ix)({NAME})
             (?: \\?"([^"\n]+) | \\?'([^'\n]+) | \\?`([^`\n]+) | ((?:(?:bearer|basic|token|bot)\s+)?{CHAR}+) )"#
         ))
-        .unwrap()
+        .expect("a valid pattern")
     });
     replace(&RE, text, |c| {
-        let found = (2..=5).find_map(|i| c.get(i)).unwrap();
+        let found = (2..=5).find_map(|i| c.get(i)).expect("a match has a value");
         let scheme = found.as_str().split_once(' ').map_or("", |(first, _)| first);
         let skip = if ["bearer", "basic", "token", "bot"].contains(&scheme.to_lowercase().as_str()) { scheme.len() + 1 } else { 0 };
         let (value, kind) = (&found.as_str()[skip..], kind(&c[1]));
@@ -205,9 +205,9 @@ fn harmless(name: &str, value: &str, kind: &str, quoted: bool) -> bool {
               | [a-z]+(?:[A-Z][a-z]+)*(?:Password|Token|Secret|Key)\W*$  # token: accessToken
             )",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
-    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]?[a-z]+(?:[-_./][A-Za-z]?[a-z]+)*\W*$").unwrap());
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]?[a-z]+(?:[-_./][A-Za-z]?[a-z]+)*\W*$").expect("a valid pattern"));
     if let Some((_, rest)) = value.strip_prefix(MARKER).and_then(|v| v.split_once(']')) {
         return rest.starts_with('@') || !rest.contains(char::is_alphanumeric);
     }

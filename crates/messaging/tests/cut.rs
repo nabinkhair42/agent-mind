@@ -1,5 +1,7 @@
 //! Goes on from one message of a session, against stand-ins for `claude` and `codex`: copies of this program.
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
@@ -92,6 +94,7 @@ fn a_copy_goes_on_from_one_message() {
         fs::copy(env::current_exe().unwrap(), bin.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
         env::set_var("SHELL", "/nowhere"); // Never the person's, which knows the real agents.

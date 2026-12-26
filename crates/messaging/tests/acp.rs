@@ -1,6 +1,8 @@
 //! Runs tasks, follow-ups, a stop and a permission over the Agent Client Protocol against stand-ins for `cursor-agent`,
 //! `agy`, `kiro-cli` and `copilot`: copies of this program.
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind::ingest::{Ingester, transcripts};
 use agentmind::live::{Did, Permission};
 use agentmind::models::Choice;
@@ -193,6 +195,7 @@ fn sessions_run_over_the_protocol() {
         fs::copy(env::current_exe().unwrap(), bin.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
         // So a missing program can never lead to a real agent.

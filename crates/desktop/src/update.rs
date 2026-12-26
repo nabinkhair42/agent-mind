@@ -262,7 +262,7 @@ fn finish(command: &mut Command, limit: Duration, meanwhile: impl Fn()) -> Res<O
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // No console window.
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    let mut stdout = child.stdout.take().unwrap();
+    let mut stdout = child.stdout.take().expect("a pipe");
     let reading = std::thread::spawn(move || {
         let mut said = Vec::new();
         std::io::Read::read_to_end(&mut stdout, &mut said).map(|_| said)
@@ -310,7 +310,8 @@ fn bytes(hex: &str) -> Option<Vec<u8>> {
 }
 
 // The stand-in programs are shell scripts.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};

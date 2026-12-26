@@ -111,7 +111,7 @@ impl List {
     }
 }
 
-static NAMES: LazyLock<bytes::Regex> = LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").unwrap());
+static NAMES: LazyLock<bytes::Regex> = LazyLock::new(|| bytes::Regex::new("(?i)todo|TaskCreate|TaskUpdate|Task #|update_plan").expect("a valid pattern"));
 
 /// The list of a session of OpenCode, which its database keeps.
 pub fn of_opencode(db: &Path, session: &str) -> rusqlite::Result<Vec<Todo>> {
@@ -237,7 +237,7 @@ impl List {
 
     /// Claude Code says the number of a new one only in what comes back: "Task #3 created …".
     fn numbered(&mut self, call: &str, output: &str) {
-        static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Task #(\w+)").unwrap());
+        static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Task #(\w+)").expect("a valid pattern"));
         let Some(at) = self.made.iter().position(|made| made == call) else { return };
         self.made.remove(at);
         if let (Some(todo), Some(number)) = (self.all.iter_mut().find(|todo| todo.id == format!("call {call}")), NUMBER.captures(output)) {

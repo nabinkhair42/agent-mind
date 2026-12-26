@@ -1,5 +1,7 @@
 //! Runs the real delivery and start code against stand-ins for `claude` and `codex`: copies of this program.
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind::ingest::Ingester;
 use agentmind::live::Did;
 use agentmind::models::{Choice, Model};
@@ -224,6 +226,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         install(&bin, "codex");
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
         // The stand-in shell stands for the user's, so a missing program can never lead to a real agent.

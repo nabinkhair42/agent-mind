@@ -442,6 +442,7 @@ pub fn apply(cx: &mut App) {
 /// Switches off what a Mac does to light text on dark: it thickens every letter by about a tenth. Dark text on
 /// light, Windows and Linux do not have this. Whoever has set it for the whole computer keeps their choice.
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "the kit has no name for this setting of a Mac")]
 pub fn thin_letters() {
     use std::ffi::{CStr, c_char, c_void};
     type Ref = *const c_void;

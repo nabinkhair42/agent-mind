@@ -118,7 +118,7 @@ pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Res<String> {
 
 /// Whether we gave a picture this name.
 fn given(name: &str) -> bool {
-    static NAME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).unwrap());
+    static NAME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("^{OURS}$")).expect("a valid pattern"));
     NAME.is_match(name)
 }
 
@@ -225,7 +225,7 @@ pub fn cleaned(text: &str) -> String {
 /// Leaves out where our copies are, wherever a text names one, such as the step that reads it.
 // shortcut: a home folder with a space in its name stays up to the space, look for the data folder itself if that matters.
 pub(crate) fn unnamed(text: &str) -> Cow<'_, str> {
-    static PATH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).unwrap());
+    static PATH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!(r#"[^\s"'`(<=]*{OURS}"#)).expect("a valid pattern"));
     if !text.contains("agentmind-") {
         return text.into();
     }
@@ -355,7 +355,7 @@ impl Place {
 
     /// Our copies that a row names. Copilot has the text of a message twice in its row.
     fn copies(&self, row: &[u8]) -> Vec<Picture> {
-        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).unwrap());
+        static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"{LINE}[^"]*?((?:{THEIRS}[/\\]{{1,2}})?{OURS})"#)).expect("a valid pattern"));
         let mut names: Vec<String> = Vec::new();
         for found in LINES.captures_iter(row) {
             let name = String::from_utf8_lossy(&found[1]);

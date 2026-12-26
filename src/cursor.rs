@@ -100,7 +100,7 @@ fn look_up(db: &Path, sql: &str, key: &str) -> Option<Value> {
 /// tool has no id, so its place in the row is one.
 pub(crate) fn complete(tx: &Transaction, row: &mut Value) -> Result<()> {
     static SENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<timestamp>[A-Za-z]+, ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}) (AM|PM) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)</timestamp>").unwrap()
+        Regex::new(r"<timestamp>[A-Za-z]+, ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}) (AM|PM) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)</timestamp>").expect("a valid pattern")
     });
     let text = texts(&row["message"]["content"]).next().unwrap_or_default();
     let before = text.split(QUERY).next().unwrap_or_default(); // A person can paste one.

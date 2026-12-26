@@ -13,6 +13,8 @@
 //! The first run makes the history up, which takes some minutes. Stand-in agents are put on the PATH, so no real
 //! one is ever asked.
 
+#![expect(clippy::unwrap_used, reason = "a measurement ends where something fails")]
+
 use agentmind::ingest::Ingester;
 use agentmind::store::Store;
 use agentmind_engine::app::{App, Choice, HERE};
@@ -509,6 +511,7 @@ fn direct(port: u16, handle: &Handle) -> Network {
 
 /// Seconds of processor time here and in ended children, wake-ups, bytes of memory now and at most.
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "only the system itself knows what a program used")]
 fn usage() -> [f64; 5] {
     #[repr(C)]
     struct Usage {

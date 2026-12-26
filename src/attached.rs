@@ -51,31 +51,31 @@ pub fn theirs(folder: &Path, sender: &str) -> PathBuf {
 }
 
 pub(crate) fn is_theirs(name: &str) -> bool {
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{THEIRS}$")).unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{THEIRS}$")).expect("a valid pattern"));
     NAME.is_match(name)
 }
 
 /// The file's own name, when a path is one of our copies of a file that is no picture.
 pub fn shown(path: &str) -> Option<&str> {
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{FILE}$")).unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{FILE}$")).expect("a valid pattern"));
     let name = path.rsplit(['/', '\\']).next()?;
-    NAME.captures(name).map(|found| found.get(1).unwrap().as_str())
+    NAME.captures(name).map(|found| found.get(1).expect("a match has the name").as_str())
 }
 
 /// A text in which our copies of files have only their own names.
 pub(crate) fn told(text: &str) -> Cow<'_, str> {
-    static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"@"[^"\n]*?{FILE}"|[^\s"'`(<=]*{FILE}"#)).unwrap());
+    static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"@"[^"\n]*?{FILE}"|[^\s"'`(<=]*{FILE}"#)).expect("a valid pattern"));
     if !text.contains("agentmind-") {
         return text.into();
     }
-    let name = |found: &Captures| found.get(1).or(found.get(2)).unwrap().as_str().to_string();
+    let name = |found: &Captures| found.get(1).or(found.get(2)).expect("a match has one of the two").as_str().to_string();
     PATH.replace_all(text, |found: &Captures| if found[0].starts_with('@') { format!("@{}", name(found)) } else { name(found) })
 }
 
 /// The last part of a name with nothing in it that a file system, a shell or a rule of an agent reads as more than a letter.
 /// Ours stands before it, so it cannot be hidden or be one of the names that Windows keeps for itself.
 fn plain_name(name: &str) -> String {
-    static ODD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]").unwrap());
+    static ODD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]").expect("a valid pattern"));
     let name = crate::secrets::clean(name.rsplit(['/', '\\']).next().unwrap_or_default());
     let name = ODD.replace_all(&name, "_");
     let ends = |c: char| matches!(c, '.' | '-');
@@ -100,7 +100,7 @@ const TOO_LARGE: &str = "Files can have 50 MB at most";
 
 /// A text as another computer gets it, and the copies that it names, which have to be there first.
 pub fn pack(data: &Path, text: &str) -> Res<(String, Vec<(Attached, PathBuf)>)> {
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?m)^{LINE}[^\n]*?{OURS}|@"[^"\n]*?{FILE}"|@[^\s"]*?{FILE}"#)).unwrap());
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r#"(?m)^{LINE}[^\n]*?{OURS}|@"[^"\n]*?{FILE}"|@[^\s"]*?{FILE}"#)).expect("a valid pattern"));
     let (mut out, mut from, mut files) = (String::new(), 0, Vec::<(Attached, PathBuf)>::new());
     for found in NAMED.find_iter(text) {
         let named = found.as_str();
@@ -126,7 +126,7 @@ pub fn pack(data: &Path, text: &str) -> Res<(String, Vec<(Attached, PathBuf)>)> 
 
 /// Where a file from another computer is here, once it arrived. None for one that says no proper id.
 fn arrived(data: &Path, sender: &str, id: &str, name: &str) -> Option<PathBuf> {
-    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9a-f]{32}$").unwrap());
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9a-f]{32}$").expect("a valid pattern"));
     if !ID.is_match(id) {
         return None;
     }
@@ -169,13 +169,13 @@ pub fn take(data: &Path, sender: &str, file: &Attached, bytes: &[u8]) -> Res<()>
 
 /// A text from another computer with the paths that its files have here.
 pub fn unpack(data: &Path, sender: &str, text: &str) -> Res<String> {
-    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?m)^{LINE}{MARK}([0-9a-f]{{32}})$|@{MARK}([0-9a-f]{{32}})-([\w.-]*\w)")).unwrap());
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?m)^{LINE}{MARK}([0-9a-f]{{32}})$|@{MARK}([0-9a-f]{{32}})-([\w.-]*\w)")).expect("a valid pattern"));
     let (mut out, mut from) = (String::new(), 0);
     for (nr, found) in MARKS.captures_iter(text).enumerate() {
-        let (id, name) = found.get(1).map_or_else(|| (found.get(2).unwrap().as_str(), &found[3]), |id| (id.as_str(), ""));
+        let (id, name) = found.get(1).map_or_else(|| (found.get(2).expect("a match has one of the two").as_str(), &found[3]), |id| (id.as_str(), ""));
         let path = arrived(data, sender, id, name).filter(|_| nr < 2 * MOST).ok_or("A picture or file of this message did not arrive")?;
         let path = path.to_str().ok_or("the data folder has a name that is no text")?;
-        let whole = found.get(0).unwrap();
+        let whole = found.get(0).expect("the whole match");
         out += &text[from..whole.start()];
         out += &if name.is_empty() { format!("{LINE}{path}") } else { mention(path) };
         from = whole.end();

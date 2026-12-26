@@ -263,7 +263,7 @@ impl Menu {
         (lamp.top(top).left(theme::TIGHT).right(theme::TIGHT).h(high).rounded(ROW_RADIUS).bg(light(loses, cx)), true)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "drawn in one place only")]
     fn row(&self, level: usize, ix: usize, row: &Row, chevrons: bool, lamp: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let quiet = theme.muted_foreground;

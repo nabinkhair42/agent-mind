@@ -11,6 +11,9 @@ driver = ["gpui-kit/driver-in-release"]
 # Prints frame times to the terminal.
 frame-times = ["gpui-kit/profiler"]
 
+[lints]
+workspace = true
+
 [dependencies]
 agentmind-engine.workspace = true
 async-channel = "2.3.1"

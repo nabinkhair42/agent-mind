@@ -1,5 +1,7 @@
 //! Asks sessions through stand-ins for `claude` and `codex`: copies of this program.
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_messaging::{Homes, answer, answered};
 use serde_json::json;
@@ -66,6 +68,7 @@ fn a_copy_answers_or_else_the_graph() {
         fs::copy(env::current_exe().unwrap(), bin.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         env::set_var("FAKE", &root);
         env::set_var("SHELL", bin.join("none")); // A missing program can never lead to a real agent.

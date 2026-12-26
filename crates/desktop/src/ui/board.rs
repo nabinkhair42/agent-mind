@@ -168,7 +168,7 @@ impl Board {
         while let Some(column) = next.filter(|c| *c < COLUMNS.len()) {
             let away = |row: &usize| top(column, *row).map(|t| (t - here).abs());
             if !self.columns[column].is_empty() {
-                let near = (0..self.columns[column].len()).filter(|r| away(r).is_some()).min_by(|a, b| away(a).partial_cmp(&away(b)).unwrap());
+                let near = (0..self.columns[column].len()).filter(|r| away(r).is_some()).min_by(|a, b| away(a).partial_cmp(&away(b)).expect("a distance is a number"));
                 return self.select(column, near.unwrap_or(0), cx);
             }
             next = column.checked_add_signed(step);

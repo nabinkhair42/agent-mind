@@ -1,11 +1,11 @@
 //! Gives the Windows program its icon, its name and its version. Does nothing for other systems.
 
-use std::{env, fs, path::Path};
+use std::{env, error::Error, fs, path::Path};
 
-fn main() {
-    let icon = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../packaging/icon/agentmind.ico");
+fn main() -> Result<(), Box<dyn Error>> {
+    let icon = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../packaging/icon/agentmind.ico");
     println!("cargo::rerun-if-changed={}", icon.display());
-    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let version = env::var("CARGO_PKG_VERSION")?;
     let numbers = version.replace('.', ",");
     // Windows shows FileDescription as the name of the program, in the Task Manager and on the taskbar.
     let resources = format!(
@@ -36,7 +36,8 @@ FILETYPE 0x1
 "#,
         icon = icon.display().to_string().replace('\\', "\\\\"),
     );
-    let file = Path::new(&env::var("OUT_DIR").unwrap()).join("agentmind.rc");
-    fs::write(&file, resources).unwrap();
-    embed_resource::compile(&file, embed_resource::NONE).manifest_required().unwrap();
+    let file = Path::new(&env::var("OUT_DIR")?).join("agentmind.rc");
+    fs::write(&file, resources)?;
+    embed_resource::compile(&file, embed_resource::NONE).manifest_required()?;
+    Ok(())
 }

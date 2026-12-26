@@ -34,11 +34,11 @@ pub(crate) enum Event {
 /// Cheap check that avoids parsing the large bookkeeping rows that make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)""#).expect("a valid pattern"));
     static CODEX: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).expect("a valid pattern"));
     static COPILOT: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort|subagent\.(?:started|completed|failed))""#).unwrap()
+        bytes::Regex::new(r#""type":"(?:session\.start|session\.context_changed|session\.resume|session\.model_change|user\.message|assistant\.message|tool\.execution_start|tool\.execution_complete|session\.error|session\.usage_record|session\.shutdown|abort|subagent\.(?:started|completed|failed))""#).expect("a valid pattern")
     });
     match agent {
         Agent::Claude => CLAUDE.is_match(line),
@@ -299,7 +299,7 @@ pub(super) fn codex_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
 /// How the last turn went, from the part of a transcript that was read when nobody kept it.
 pub(super) fn codex_turns(path: &Path, end: u64) -> Res<Turn> {
     static TURNS: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).unwrap());
+        LazyLock::new(|| bytes::Regex::new(r#""(?:turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count)""#).expect("a valid pattern"));
     let (mut pass, mut line, mut rows) = (Pass::new(Source::default(), None), Vec::new(), open(path, 0)?.take(end));
     while rows.read_until(b'\n', &mut line)? > 0 {
         if TURNS.is_match(&line) {
@@ -486,7 +486,7 @@ pub(crate) fn last_used(agent: Agent, row: &Value, used: &mut Choice) {
 /// The files a patch in Codex's format changes.
 pub(crate) fn patched(patch: &str) -> impl Iterator<Item = String> + '_ {
     static PATCH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"\*\*\* (?:Add|Update|Delete) File: ([^\n"]+)"#).expect("a valid pattern"));
     PATCH.captures_iter(patch).map(|c| c[1].trim().to_string())
 }
 

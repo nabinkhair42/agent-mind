@@ -61,7 +61,8 @@ pub fn window_button(button: WindowButton, window: &Window, cx: &App) -> impl In
         .test_support()
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use super::possible;
     use gpui_kit::{WindowButton, WindowButtonLayout, WindowControls};

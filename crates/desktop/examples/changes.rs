@@ -2,7 +2,8 @@
 //!
 //! `cargo run -p agentmind-desktop --example changes [project|huge|empty|lost|no-git|gone|elsewhere] [still]`
 
-#![allow(dead_code)]
+#![expect(clippy::unwrap_used, reason = "it is only for trying things out")]
+#![expect(dead_code, reason = "the panel needs only a part of each file")]
 
 #[path = "../src/changes_view/mod.rs"]
 mod changes_view;

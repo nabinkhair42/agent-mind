@@ -316,7 +316,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
     args.extend(["--", text]);
     let done = run("claude", &args, Some(&quiet.folder), SLOW)?;
     if !done.ok {
-        return Err(refused(&done.err).map_or_else(|| done.checked().map(drop).unwrap_err(), Into::into));
+        return Err(refused(&done.err).map_or_else(|| done.checked().map(drop).expect_err("it failed"), Into::into));
     }
     match crate::agents::short(&done.out) {
         "" => Err(UNSURE.into()),

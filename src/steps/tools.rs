@@ -82,7 +82,7 @@ pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
 
 /// Older sessions of Codex say the exit code of a command in words.
 pub(crate) fn exits_badly(output: &str) -> bool {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").unwrap());
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:Exit code:|Process exited with code) (-?\d+)").expect("a valid pattern"));
     CODE.captures(output).is_some_and(|code| &code[1] != "0")
 }
 

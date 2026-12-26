@@ -158,7 +158,7 @@ impl Beside {
 /// Cheap check, as for the other agents.
 pub(crate) fn wanted(line: &[u8]) -> bool {
     static ROWS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#""type"\s*:\s*"(?:user|assistant|tool_call|tool_result|sub_agent_start|sub_agent_complete)"|"kind"\s*:\s*"(?:Prompt|AssistantMessage|ToolResults)""#).unwrap()
+        Regex::new(r#""type"\s*:\s*"(?:user|assistant|tool_call|tool_result|sub_agent_start|sub_agent_complete)"|"kind"\s*:\s*"(?:Prompt|AssistantMessage|ToolResults)""#).expect("a valid pattern")
     });
     ROWS.is_match(line)
 }

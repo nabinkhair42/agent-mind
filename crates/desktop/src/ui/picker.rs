@@ -232,7 +232,7 @@ fn rows(this: &Entity<Picker>, cx: &mut App) -> Vec<Row> {
 }
 
 /// The quiet button that a menu opens from.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each says one thing about how it looks")]
 pub fn button(name: &'static str, icon: Icon, words: Div, bright: bool, small: bool, open: bool, disabled: bool, cx: &App) -> Button {
     let theme = cx.theme();
     let color = if bright && !disabled { theme.foreground } else { theme.muted_foreground };

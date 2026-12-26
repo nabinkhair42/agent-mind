@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT"
 description = "Everything AgentMind does, without a window"
 
+[lints]
+workspace = true
+
 [dependencies]
 agentmind.workspace = true
 agentmind-changes.workspace = true

@@ -148,7 +148,7 @@ const LONGEST_OUTPUT: usize = 1 << 20;
 
 /// What a step printed, cleaned, without the codes that color it in a terminal.
 fn printed(output: &str) -> String {
-    static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").unwrap());
+    static CODES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|</?tool_use_error>").expect("a valid pattern"));
     clean(&CODES.replace_all(output, ""))
 }
 

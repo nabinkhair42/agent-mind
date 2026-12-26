@@ -92,7 +92,7 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
         let state = ask_agent(agent).unwrap_or_else(|e| if e.is::<NotFound>() { AgentState::NotFound } else { AgentState::Failed(e.to_string()) });
         *last = Some((Instant::now(), state));
     }
-    match last.as_ref().unwrap().1.clone() {
+    match last.as_ref().expect("it was just set").1.clone() {
         AgentState::Found { version, follow_ups: FollowUps::Ready } if restart => AgentState::Found { version, follow_ups: FollowUps::RestartNeeded },
         state => state,
     }

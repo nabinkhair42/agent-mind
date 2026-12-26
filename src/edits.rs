@@ -33,7 +33,7 @@ pub enum What {
 }
 
 /// The rows about tools, so that no others are parsed.
-static TOOLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#).unwrap());
+static TOOLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#).expect("a valid pattern"));
 
 /// The transcripts of some sessions and of the agents that they started.
 pub struct Wrote(Vec<String>);

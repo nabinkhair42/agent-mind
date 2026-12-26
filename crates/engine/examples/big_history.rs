@@ -10,6 +10,8 @@
 //! sessions with 100,000 messages in the same projects. Stand-in `claude` and `codex` programs are put on the
 //! PATH, so no real agent is ever asked.
 
+#![expect(clippy::unwrap_used, reason = "a measurement ends where something fails")]
+
 use agentmind::ingest::Ingester;
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_engine::{Folders, Network};
@@ -263,6 +265,7 @@ impl History {
             fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         }
         // SAFETY: called first thing, before any other thread exists.
+        #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
         unsafe {
             std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
             std::env::set_var("SHELL", bin.join("shell"));

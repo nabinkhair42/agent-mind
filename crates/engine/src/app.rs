@@ -248,7 +248,7 @@ impl App {
         if self.graph.get().is_none() {
             let _ = self.graph.set(Graph::open(&self.folders.graph()).map_err(text)?);
         }
-        Ok(self.graph.get().unwrap())
+        Ok(self.graph.get().expect("it was just set"))
     }
 
     /// The teammate's computer that has a session, with the id it has there. None for this computer.

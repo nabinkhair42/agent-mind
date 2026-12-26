@@ -268,13 +268,13 @@ pub fn diffs(folder: &Path, scope: &Scope, files: &[FileChange]) -> Res<Vec<Resu
             scope.spawn(|| {
                 while let Some(&ix) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let diff = inside(&files[ix]).and_then(|_| repo.diff(&base, target.as_deref(), &files[ix]));
-                    alone.lock().unwrap().push((ix, diff.map_err(|e| e.to_string())));
+                    alone.lock().expect("no thread panics with it").push((ix, diff.map_err(|e| e.to_string())));
                 }
             });
         }
     });
     let mut all: Vec<Result<Diff, String>> = found.into_iter().map(|diff| Ok(diff.unwrap_or_default())).collect();
-    for (ix, diff) in alone.into_inner().unwrap() {
+    for (ix, diff) in alone.into_inner().expect("no thread panics with it") {
         all[ix] = diff;
     }
     Ok(all)

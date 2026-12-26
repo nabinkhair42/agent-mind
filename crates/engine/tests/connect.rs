@@ -1,6 +1,8 @@
 //! Whole engines that connect, lose each other and come back by themselves. Nothing leaves this computer.
 //! To see how long each step takes: `cargo test -p agentmind-engine --test connect -- --nocapture`
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, What, only_nearby};
 use agentmind_engine::graph::Place;
 use agentmind_engine::pictures::{self, Picture};
@@ -146,6 +148,7 @@ fn computers_connect_and_come_back_by_themselves() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     // SAFETY: this is the only test in this program that runs, and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         // No agent can be found.
         std::env::set_var("PATH", &root);

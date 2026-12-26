@@ -167,7 +167,7 @@ const WAITING: &str = "FROM source WHERE counted = 0 AND path NOT LIKE '%opencod
 // shortcut: one transcript is read in one go, about a second for each GB, stop within it if somebody has such.
 pub fn fill(store: &mut Store, time: Duration, unread: &mut HashSet<String>) -> Res<bool> {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#""usage"|"compact_boundary"|"turn_context"|"token_count"|"token_usage_record"|"session\.shutdown"|"assistant\.message""#).unwrap()
+        Regex::new(r#""usage"|"compact_boundary"|"turn_context"|"token_count"|"token_usage_record"|"session\.shutdown"|"assistant\.message""#).expect("a valid pattern")
     });
     let begun = Instant::now();
     while begun.elapsed() < time {

@@ -88,7 +88,7 @@ pub fn label(model: impl Into<SharedString>, effort: Option<String>, cx: &App) -
 }
 
 /// The button of a mode, which stands before the send button. In a narrow box only its icon is left.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each says one thing about how it looks")]
 pub fn mode_button<T: 'static>(opener: &Entity<Opener>, owner: &Entity<T>, rows: fn(&Entity<T>, &mut App) -> Vec<Row>, id: Option<&str>, name: String, narrow: bool, disabled: bool, cx: &App) -> Div {
     let said = format!("Mode: {name}");
     let words = label(if narrow { String::new() } else { name }, None, cx);

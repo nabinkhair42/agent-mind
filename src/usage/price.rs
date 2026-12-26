@@ -105,7 +105,7 @@ const PRICES: &[(&[&str], [f64; 3], Long, bool)] = &[
 /// known price.
 pub(crate) fn cost(model: &str, tokens: &Tokens, hour: i64, mode: Mode, step: i64) -> Option<Cost> {
     // Without the provider before it, the date behind it, and Claude Code's sign for a large window.
-    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*/)?([a-z0-9.-]+?)(?:[-@]\d{4}-?\d\d-?\d\d)?(?:\[1m\])?$").unwrap());
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*/)?([a-z0-9.-]+?)(?:[-@]\d{4}-?\d\d-?\d\d)?(?:\[1m\])?$").expect("a valid pattern"));
     let id = ID.captures(model)?[1].replace('.', "-");
     let (_, [input, output, cached], long, fast) = PRICES.iter().find(|(ids, ..)| ids.contains(&id.as_str()))?;
     let (more_in, more_out) = match long.filter(|(above, ..)| step >= *above) {

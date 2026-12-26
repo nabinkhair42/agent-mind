@@ -67,12 +67,14 @@ impl Drop for Hold {
 struct Hold;
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "only Windows itself can keep the computer awake")]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "as above")]
 impl Hold {
     fn new() -> Self {
         // SAFETY: it takes only a number. ES_CONTINUOUS and ES_SYSTEM_REQUIRED.
@@ -82,6 +84,7 @@ impl Hold {
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "as above")]
 impl Drop for Hold {
     fn drop(&mut self) {
         // SAFETY: as above. ES_CONTINUOUS alone takes it back.
@@ -89,7 +92,8 @@ impl Drop for Hold {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
+#[cfg(target_os = "macos")]
 mod tests {
     use super::*;
     use agentmind_sync::LiveSession;

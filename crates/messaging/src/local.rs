@@ -54,6 +54,7 @@ impl Limited for std::os::unix::net::UnixStream {
 /// A Windows pipe opened as a file has no limit for a read, so it is asked until something is there.
 // shortcut: a write has none either. The questions are small and fit into the pipe, open it for overlapped writes if not.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "Rust cannot look into a pipe without waiting")]
 impl Limited for std::fs::File {
     fn limit(&self, _: Duration) -> Result<()> {
         Ok(())

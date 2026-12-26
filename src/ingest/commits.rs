@@ -60,7 +60,7 @@ impl Ingester {
     pub(crate) fn commits_of(&mut self, tx: &Transaction, pass: &mut Pass, run: Run, at: &str) -> Res<()> {
         let Run { command, cwd, from, output } = run;
         static PRINTED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").unwrap());
+            LazyLock::new(|| Regex::new(r"(?m)^\[[^\[\]\n]+ ([0-9a-f]{7,40})\] (.+)$").expect("a valid pattern"));
         if !can_commit(command) {
             return Ok(());
         }
@@ -134,7 +134,7 @@ impl Ingester {
 /// Runs a command that must not hold anything up for good. What it writes to standard error is left out.
 pub fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let mut pipe = child.stdout.take().unwrap();
+    let mut pipe = child.stdout.take().expect("a pipe");
     let (done, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out = Vec::new();
@@ -182,7 +182,7 @@ fn squeeze(text: &str) -> String {
 /// Whether a command can make a commit.
 pub(crate) fn can_commit(command: &str) -> bool {
     static COMMITS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"\bgit\b[^\n;&|]*\b(?:commit|cherry-pick|revert|merge|am)\b").expect("a valid pattern"));
     COMMITS.is_match(command)
 }
 
@@ -194,7 +194,7 @@ pub(super) fn folders(command: &str) -> impl Iterator<Item = &str> {
         let plain = r#"\\?["']?((?:[A-Za-z]:(?:\\+[^\s"'\\;&|)$`]+)+|[^\s"'\\;&|)$`]+))"#;
         // A quote right behind `cd` is the end of a text.
         let (goes, workdir) = (r"\b(?:cd|git\s+-C)", r#"\bworkdir\\?["']?\s*:"#);
-        Regex::new(&format!(r"(?:{goes}\s+|{workdir}\s*)(?:{quoted})|(?:{goes}|{workdir})\s*{plain}")).unwrap()
+        Regex::new(&format!(r"(?:{goes}\s+|{workdir}\s*)(?:{quoted})|(?:{goes}|{workdir})\s*{plain}")).expect("a valid pattern")
     });
     // In JSON the quote at the end has a backslash before it.
     FOLDER.captures_iter(command).filter_map(|c| c.iter().skip(1).flatten().next()).map(|folder| folder.as_str().trim_end_matches('\\'))

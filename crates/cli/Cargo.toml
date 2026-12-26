@@ -8,6 +8,9 @@ license = "MIT"
 name = "agentmind"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 agentmind.workspace = true
 agentmind-engine.workspace = true

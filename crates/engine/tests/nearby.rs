@@ -1,6 +1,8 @@
 //! What the window calls to connect two computers on one network. It sends small messages to everyone on the network, so it
 //! runs only on demand: `cargo test -p agentmind-engine --test nearby -- --ignored --nocapture`
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
+
 use agentmind_engine::app::{App, HERE, Looking, Over, Step};
 use agentmind_engine::{Folders, Network};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -55,6 +57,7 @@ fn two_engines_find_and_join_each_other() {
     let root = std::env::temp_dir().join(format!("agentmind-nearby-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     // SAFETY: this is the only test in this program, and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         // No agent can be found.
         for name in [

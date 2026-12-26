@@ -1,5 +1,7 @@
 //! The whole engine, with stand-in agents and made-up transcripts.
+
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
@@ -152,6 +154,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
     }
     // SAFETY: this is the only test in this program and no thread is running yet.
+    #[expect(unsafe_code, reason = "no safe way to change what the agents are found by")]
     unsafe {
         std::env::set_var("FAKE", &root);
         for var in ["HOME", "USERPROFILE", "APPDATA", "AGENTMIND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "KIRO_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {

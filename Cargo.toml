@@ -20,12 +20,29 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = "1"
 
+[workspace.lints.rust]
+# Only for a call of the operating system that Rust has no safe name for. Each such place says why.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Outside tests, see clippy.toml. Use `?`, or `expect` with the reason why it cannot fail.
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"
+# An exception is an `expect` with a reason, so that it goes when it is not needed any more.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
 [package]
 name = "agentmind"
 version.workspace = true
 edition = "2024"
 license = "MIT"
 description = "A shared knowledge graph for your coding agents"
+
+[lints]
+workspace = true
 
 [dependencies]
 data-encoding.workspace = true

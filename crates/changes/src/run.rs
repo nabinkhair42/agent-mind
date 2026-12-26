@@ -28,7 +28,7 @@ pub(super) fn run(mut cmd: Command, limit: usize, timeout: Duration) -> Res<Out>
             _ => format!("Git could not be started: {e}"),
         }
     })?;
-    let (stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (stdout, mut stderr) = (child.stdout.take().expect("a pipe"), child.stderr.take().expect("a pipe"));
     let (done, result) = mpsc::channel();
     thread::spawn(move || {
         let mut out = Vec::new();
