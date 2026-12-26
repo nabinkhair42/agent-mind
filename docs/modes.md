@@ -8,14 +8,17 @@ A mode says what an agent may do without a question, or how it goes about its wo
 | Codex 0.178.0 | Read only, Workspace, Approve for me | yes | a finished session, or one in Codex's shared server |
 | OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | AgentMind starts none | yes, while its server runs |
 | Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | AgentMind starts none | yes, while it is open in the editor |
-| Copilot in the terminal | nothing; its mode is shown | no | no |
-| Antigravity, Kiro, Cursor | nothing | no | no |
+| Copilot in the terminal | Interactive, Plan | yes | a finished session, and one that AgentMind runs |
+| Antigravity | Default, Accept edits, Auto, Plan | yes | the same |
+| Kiro 3 | Default, Spec, Quick spec, Bug fix, Plan | yes | the same |
+| Cursor | Agent, Plan, Ask | yes | the same |
 
 "Tried" below means with the real program, a made-up home and a stand-in model. The rest is from the documentation or the source, and was run with stand-ins only.
 
 ## Not offered
 
 - **Modes without any check:** Bypass permissions in Claude Code, Full access in Codex, and "Allow all" in VS Code. Nobody would stop a mistake. A session that is in one shows its name.
+- **Autopilot** in Copilot's command line, where it also allows everything, and **Autonomous** in Kiro. A session that comes back in one is set to the mode that asks.
 - **Don't ask** in Claude Code. It refuses all that the person has not allowed by a rule of their own, and [no menu of Claude Code has it](https://code.claude.com/docs/en/permission-modes).
 - **Plan in Codex.** It is not a permission but a collaboration mode. Only the shared server takes it, and it wants the model with it.
 
@@ -56,11 +59,15 @@ The app and the editor have [a menu below the prompt box](https://learn.chatgpt.
 
 - **In VS Code** a session of the agent host has [`mode`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentHostSchema.ts) in the settings of its chat. AgentMind changes it with `chat/configChanged`, looks at the chat once more, and sends the message only when the mode is there. `autoApprove` is a setting of its own and stays as it is.
 - Ask, Edit and Agent belong to the editor's own chats, which AgentMind does not see.
-- **In the terminal** [Shift+Tab and `--mode`](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-copilot-cli) change it. AgentMind only reads such a session, and takes the mode from its last `session.mode_changed`.
+- **In the terminal** [Shift+Tab and `--mode`](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-copilot-cli) change it. AgentMind sets it as below. Of a session that it does not run, it takes the mode from the last `session.mode_changed`.
 
-## Antigravity, Kiro and Cursor
+## Over the Agent Client Protocol
 
-AgentMind only reads their sessions, so there is nothing to choose. Each has modes of its own: Antigravity takes `--mode plan`, `accept-edits` or `auto` ([its command line](https://antigravity.google/docs)), Kiro `--mode default` or `spec` ([without a window](https://kiro.dev/docs/cli/headless/)), and Cursor `--mode plan` or `ask` (`cursor-agent --help`).
+Copilot in the terminal, Antigravity, Kiro and Cursor name their modes when a session opens. AgentMind offers those of its own list that the server names too, and sets one with [`session/set_config_option`](https://agentclientprotocol.com/protocol/session-config-options) or, where the server has the older form, [`session/set_mode`](https://agentclientprotocol.com/protocol/session-modes). A mode that the server does not have fails before anything is sent. Not tried with the real programs.
+
+- **Copilot** has a second option `allow_all`, which stays from an earlier run. AgentMind switches it off before it sends anything.
+- **Kiro** shows `vibe` as Default. The person's own agents are modes there too. AgentMind shows the name of one that is on, and does not offer them.
+- Of a finished session AgentMind does not know the mode. Without a choice it goes on as the server opens it.
 
 ## Another computer
 
