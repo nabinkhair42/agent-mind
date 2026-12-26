@@ -70,6 +70,62 @@ impl Shell {
             Some(Ok(_)) => self.board.clone().into_any_element(),
         }
     }
+
+    /// What stands beside the sidebar.
+    fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match (&self.settings, &self.session) {
+            (Some(settings), _) => settings.clone().into_any_element(),
+            _ if self.writing => self.task.clone().into_any_element(),
+            (None, Some(session)) => session.clone().into_any_element(),
+            (None, None) => {
+                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
+                // The shortcuts need a focus also while no board is drawn.
+                let focus = self.board.focus_handle(cx);
+                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));
+                v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
+            }
+        }
+    }
+
+    /// Why the window shows an older state.
+    fn stale(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.stale.as_ref().map(|why| {
+            h_flex()
+                .id("stale")
+                .role(Role::Status)
+                .flex_none()
+                .px(theme::PAGE)
+                .py(theme::CLOSE)
+                .gap(theme::CLOSE)
+                .text_size(theme::BODY)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(Icon::new(IconName::CircleAlert).small().text_color(theme::danger(cx.theme())))
+                .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
+                .child(self.try_again("again", cx))
+        })
+    }
+
+    /// The button that shows and hides the sidebar, with a dot when a session needs the person meanwhile.
+    fn toggle(&self, shown: bool, cx: &mut Context<Self>) -> Div {
+        let words = if shown { "Hide the sidebar" } else { "Show the sidebar" };
+        let waiting = if shown { 0 } else { self.waiting_elsewhere(cx) };
+        let label = match waiting {
+            0 => words.to_string(),
+            1 => format!("{words}. 1 other session needs you"),
+            n => format!("{words}. {n} other sessions need you"),
+        };
+        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
+        // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
+        let toggle = parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
+            .size(theme::TOGGLE)
+            .track_focus(&self.toggle)
+            .tab_index(-1)
+            .accessibility_label(label)
+            .aria_expanded(shown)
+            .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
+        div().occlude().child(parts::keyed(toggle, words, &ToggleSidebar, cx)).children(dot)
+    }
 }
 
 impl Render for Shell {
@@ -86,52 +142,11 @@ impl Render for Shell {
                 bar.update(cx, |bar, cx| bar.reload(cx));
             }
         });
-        let page = match (&self.settings, &self.session) {
-            (Some(settings), _) => settings.clone().into_any_element(),
-            _ if self.writing => self.task.clone().into_any_element(),
-            (None, Some(session)) => session.clone().into_any_element(),
-            (None, None) => {
-                let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
-                // The shortcuts need a focus also while no board is drawn.
-                let focus = self.board.focus_handle(cx);
-                let body = div().flex_1().min_h_0().when(empty, |d| d.track_focus(&focus)).child(self.body(window, cx));
-                v_flex().size_full().child(self.title(window, cx)).child(body).into_any_element()
-            }
-        };
-        let stale = self.stale.as_ref().map(|why| {
-            h_flex()
-                .id("stale")
-                .role(Role::Status)
-                .flex_none()
-                .px(theme::PAGE)
-                .py(theme::CLOSE)
-                .gap(theme::CLOSE)
-                .text_size(theme::BODY)
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(Icon::new(IconName::CircleAlert).small().text_color(theme::danger(cx.theme())))
-                .child(div().flex_1().min_w_0().truncate().child(format!("This is not up to date. {why}")))
-                .child(self.try_again("again", cx))
-        });
+        let page = self.page(window, cx);
+        let stale = self.stale(cx);
         let (beside, over) = (!folded(&self.shared, window), self.over);
         let sidebar = div().flex_none().w(self.shared.sidebar()).h_full().child(still(&self.sidebar, window));
-        let words = if beside || over { "Hide the sidebar" } else { "Show the sidebar" };
-        let waiting = if beside || over { 0 } else { self.waiting_elsewhere(cx) };
-        let label = match waiting {
-            0 => words.to_string(),
-            1 => format!("{words}. 1 other session needs you"),
-            n => format!("{words}. {n} other sessions need you"),
-        };
-        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
-        // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
-        let toggle = parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
-            .size(theme::TOGGLE)
-            .track_focus(&self.toggle)
-            .tab_index(-1)
-            .accessibility_label(label)
-            .aria_expanded(beside || over)
-            .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
-        let toggle = parts::keyed(toggle, words, &ToggleSidebar, cx);
+        let toggle = self.toggle(beside || over, cx);
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
         let [at_left, _] = window_buttons(window, cx);
         let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
@@ -181,6 +196,6 @@ impl Render for Shell {
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
             .child(crate::ui::picture::place(cx))
-            .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))
+            .child(toggle.absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)))
     }
 }

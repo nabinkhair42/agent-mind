@@ -94,7 +94,56 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let layout = shared.layout.get();
-        let reading = cx.spawn_in(window, async move |this, cx| {
+        let reading = Self::read_on(changes, window, cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK).await;
+                if this.update(cx, |this, _| this.refresh()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+
+        let board = cx.new(|cx| Board::new(shared.clone(), cx));
+        let results = cx.new(|_| Results::new(shared.clone()));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
+        let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
+        let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
+        let mut watch = vec![
+            cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
+            cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
+            cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
+                // First, because closing gives the focus back to where it was.
+                window.close_dialog(cx);
+                this.open(open.clone(), window, cx);
+            }),
+            cx.subscribe_in(&results, window, |this, _, go: &Go, window, cx| {
+                window.close_dialog(cx);
+                this.go(go.clone(), window, cx);
+            }),
+            cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
+            cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
+            cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.find(cx),
+                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, window, cx)),
+                _ => {}
+            }),
+        ];
+        watch.extend(Self::watch_window(&shared, window, cx));
+        // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
+        theme::show(layout.look, Some(window), cx);
+        board.focus_handle(cx).focus(window, cx);
+        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), widening: Task::ready(()), trying: false, _watch: watch };
+        this.read_name(cx);
+        this.look_for_starters(cx);
+        this
+    }
+
+    /// Reads the sessions each time something changed, as long as the window is there.
+    fn read_on(changes: async_channel::Receiver<()>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
             let mut first = true;
             loop {
                 let Ok(backend) = this.read_with(cx, |this, _| this.shared.backend.clone()) else { return };
@@ -118,42 +167,12 @@ impl Shell {
                     let _ = changes.try_recv();
                 }
             }
-        });
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(CLOCK).await;
-                if this.update(cx, |this, _| this.refresh()).is_err() {
-                    return;
-                }
-            }
         })
-        .detach();
+    }
 
-        let board = cx.new(|cx| Board::new(shared.clone(), cx));
-        let results = cx.new(|_| Results::new(shared.clone()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions, messages, commits and files…"));
-        let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
-        let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
-        let watch = vec![
-            cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
-            cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx)),
-            cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
-                // First, because closing gives the focus back to where it was.
-                window.close_dialog(cx);
-                this.open(open.clone(), window, cx);
-            }),
-            cx.subscribe_in(&results, window, |this, _, go: &Go, window, cx| {
-                window.close_dialog(cx);
-                this.go(go.clone(), window, cx);
-            }),
-            cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
-            cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
-            cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
-            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => this.find(cx),
-                InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, window, cx)),
-                _ => {}
-            }),
+    /// What the window itself does: it moves, comes to the front, or gets another look or version.
+    fn watch_window(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 5] {
+        [
             cx.observe_window_bounds(window, |this, window, cx| {
                 // Once it rests, because it says so for every step while it is dragged.
                 this.placing = cx.spawn_in(window, async move |this, cx| {
@@ -197,11 +216,11 @@ impl Shell {
                 }
                 cx.notify();
             }),
-        ];
-        // A Mac and Windows know the look by now; on Linux this and the call above are what reads it.
-        theme::show(layout.look, Some(window), cx);
-        board.focus_handle(cx).focus(window, cx);
-        let (backend, name) = (shared.backend.clone(), shared.name.clone());
+        ]
+    }
+
+    fn read_name(&self, cx: &mut Context<Self>) {
+        let (backend, name) = (self.shared.backend.clone(), self.shared.name.clone());
         cx.spawn(async move |this, cx| {
             // Without it, the sidebar says "This Mac", and Settings tells why.
             if let Ok(read) = cx.background_spawn(async move { backend.name() }).await {
@@ -210,9 +229,6 @@ impl Shell {
             }
         })
         .detach();
-        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), widening: Task::ready(()), trying: false, _watch: watch };
-        this.look_for_starters(cx);
-        this
     }
 
     /// Asks which agents a task can start with. One that was found is not asked again.
