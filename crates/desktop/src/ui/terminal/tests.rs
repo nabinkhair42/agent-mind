@@ -1,0 +1,71 @@
+use super::*;
+use alacritty_terminal::grid::Dimensions as _;
+use alacritty_terminal::index::{Column, Point as Place};
+// The kit has a `test` of its own.
+use core::prelude::v1::test;
+use std::time::{Duration, Instant};
+
+fn shows(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) -> String {
+    terminal.read_with(cx, |terminal, _| {
+        let screen = terminal.shell().unwrap().screen.lock();
+        screen.bounds_to_string(
+            Place::new(screen.topmost_line(), Column(0)),
+            Place::new(screen.bottommost_line(), screen.last_column()),
+        )
+    })
+}
+
+fn wait(terminal: &Entity<Terminal>, words: &str, cx: &mut VisualTestContext) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !shows(terminal, cx).contains(words) {
+        assert!(Instant::now() < until, "{words} is not in: {}", shows(terminal, cx));
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn what_is_typed_reaches_the_shell_and_escape_too(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+        crate::ui::bind_keys(cx);
+    });
+    let folder = std::env::temp_dir();
+    let mut made = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let terminal = cx.new(|cx| {
+            let mut terminal = Terminal::new(folder.clone(), cx);
+            let size = Size { columns: 40, lines: 10, cell: (8, 16) };
+            let shell = Shell::start_in_sh(&folder, size, async_channel::unbounded().0).unwrap();
+            (terminal.state, terminal.size) = (State::Runs(shell), Some(size));
+            terminal
+        });
+        made = Some(terminal.clone());
+        gpui_kit::component::Root::new(terminal, window, cx)
+    });
+    let terminal = made.unwrap();
+    cx.update(|window, cx| terminal.focus_handle(cx).focus(window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("echo a$((40+2))b");
+    cx.simulate_keystrokes("enter");
+    wait(&terminal, "a42b", cx);
+    // Without a shell these keys go back, or to the next button.
+    cx.simulate_input("cat -v");
+    cx.simulate_keystrokes("enter escape tab enter");
+    wait(&terminal, "^[", cx);
+    cx.simulate_keystrokes("ctrl-c");
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("echo x$((1+1))y\n".into())));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" });
+    wait(&terminal, "x2y", cx);
+    terminal.update(cx, |terminal, cx| terminal.over(cx));
+    assert!(terminal.read_with(cx, |terminal, _| terminal.ended()));
+    // Nobody typed in this one: it says so and stays.
+    terminal.update(cx, |terminal, cx| {
+        terminal.typed = false;
+        terminal.over(cx)
+    });
+    assert!(terminal.read_with(cx, |terminal, _| matches!(terminal.state, State::Failed(_))));
+}

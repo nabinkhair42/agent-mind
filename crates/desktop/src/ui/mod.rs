@@ -29,6 +29,7 @@ mod session_view;
 mod settings;
 mod shell;
 mod sidebar;
+pub mod terminal;
 pub mod transcript;
 #[cfg(windows)]
 pub mod tray;
@@ -51,11 +52,12 @@ use gpui_kit::*;
 use menu::RestartToUpdate;
 use shell::window_buttons;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use terminal::Terminal;
 
 actions!(
     agentmind,
@@ -70,6 +72,7 @@ actions!(
         NewTask,
         ToggleSidebar,
         ToggleChanges,
+        ToggleTerminal,
         PreviousSession,
         NextSession,
         OpenSettings,
@@ -106,6 +109,7 @@ pub fn bind_keys(cx: &mut App) {
         key("secondary-n", Box::new(NewTask), Some("Shell")),
         key("secondary-b", Box::new(ToggleSidebar), Some("Shell")),
         key("secondary-shift-b", Box::new(ToggleChanges), Some("Shell")),
+        key("secondary-j", Box::new(ToggleTerminal), Some("Shell")),
         key("ctrl-pageup", Box::new(PreviousSession), Some("Shell")),
         key("ctrl-pagedown", Box::new(NextSession), Some("Shell")),
         key("secondary-,", Box::new(OpenSettings), Some("Shell")),
@@ -119,6 +123,7 @@ pub fn bind_keys(cx: &mut App) {
     ];
     cx.bind_keys(keys);
     menu::bind_keys(cx);
+    terminal::bind_keys(cx);
 }
 
 /// What every view needs.
@@ -147,6 +152,8 @@ pub struct Shared {
     /// Folders of sessions that are not there any more.
     pub gone: Rc<RefCell<HashSet<PathBuf>>>,
     pub updates: Entity<updates::Updates>,
+    /// The shells that were opened, by session. Outside the window, so they go on when it closes.
+    pub terminals: Rc<RefCell<HashMap<String, Entity<Terminal>>>>,
 }
 
 impl Shared {
@@ -180,6 +187,25 @@ impl Shared {
 
     pub fn next_agents(&self, session: &Session) -> Vec<Agent> {
         next_agents(session, &self.starters.borrow())
+    }
+
+    /// The shell of a session on this device, which starts now if there is none.
+    pub fn terminal(&self, session: &Session, cx: &mut App) -> Option<Entity<Terminal>> {
+        let folder = session.folder.clone().filter(|_| session.computer.is_none())?;
+        let known = self.terminals.borrow().get(&session.id).filter(|known| !known.read(cx).ended()).cloned();
+        Some(known.unwrap_or_else(|| {
+            let new = cx.new(|cx| Terminal::new(folder, cx));
+            self.terminals.borrow_mut().insert(session.id.clone(), new.clone());
+            new
+        }))
+    }
+
+    /// The session or its folder goes away.
+    pub fn end_terminal(&self, session: &str, cx: &mut App) {
+        let known = self.terminals.borrow_mut().remove(session);
+        if let Some(terminal) = known {
+            terminal.update(cx, |terminal, cx| terminal.end(cx));
+        }
     }
 
     pub fn save_kept(&self, cx: &App) {

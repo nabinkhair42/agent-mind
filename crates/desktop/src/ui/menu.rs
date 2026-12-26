@@ -5,7 +5,7 @@ use super::sidebar::Go;
 use super::updates::Updates;
 use super::{
     Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Quit, Search, SendNow,
-    Shell, ToggleChanges, ToggleSidebar, parts,
+    Shell, ToggleChanges, ToggleSidebar, ToggleTerminal, parts,
 };
 use crate::theme;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -121,6 +121,7 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
             .disabled(!now.window),
         MenuItem::action(if now.changes == Some(true) { "Hide Changes" } else { "Show Changes" }, ToggleChanges)
             .disabled(now.changes.is_none()),
+        MenuItem::action("Terminal", ToggleTerminal).disabled(now.changes.is_none()),
         line(),
         MenuItem::action("Back", Back).disabled(!now.back),
         MenuItem::action("Previous Session", PreviousSession).disabled(!now.previous),
@@ -247,12 +248,13 @@ fn about(cx: &mut App) {
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
     window.open_dialog(cx, |dialog, _, cx| {
-        let all: [(&str, &dyn Action); 13] = [
+        let all: [(&str, &dyn Action); 14] = [
             ("New task", &NewTask),
             ("Search", &Search),
             ("Settings", &OpenSettings),
             ("Show or hide the sidebar", &ToggleSidebar),
             ("Show or hide the changes", &ToggleChanges),
+            ("Show or hide the terminal", &ToggleTerminal),
             ("Back", &Back),
             ("Previous session", &PreviousSession),
             ("Next session", &NextSession),
@@ -332,7 +334,16 @@ mod tests {
         assert_eq!(mac[1].1, ["New Task", "Search…", "Close Window"]);
         assert_eq!(
             mac[3].1,
-            ["Board", "Hide Sidebar", "Show Changes", "Back", "(Previous Session)", "Next Session", "Exit Full Screen"]
+            [
+                "Board",
+                "Hide Sidebar",
+                "Show Changes",
+                "Terminal",
+                "Back",
+                "(Previous Session)",
+                "Next Session",
+                "Exit Full Screen"
+            ]
         );
 
         let closed = read(menus(true, Now::default()));

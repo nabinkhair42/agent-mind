@@ -29,6 +29,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         sessions: Rc::default(),
         kept: Default::default(),
         gone: Rc::default(),
+        terminals: Rc::default(),
         updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
     };
     cx.update(gpui_kit::init);

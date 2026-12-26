@@ -115,6 +115,7 @@ impl Main {
             sessions: Rc::default(),
             kept: Arc::new(Mutex::new(Kept::load())),
             gone: Rc::default(),
+            terminals: Rc::default(),
             updates: updates.clone(),
         };
         let main = self.clone();

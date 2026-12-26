@@ -53,6 +53,9 @@ impl SessionView {
             head(Tab::Commits, "Commits", GitCommitHorizontal, self.commits.read(cx).count()),
         ];
         tabs.extend(self.files.read(cx).here().then(|| head(Tab::Files, "Files", Folder, 0)));
+        let session = &self.session;
+        let shell = session.folder.is_some() && session.computer.is_none();
+        tabs.extend(shell.then(|| head(Tab::Terminal, "Terminal", SquareTerminal, 0)));
         // Only for a session that has any, or may have some while older ones are still read.
         tabs.extend(agents.map(|count| head(Tab::Agents, "Agents", Bot, count)));
         tabs.extend(self.with_context.then(|| head(Tab::Context, "Context", Gauge, 0)));
@@ -94,7 +97,7 @@ impl SessionView {
         let row = h_flex()
             .id("tabs")
             .role(Role::TabList)
-            .aria_label("Changes, commits, files, agents and context")
+            .aria_label("Changes, commits, files, terminal, agents and context")
             .min_w_0()
             .gap(theme::TIGHT)
             .p(theme::TIGHT);
@@ -175,24 +178,28 @@ impl SessionView {
         div().flex_none().child(button)
     }
 
-    fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == tab {
             // A second click leaves the commit or the agent that is open.
             match tab {
                 Tab::Commits => self.commits.update(cx, |commits, cx| commits.close(window, cx)),
                 Tab::Files => self.files.update(cx, |files, cx| files.browse(window, cx)),
                 Tab::Agents => self.agents.update(cx, |agents, cx| agents.close(window, cx)),
-                Tab::Changes | Tab::Context => {}
+                Tab::Changes | Tab::Terminal | Tab::Context => {}
             }
         }
         if std::mem::replace(&mut self.tab, tab) != tab && matches!(tab, Tab::Files | Tab::Context) {
             self.show_changes(window, cx);
+        }
+        if tab == Tab::Terminal {
+            self.open_terminal(cx);
         }
         // The arrow keys work in a list at once.
         match tab {
             Tab::Commits => self.commits.focus_handle(cx).focus(window, cx),
             Tab::Files => self.files.focus_handle(cx).focus(window, cx),
             Tab::Agents => self.agents.focus_handle(cx).focus(window, cx),
+            Tab::Terminal => self.terminal.iter().for_each(|(terminal, _)| terminal.focus_handle(cx).focus(window, cx)),
             Tab::Changes | Tab::Context => {}
         }
         cx.notify();

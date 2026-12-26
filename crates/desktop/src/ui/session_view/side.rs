@@ -7,6 +7,7 @@ use crate::theme;
 use crate::ui::files::ShowFile;
 use crate::ui::parts::{self};
 use crate::ui::still;
+use crate::ui::terminal::Ended;
 use agentmind_desktop::app::Link;
 use agentmind_desktop::graph::State;
 use agentmind_desktop::layout::Layout;
@@ -132,11 +133,42 @@ impl SessionView {
         cx.notify();
     }
 
+    pub(super) fn open_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(terminal) = self.shared.terminal(&self.session, cx) else { return };
+        if self.terminal.as_ref().is_some_and(|(open, _)| *open == terminal) {
+            return;
+        }
+        let ended = cx.subscribe(&terminal, |this, _, _: &Ended, cx| {
+            this.terminal = None;
+            if this.tab == Tab::Terminal {
+                this.tab = Tab::Changes;
+            }
+            cx.notify();
+        });
+        self.terminal = Some((terminal, ended));
+    }
+
+    /// To the terminal, and away from it once it has the keyboard.
+    pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.folder.is_none() || self.session.computer.is_some() {
+            return;
+        }
+        let seen = self.changes_seen(window);
+        let typing = self.terminal.as_ref().is_some_and(|(terminal, _)| terminal.focus_handle(cx).is_focused(window));
+        if seen && self.tab == Tab::Terminal && typing {
+            return self.toggle_changes(window, cx);
+        }
+        if !seen {
+            self.toggle_changes(window, cx);
+        }
+        self.open_tab(Tab::Terminal, window, cx);
+    }
+
     pub fn changes_seen(&self, window: &Window) -> bool {
         if self.narrow(window) { self.on_changes } else { self.shared.layout.get().panel_open }
     }
 
-    /// The changes, the commits, the files and the agents, each behind a tab.
+    /// The changes, the commits, the files, the terminal and the agents, each behind a tab.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let canvas = cx.theme().title_bar;
         let bar = (!self.in_one_row(window)).then(|| {
@@ -158,6 +190,9 @@ impl SessionView {
             (Tab::Commits, _) => still(&self.commits, window),
             (Tab::Files, _) => still(&self.files, window),
             (Tab::Agents, _) => still(&self.agents, window),
+            (Tab::Terminal, _) => {
+                self.terminal.as_ref().map_or(Empty.into_any_element(), |(terminal, _)| still(terminal, window))
+            }
             (Tab::Context, _) => self.in_context.clone().into_any_element(),
         };
         // The page header ends with a line here too, where it goes over the panel.

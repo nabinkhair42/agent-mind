@@ -349,6 +349,7 @@ pub(super) fn window<'a>(
         sessions: Rc::default(),
         kept: Default::default(),
         gone: Rc::default(),
+        terminals: Rc::default(),
         updates: cx.new(|cx| crate::ui::updates::Updates::new(Rc::default(), cx)),
     };
     cx.update(gpui_kit::init);

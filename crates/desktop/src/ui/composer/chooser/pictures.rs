@@ -487,6 +487,7 @@ mod tests {
             sessions: Rc::default(),
             kept: Default::default(),
             gone: Rc::default(),
+            terminals: Rc::default(),
             updates: cx.new(|cx| Updates::new(Rc::default(), cx)),
         };
         cx.update(gpui_kit::init);

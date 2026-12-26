@@ -2,6 +2,7 @@
 
 mod colors;
 mod sizes;
+mod terminal;
 
 use agentmind_desktop::layout::Look;
 pub use colors::*;
@@ -13,6 +14,7 @@ pub use sizes::*;
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
+pub use terminal::terminal;
 
 /// Gives both looks and the fonts to the kit. Call `show` next.
 pub fn apply(cx: &mut App) {

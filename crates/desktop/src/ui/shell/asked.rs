@@ -145,6 +145,7 @@ impl Shell {
                         .about(words::plainly(&why))
                         .show(window, cx);
                 }
+                ids.iter().for_each(|id| this.shared.end_terminal(id, cx));
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
                 this.shared.save_kept(cx);
@@ -196,16 +197,18 @@ impl Shell {
                             .show(window, cx);
                     }
                 };
-                let backend = this.shared.backend.clone();
+                let shared = this.shared.clone();
                 window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let backend = backend.clone();
+                    let shared = shared.clone();
                     let id = session.id.clone();
                     let left = left.clone();
                     parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(
                         move |_, window, cx| {
-                            let backend = backend.clone();
+                            let backend = shared.backend.clone();
                             let id = id.clone();
                             let left = left.clone();
+                            // Windows removes no folder that a program is in.
+                            shared.end_terminal(&id, cx);
                             let work = move || {
                                 backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into())
                             };

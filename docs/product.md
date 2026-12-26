@@ -78,6 +78,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A card for a link: a pull request or an issue on GitHub with its title, author, age, size and state, through the person's own `gh`; for any other link the icon of its site and its true address | Built. Seen in the window with a stand-in for `gh`, never tried with GitHub itself |
 | Files that an agent names open in the side panel at the line: a changed one under Changes, any other under Files, also outside of the project when they cannot hold keys | Built. Seen in the window with made-up sessions, Windows paths only in tests |
 | All files of the session's folder as a tree, and each one to read, with line numbers and colors, Markdown and pictures; up to 4 MB and 20,000 lines. Also for a session on another computer of the same person, once that one says "My device" | Built. Seen in the window on macOS with made-up files; not tried on Windows and Linux |
+| [A terminal](adr/0023-terminal.md): the person's own shell in the folder of a session on this device, as a tab of the side panel, with Cmd+J or Ctrl+J. It goes on while other pages are open | Built. Seen in the window on macOS with zsh and vim; on Windows it only compiles, and it was not tried on Linux |
 | Pictures from the session's folder, and tables that scroll inside themselves | Built and seen in the window with made-up sessions |
 | Pictures that a person sent with a message, for Claude Code, Codex, OpenCode and Copilot, also in a session on another computer | Built. Seen in the window with a made-up Claude Code session, the others and those on another computer only in tests |
 | A menu on every picture: copy, save, show in the file manager | Built. Seen in the window on macOS; copying is only tested with a stand-in clipboard, and Windows and Linux were not tried |
@@ -88,7 +89,7 @@ People run several agents at once, on several computers. They lose track of whic
 | The project's other sessions, and a way back to the board | Built on macOS |
 | Changes for a session on another computer | Built in the engine, not tried in the window |
 
-The session view is for reading. It does not edit, stage or undo changes. Only "Bring work back" in the session menu changes files of a project.
+The session view is for reading. It does not edit, stage or undo changes; the person can do that in the terminal. Only "Bring work back" in the session menu changes files of a project.
 
 ### Follow-ups and tasks
 

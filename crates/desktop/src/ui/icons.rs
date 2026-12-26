@@ -34,6 +34,7 @@ gpui_kit::assets::icon_assets!(
         Code,
         Columns2,
         Cpu,
+        ClipboardPaste,
         CornerDownLeft,
         CornerDownRight,
         Download,

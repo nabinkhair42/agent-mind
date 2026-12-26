@@ -8,7 +8,7 @@ use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{
     Back, NewTask, NextQuestion, NextSession, OpenSettings, PreviousQuestion, PreviousSession, Search, ToggleChanges,
-    ToggleSidebar, folded, header, in_bar, still, toggle_at,
+    ToggleSidebar, ToggleTerminal, folded, header, in_bar, still, toggle_at,
 };
 use agentmind_desktop::board::Column;
 use agentmind_desktop::settings::look;
@@ -203,6 +203,11 @@ impl Render for Shell {
                 d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
                     if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
                         session.update(cx, |session, cx| session.toggle_changes(window, cx));
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                    if let Some(session) = this.session.as_ref().filter(|_| !this.writing && this.settings.is_none()) {
+                        session.update(cx, |session, cx| session.toggle_terminal(window, cx));
                     }
                 }))
             })

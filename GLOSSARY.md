@@ -189,6 +189,10 @@ _Avoid_: Tick, minimap, bookmark
 The part of the session view that shows the session's changes, commits and sub-agents.
 _Avoid_: Drawer, inspector
 
+**Terminal**:
+The person's own shell in the folder of a session, in the side panel. It belongs to the person: no agent uses it.
+_Avoid_: Console, command line
+
 **Composer**:
 The box in which a person writes a follow-up or a task.
 _Avoid_: Input, prompt box
