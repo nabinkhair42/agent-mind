@@ -7,7 +7,7 @@ use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::usage::Breakdown;
+use agentmind::usage::{Breakdown, Limit};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,9 @@ pub struct Live {
     /// Its sessions answer questions. An older AgentMind would only hang up.
     #[serde(default)]
     pub answers: bool,
+    /// How much of its subscriptions is used. Only the person's own computers hear it.
+    #[serde(default)]
+    pub limits: Vec<Limit>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,

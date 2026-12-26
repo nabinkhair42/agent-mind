@@ -2,9 +2,11 @@
 
 mod queue;
 mod time;
+mod usage;
 
 pub use queue::{CURSOR_ONLY_READ, KIRO_ONLY_READ, AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
+pub use usage::{left, money, money_short, span, told, used};
 
 use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;

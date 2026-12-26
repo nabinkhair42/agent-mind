@@ -464,7 +464,7 @@ What surprised:
 
 ## Tokens
 
-`src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated, and there are no prices. Everything here comes from public source and was tested with made-up rows, never with a real session.
+`src/usage.rs` reads the tokens in the same pass as everything else, and keeps one row for each answer in the private table `usage`. The key of a row is an id that a copy of the answer has too, so an answer counts once however often it is read, resumed or forked. Nothing is estimated. Everything here comes from public source and was tested with made-up rows, never with a real session.
 
 "New input" never includes the cache. "Output" always includes the thinking, which is also kept apart where the agent says it.
 
@@ -485,6 +485,19 @@ What would be counted wrongly:
 - **`token_count` of Codex repeats** when only the limits of the subscription changed. The running total tells whether it is new. A fork and a sub-agent begin with the `token_count` rows of the other thread, but a sub-agent without its records, so these events count only in transcripts from before 0.153.0 and until the first record.
 - **The sums of Copilot are for the whole session.** They count only while there is no record of an answer. A session of an older version that never ended shows nothing.
 - **OpenCode's fork copies messages under new ids** but with their times, which are the key. Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
+
+**What they cost.** `src/usage/price.rs` has one table with the public API prices of Anthropic and OpenAI, with its date and its sources. AgentMind works the cost out when somebody asks, so a new price needs no new count. A model that is not in the table has no price, and a total says how many tokens it leaves out.
+
+- Claude Code says in `usage.cache_creation` how much stays in the cache for an hour, which costs more than five minutes, and in `usage.speed` that an answer came in the fast mode.
+- Some models cost more when the prompt is long, Haiku 5.5 from 100,000 tokens and GPT from 272,000. The sums in Copilot's `session.shutdown` do not say how long each prompt was, so a sum beyond that step has no price.
+- OpenCode writes the cost of an answer itself, in `cost`, and that number counts. A 0 beside tokens counts as not said.
+- Left out: Gemini, whose prices change on 1 January 2027, the search fee, the surcharge for `inference_geo` and OpenAI's priority tier.
+
+**What is left of a subscription.** The table `allowance` keeps the newest numbers of each provider: how long each window is, how much of it is used and when it begins anew. AgentMind reads no login and asks no server for them.
+
+- Claude Code tells its add-ons in `$.session.usage()` under `rateLimits`, each with `kind`, `percentUsed` and `resetsAt`. A session knows only what its own last answer said, so the mod runs `agentmind claude-limits` only after an answer and when something changed. With an API key the list is empty. Seen on 26 December 2026 with the real program, a made-up token and a stand-in for the server.
+- Codex writes `rate_limits` into `token_count`, with `used_percent`, `window_minutes` and `resets_at`. Rows whose `limit_id` names one model only are passed over.
+- No other agent has them in the files that AgentMind reads.
 
 **The context window.** What stands in it is what the last answer read and wrote. Codex names its own number. After a compaction Claude Code has `compactMetadata.postTokens` in one public type, but not surely in the transcript, so without it AgentMind shows nothing until the next answer. A sub-agent has a window of its own, which does not count. Codex writes down the size. Claude Code tells it to its add-ons, `$.session.usage()`, so the mod runs `agentmind claude-window <id> <size>` when it is new or another one; it changes with the model. The other agents get no percentage. No agent writes down at which point it will compact.
 

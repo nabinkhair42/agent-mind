@@ -6,6 +6,8 @@ let isSending = false
 let isWaiting = false // A follow-up waits for the end of this turn.
 let listed = '' // The commands AgentMind knows of.
 let sized = '' // The session and the size of its context window that AgentMind knows of.
+let isRead = false // An answer came since AgentMind heard what is left of the subscription.
+let left = '' // What it heard then.
 let page // The token of the child while a page of AgentMind follows this session.
 let turn = [] // What the running turn told since its present answer began, for a page that opens in the middle.
 let shown = '' // What Claude Code's own line says while the turn runs.
@@ -131,6 +133,7 @@ async function beat($, program, session) {
   await $.fs.write(await signal($, session, 'alive'), 'joins 2')
   await tellCommands($, session).catch(() => {}) // Without them only commands cannot be sent.
   await tellSize($, program, session).catch(() => {})
+  await tellLimits($, program).catch(() => {})
 }
 
 // While a turn runs, only something new can be meant for it.
@@ -163,6 +166,17 @@ async function tellSize($, program, session) {
   if (now === sized) return
   sized = now
   await $.process.run([program, 'claude-window', session, String(window)])
+}
+
+// Each session knows only what its own last answer said, which can be hours old. So it tells that only after an answer.
+async function tellLimits($, program) {
+  if (!isRead) return
+  isRead = false
+  const { rateLimits } = await $.session.usage()
+  const now = rateLimits.flatMap(({ kind, percentUsed, resetsAt }) => [kind, String(Math.floor(percentUsed)), resetsAt ?? '-'])
+  if (now.length === 0 || now.join(' ') === left) return
+  await $.process.run([program, 'claude-limits', ...now])
+  left = now.join(' ')
 }
 
 // Claude Code lets a mod turn on this mode and no other one.
@@ -238,6 +252,7 @@ export function register(on, options) {
       if (['thinking', 'text', 'tool', 'input', 'stop'].includes(kind)) tell($, { kind, index, text, id, name, json })
       yield piece
     }
+    isRead = true
     // Its words are in the transcript now.
     turn = turn.filter(({ kind }) => kind !== 'thinking' && kind !== 'text')
     return await answer.result
@@ -256,6 +271,7 @@ export function register(on, options) {
   })
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      isRead = true
       tell($, { kind: 'over' })
       turn = []
       isPaused = false

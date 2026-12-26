@@ -131,7 +131,7 @@ impl Store {
         conn.pragma_update(None, "secure_delete", "FAST")?; // What is taken out of a row does not stay in the file.
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
-        conn.execute_batch(usage::SCHEMA)?;
+        usage::prepare(&conn)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
         clean_again(&mut conn)?;

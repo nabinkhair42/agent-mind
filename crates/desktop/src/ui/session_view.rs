@@ -314,7 +314,9 @@ impl SessionView {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
                 Ok(detail) => {
-                    this.composer.update(cx, |c, _| c.usage = detail.usage.clone());
+                    let agent = this.session.agent;
+                    let left = detail.left.iter().find(|left| Some(left.agent) == agent).cloned();
+                    this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
                     this.composer.update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));

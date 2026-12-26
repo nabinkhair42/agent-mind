@@ -174,6 +174,8 @@ pub const LINK_STATE: Pixels = px(24.);
 pub const SITE_ICON: Pixels = px(16.);
 /// In the light and the dark look.
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
+/// The bar of a subscription that is running out.
+const AMBER: [u32; 2] = [0xc47600, 0xe5a53a];
 /// The most height of a picture in a conversation.
 pub const PICTURE: Pixels = px(360.);
 /// Each side of a picture that a person sent with a message.
@@ -218,6 +220,10 @@ pub const LEAST_KIND: Pixels = px(3.);
 pub const KIND: Pixels = px(120.);
 pub const PLACE: Pixels = px(24.);
 pub const NUMBER: Pixels = px(56.);
+/// The same for money.
+pub const MONEY: Pixels = px(88.);
+/// The least width of the card about one subscription.
+pub const LEFT_CARD: Pixels = px(260.);
 /// Input, cache read, cache write and output, in the light and the dark look. Greys, so that nobody has to tell colors
 /// apart, and those beside each other differ the most.
 const KIND_GREYS: [[u32; 4]; 2] = [[0x6a6a6a, 0x929292, 0x474747, 0x1c1c1c], [0x8e8e8e, 0x676767, 0xb9b9b9, 0xededed]];
@@ -499,6 +505,15 @@ pub fn added(theme: &Theme) -> Hsla {
 /// A merged pull request, as people know it from GitHub.
 pub fn merged(theme: &Theme) -> Hsla {
     gpui_kit::rgb(if theme.is_dark() { MERGED[1] } else { MERGED[0] }).into()
+}
+
+/// The bar for how much of a subscription is used, in percent.
+pub fn filling(used: i64, theme: &Theme) -> Hsla {
+    match used {
+        ALMOST_FULL.. => danger(theme),
+        75.. => gpui_kit::rgb(AMBER[theme.is_dark() as usize]).into(),
+        _ => theme.link,
+    }
 }
 
 /// Input, cache read, cache write and output, for the bar on the page Usage.

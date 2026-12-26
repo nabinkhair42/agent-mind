@@ -31,7 +31,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -138,7 +138,7 @@ fn run() -> Res<()> {
             let title = messaging::tell(&store, teller.as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
             println!("This waits in the queue of \"{title}\", and goes when that session is free. Its person can remove it until then.");
         }
-        // The Claude Code plugin in crates/messaging/claude-mod calls these four, and the two above.
+        // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {
             let id = arg(1).parse().map_err(|_| "the message id must be a number")?;
@@ -146,6 +146,7 @@ fn run() -> Res<()> {
         }
         "claude-ended" => messaging::claude_ended(&store, arg(1), arg(2))?,
         "claude-window" => messaging::claude_window(&store, arg(1), arg(2).parse()?)?,
+        "claude-limits" => agentmind::usage::claude_limits(&mut store.conn, &args[1..])?,
         _ => mcp::serve(&store, std::io::stdin().lock(), std::io::stdout().lock())?,
     }
     Ok(())
