@@ -83,117 +83,161 @@ pub(super) fn marked(name: &str, query: &str) -> String {
     text + &name[from..]
 }
 
+// shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only weaker
+// ones, look up the session of every match if that is ever missed.
+const NAMES: usize = 1_000;
+const MESSAGES: usize = 20_000;
+
 /// Sessions with matching commits or files, newest first, then those with matching messages, best first.
 fn search(conn: &Connection, query: &str, apart: &HashSet<i64>) -> Result<Vec<Found>> {
-    // shortcut: past this many matches a session's lines are no longer counted, nor is a session found that has only
-    // weaker ones, look up the session of every match if that is ever missed.
-    const NAMES: usize = 1_000;
-    const MESSAGES: usize = 20_000;
     let words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // One letter matches nearly everything and helps nobody.
     if words.iter().all(|w| w.chars().count() < 2) {
         return Ok(Vec::new());
     }
-    #[derive(Default)]
-    struct Matches {
-        names: Vec<Hit>,
-        messages: usize,
-        count: usize,
-    }
-    let (mut order, mut found): (Vec<String>, HashMap<String, Matches>) = Default::default();
-    let left_out = |session: &str| from_computer(session).is_some_and(|n| apart.contains(&n));
-
-    // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
-    // rare one never reads the table.
-    let newest = |kind: &str| {
-        format!(
-            "SELECT e.src, '{kind}', coalesce(unixepoch(n.at), 0), n.label, n.at
-             FROM node n INDEXED BY node_{kind}_scan JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
-             WHERE n.kind = '{kind}' AND e.src LIKE 'session:%' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT {NAMES}"
-        )
-    };
-    let mut stmt = conn.prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}", newest("commit"), newest("file")))?;
-    let mut rows = stmt.query([query.trim()])?;
-    let mut read = 0;
-    while let Some(row) = rows.next()? {
-        read += 1;
-        let session: String = row.get(0)?;
-        if left_out(&session) {
-            continue;
-        }
-        if !found.contains_key(&session) {
-            if order.len() == 10 {
-                continue;
-            }
-            order.push(session.clone());
-        }
-        let matches = found.entry(session).or_default();
-        matches.count += 1;
-        if matches.names.len() < LINES {
-            matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: marked(row.get_ref(3)?.as_str()?, query.trim()) });
-        }
-    }
-    let mut cut = read == NAMES;
-
+    let mut search = Search { conn, apart, order: Vec::new(), found: HashMap::new(), cut: false };
+    search.names(query.trim())?;
     // Quoting keeps user text from being read as FTS syntax; `*` finds the word still being typed.
-    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
-    // rank only the newest matches if that is too slow, which can miss a better old one.
     let terms: String = words.iter().map(|w| format!("\"{w}\"* ")).collect();
     let terms = format!("body : ({terms})");
-    // The time stands on the edge too, where reading it does not touch the text of the message.
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT f.rowid, f.rank, e.dst, e.at FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
-         WHERE node_fts MATCH ?1 ORDER BY f.rank LIMIT {MESSAGES}"
-    ))?;
-    let mut rows = stmt.query([&terms])?;
-    let (mut read, mut best) = (0, Vec::new());
-    while let Some(row) = rows.next()? {
-        read += 1;
-        let session = row.get_ref(2)?.as_str()?;
-        if left_out(session) || best.len() == 50 && !found.contains_key(session) {
-            continue;
-        }
-        let matches = found.entry(session.into()).or_default();
-        matches.count += 1;
-        if matches.messages < LINES && best.len() < 50 {
-            matches.messages += 1;
-            best.push((row.get::<_, f64>(1)?, row.get::<_, String>(3)?, row.get::<_, i64>(0)?, session.to_string()));
-        }
-    }
-    cut |= read == MESSAGES;
-    // Of equal ones the newest first.
-    best.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    let best = search.best_messages(&terms)?;
+    let texts = search.texts(&terms, &best)?;
+    Ok(search.gather(best, texts))
+}
 
-    // Only now the text around the words that match, for the few messages that are shown.
-    let keys = format!("{:?}", best.iter().map(|b| b.2).collect::<Vec<_>>());
-    let mut texts = conn
-        .prepare_cached(
-            "SELECT f.rowid, n.label, coalesce(unixepoch(n.at), 0), snippet(node_fts, 1, char(2), char(3), '…', 16)
-             FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid WHERE node_fts MATCH ?1 AND +f.rowid IN (SELECT value FROM json_each(?2))",
-        )?
-        .query_map([&terms, &keys], |r| {
-            let key = r.get(0)?;
-            // Between the marks when somebody looks for this word.
-            let text = r.get::<_, String>(3)?.replace("[\u{2}Picture\u{3}]", "\u{2}Picture\u{3}").replace("[Picture]", "Picture");
-            Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text }))
-        })?
-        .collect::<Result<HashMap<i64, Hit>>>()?;
-    let mut messages: HashMap<String, Vec<Hit>> = HashMap::new();
-    for (.., key, session) in best {
-        if !order.contains(&session) {
-            order.push(session.clone());
-        }
-        messages.entry(session).or_default().extend(texts.remove(&key));
+/// What matches in one session.
+#[derive(Default)]
+struct Matches {
+    names: Vec<Hit>,
+    messages: usize,
+    count: usize,
+}
+
+/// A message that matches.
+struct Match {
+    /// Lower is better.
+    rank: f64,
+    at: String,
+    key: i64,
+    session: String,
+}
+
+struct Search<'a> {
+    conn: &'a Connection,
+    apart: &'a HashSet<i64>,
+    /// The sessions as they are shown.
+    order: Vec<String>,
+    found: HashMap<String, Matches>,
+    /// There were too many matches to count them.
+    cut: bool,
+}
+
+impl Search<'_> {
+    fn left_out(&self, session: &str) -> bool {
+        from_computer(session).is_some_and(|n| self.apart.contains(&n))
     }
-    let gather = |session: String| {
-        let Matches { names: mut hits, count, .. } = found.remove(&session).unwrap_or_default();
-        let messages = messages.remove(&session).unwrap_or_default();
-        // Names of commits and files leave room for what was said.
-        hits.truncate(LINES - messages.len().min(LINES - 1));
-        hits.extend(messages);
-        hits.truncate(LINES);
-        let more = count - hits.len();
-        Found { session, hits, more: (more == 0 || !cut).then_some(more) }
-    };
-    Ok(order.into_iter().map(gather).collect())
+
+    /// Finds the ten latest sessions with a commit or a file of this name.
+    fn names(&mut self, query: &str) -> Result<()> {
+        // Each kind is read from its own small index, newest first, until enough match: a common word stops early, and a
+        // rare one never reads the table.
+        let newest = |kind: &str| {
+            format!(
+                "SELECT e.src, '{kind}', coalesce(unixepoch(n.at), 0), n.label, n.at
+             FROM node n INDEXED BY node_{kind}_scan JOIN edge e ON e.dst = n.id AND e.rel IN ('committed', 'edited')
+             WHERE n.kind = '{kind}' AND e.src LIKE 'session:%' AND instr(lower(n.label), lower(?1)) > 0 ORDER BY n.at DESC LIMIT {NAMES}"
+            )
+        };
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT * FROM ({}) UNION ALL SELECT * FROM ({}) ORDER BY 5 DESC, 1 LIMIT {NAMES}", newest("commit"), newest("file")))?;
+        let mut rows = stmt.query([query])?;
+        let mut read = 0;
+        while let Some(row) = rows.next()? {
+            read += 1;
+            let session: String = row.get(0)?;
+            if self.left_out(&session) {
+                continue;
+            }
+            if !self.found.contains_key(&session) {
+                if self.order.len() == 10 {
+                    continue;
+                }
+                self.order.push(session.clone());
+            }
+            let matches = self.found.entry(session).or_default();
+            matches.count += 1;
+            if matches.names.len() < LINES {
+                matches.names.push(Hit { kind: row.get(1)?, at: row.get(2)?, message: None, text: marked(row.get_ref(3)?.as_str()?, query) });
+            }
+        }
+        self.cut |= read == NAMES;
+        Ok(())
+    }
+
+    /// The messages to show, best first.
+    // shortcut: the best match is only known once every match is ranked, about a second for a word in 700,000 messages,
+    // rank only the newest matches if that is too slow, which can miss a better old one.
+    fn best_messages(&mut self, terms: &str) -> Result<Vec<Match>> {
+        // The time stands on the edge too, where reading it does not touch the text of the message.
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT f.rowid, f.rank, e.dst, e.at FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid CROSS JOIN edge e ON e.src = n.id AND e.rel = 'said_in'
+         WHERE node_fts MATCH ?1 ORDER BY f.rank LIMIT {MESSAGES}"
+        ))?;
+        let mut rows = stmt.query([terms])?;
+        let (mut read, mut best) = (0, Vec::new());
+        while let Some(row) = rows.next()? {
+            read += 1;
+            let session = row.get_ref(2)?.as_str()?;
+            if self.left_out(session) || best.len() == 50 && !self.found.contains_key(session) {
+                continue;
+            }
+            let matches = self.found.entry(session.into()).or_default();
+            matches.count += 1;
+            if matches.messages < LINES && best.len() < 50 {
+                matches.messages += 1;
+                best.push(Match { rank: row.get(1)?, at: row.get(3)?, key: row.get(0)?, session: session.into() });
+            }
+        }
+        self.cut |= read == MESSAGES;
+        // Of equal ones the newest first.
+        best.sort_by(|a, b| a.rank.total_cmp(&b.rank).then_with(|| b.at.cmp(&a.at)));
+        Ok(best)
+    }
+
+    /// Only now the text around the words that match, for the few messages that are shown.
+    fn texts(&self, terms: &str, best: &[Match]) -> Result<HashMap<i64, Hit>> {
+        let keys = format!("{:?}", best.iter().map(|b| b.key).collect::<Vec<_>>());
+        self.conn
+            .prepare_cached(
+                "SELECT f.rowid, n.label, coalesce(unixepoch(n.at), 0), snippet(node_fts, 1, char(2), char(3), '…', 16)
+             FROM node_fts f CROSS JOIN node n ON n.rowid = f.rowid WHERE node_fts MATCH ?1 AND +f.rowid IN (SELECT value FROM json_each(?2))",
+            )?
+            .query_map([terms, &keys], |r| {
+                let key = r.get(0)?;
+                // Between the marks when somebody looks for this word.
+                let text = r.get::<_, String>(3)?.replace("[\u{2}Picture\u{3}]", "\u{2}Picture\u{3}").replace("[Picture]", "Picture");
+                Ok((key, Hit { kind: r.get(1)?, at: r.get(2)?, message: Some(key), text }))
+            })?
+            .collect()
+    }
+
+    fn gather(mut self, best: Vec<Match>, mut texts: HashMap<i64, Hit>) -> Vec<Found> {
+        let mut messages: HashMap<String, Vec<Hit>> = HashMap::new();
+        for Match { key, session, .. } in best {
+            if !self.order.contains(&session) {
+                self.order.push(session.clone());
+            }
+            messages.entry(session).or_default().extend(texts.remove(&key));
+        }
+        let gather = |session: String| {
+            let Matches { names: mut hits, count, .. } = self.found.remove(&session).unwrap_or_default();
+            let messages = messages.remove(&session).unwrap_or_default();
+            // Names of commits and files leave room for what was said.
+            hits.truncate(LINES - messages.len().min(LINES - 1));
+            hits.extend(messages);
+            hits.truncate(LINES);
+            let more = count - hits.len();
+            Found { session, hits, more: (more == 0 || !self.cut).then_some(more) }
+        };
+        self.order.into_iter().map(gather).collect()
+    }
 }
