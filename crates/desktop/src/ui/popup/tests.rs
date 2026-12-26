@@ -1,5 +1,6 @@
 use super::*;
 use core::prelude::v1::test;
+use gpui_kit::component::IconName;
 use gpui_kit::{Bounds, point, px, size};
 use std::cell::RefCell;
 
