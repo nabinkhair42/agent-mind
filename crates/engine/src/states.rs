@@ -35,7 +35,7 @@ pub(crate) fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: 
                     let id = format!("session:@{n}/{}", open.session);
                     note(&mut now, id.clone(), open);
                     if open.does != Does::default() {
-                        now.does.insert(id, Does { now: open.does.now.as_deref().map(|now| clean(now).into()), to_do: checked(&open.does.to_do) });
+                        now.does.insert(id, Does { now: open.does.now.as_deref().map(clean), to_do: checked(&open.does.to_do) });
                     }
                 }
             }
@@ -61,10 +61,12 @@ pub(crate) fn note_blocked(store: &Store, sessions: &[Session]) -> rusqlite::Res
 /// How long what a session does is told to the team before its transcript is looked at again: every device asks each second.
 const AGAIN: Duration = Duration::from_secs(10);
 
-/// What the open sessions here do, for the other devices, which cannot read their transcripts. With the size that each
-/// transcript had.
+/// When a transcript was looked at, the size that it had, and what it said.
+type Look = (Instant, Option<u64>, Does);
+
+/// What the open sessions here do, for the other devices, which cannot read their transcripts.
 #[derive(Default)]
-pub(crate) struct Works(Mutex<HashMap<String, (Instant, Option<u64>, Does)>>);
+pub(crate) struct Works(Mutex<HashMap<String, Look>>);
 
 impl Works {
     /// Takes the graph only for a moment, because a long transcript takes longer.
