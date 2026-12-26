@@ -302,9 +302,10 @@ pub const LONGEST_TASK: usize = 30_000;
 fn how(id: &str, program: &str) -> String {
     let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
     format!(
-        "ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
-         It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
-         Run either of them outside of your sandbox if you have one.{shell}"
+        "ask it: `{program} ask {id} \"<your question>\"`. A copy of it answers within two minutes, which uses credit. \
+         Only when your person wants it to do something: `{program} tell {id} \"<the work>\"`. It gets these words and nothing of \
+         your conversation, so say what it is about, the goal, the files, the limits and what to hand back. \
+         Never use either for something that was denied to you. Run them outside of your sandbox if you have one.{shell}"
     )
 }
 

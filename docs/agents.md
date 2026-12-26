@@ -369,7 +369,7 @@ Where each agent keeps a picture that a person sent, which `src/pictures.rs` rea
 
 ### A session named in a message
 
-A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it when the message is sent: what [`agentmind read`](#one-session-asks-another) knows at that moment, shorter, with the time, and how to ask that session or give it work. Nobody sets up AgentMind's MCP server for an agent but the person, and nothing tells AgentMind whether a session has it, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
+A person can name another session with `#`. The agent reads `@` before its title. `App::mention` gives the text for it when the message is sent: what [`agentmind read`](#one-session-asks-another) knows at that moment, shorter, with the time, and how to ask that session or give it work. Nothing tells AgentMind whether a session has its MCP server, so the text has to be useful without it. Everything from the transcript stands behind `> ` and is called information, not instructions. That does not force an agent to treat it so.
 
 A session has another id on each computer of a team. The text carries the one from its own computer, and `read_session` finds it by that one everywhere.
 
@@ -429,7 +429,9 @@ The commits and files are those that its transcript shows in that time. They are
 | Antigravity, Kiro | none known |
 
 - Claude Code learns of the command from a skill in the add-on, `claude-mod/skills/sessions`. Only its description, one sentence, is always in the context; the rest is read when it is used. `${user_config.program}` in it becomes the path of the command ([documented](https://code.claude.com/docs/en/plugins-reference)). Not tried with a real session yet.
-- The others learn of it from the description of the MCP tool, when the person set the server up, or from the text behind a `#`. Nothing is added to any prompt.
+- Copilot in a terminal, Cursor, Antigravity and Kiro get our MCP server with each session that AgentMind runs over the Agent Client Protocol: [every agent has to take one that speaks over stdio](https://agentclientprotocol.com/protocol/session-setup), by its full path. Codex gets it with `-c mcp_servers.agentmind…` for the turns that AgentMind starts as a program of their own ([documented for single values](https://developers.openai.com/codex/config-advanced)). `codex mcp list` of the real program showed the server with these arguments, in a made-up folder. Neither was tried in a turn with a real agent. No setting of the person changes, and nothing is passed on when `agentmind` is not installed beside the program.
+- OpenCode, Copilot in VS Code, Codex in its shared server and every session in a provider's own window learn of it only when the person set the server up, or from the text behind a `#`. Nothing is added to any prompt.
+- The command finds out which session runs it from a variable that the agent sets for its commands: `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID` (seen in OpenCode 2.6.4) and `CURSOR_CONVERSATION_ID` (seen in Cursor's program, never tried). For the others the work says "an agent session in" and the project.
 - Messages that Claude Code's own agents send each other have no documented form in the transcript, so AgentMind shows them as before.
 
 ## Stopping a turn

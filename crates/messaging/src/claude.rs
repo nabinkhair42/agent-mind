@@ -574,6 +574,12 @@ fn program() -> PathBuf {
     beside.ok().filter(|program| program.is_file()).unwrap_or("agentmind".into())
 }
 
+/// The same for an agent that starts it as its MCP server. None when it is not installed beside this program, because such a
+/// server needs a full path.
+pub(crate) fn server() -> Option<String> {
+    Some(program()).filter(|program| program.is_absolute())?.into_os_string().into_string().ok()
+}
+
 /// The same as an agent on this computer writes it, in sh and in PowerShell alike. Git Bash on Windows would take each
 /// `\` away. In quotes PowerShell needs an `&` before it.
 pub fn in_shell() -> String {

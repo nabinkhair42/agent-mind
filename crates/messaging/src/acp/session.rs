@@ -93,7 +93,10 @@ impl Session {
             Opens::Old(_) if can["loadSession"] == true => "session/load",
             Opens::Old(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
         };
-        let mut params = json!({"cwd": self.cwd, "mcpServers": []});
+        // So it finds other sessions as all agents do, and nothing in the person's settings changes.
+        let home = std::env::var("AGENTMIND_HOME").ok().map(|home| json!({"name": "AGENTMIND_HOME", "value": home}));
+        let ours = crate::claude::server().map(|program| json!({"name": "agentmind", "command": program, "args": ["mcp"], "env": Vec::from_iter(home)}));
+        let mut params = json!({"cwd": self.cwd, "mcpServers": Vec::from_iter(ours)});
         if let Some(from) = from {
             params["sessionId"] = from.into();
         }

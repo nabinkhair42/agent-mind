@@ -16,9 +16,10 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
   agentmind sessions [words]          find a session by its name or words from it (default: the newest)
-  agentmind read <session> [messages] what is known about a session now, and its last messages
+  agentmind read <session> [messages] what is known about a session now, and its last messages: free
   agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
-  agentmind tell <session> <text>     give a session work, which waits in its queue
+  agentmind tell <session> <text>     give a session work, which waits in its queue and gets a number
+  agentmind read tell:<number>        how far that work is, and what came of it
   agentmind mcp                       run as an MCP server for an agent
 
 The graph is stored in ~/.agentmind. Set AGENTMIND_HOME to change that.";

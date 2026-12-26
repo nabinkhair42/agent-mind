@@ -24,6 +24,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Its sub-agents | yes | yes | yes | yes | yes | yes¹⁰ | no¹⁰ | yes¹⁰ |
 | Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
 | How full its context window is, in percent | yes | yes | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ | yes⁵ |
+| Knows by itself how to find, read, ask and tell other sessions | with the add-on | yes¹¹ | with our MCP server¹¹ | with our MCP server¹¹ | yes¹¹ | yes¹¹ | yes¹¹ | yes¹¹ |
 | A copy of the session answers another agent | yes | yes | yes | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ | impossible⁶ |
 
 Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com), and AgentMind [runs it](adr/0022-agent-client-protocol.md) for the sessions that it starts and for closed ones. The "yes" of these four is about such sessions, and was tested with stand-ins only. No protocol joins a session that a person has open in the provider's own window. Which closed ones go on:
@@ -45,3 +46,4 @@ The notes in the table:
 - ⁸ VS Code makes the copy while the session is open there, and Antigravity's server only of a whole session. The other three have no public way: Copilot's `/fork` works only inside its terminal, and the servers of Cursor and Kiro name none. [More](agents.md#forking-a-session)
 - ⁹ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server.
 - ¹⁰ From what other programs say about the files of Cursor and Kiro, never tried with a real one. Cursor names no type of a sub-agent, and its files do not say what came back from a tool. Sub-agents of version 2 of Kiro are not known to be written down, and nothing is known about those of Antigravity.
+- ¹¹ AgentMind passes its MCP server along with the sessions that it runs itself, and changes no setting. A session in the provider's own window has it when its person set it up. In every other one the text behind a `#` says how. [More](agents.md#one-session-asks-another)

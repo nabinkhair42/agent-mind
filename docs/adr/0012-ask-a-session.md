@@ -2,7 +2,7 @@
 
 An agent asks another session with `agentmind ask <session> "<question>"`. AgentMind starts a copy of that session which can use no tool and is saved nowhere, puts the question to it and prints what it says. The session itself is neither interrupted nor changed, and gets no new message. When no copy can answer, the command prints what the knowledge graph has about the session, after one sentence that says why: it is out of credit until a time, it did not answer in time, its agent has no such copy, or its computer cannot be reached. The command still ends well then, because the agent has something to work with.
 
-It is a command because every agent can run one, and nobody sets up our MCP server for an agent. The text behind a session that a person names with `#` says how to call it.
+It is a command because every agent can run one, also in a session that does not have our MCP server. The text behind a session that a person names with `#` says how to call it.
 
 A session on another computer of the team answers in the same way. The question goes over the team's connection, the computer that has the session makes the copy there, and the answer comes back. Nothing of it is shared or enters the graph. There, at most two such copies run at a time.
 

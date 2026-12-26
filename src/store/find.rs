@@ -150,7 +150,7 @@ impl Store {
             Found::Newest(all) => ("The newest sessions.\n\n", all),
         };
         let most = if text.trim().is_empty() { MOST } else { FEW };
-        Ok(format!("{says}{}\nTo learn more from one, {}", self.list(found, most)?, how("<session>", program)))
+        Ok(format!("{says}{}\nFor all that is known about one, free: `{program} read <session>`. If that is not enough, {}", self.list(found, most)?, how("<session>", program)))
     }
 
     fn list(&self, mut found: Vec<One>, most: usize) -> Result<String> {

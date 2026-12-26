@@ -190,7 +190,8 @@ impl Store {
         };
         let states = self.states()?;
         let stand = self.stand(number, &row, states.as_ref())?;
-        self.note_end(&row, &stand)?;
+        // It says the same without the note, for an agent whose sandbox lets it only read.
+        let _ = self.note_end(&row, &stand);
         let node = format!("session:{}", row.session);
         let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
         let mut out = format!("session: {}\ntitle: {}\nstate: {}\n", line(&node, 120), line(&title, 120), stand.says());

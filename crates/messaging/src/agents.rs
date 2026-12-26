@@ -461,6 +461,13 @@ fn codex_thread(with: Option<(&str, &str)>, folder: &Path, text: &str, choice: &
                 command.args(["-c", &setting]);
             }
         }
+        // Only for this run: nothing in the person's settings changes. A string of JSON is one of TOML too.
+        if let Some(program) = claude::server() {
+            command.args(["-c", &format!("mcp_servers.agentmind.command={}", json!(program)), "-c", "mcp_servers.agentmind.args=[\"mcp\"]"]);
+            if let Ok(home) = std::env::var("AGENTMIND_HOME") {
+                command.args(["-c", &format!("mcp_servers.agentmind.env.AGENTMIND_HOME={}", json!(home))]);
+            }
+        }
         if let Some(("fork", session)) = with {
             command.args(["fork", session]);
         }
