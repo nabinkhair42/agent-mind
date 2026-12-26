@@ -3,7 +3,7 @@
 //! release <key file>                                      prints the public half of the key
 //! release <key file> <version> <address> <package>...     prints the list, for packages that will be below that address
 
-use agentmind_desktop::update::{list, public};
+use agentmind_desktop::update::{Built, list, public};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // AgentMind-0.2.0-macos-aarch64.tar.gz is for "macos-aarch64".
         let name = std::path::Path::new(file).file_name().and_then(|name| name.to_str()).ok_or("a package has no name")?;
         let system = name.strip_prefix(&format!("AgentMind-{version}-")).and_then(|rest| rest.strip_suffix(".tar.gz"));
-        packages.push((system.ok_or(format!("{name} is no package of {version}"))?.to_string(), format!("{address}/{name}"), std::fs::read(file)?));
+        let system = system.ok_or(format!("{name} is no package of {version}"))?;
+        packages.push(Built { name: system.to_string(), url: format!("{address}/{name}"), bytes: std::fs::read(file)? });
     }
     print!("{}", list(&key, version, &packages));
     Ok(())

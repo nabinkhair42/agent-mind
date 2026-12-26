@@ -3,7 +3,7 @@
 use super::{Composer, Did};
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, from_computer};
-use agentmind_desktop::drafts::{Edit, Sessions, whole};
+use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::{queue, words};
 use gpui_kit::*;
 use gpui_kit::component::WindowExt as _;
@@ -11,6 +11,15 @@ use std::time::Duration;
 
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
+
+/// A text that is in the queue.
+struct Queued {
+    id: i64,
+    /// With what the agent gets about its sessions.
+    whole: String,
+    /// Why it could not go at once.
+    late: Option<String>,
+}
 
 impl Composer {
     /// The follow-up whose text is in the box.
@@ -117,7 +126,7 @@ impl Composer {
         let shared = self.shared.clone();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Some((text, named, at_once, choice)) = shared.drafts().next(&id) else { return };
+                let Some(Next { text, named, now: at_once, choice }) = shared.drafts().next(&id) else { return };
                 let (backend, to) = (shared.backend.clone(), id.clone());
                 let answer = cx
                     .background_spawn(async move {
@@ -125,16 +134,16 @@ impl Composer {
                         let queued = backend.send(&to, &whole, &choice)?;
                         // It is safe in the queue now. What cannot go at once waits like any other.
                         let late = if at_once { backend.send_now(&to, queued).err() } else { None };
-                        Ok::<_, String>((queued, whole, late))
+                        Ok::<_, String>(Queued { id: queued, whole, late })
                     })
                     .await;
                 let refused = answer.is_err();
                 {
                     let mut drafts = shared.drafts();
                     match answer {
-                        Ok((queued, whole, late)) => {
-                            drafts.queued(&id, queued, &whole);
-                            if let Some(why) = late {
+                        Ok(queued) => {
+                            drafts.queued(&id, queued.id, &queued.whole);
+                            if let Some(why) = queued.late {
                                 drafts.trouble(&id, format!("It waits, because it could not be sent now. {}", words::plainly(&why)));
                             }
                         }
@@ -155,7 +164,7 @@ impl Composer {
     }
 
     /// Saves the new words of a waiting follow-up. The box goes back to the draft at once, and when they are refused, to them.
-    fn reword(&mut self, id: String, edit: Edit, named: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+    fn reword(&mut self, id: String, edit: Edit, named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
         self.shared.drafts().edits.remove(&id);
         self.hold(cx);
         self.fill(window, cx);

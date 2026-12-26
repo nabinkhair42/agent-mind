@@ -129,7 +129,7 @@ fn read(file: &mut File, diff: Result<Diff, String>) {
     file.about = about.map(Into::into);
     file.cut = diff.cut;
     file.groups = words::groups(&text);
-    file.last = words::lines(&text).map(|(mark, _, old, new)| if mark == "-" { old } else if mark == "+" { new } else { old.max(new) }).max().unwrap_or(0);
+    file.last = words::lines(&text).map(|line| if line.mark == "-" { line.old } else if line.mark == "+" { line.new } else { line.old.max(line.new) }).max().unwrap_or(0);
     file.changed = words::changed(&text);
     file.covers = covers;
     file.text = text;

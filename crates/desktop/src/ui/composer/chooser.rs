@@ -14,7 +14,7 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 use super::looks;
 use crate::ui::Shared;
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
-use agentmind_desktop::drafts::{Drafts, Handed, Named, Sessions};
+use agentmind_desktop::drafts::{Drafts, Handed, Mentioned, Named};
 use agentmind_desktop::graph::{Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
@@ -265,14 +265,14 @@ impl Chooser {
     }
 
     /// The sessions that the text names now, each once.
-    pub fn named(&self, cx: &App) -> Sessions {
-        let (mut found, drafts) = (Sessions::new(), self.shared.drafts());
+    pub fn named(&self, cx: &App) -> Vec<Mentioned> {
+        let (mut found, drafts) = (Vec::<Mentioned>::new(), self.shared.drafts());
         for token in self.text.read(cx).tokens() {
             let name = token.token().id();
             if let Some(Named::Session { id, about }) = drafts.named.get(name.as_ref())
-                && !found.iter().any(|(_, known, _)| known == id)
+                && !found.iter().any(|known| known.id == *id)
             {
-                found.push((name.to_string(), id.clone(), self.told(&drafts, id, about)));
+                found.push(Mentioned { name: name.to_string(), id: id.clone(), about: self.told(&drafts, id, about) });
             }
         }
         found

@@ -206,7 +206,7 @@ impl Changes {
                 this.branches = branches.ok().flatten();
                 cx.notify();
             });
-            for (ix, (compare, ..)) in words::scopes().into_iter().enumerate().filter(|(_, (compare, ..))| *compare != now) {
+            for (ix, words::Scope { compare, .. }) in words::scopes().into_iter().enumerate().filter(|(_, scope)| scope.compare != now) {
                 let (backend, session) = (backend.clone(), session.clone());
                 let read = cx.background_spawn(async move { backend.changed_files(&session, &compare).map(|files| files.len()) }).await;
                 let _ = this.update(cx, |this, cx| {

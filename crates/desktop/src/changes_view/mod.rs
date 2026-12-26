@@ -12,7 +12,7 @@ pub use drawn::{folder, leave_files, note, strip};
 use drawn::counts;
 use files::Files;
 use read::{File, Shown};
-pub use words::lines;
+pub use words::{Line, lines};
 
 use crate::theme;
 use crate::ui::parts;
@@ -282,7 +282,7 @@ impl Changes {
     }
 
     fn reads(&self, ix: usize) -> Reads {
-        if self.compare != words::scopes()[ix].0 || self.outdated {
+        if self.compare != words::scopes()[ix].compare || self.outdated {
             return self.counts[ix].clone();
         }
         self.shown.as_ref().map(|shown| shown.as_ref().map(|shown| shown.files.len()).map_err(Clone::clone))

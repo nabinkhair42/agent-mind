@@ -24,7 +24,7 @@ use std::rc::Rc;
 impl Changes {
     /// Chooses what is compared. It says of each choice what it holds, how much that is, or why it is not possible.
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let now = words::scopes().into_iter().find(|(compare, ..)| *compare == self.compare).map_or("Changes", |(_, title, _)| title);
+        let now = words::scopes().into_iter().find(|scope| scope.compare == self.compare).map_or("Changes", |scope| scope.title);
         let name = h_flex().gap(px(6.)).text_size(theme::BODY).child(now).child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).text_color(cx.theme().muted_foreground));
         // It never reaches past the panel, in which it starts where the button does.
         let most = (self.width - theme::PANEL_SIDE * 2.).max(theme::MENU_LEAST);
@@ -264,7 +264,7 @@ impl Changes {
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
             Some(Ok(shown)) if shown.files.is_empty() => {
-                let (title, words) = words::no_files(&self.compare, !self.edited.is_empty(), self.committed);
+                let (title, words) = words::no_files(&self.compare, words::Did { edited: !self.edited.is_empty(), committed: self.committed });
                 Some(note(Some(title), words, cx).children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE))).into_any_element())
             }
             Some(Ok(_)) => None,

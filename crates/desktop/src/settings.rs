@@ -232,13 +232,13 @@ pub fn absent(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> bo
     *state == AgentState::NotFound && sessions_here(agent, sessions).next().is_none()
 }
 
-/// Whether an agent is on this computer and follow-ups reach it.
 /// A program on Windows keeps the PATH that it was opened with.
 fn install(name: &str) -> String {
     let again = if cfg!(windows) { ", and open AgentMind again" } else { "" };
     format!("Install {name}{again}. It is ready when this command works in a terminal.")
 }
 
+/// Whether an agent is on this computer and follow-ups reach it.
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
     let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
@@ -282,13 +282,12 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
             match agent {
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
-                    let (needs, how, command) = match loads_alone(version) {
-                        true => ("Add-on not started", "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
-                        false => ("Restart needed", "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
+                    let restart = match loads_alone(version) {
+                        true => step("Add-on not started", &line, "Sessions that were already open start the add-on by themselves within seconds. Restart one that does not.", None),
+                        false => step("Restart needed", &line, "Type this in each session that was open before the add-on was there, or restart the session.", Some("/reload-plugins")),
                     };
-                    Standing { add_on: Some(AddOn::Remove), ..step(needs, &line, how, command) }
+                    Standing { add_on: Some(AddOn::Remove), ..restart }
                 }
-                _ if all == can => Standing { line, ..Standing::default() },
                 _ => Standing { line, ..Standing::default() },
             }
         }

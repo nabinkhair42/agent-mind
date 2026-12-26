@@ -1,7 +1,7 @@
 //! The small parts of the panel.
 
 use super::read::{Body, File};
-use super::words::Row;
+use super::words::{Row, Scope};
 use super::{Changes, LeaveFiles, words};
 use crate::theme;
 use crate::ui::popup::Item;
@@ -29,14 +29,16 @@ pub(super) fn number(at: &DiffLinePosition) -> (bool, usize) {
 /// What can be compared. Each says what it holds and how many files that is, or why it is not possible.
 pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> {
     let changes = this.read(cx);
-    let row = |(ix, (compare, title, meaning)): (usize, (Compare, &'static str, &'static str))| {
-        let meaning = match &changes.branches {
+    let row = |(ix, Scope { compare, title, about })| {
+        let about = match &changes.branches {
             Some((_, base)) if compare == Compare::Branch => format!("Since {base}").into(),
-            _ => SharedString::from(meaning),
+            _ => SharedString::from(about),
         };
-        let (about, count, off) = match changes.reads(ix) {
-            Some(Err(why)) => (why, None, true),
-            reads => (meaning, reads.and_then(Result::ok), false),
+        let reads = changes.reads(ix);
+        let off = matches!(reads, Some(Err(_)));
+        let (about, count) = match reads {
+            Some(Err(why)) => (why, None),
+            reads => (about, reads.and_then(Result::ok)),
         };
         let (this, now) = (this.clone(), changes.compare == compare);
         let take = move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.choose(compare.clone(), window, cx));
