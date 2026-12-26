@@ -1,21 +1,25 @@
 //! The parts that every page shares: buttons, the sign of a state, toasts, and the shapes of what still loads. Their
 //! sizes and states are those of Tallwatch, on top of the kit's controls. What each color means stands in docs/design.md.
 
-use super::secret;
+use super::{Back, icons, secret};
 use crate::theme;
 use agentmind_desktop::app::Tokens;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -43,7 +47,105 @@ pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button
 /// Only an icon. Its name is the tooltip, and what a screen reader says.
 pub fn icon(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
     let name = name.into();
-    Button::new(id).ghost().size(theme::BUTTON).rounded(theme::RADIUS).icon(icon.into().with_size(theme::ICON)).accessibility_label(name.clone()).tooltip(name)
+    untold(id, icon, name.clone()).tooltip(name)
+}
+
+/// The same without the tooltip, for `keyed`.
+pub fn untold(id: impl Into<ElementId>, icon: impl Into<Icon>, name: impl Into<SharedString>) -> Button {
+    Button::new(id).ghost().size(theme::BUTTON).rounded(theme::RADIUS).icon(icon.into().with_size(theme::ICON)).accessibility_label(name)
+}
+
+/// One key of a shortcut, after Tallwatch's `kbd`.
+pub fn cap(face: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    let cap = h_flex().flex_none().h(theme::KEY).min_w(theme::KEY).px(theme::TIGHT).justify_center().rounded(theme::SMALL_RADIUS);
+    let cap = cap.border_1().border_color(theme.sidebar_accent).bg(theme.popover).font_weight(FontWeight::MEDIUM).text_size(theme::SMALL).line_height(px(16.));
+    cap.text_color(theme.muted_foreground).when(!theme.is_dark(), |d| d.shadow_xs()).child(face)
+}
+
+/// What stands on each key of a shortcut: signs on a Mac, words on Windows and Linux.
+fn faces(keys: &Keystroke) -> Vec<String> {
+    let held = &keys.modifiers;
+    let held = [(held.control, "ctrl"), (held.alt, "alt"), (held.shift, "shift"), (held.platform, "cmd")];
+    let all = held.into_iter().filter(|(held, _)| *held).map(|(_, name)| name).chain([keys.key.as_str()]);
+    all.map(|key| if key == "escape" { "Esc".into() } else { Kbd::format(&Keystroke { key: key.into(), ..Keystroke::default() }) }).collect()
+}
+
+/// A shortcut, with a cap for each key.
+pub fn caps(keys: &Keystroke, cx: &App) -> Div {
+    let face = |face: String| match face.as_str() {
+        "⏎" => cap(Icon::new(assets::IconName::CornerDownLeft).with_size(theme::MARK), cx),
+        "↑" => cap(Icon::new(IconName::ArrowUp).with_size(theme::MARK), cx),
+        "↓" => cap(Icon::new(IconName::ArrowDown).with_size(theme::MARK), cx),
+        _ => cap(face, cx),
+    };
+    h_flex().flex_none().gap(px(2.)).children(faces(keys).into_iter().map(face))
+}
+
+/// The keys that do this. Of several the last one counts.
+pub fn keys(action: &dyn Action, cx: &App) -> Option<Keystroke> {
+    let bindings = cx.key_bindings();
+    let bindings = bindings.borrow();
+    let key = bindings.bindings_for_action(action).last()?.keystrokes().first()?;
+    Some(Keystroke { modifiers: *key.modifiers(), key: key.key().into(), key_char: None })
+}
+
+/// A button without a tooltip of its own, and one that also shows the keys that do the same.
+pub fn keyed(button: impl IntoElement, words: impl Into<SharedString>, action: &dyn Action, cx: &App) -> Stateful<Div> {
+    let (words, keys) = (words.into(), keys(action, cx));
+    above(div().id(words.clone()).flex_none().child(button), move || {
+        let (words, keys) = (words.clone(), keys.clone());
+        Tooltip::element(move |_, cx| h_flex().gap(theme::CLOSE).child(div().min_w_0().child(words.clone())).children(keys.as_ref().map(|keys| caps(keys, cx)))).max_w(theme::DIALOG_WIDTH).pr(theme::TIGHT)
+    })
+}
+
+/// A tooltip right above a part, in the middle: at the pointer it would lie over the text. In the top row it stands below.
+pub fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let now = place.clone();
+    part.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
+        let (tip, part) = (tip().m(px(0.)).build(window, cx), place.get());
+        cx.new(|_| Outside { tip, part }).into()
+    })
+}
+
+struct Outside {
+    tip: AnyView,
+    part: Bounds<Pixels>,
+}
+
+impl Render for Outside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let below = self.part.top() < theme::HEADER;
+        let at = if below { self.part.bottom_center() + point(px(0.), theme::TIGHT) } else { self.part.top_center() - point(px(0.), theme::TIGHT) };
+        let place = anchored().anchor(if below { Anchor::TopCenter } else { Anchor::BottomCenter }).position(at);
+        div().child(place.snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
+    }
+}
+
+/// The one row above something that was opened from a list: the way back, what it is, and what stands at its end. Only the
+/// title gives way. `about` says more in its tooltip, and `within` stands beside it while there is room.
+pub fn opened(back: Option<(&'static str, Button)>, title: &str, about: String, within: Option<Div>, end: impl IntoElement, cx: &App) -> Div {
+    let whole = SharedString::from(title.to_string());
+    let back = back.map(|(words, button)| keyed(button.size(theme::SMALL_BUTTON), words, &Back, cx));
+    let lone = back.is_none();
+    let name = div().min_w_0().font_weight(FontWeight::MEDIUM).child(secret::line("opened", title.lines().next().unwrap_or_default(), cx));
+    let name = h_flex().id("opened-title").role(Role::Heading).aria_label(whole.clone()).flex_1().min_w_0().gap(theme::CLOSE).child(name).children(within);
+    let name = name.tooltip(move |window, cx| {
+        let (whole, about) = (whole.clone(), about.clone());
+        let tip = Tooltip::element(move |_, cx| {
+            let about = (!about.is_empty()).then(|| div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(about.clone()));
+            v_flex().py(px(2.)).gap(px(2.)).child(whole.clone()).children(about)
+        });
+        tip.max_w(theme::DIALOG_WIDTH).build(window, cx)
+    });
+    let row = h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(if lone { theme::PANEL_SIDE } else { theme::ROW_SIDE }).pr(theme::NEAR).gap(theme::TIGHT).text_size(theme::BODY);
+    row.border_b_1().border_color(cx.theme().border).children(back).child(name).child(div().flex_none().pl(theme::CLOSE).child(end))
+}
+
+/// The arrow of `opened`.
+pub fn back(words: &'static str, back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Option<(&'static str, Button)> {
+    Some((words, untold("back", IconName::ChevronLeft, words).on_click(back)))
 }
 
 /// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not move.
@@ -82,7 +184,7 @@ pub fn spinner(size: Pixels, color: Hsla) -> Spinner {
 pub enum Tone {
     /// It waits for this person, or there is something new for them. Blue.
     You,
-    /// It goes on by itself. Grey, and it turns.
+    /// It goes on by itself. Grey, and a light moves in it.
     Busy,
     /// It worked, or it can be reached. Green.
     Good,
@@ -115,11 +217,11 @@ impl Tone {
     }
 }
 
-/// The sign of a state: a dot, or a turning ring. Its word stands beside it or in a tooltip.
+/// The sign of a state: a dot, or the mark of an agent that works. Its word stands beside it or in a tooltip.
 pub fn sign(tone: Tone, cx: &App) -> AnyElement {
     let color = tone.color(cx.theme());
     match tone {
-        Tone::Busy => div().flex_none().child(spinner(theme::MARK, color)).into_any_element(),
+        Tone::Busy => icons::works(theme::SMALL_ICON, color).into_any_element(),
         _ => div().flex_none().size(theme::DOT).rounded_full().bg(color).into_any_element(),
     }
 }
@@ -376,6 +478,16 @@ mod tests {
             gpui_kit::base::Root::new(page, window, cx)
         });
         cx
+    }
+
+    #[test]
+    fn each_key_of_a_shortcut_has_a_cap() {
+        let mac = cfg!(target_os = "macos");
+        let of = |keys| faces(&Keystroke::parse(keys).unwrap());
+        assert_eq!(of(if mac { "cmd-shift-b" } else { "ctrl-shift-b" }), if mac { ["⇧", "⌘", "B"] } else { ["Ctrl", "Shift", "B"] });
+        assert_eq!(of(if mac { "cmd-," } else { "ctrl-," }), if mac { ["⌘", ","] } else { ["Ctrl", ","] });
+        assert_eq!(of("alt-pageup"), [if mac { "⌥" } else { "Alt" }, "Page Up"]);
+        assert_eq!(of("escape"), ["Esc"]);
     }
 
     #[gpui_kit::test]

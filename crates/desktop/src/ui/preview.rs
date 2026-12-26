@@ -42,7 +42,7 @@ pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Di
     };
     v_flex()
         .w(theme::CARD)
-        .max_w(window.viewport_size().width - theme::SIDEBAR - theme::TIGHT - theme::CLOSE)
+        .max_w(window.viewport_size().width - shared.sidebar() - theme::TIGHT - theme::CLOSE)
         .rounded(theme::CARD_RADIUS)
         .border_1()
         .border_color(theme.foreground.opacity(0.08))

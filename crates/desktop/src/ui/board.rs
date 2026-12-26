@@ -548,7 +548,7 @@ impl Render for Board {
 }
 
 fn page_width(shared: &Shared, window: &Window) -> Pixels {
-    window.viewport_size().width - if folded(shared, window) { px(0.) } else { theme::SIDEBAR }
+    window.viewport_size().width - if folded(shared, window) { px(0.) } else { shared.sidebar() }
 }
 
 /// The least width of a column on a page this wide. Where they do not all fit, a piece of the next one always shows.

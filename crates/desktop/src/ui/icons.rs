@@ -4,10 +4,9 @@ use crate::theme;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::words;
 use gpui_kit::assets::Assets;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable as _, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip};
 use gpui_kit::*;
 use std::borrow::Cow;
-use std::f32::consts::PI;
 use std::time::Duration;
 
 #[derive(rust_embed::RustEmbed)]
@@ -15,6 +14,7 @@ use std::time::Duration;
 #[include = "agents/*.svg"]
 #[include = "agentmind.svg"]
 #[include = "stop.svg"]
+#[include = "works/*.svg"]
 struct Marks;
 
 // Icons of the kit's own set that it does not put into a program by itself.
@@ -22,6 +22,9 @@ gpui_kit::assets::icon_assets!(More, [
     Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, Brain, ChartColumn, CircleArrowDown, CircleDashed, CircleDot, Code, Columns2, Cpu, CornerDownLeft, CornerDownRight, Download, Eye, File, FileDiff, FileBraces, FileCode, FileText, FolderDown, FolderGit2, Forward, Gauge, GitBranch, GripVertical, Hand, Infinity, Keyboard, ListChecks, MessageSquare, FoldVertical, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Image, Laptop, ListEnd, ListTree, LogIn, Monitor, Paperclip, Pencil, Pin, PinOff, Plug, ScrollText, ShieldCheck, ShieldOff, Split, SquareArrowRight, SquareDot, SquareKanban,
     SquareMinus, SquarePlus, SquareSlash, TextWrap, Trash, UnfoldVertical, Unplug, Wrench,
 ]);
+
+/// How strong the part of a sign is that has no light.
+const DIM: f32 = 0.25;
 
 pub struct Icons;
 
@@ -43,20 +46,23 @@ pub fn agentmind() -> Icon {
     Icon::empty().path("agentmind.svg")
 }
 
-/// Turns while something runs. The graphics card moves the picture that is there, so nothing is drawn again. It stands
-/// still for somebody who wants less motion, and in a window that nobody sees.
-pub fn runs(cx: &App) -> impl IntoElement + use<> {
-    let turns = TimedTransformation::rotation(Duration::from_millis(1200), Transformation::default());
-    svg().path(IconName::LoaderCircle.path()).size(theme::SMALL_ICON).flex_none().text_color(cx.theme().foreground).with_timed_transformation(turns)
+/// From one strength to another and back. Only the picture that is there gets another strength, so no view is drawn again,
+/// and few frames are enough. It stands at `from` for somebody who wants less motion, and in a window that nobody sees.
+fn fades(from: f32, to: f32) -> TimedTransformation {
+    let of = Transformation::alpha;
+    TimedTransformation::new(Duration::from_millis(1800)).from(of(from)).to(of(to)).with_easing(Easing::EaseInOut).alternate().with_max_fps(20.)
 }
 
-/// The sign of an agent that works: the mark of AgentMind, which makes half a turn, rests and goes on. It looks the same after
-/// each. `moves` is false while it waits. See `runs` for what the motion costs.
-pub fn works(moves: bool, cx: &App) -> impl IntoElement + use<> {
-    let turn = |by: f32| Transformation::rotate(radians(by));
-    let turns = TimedTransformation::new(Duration::from_millis(1800)).from(turn(0.)).to(turn(PI)).with_easing(Easing::EaseInOut);
-    let mark = svg().path("agentmind.svg").size(theme::SMALL_ICON).flex_none();
-    if moves { mark.text_color(cx.theme().link).with_timed_transformation(turns) } else { mark.text_color(cx.theme().muted_foreground) }
+/// The sign of one step that runs: a dot that fades and comes back.
+pub fn runs(cx: &App) -> impl IntoElement + use<> {
+    svg().path("works/step.svg").size(theme::SMALL_ICON).flex_none().text_color(cx.theme().foreground).with_timed_transformation(fades(1., DIM))
+}
+
+/// The sign of an agent that works: the mark of AgentMind, in which a light goes from one tile to the other and back.
+pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
+    let part = |name: &'static str| svg().path(name).absolute().inset_0().size(size).text_color(color);
+    let tiles = [("works/first.svg", 1., DIM), ("works/second.svg", DIM, 1.)].map(|(name, from, to)| part(name).with_timed_transformation(fades(from, to)));
+    div().relative().flex_none().size(size).children(tiles).child(part("works/dot.svg"))
 }
 
 /// This computer, or another one.

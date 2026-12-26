@@ -66,7 +66,10 @@ pub const HEADER: Pixels = px(52.);
 pub const PAGE: Pixels = px(20.);
 /// What the Mac's window buttons take from the left edge of the window. The sidebar's button stands after them.
 pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
+/// The sidebar as it comes, with the line at its side, and how narrow and how wide a person can make it. On Windows its top row
+/// also has the menu.
 pub const SIDEBAR: Pixels = px(257.);
+pub const SIDEBAR_WIDTHS: [Pixels; 2] = [px(if cfg!(windows) { 248. } else { 224. }), px(420.)];
 pub const TOGGLE: Pixels = px(32.);
 /// From this width up the sidebar stands beside the page. Below it, it lies over the page.
 pub const ROOMY: Pixels = px(1000.);
@@ -172,7 +175,8 @@ pub const LINK_CARD: Pixels = px(124.);
 pub const LINK_STATE: Pixels = px(24.);
 /// The icon of a site on the card of a link.
 pub const SITE_ICON: Pixels = px(16.);
-/// In the light and the dark look.
+/// In the light and the dark look, like the amber of a context window that fills up.
+const AMBER: [u32; 2] = [0xb26a00, 0xe0a030];
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// The most height of a picture in a conversation.
 pub const PICTURE: Pixels = px(360.);
@@ -226,10 +230,11 @@ pub const INVITE: Pixels = px(124.);
 pub const JOIN: Pixels = px(92.);
 /// The two computers that are drawn while there is no team.
 pub const DRAWING: Pixels = px(28.);
-/// The tabs above the changes.
+/// The tabs above the changes, and how wide the soft edge is where more of them are.
 pub const TAB: Pixels = px(30.);
-/// About how wide one is with its name and a number.
-pub const NAMED_TAB: Pixels = px(104.);
+pub const TAB_FADE: Pixels = px(24.);
+/// How far from the edge of a panel the pointer takes hold of it, as in the kit.
+pub const EDGE: Pixels = px(4.);
 pub const SEND: Pixels = px(28.);
 /// A menu in the composer or on its tray, and how wide it opens.
 pub const CHIP: Pixels = px(28.);
@@ -251,10 +256,13 @@ pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
 /// From this width up a session's state stands in words beside its title.
 pub const WITH_STATE: Pixels = px(400.);
+/// The same for an agent that is open in the side panel.
+pub const WITH_AGENT_STATE: Pixels = px(440.);
 /// The ring in the prompt box that shows how full the context window is.
 pub const RING: Pixels = px(18.);
-/// From this percentage on, a context window that is almost full stands out.
-pub const ALMOST_FULL: i64 = 90;
+/// From these percentages on, a context window that fills up stands out, and one that is almost full.
+const FILLS_UP: i64 = 70;
+const ALMOST_FULL: i64 = 90;
 /// The page about what stands in it: the map of its parts, the least width of one with its name, and the bars.
 pub const PARTS_MAP: Pixels = px(96.);
 pub const NAMED_TILE: Pixels = px(72.);
@@ -282,9 +290,7 @@ pub const CHANGED_EDGE: Pixels = px(3.);
 /// From this width up the names of the compared branches stand beside the menu.
 pub const WITH_BRANCHES: Pixels = px(460.);
 pub const BRANCHES: Pixels = px(240.);
-/// A commit in the list: what it says, and below it which one it is and when it was made.
-pub const COMMIT_ROW: Pixels = px(48.);
-/// An agent in the list, and how far the agents it started stand to the right of it.
+/// A commit or an agent in a list, and how far the agents it started stand to the right of it.
 pub const AGENT_ROW: Pixels = px(32.);
 pub const AGENT_INDENT: Pixels = px(24.);
 /// From this width up a row also says what kind of agent it is, and its commits.
@@ -501,6 +507,15 @@ pub fn merged(theme: &Theme) -> Hsla {
     gpui_kit::rgb(if theme.is_dark() { MERGED[1] } else { MERGED[0] }).into()
 }
 
+/// A context window that is so many percent full.
+pub fn fullness(full: i64, theme: &Theme) -> Hsla {
+    match full {
+        ALMOST_FULL.. => danger(theme),
+        FILLS_UP.. => gpui_kit::rgb(AMBER[theme.is_dark() as usize]).into(),
+        _ => theme.link,
+    }
+}
+
 /// Input, cache read, cache write and output, for the bar on the page Usage.
 pub fn kinds(theme: &Theme) -> [Hsla; 4] {
     KIND_GREYS[theme.is_dark() as usize].map(|grey| gpui_kit::rgb(grey).into())
@@ -687,6 +702,8 @@ mod tests {
                 let found = contrast(parse(text), over(parse(state), parse(below)));
                 assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");
             }
+            let amber = parse(&format!("#{:06x}", AMBER[(look == "dark") as usize]));
+            assert!([c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.), "{look}: the amber ring");
             // The parts of the bar by type, against the page and against each other.
             let greys = KIND_GREYS[(look == "dark") as usize].map(|grey| parse(&format!("#{grey:06x}")));
             for (ix, grey) in greys.iter().enumerate() {

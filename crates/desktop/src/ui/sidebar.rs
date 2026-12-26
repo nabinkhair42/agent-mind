@@ -7,7 +7,7 @@ use super::parts::{self, Tone, sign};
 use super::popup::{Item, Opens, Row};
 use super::preview::{card, here};
 use super::updates::{self, State};
-use super::{Down, Left, Open, OpenSettings, Right, Shared, Up, icons, in_bar, in_menu, secret, toggle_at};
+use super::{Down, Left, NewTask, Open, OpenSettings, Right, Search, Shared, Up, icons, in_bar, in_menu, secret, toggle_at};
 use crate::theme;
 use agentmind_desktop::board::{Column, difference};
 use agentmind_desktop::graph::Session;
@@ -28,8 +28,8 @@ use std::time::Duration;
 
 /// The space inside a row at its sides, and what it leaves for the icon and the text.
 const PAD: Pixels = px(7.);
-/// SIDEBAR without the line at its side, twice CLOSE around the row, the row's own ring and twice PAD.
-const ROW: Pixels = px(224.);
+/// What stands beside the content of a row: the line of the sidebar, twice CLOSE around the row, its own ring and twice PAD.
+const BESIDE: Pixels = px(33.);
 /// How long the pointer rests on a session before its card comes, and how long the card stays on the way to another row.
 const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_millis(120);
@@ -68,7 +68,8 @@ pub struct Sidebar {
     /// Which of the buttons in that row they are on.
     button: Option<What>,
     menus: Menus,
-    /// The session below the pointer, or the project as `project_pin` names it.
+    /// The session below the pointer, or the project as `project_pin` names it. Its row is lit and has the buttons, and no
+    /// other one, so between two rows none is without them for a moment.
     hovered: Option<String>,
     /// The session whose card is open.
     card: Option<String>,
@@ -274,12 +275,33 @@ impl Sidebar {
         cx.emit(Asked { id, what, at: None });
     }
 
+    /// Lit while the pointer is over the row or the space below it, so on the way to the next row its buttons do not go away
+    /// and come back. A key takes the light to its own row.
+    fn over(&self, key: &str, window: &Window) -> bool {
+        self.hovered.as_deref() == Some(key) && !window.last_input_was_keyboard()
+    }
+
+    /// The row of a session, which also opens its card, or of a project.
+    fn follow(&self, row: Div, key: String, card: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        row.id(ElementId::Name(format!("over:{key}").into())).on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+            if *hovered {
+                this.hovered = Some(key.clone());
+            } else if this.hovered.as_ref() == Some(&key) {
+                this.hovered = None;
+            } else {
+                return;
+            }
+            this.rest(hovered.then(|| key.clone()).filter(|_| card), window, cx);
+            cx.notify();
+        }))
+    }
+
     fn lit(&self, go: &Go, window: &Window) -> bool {
         self.cursor == *go && self.focus.is_focused(window) && window.last_input_was_keyboard()
     }
 
-    /// What every row shares: that it can be clicked, reached with the arrow keys, and be the page on screen.
-    fn button(&self, id: impl Into<ElementId>, go: Go, label: String, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// What every row shares, and `over` for one that has buttons: that it can be clicked, reached with the arrow keys, and be the page on screen.
+    fn button(&self, id: impl Into<ElementId>, go: Go, label: String, over: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let here = self.page == go;
         let focused = self.lit(&go, window) && self.button.is_none();
@@ -299,22 +321,22 @@ impl Sidebar {
             .cursor_pointer()
             .map(|d| match here {
                 true => d.bg(theme.sidebar_accent).text_color(theme.foreground),
-                false => d.hover(|d| d.bg(theme.list_hover)),
+                false => d.when(over, |d| d.bg(theme.list_hover)).hover(|d| d.bg(theme.list_hover)),
             })
             .when(focused, |d| d.border_color(theme.ring))
             .on_click(cx.listener(move |this, _, _, cx| this.press(go.clone(), cx)))
     }
 
     /// New task, Search and Board, or the pages of Settings.
-    fn action(&self, go: Go, name: &'static str, key: &'static str, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn action(&self, go: Go, name: &'static str, key: Option<&dyn Action>, icon: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let here = self.page == go;
         // The shortcut shows under the pointer, and on the row the arrow keys are on.
         let shown = self.lit(&go, window);
-        let row = self.button(name, go, name.to_string(), window, cx);
+        let row = self.button(name, go, name.to_string(), false, window, cx);
         let theme = cx.theme();
         let icon = icon.with_size(theme::ICON).flex_none().text_color(if here { theme.foreground } else { theme::label(theme) });
-        let key = (!key.is_empty()).then(|| {
-            let key = div().flex_none().text_size(theme::SMALL).text_color(theme::label(theme)).child(shortcut(key));
+        let key = key.and_then(|key| parts::keys(key, cx)).map(|key| {
+            let key = parts::caps(&key, cx);
             key.when(!shown, |d| d.invisible().group_hover(name, |d| d.visible()))
         });
         row.group(name)
@@ -340,31 +362,20 @@ impl Sidebar {
                 let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
                 let key = project_pin(name);
                 let pinned = self.shared.kept().pinned.contains(&key);
-                let lit = self.lit(&go, window);
-                let mark = if lit || self.hovered.as_ref() == Some(&key) {
-                    Some((self.buttons(&key, &[What::Pin], lit, cx), BUTTON))
-                } else {
-                    let pin = || Icon::new(assets::IconName::Pin).with_size(theme::SMALL_ICON).text_color(theme::label(cx.theme())).into_any_element();
-                    pinned.then(|| (pin(), theme::SMALL_ICON))
-                };
-                let room = ROW - theme::ICON - theme::CLOSE - mark.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
+                let (lit, over) = (self.lit(&go, window), self.over(&key, window));
+                // A pin at rest would look like the button of the row below the pointer.
+                let pin = (lit || over).then(|| self.buttons(&key, &[What::Pin], lit, cx));
+                let room = self.shared.sidebar() - BESIDE - theme::ICON - theme::CLOSE - if pin.is_some() { theme::CLOSE + BUTTON } else { px(0.) };
                 let label = format!("{short}, {}{open} open", if pinned { "pinned, " } else { "" });
-                let button = self.button(ElementId::Name(key.clone().into()), go, label, window, cx).on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        this.hovered = Some(key.clone());
-                    } else if this.hovered.as_ref() == Some(&key) {
-                        this.hovered = None;
-                    }
-                    cx.notify();
-                }));
+                let button = self.button(ElementId::Name(key.clone().into()), go, label, over, window, cx);
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
-                row.pt(theme::CLOSE)
+                self.follow(row.pt(theme::CLOSE), key, false, cx)
                     .child(
                         button
                             .child(Icon::new(icon).with_size(theme::ICON).flex_none().text_color(theme::label(cx.theme())))
                             .child(div().flex_1().min_w_0().child(title))
-                            .children(mark.map(|(mark, wide)| div().flex_none().w(wide).flex().justify_center().child(mark)))
-                            .when(cut, |d| in_full(d, short.into()))
+                            .children(pin.map(|pin| div().flex_none().child(pin)))
+                            .when(cut, |d| in_full(d, short.into(), self.shared.sidebar()))
                             .test_support(),
                     )
                     .into_any_element()
@@ -372,13 +383,13 @@ impl Sidebar {
             Line::More { count, open } => {
                 let text = if *open { "Show fewer projects".into() } else { words::count(*count, "more project") };
                 let icon = if *open { IconName::ChevronUp } else { IconName::ChevronDown };
-                let button = self.button("more-projects", Go::More, text.clone(), window, cx).aria_expanded(*open).text_color(theme::label(cx.theme()));
+                let button = self.button("more-projects", Go::More, text.clone(), false, window, cx).aria_expanded(*open).text_color(theme::label(cx.theme()));
                 row.pt(theme::CLOSE).child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support()).into_any_element()
             }
             Line::Rest { project, open } => {
                 let text = if *open { "Show less" } else { "Show more" };
                 let (id, label) = (ElementId::Name(format!("rest:{project}").into()), format!("{text} of {}", words::project(project)));
-                let button = self.button(id, Go::Rest(project.clone()), label, window, cx).aria_expanded(*open).pl(theme::INDENT).text_color(theme::label(cx.theme()));
+                let button = self.button(id, Go::Rest(project.clone()), label, false, window, cx).aria_expanded(*open).pl(theme::INDENT).text_color(theme::label(cx.theme()));
                 row.child(button.child(text).test_support()).into_any_element()
             }
             Line::Session(session) => {
@@ -387,39 +398,28 @@ impl Sidebar {
                 let label = format!("{}, {}{}", session.title, if unread { "unread, " } else { "" }, words::state(session));
                 let worktree = words::worktree(session);
                 let label = worktree.iter().fold(label, |label, worktree| format!("{label}, {worktree}"));
-                let lit = self.lit(&go, window);
-                let state = if lit || self.hovered.as_ref() == Some(&session.id) {
+                let (lit, over) = (self.lit(&go, window), self.over(&session.id, window));
+                let state = if lit || over {
                     Some((self.buttons(&session.id, buttons(session), lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
                     state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
                 };
                 let marked = if worktree.is_some() { theme::CLOSE + theme::MARK } else { px(0.) };
-                let room = ROW + PAD - theme::INDENT - marked - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
+                let room = self.shared.sidebar() - BESIDE + PAD - theme::INDENT - marked - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
                 let (title, _) = secret::fading("title", &session.title, room, window, cx);
-                let id = session.id.clone();
                 let button = self
-                    .button(ElementId::Name(format!("row:{}", session.id).into()), go, label, window, cx)
+                    .button(ElementId::Name(format!("row:{}", session.id).into()), go, label, over, window, cx)
                     .pl(theme::INDENT)
-                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered {
-                            this.hovered = Some(id.clone());
-                            this.rest(Some(id.clone()), window, cx);
-                        } else if this.hovered.as_ref() == Some(&id) {
-                            this.hovered = None;
-                            this.rest(None, window, cx);
-                        }
-                        cx.notify();
-                    }))
                     .child(div().flex_1().min_w_0().child(title))
                     .children(icons::worktree(session, cx))
                     .children(state.map(|(state, wide)| div().flex_none().w(wide).flex().justify_center().child(state)));
                 let button = self.menus.of(button, &cx.entity(), session, lit, &self.shared).test_support();
                 let card = (self.card.as_ref() == Some(&session.id)).then(|| {
                     // Beside the sidebar. Near the bottom of the window it moves up.
-                    let place = div().absolute().top_0().left(theme::SIDEBAR + theme::TIGHT);
+                    let place = div().absolute().top_0().left(self.shared.sidebar() + theme::TIGHT);
                     place.child(deferred(anchored().snap_to_window_with_margin(theme::CLOSE).child(card(session, &self.shared, window, cx))))
                 });
-                row.relative().children(card).child(button).into_any_element()
+                self.follow(row.relative(), session.id.clone(), true, cx).children(card).child(button).into_any_element()
             }
         }
     }
@@ -467,10 +467,10 @@ impl Sidebar {
                 Row::Item(Item::of("Keyboard shortcuts", assets::IconName::Keyboard, Shortcuts, cx)),
             ]
         };
-        let wide = theme::SIDEBAR - theme::CLOSE * 2. - px(1.);
+        let wide = self.shared.sidebar() - theme::CLOSE * 2. - px(1.);
         let user = Opens::new("user", "This device", &cx.entity(), rows, user).anchor(Anchor::BottomLeft).wide(wide, wide);
-        let settings = parts::icon("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings").tooltip_with_action("Settings", &OpenSettings, Some("Shell"));
-        let settings = settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx));
+        let settings = parts::untold("settings", Icon::new(IconName::Settings).text_color(quiet), "Settings");
+        let settings = parts::keyed(settings.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)), "Settings", &OpenSettings, cx);
         h_flex().w_full().gap(px(2.)).child(div().flex_1().min_w_0().child(user)).child(settings).children(self.update_button(cx))
     }
 
@@ -494,14 +494,14 @@ impl Sidebar {
 }
 
 /// The whole text beside the row, where it covers no other row.
-fn in_full(row: Stateful<Div>, text: SharedString) -> Stateful<Div> {
+fn in_full(row: Stateful<Div>, text: SharedString, sidebar: Pixels) -> Stateful<Div> {
     let place = Rc::new(Cell::new(Bounds::default()));
     let now = place.clone();
     row.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
         // It would appear at the pointer.
         let (row, pointer) = (place.get(), window.mouse_position());
         let tip = Tooltip::new(text.clone()).max_w(theme::DIALOG_WIDTH);
-        tip.ml(theme::SIDEBAR + theme::TIGHT - pointer.x).mt(row.top() - pointer.y).build(window, cx)
+        tip.ml(sidebar + theme::TIGHT - pointer.x).mt(row.top() - pointer.y).build(window, cx)
     })
 }
 
@@ -521,7 +521,7 @@ fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
 }
 
-/// A dot when it needs the person or is unread, a ring while it works.
+/// A dot when it needs the person or is unread, the mark while it works.
 fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
     match Column::of(session) {
         Column::NeedsYou | Column::Working => Some(sign(Tone::of(session), cx)),
@@ -544,14 +544,10 @@ fn edges(list: ListState) -> impl IntoElement {
     canvas(|_, _, _| (), paint).absolute().inset_0()
 }
 
-fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl+{key}") }
-}
-
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = if self.in_settings() {
-            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", "", Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
+            let mut rows = vec![div().pb(theme::NEAR).child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), window, cx)).into_any_element()];
             let mut group = "";
             for page in Page::ALL {
                 if group != page.group() {
@@ -559,14 +555,14 @@ impl Render for Sidebar {
                     let name = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
                     rows.push(name.when(group != Page::ALL[0].group(), |d| d.mt(theme::NEAR)).into_any_element());
                 }
-                rows.push(self.action(Go::Settings(page), page.name(), "", page.icon(), window, cx));
+                rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), window, cx));
             }
             rows
         } else {
             vec![
-            self.action(Go::NewTask, "New task", "N", Icon::new(IconName::Plus), window, cx),
-            self.action(Go::Search, "Search", "K", Icon::new(IconName::Search), window, cx),
-            self.action(Go::Board, "Board", "", Icon::new(assets::IconName::SquareKanban), window, cx),
+            self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
+            self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
+            self.action(Go::Board, "Board", None, Icon::new(assets::IconName::SquareKanban), window, cx),
             ]
         };
         let actions = v_flex().flex_none().w_full().px(theme::CLOSE).pt(theme::TIGHT).pb(theme::CLOSE).gap(px(2.)).children(actions);

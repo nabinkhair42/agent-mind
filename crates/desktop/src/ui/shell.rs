@@ -26,7 +26,8 @@ use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::resizable::resize_handle;
+use gpui_kit::component::{ActiveTheme as _, InteractiveElementExt as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -42,6 +43,15 @@ const FILLS: Duration = Duration::from_secs(1);
 
 /// How long the window stays where it is before its place is kept.
 const RESTS: Duration = Duration::from_millis(500);
+
+/// The edge of the sidebar is dragged.
+struct Edge;
+
+impl Render for Edge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 pub struct Shell {
     shared: Shared,
@@ -78,6 +88,8 @@ pub struct Shell {
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
     placing: Task<()>,
+    /// The sidebar just got this width, which is kept once it rests.
+    widening: Task<()>,
     /// The person asked to read it again.
     trying: bool,
     _watch: Vec<Subscription>,
@@ -206,7 +218,7 @@ impl Shell {
             }
         })
         .detach();
-        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), trying: false, _watch: watch };
+        let this = Self { shared, overview: None, import: None, sessions: Vec::new(), listed: Vec::new(), stale: None, task, writing: false, project: None, sidebar, over: false, toggle: cx.focus_handle(), board, results, session: None, settings: None, search, changed, told: None, _reading: reading, placing: Task::ready(()), widening: Task::ready(()), trying: false, _watch: watch };
         this.look_for_starters(cx);
         this
     }
@@ -235,6 +247,23 @@ impl Shell {
         let maximized = matches!(now, WindowBounds::Maximized(_));
         let place = Place { screen, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into(), maximized };
         self.shared.keep_layout(|layout| layout.window = Some(place), cx);
+    }
+
+    /// Every view that is drawn from its last picture reads the width too.
+    fn widen(&mut self, to: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let mut layout = self.shared.layout.get();
+        layout.sidebar_width = to.into();
+        self.shared.layout.set(layout);
+        layout.sidebar_width = self.shared.sidebar().into();
+        self.shared.layout.set(layout);
+        window.refresh();
+        self.widening = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESTS).await;
+            let _ = this.update(cx, |this, cx| {
+                let layout = this.shared.layout.get();
+                cx.background_spawn(async move { layout.save() }).detach();
+            });
+        });
     }
 
     fn refresh(&self) {
@@ -492,7 +521,7 @@ impl Render for Shell {
                 .child(self.try_again("again", cx))
         });
         let (beside, over) = (!folded(&self.shared, window), self.over);
-        let sidebar = div().flex_none().w(theme::SIDEBAR).h_full().child(still(&self.sidebar, window));
+        let sidebar = div().flex_none().w(self.shared.sidebar()).h_full().child(still(&self.sidebar, window));
         let words = if beside || over { "Hide the sidebar" } else { "Show the sidebar" };
         let waiting = if beside || over { 0 } else { self.waiting_elsewhere(cx) };
         let label = match waiting {
@@ -502,14 +531,14 @@ impl Render for Shell {
         };
         let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
         // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
-        let toggle = parts::icon("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
+        let toggle = parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
             .size(theme::TOGGLE)
             .track_focus(&self.toggle)
             .tab_index(-1)
             .accessibility_label(label)
             .aria_expanded(beside || over)
-            .tooltip_with_action(words, &ToggleSidebar, Some("Shell"))
             .on_click(cx.listener(|this, _, window, cx| this.fold(window, cx)));
+        let toggle = parts::keyed(toggle, words, &ToggleSidebar, cx);
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
         let [at_left, _] = window_buttons(window, cx);
         let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
@@ -534,6 +563,7 @@ impl Render for Shell {
                     }
                 }))
             })
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Edge>, window, cx| this.widen(moved.event.position.x + px(1.), window, cx)))
             .relative()
             .flex()
             .size_full()
@@ -550,6 +580,11 @@ impl Render for Shell {
                         .child(sidebar.absolute().top_0().left_0().occlude().shadow_lg()),
                     (false, false) => d.child(page),
                 }
+            })
+            .when(beside || over, |d| {
+                let handle = resize_handle("sidebar-edge", Axis::Horizontal).on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge));
+                let handle = handle.on_double_click(cx.listener(|this, _, window, cx| this.widen(theme::SIDEBAR, window, cx)));
+                d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
             .child(div().absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)).occlude().child(toggle).children(dot))

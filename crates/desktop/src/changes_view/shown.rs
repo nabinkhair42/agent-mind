@@ -79,9 +79,6 @@ impl Changes {
                 .child(Icon::new(IconName::ArrowRight).with_size(theme::MARK).text_color(quiet))
                 .child(name(base))
         });
-        let button = |id: &'static str, icon: Lucide, name: &'static str, action: &dyn Action| {
-            parts::icon(id, icon, name).tooltip_with_action(name, action, Some("ChangedLines"))
-        };
         let (fold, name) = if self.all_closed(cx) { (Lucide::UnfoldVertical, "Open all files") } else { (Lucide::FoldVertical, "Close all files") };
         // Where there is room the button shows and hides the list beside the lines, and elsewhere a menu with the same list.
         let wide = self.width >= theme::WITH_FILE_LIST;
@@ -97,7 +94,7 @@ impl Changes {
             .on_open_change(move |open, window, cx| view.update(cx, |this, cx| this.find(*open, window, cx)))
             // The popover takes the focus when it opens, and it belongs to the field in it.
             .when_some(self.finder.as_ref(), |popover, (list, _)| popover.track_focus(&list.focus_handle(cx)))
-            .trigger(button("files", Lucide::ListTree, "Go to a file", &FindFile))
+            .trigger(parts::untold("files", Lucide::ListTree, "Go to a file"))
             .content(move |_, _, _| {
                 div().w(theme::MENU_WIDTH).map(leave_files).children(list.as_ref().map(|list| List::new(list).max_h(theme::FINDER_HEIGHT).search_placeholder("Go to a file")))
             });
@@ -116,24 +113,29 @@ impl Changes {
             h_flex()
                 .flex_none()
                 .gap(px(2.))
-                .children((!wide).then_some(finder))
+                .children((!wide).then(|| parts::keyed(finder, "Go to a file", &FindFile, cx)))
                 .when(self.roomy(), |d| {
-                    let split = button("side-by-side", Lucide::Columns2, "Side by side", &SideBySide).selected(self.side_by_side).toggled(self.side_by_side);
-                    d.child(split.on_click(cx.listener(move |this, _, window, cx| {
+                    let split = parts::untold("side-by-side", Lucide::Columns2, "Side by side").selected(self.side_by_side).toggled(self.side_by_side);
+                    let split = split.on_click(cx.listener(move |this, _, window, cx| {
                         this.arrange(|this| this.side_by_side ^= true, cx);
                         back(this, window, cx);
-                    })))
+                    }));
+                    d.child(parts::keyed(split, "Side by side", &SideBySide, cx))
                 })
-                .children((self.mode() == DiffMode::Unified).then(|| button("wrap", Lucide::TextWrap, "Wrap long lines", &Wrap).selected(self.wrap).toggled(self.wrap).on_click(cx.listener(
-                    move |this, _, window, cx| {
+                .children((self.mode() == DiffMode::Unified).then(|| {
+                    let wrap = parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(self.wrap).toggled(self.wrap).on_click(cx.listener(move |this, _, window, cx| {
                         this.arrange(|this| this.wrap ^= true, cx);
                         back(this, window, cx);
-                    },
-                ))))
-                .child(button("fold-all", fold, name, &FoldAll).on_click(cx.listener(move |this, _, window, cx| {
-                    this.fold_all(window, cx);
-                    back(this, window, cx);
-                })))
+                    }));
+                    parts::keyed(wrap, "Wrap long lines", &Wrap, cx)
+                }))
+                .child({
+                    let fold = parts::untold("fold-all", fold, name).on_click(cx.listener(move |this, _, window, cx| {
+                        this.fold_all(window, cx);
+                        back(this, window, cx);
+                    }));
+                    parts::keyed(fold, name, &FoldAll, cx)
+                })
                 .children(list_button),
         )
     }

@@ -1,14 +1,14 @@
 //! The agents a session started. Opening one shows its conversation in the same place, with a way back.
 
 use super::transcript::Transcript;
-use super::{Back, Down, Open, Shared, Up, now, parts, secret, still};
+use super::{Back, Down, Open, Shared, Up, icons, now, parts, secret, still};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::agents::{Line, lines};
 use agentmind_desktop::app::{SubAgents, shown_path};
 use agentmind_desktop::graph::{SubAgentState, Session, State, SubAgent};
 use agentmind_desktop::words;
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -240,34 +240,41 @@ impl Agents {
 
     fn one(&self, agent: &SubAgent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (quiet, no_end) = (cx.theme().muted_foreground, self.no_end);
-        let back = parts::quiet("back-to-agents", "Agents")
-            .icon(IconName::ArrowLeft)
-            .accessibility_label("Back to the agents")
-            .tooltip_with_action("Back to the agents", &Back, Some("Shell"))
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let time = words::agent_time(agent, &self.found.today, now());
-        let doing = [words::agent_state(agent.state).to_string(), time].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-        let doing = h_flex().id("agent-state").flex_none().gap(px(6.)).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(state(agent.state, cx)).child(doing);
-        let doing = doing.when(agent.state == SubAgentState::Unknown, |d| d.tooltip(move |window, cx| Tooltip::new(no_end).max_w(theme::MENU_WIDTH).build(window, cx)));
-        let row = h_flex().flex_none().w_full().h(theme::PANEL_HEADER).pl(theme::ROW_SIDE).pr(theme::NEAR).gap(theme::CLOSE).child(back).child(div().flex_1()).child(doing);
+        let back = parts::back("Back to the agents", cx.listener(|this, _, window, cx| this.close(window, cx)));
+        let (says, time) = (words::agent_state(agent.state), words::agent_time(agent, &self.found.today, now()));
+        let shown = if self.width < theme::WITH_AGENT_STATE && !time.is_empty() { None } else { Some(says.to_string()) };
+        let shown = [shown, Some(time).filter(|time| !time.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let doing = h_flex().id("agent-state").role(Role::Status).aria_label(says).gap(px(6.)).text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+        let about = if agent.state == SubAgentState::Unknown { no_end } else { says };
+        let doing = doing.child(state(agent.state, cx)).child(shown).tooltip(move |window, cx| Tooltip::new(about).max_w(theme::MENU_WIDTH).build(window, cx));
         let started = Some(words::clock(&agent.started_on, &self.found.today)).filter(|at| !at.is_empty()).map(|at| format!("started {at}"));
         let facts = [Some(words::agent_facts(agent, false)).filter(|facts| !facts.is_empty()), started].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        // In one line with the conversation below, which has a column of its own in a wide panel.
-        let column = |part: Div| h_flex().flex_none().w_full().justify_center().px(theme::BESIDE).child(part.w_full().max_w(theme::MEASURE));
-        let title = SharedString::from(agent.task.clone());
-        let title = div().id("agent-title").text_size(theme::READING).font_weight(FontWeight::MEDIUM).tooltip(move |window, cx| Tooltip::new(title.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx));
-        let title = title.child(secret::lines("task", &agent.task, 3, cx));
-        let small = |text: SharedString| v_flex().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(text);
-        v_flex()
+        // In one line with the conversation above, which has a column of its own in a wide panel.
+        let small = div().w_full().max_w(theme::MEASURE).py(theme::NEAR).text_size(theme::SMALL).text_color(quiet).child("The session leads this agent, so it takes no follow-ups.");
+        measured(v_flex(), self.width, cx)
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close(window, cx)))
-            .child(row)
-            .child(column(div().child(title).child(small(facts.into()))).pb(theme::NEAR).border_b_1().border_color(cx.theme().border))
+            .child(parts::opened(back, &agent.task, facts, None, doing, cx))
             .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
-            .child(column(small("The session leads this agent, so it takes no follow-ups.".into()).py(theme::NEAR)).border_t_1().border_color(cx.theme().border))
+            .child(h_flex().flex_none().w_full().justify_center().px(theme::BESIDE).border_t_1().border_color(cx.theme().border).child(small))
             .into_any_element()
     }
+}
+
+/// Tells the page how wide it is, once that changes.
+fn measured<E: ElementExt>(page: E, width: Pixels, cx: &mut Context<Agents>) -> E {
+    let view = cx.entity();
+    page.on_prepaint(move |bounds, window, _| {
+        if bounds.size.width != width {
+            window.on_next_frame(move |_, cx| {
+                view.update(cx, |this, cx| {
+                    this.width = bounds.size.width;
+                    cx.notify();
+                })
+            });
+        }
+    })
 }
 
 /// Before the first answer. An incomplete one would show the tab for a moment in every session.
@@ -275,12 +282,12 @@ fn unread() -> SubAgents {
     SubAgents { complete: true, ..SubAgents::default() }
 }
 
-/// A ring while it works, and a quiet mark after that.
+/// The mark while it works, and a quiet mark after that.
 fn state(state: SubAgentState, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mark = |icon: Icon| icon.with_size(theme::SMALL_ICON).flex_none().text_color(theme.muted_foreground).into_any_element();
     match state {
-        SubAgentState::Working => div().flex_none().child(parts::spinner(theme::SMALL_ICON, theme.muted_foreground)).into_any_element(),
+        SubAgentState::Working => icons::works(theme::SMALL_ICON, theme.muted_foreground).into_any_element(),
         SubAgentState::Finished => mark(Icon::new(IconName::Check)),
         SubAgentState::Unknown => mark(Icon::new(assets::IconName::CircleDashed)),
     }
@@ -298,14 +305,14 @@ impl Render for Agents {
         }
         let ringed = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let lit = self.pointed || ringed;
-        let (view, width) = (cx.entity(), self.width);
         let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.filter_map(|ix| this.row(ix, lit, ringed, cx)).collect::<Vec<_>>());
         let list = div().relative().flex_1().min_h_0().child(uniform_list("rows", self.lines.len(), rows).track_scroll(&self.scroll).size_full().py(theme::ROW_SIDE));
         let more = (!self.found.complete).then(|| {
             let more = div().id("more-agents").role(Role::Status).flex_none().px(theme::APART).py(px(10.)).text_size(theme::SMALL).text_color(cx.theme().muted_foreground);
             more.child("Older agents are still being read, so there may be more.")
         });
-        page.role(Role::List)
+        measured(page, self.width, cx)
+            .role(Role::List)
             .aria_label("Agents")
             .on_action(cx.listener(|this, _: &Up, _, cx| this.move_by(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.move_by(1, cx)))
@@ -316,16 +323,6 @@ impl Render for Agents {
                     cx.notify();
                 }
             }))
-            .on_prepaint(move |bounds, window, _| {
-                if bounds.size.width != width {
-                    window.on_next_frame(move |_, cx| {
-                        view.update(cx, |this, cx| {
-                            this.width = bounds.size.width;
-                            cx.notify();
-                        })
-                    });
-                }
-            })
             .child(list.child(Scrollbar::vertical(&self.scroll)))
             .children(more)
             .into_any_element()

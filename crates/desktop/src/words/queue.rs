@@ -160,8 +160,9 @@ pub fn notice(session: &Session) -> Option<Notice> {
         }
         // Its name stands right before.
         State::Elsewhere => ("Waits until it is online".into(), None),
-        // What it asks stands beside the title.
-        _ if session.needs_you.is_some() => (format!("Answer it in {}{}", program(session), there(session)), None),
+        // What it asks stands beside the title, and the name of another device right before.
+        _ if session.needs_you.is_some() && session.computer.is_some() => ("Answer it there".into(), None),
+        _ if session.needs_you.is_some() => (format!("Answer it in {}", program(session)), None),
         _ => return None,
     };
     Some(Notice { short, whole, step })
