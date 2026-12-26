@@ -10,8 +10,13 @@ RequestExecutionLevel user
 !include LogicLib.nsh
 !include WinVer.nsh
 !include x64.nsh
+!include Win\COM.nsh
+!include Win\Propkey.nsh
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentMind"
+
+; Windows ties notifications and the button in the taskbar to this id. `APP_ID` in crates/desktop/src/main.rs is the same.
+!define APP_ID "local.agentmind.desktop"
 
 Name "AgentMind"
 OutFile "${OUT}"
@@ -50,6 +55,33 @@ VIAddVersionKey LegalCopyright "MIT License"
     ${EndIf}
 !macroend
 
+; Gives a shortcut the id, which CreateShortcut cannot do. Without it the shortcut still works.
+!macro NameShortcut LINK
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+    ${If} $0 P<> 0
+        ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+        ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+        ${If} $1 P<> 0
+        ${AndIf} $2 P<> 0
+            ${IPersistFile::Load} $1 '("${LINK}",${STGM_READWRITE}).r5'
+            ${If} $5 = 0
+                System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r3'
+                System::Call '*(&w64 "${APP_ID}")p.r5'
+                System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_LPWSTR},,p r5)p.r4'
+                ${IPropertyStore::SetValue} $2 '($3,$4)'
+                ${IPropertyStore::Commit} $2 ""
+                ${IPersistFile::Save} $1 '("${LINK}",1)'
+                System::Free $3
+                System::Free $4
+                System::Free $5
+            ${EndIf}
+        ${EndIf}
+        !insertmacro ComHlpr_SafeRelease $2
+        !insertmacro ComHlpr_SafeRelease $1
+        ${IUnknown::Release} $0 ""
+    ${EndIf}
+!macroend
+
 Function .onInit
     ${If} ${IsNativeIA32}
     ${OrIfNot} ${AtLeastWin10}
@@ -66,6 +98,7 @@ Section "AgentMind" Main
     File /r "${APP}/*"
     WriteUninstaller "$INSTDIR\uninstall.exe"
     CreateShortcut "$SMPROGRAMS\AgentMind.lnk" "$INSTDIR\agentmind-desktop.exe"
+    !insertmacro NameShortcut "$SMPROGRAMS\AgentMind.lnk"
 
     WriteRegStr HKCU "${UNINSTALL}" DisplayName "AgentMind"
     WriteRegStr HKCU "${UNINSTALL}" DisplayVersion "${VERSION}"
@@ -109,4 +142,6 @@ Section Uninstall
     RMDir /r "$INSTDIR\..\.agentmind-update"
     Delete "$SMPROGRAMS\AgentMind.lnk"
     DeleteRegKey HKCU "${UNINSTALL}"
+    ; Written by AgentMind with its first notification.
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_ID}"
 SectionEnd

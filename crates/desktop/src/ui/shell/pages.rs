@@ -53,6 +53,8 @@ impl Shell {
         let Some(session) =
             sessions().find(|s| s.id == open.id).or_else(|| sessions().find(|s| s.is(&open.id))).map(Session::itself)
         else {
+            // A click on a notification can open the window, before the sessions are read.
+            self.wanted = self.overview.is_none().then_some(open);
             return;
         };
         let id = session.id.clone();

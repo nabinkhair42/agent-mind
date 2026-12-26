@@ -200,7 +200,24 @@ pub fn asks(session: &Session) -> Option<&str> {
             .as_deref()
             .map(|why| if unsure(why) { "Follow-up may not have arrived" } else { "Follow-up not delivered" });
     };
-    Some(match what.as_str() {
+    Some(expected(what).unwrap_or(what))
+}
+
+/// The same for a place that others can see, such as a locked screen: never words that nobody expected, and never what it
+/// wants to do.
+pub fn asks_openly(what: &str) -> &'static str {
+    match expected(what) {
+        Some(words) if !words.starts_with(WANTS) => words,
+        None if !what.starts_with(WANTS) => "Waits for you",
+        _ => "Needs your permission",
+    }
+}
+
+/// How a session says that it needs a permission for one thing.
+const WANTS: &str = "Wants to ";
+
+fn expected(what: &str) -> Option<&'static str> {
+    Some(match what {
         "It needs your permission to continue." => "Needs your permission",
         "It asked you a question." => "Asks a question",
         "It needs your permission to leave the sandbox." => "Wants to leave the sandbox",
@@ -208,7 +225,7 @@ pub fn asks(session: &Session) -> Option<&str> {
         "It proposed a goal for you to approve." => "Proposes a goal",
         "A dialog is open and waits for your answer." => "Waits for your answer",
         "" | "It needs you before it can continue." => "Waits for you",
-        other => other,
+        _ => return None,
     })
 }
 
@@ -375,7 +392,7 @@ pub fn state(session: &Session) -> &str {
     match Column::of(session) {
         // What it wants to do can be long, and has its place on the card and above the prompt box.
         Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| {
-            if asks.starts_with("Wants to ") { "Needs your permission" } else { asks }
+            if asks.starts_with(WANTS) { "Needs your permission" } else { asks }
         }),
         _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.

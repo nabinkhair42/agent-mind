@@ -14,7 +14,7 @@ use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
-use super::{OpenSession, Shared, folded, now};
+use super::{OpenSession, Shared, folded, notify, now};
 use crate::theme;
 use agentmind_desktop::app::Overview;
 use agentmind_desktop::board::Column;
@@ -66,6 +66,8 @@ pub struct Shell {
     results: Entity<Results>,
     /// The session that is open, in place of the board.
     session: Option<Entity<SessionView>>,
+    /// The one to open once the sessions are read.
+    wanted: Option<OpenSession>,
     /// In front of the board or the session, which stay as they are.
     settings: Option<Entity<Settings>>,
     search: Entity<InputState>,
@@ -154,6 +156,7 @@ impl Shell {
             board,
             results,
             session: None,
+            wanted: None,
             settings: None,
             search,
             changed,
@@ -337,6 +340,7 @@ impl Shell {
             return cx.notify();
         }
         if let Ok(overview) = &overview {
+            notify::see(overview, &self.shared.layout, &self.shared.kept, cx);
             self.shared
                 .busy
                 .borrow_mut()
@@ -361,6 +365,9 @@ impl Shell {
         if first {
             // The menu can open the window with the search in it, before there is anything to find.
             self.find(cx);
+            if let Some(open) = self.wanted.take() {
+                self.open(open, window, cx);
+            }
         }
         if self.writing {
             self.task.update(cx, |task, cx| task.refresh(window, cx));

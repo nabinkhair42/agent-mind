@@ -26,6 +26,15 @@ pub struct Overview {
     pub projects: Vec<String>,
     /// The local date, to leave it out of today's times.
     pub today: String,
+    /// The numbers of the other computers that the person called their own.
+    pub own: Vec<i64>,
+}
+
+impl Overview {
+    /// Whether a session runs on a computer of this person, and not on a teammate's.
+    pub fn is_mine(&self, session: &Session) -> bool {
+        from_computer(&session.id).is_none_or(|n| self.own.contains(&n))
+    }
 }
 
 impl App {
@@ -95,7 +104,9 @@ impl App {
         let apart = apart(&computers, &removed, &near);
         let (apart, sessions) =
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
-        Ok(Overview { sessions, apart, projects, today })
+        let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
+        let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
+        Ok(Overview { sessions, apart, projects, today, own })
     }
 
     /// Whether a finished session of this computer goes on with a follow-up, or why it does not. `there` remembers which

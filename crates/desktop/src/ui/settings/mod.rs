@@ -172,7 +172,7 @@ impl Render for Settings {
         let view = match &self.view {
             View::Computers(view) => scrolling(view.clone().into_any_element()),
             View::Agents(view) => scrolling(view.clone().into_any_element()),
-            View::General => scrolling(general::page(&self.shared, cx).into_any_element()),
+            View::General => scrolling(general::page(&self.shared, &cx.entity(), cx).into_any_element()),
             View::Usage(view) => scrolling(view.clone().into_any_element()),
             View::Import(view) => scrolling(view.clone().into_any_element()),
             // It can be long, so it is a list, which scrolls by itself.

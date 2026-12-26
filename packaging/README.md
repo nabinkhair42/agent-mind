@@ -73,6 +73,7 @@ When Claude Code has the add-on of an AgentMind in another folder, or of an olde
 - **Removing it** asks the person to quit AgentMind first. It deletes only what was installed. The data in `.agentmind` stays, and so does the add-on in Claude Code; the first page says to take that away before.
 - **`side.bmp`** is the picture on the last page: the icon on light grey, 328 x 628, twice the size that Windows shows at 100 %.
 - An update that AgentMind installs by itself does not change the version in Windows' list of apps.
+- **The shortcut has the id `local.agentmind.desktop`**, by which Windows knows whose notifications and which button in the taskbar they are. The program says the same id. A shortcut from an installer up to 0.5.2 has none: notifications come all the same, but AgentMind pinned from it gets a second button in the taskbar until the new installer ran and it is pinned again.
 
 ## The window of the Mac disk image
 

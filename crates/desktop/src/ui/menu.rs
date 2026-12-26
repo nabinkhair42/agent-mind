@@ -174,6 +174,17 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
 /// What is asked of the window from outside it.
 pub type Ask = Box<dyn FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
+/// Opens this page, over whatever is there.
+pub fn to(go: Go) -> Ask {
+    Box::new(move |shell, window, cx| {
+        // An open search stays as it is.
+        if go != Go::Search {
+            window.close_all_dialogs(cx);
+        }
+        shell.go(go, window, cx)
+    })
+}
+
 /// What works also when there is nothing to show but a reason.
 pub fn handle(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -190,15 +201,6 @@ pub fn handle(cx: &mut App) {
 
 /// What needs the window's data. `ask` opens the window when it is closed.
 pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone + 'static, cx: &mut App) {
-    fn to(go: Go) -> Ask {
-        Box::new(move |shell, window, cx| {
-            // An open search stays as it is.
-            if go != Go::Search {
-                window.close_all_dialogs(cx);
-            }
-            shell.go(go, window, cx)
-        })
-    }
     let open = ask.clone();
     cx.on_action(move |_: &NewTask, cx| open(to(Go::NewTask), cx));
     let open = ask.clone();

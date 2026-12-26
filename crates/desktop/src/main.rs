@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ui::menu::Ask;
+use ui::sidebar::Go;
 use ui::updates::Updates;
 
 /// How long a start waits for the AgentMind that runs before it says so.
@@ -45,11 +46,13 @@ fn main() {
         shared: RefCell::new(Err(WAITING.into())),
         changes: async_channel::bounded(1),
         front: RefCell::default(),
+        alone: RefCell::new(Task::ready(())),
     });
     let again = main.clone();
     app.on_reopen(move |cx| again.show(None, cx));
     app.run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_app_identity(APP_ID, "AgentMind");
         // Before the window opens, so it never shows the wrong look first.
         theme::apply(cx);
         theme::show(Layout::load().look, None, cx);
@@ -57,9 +60,11 @@ fn main() {
         ui::bind_keys(cx);
         ui::menu::handle(cx);
         ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
-        cx.on_window_closed(|cx, _| {
+        let closed = main.clone();
+        cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty() {
                 ui::menu::without_window(cx);
+                closed.read_alone(cx);
             }
         })
         .detach();
@@ -75,6 +80,12 @@ fn main() {
     });
 }
 
+/// Windows shows notifications by it. The shortcut in packaging/windows/agentmind.nsi has the same one.
+const APP_ID: &str = "local.agentmind.desktop";
+
+/// Between two readings while there is no window.
+const ALONE: Duration = Duration::from_secs(1);
+
 const WAITING: &str = "Another AgentMind is still running on this device. This one opens as soon as that has closed.";
 
 struct Main {
@@ -83,6 +94,8 @@ struct Main {
     changes: Changes,
     /// The window, also while it is closed.
     front: RefCell<Option<(AnyWindowHandle, WeakEntity<ui::Shell>)>>,
+    /// Reads the sessions while there is no window.
+    alone: RefCell<Task<()>>,
 }
 
 impl Main {
@@ -146,7 +159,27 @@ impl Main {
             let main = self.clone();
             ui::tray::show(move |cx| main.show(None, cx), cx);
         }
+        let main = self.clone();
+        ui::notify::on_click(move |session, cx| main.show(Some(ui::menu::to(Go::Session(session))), cx), cx);
         *self.shared.borrow_mut() = Ok(shared);
+    }
+
+    /// The window reads the sessions as long as it is there. After that this does, so that notifications still come.
+    fn read_alone(self: &Rc<Self>, cx: &mut App) {
+        let Ok(shared) = self.shared.borrow().as_ref().cloned() else { return };
+        let changes = self.changes.1.clone();
+        *self.alone.borrow_mut() = cx.spawn(async move |cx| {
+            loop {
+                let backend = shared.backend.clone();
+                if let Ok(overview) = cx.background_spawn(async move { backend.overview() }).await {
+                    cx.update(|cx| ui::notify::see(&overview, &shared.layout, &shared.kept, cx));
+                }
+                cx.background_executor().timer(ALONE).await;
+                if changes.recv().await.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Until the AgentMind that runs has closed.
@@ -201,6 +234,7 @@ impl Main {
         let Ok(shared) = self.shared.borrow().as_ref().cloned() else {
             return open(None, cx, |_, cx| cx.new(|_| Refused(main)));
         };
+        *self.alone.borrow_mut() = Task::ready(());
         open(shared.layout.get().window, cx, move |window, cx| {
             let shell = cx.new(|cx| ui::Shell::new(shared, main.changes.clone(), window, cx));
             main.front.replace(Some((window.window_handle(), shell.downgrade())));
