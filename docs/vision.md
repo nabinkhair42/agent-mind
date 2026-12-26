@@ -12,7 +12,7 @@ AgentMind makes these agents a team. Think of colleagues in a company: a junior 
 
 | # | In the owner's sense | Status |
 |---|---|---|
-| 1 | **One screen with every running session**, of every agent, on every computer, grouped by project | Built for Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro and Cursor. Grok Build comes next |
+| 1 | **One screen with every running session**, of every agent, on every computer, grouped by project | Built for Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor and the command line of Grok Build. New chats of Grok Build's app are not read yet |
 | 2 | **It does not matter where a session began**: any terminal, an editor or its extension, or AgentMind | Built |
 | 3 | **The same session in both places.** What is typed in the terminal shows in AgentMind, and what is sent from AgentMind arrives in the terminal | Built where the agent has a supported way in. Antigravity, Kiro, Cursor and Copilot in a terminal can only be read |
 | 4 | **A follow-up runs on the computer of its session**, and waits in a queue while the session is busy | Built, with pictures and files. A running session can also be stopped from another computer |

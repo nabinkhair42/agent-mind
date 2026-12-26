@@ -10,7 +10,7 @@ On the PC, open **Command Prompt** (not PowerShell) and paste:
 
 ```bat
 cd /d "%USERPROFILE%\team-test"
-for %V in (USERPROFILE APPDATA AGENTMIND_HOME CLAUDE_CONFIG_DIR CODEX_HOME COPILOT_HOME KIRO_HOME XDG_DATA_HOME XDG_STATE_HOME) do @set "%V=%CD%\data"
+for %V in (USERPROFILE APPDATA AGENTMIND_HOME CLAUDE_CONFIG_DIR CODEX_HOME COPILOT_HOME KIRO_HOME GROK_HOME XDG_DATA_HOME XDG_STATE_HOME) do @set "%V=%CD%\data"
 set "PATH=%SystemRoot%\System32"
 ```
 
@@ -18,7 +18,7 @@ On the Mac, open **Terminal** and paste:
 
 ```bash
 cd ~/team-test
-for v in HOME AGENTMIND_HOME CLAUDE_CONFIG_DIR CODEX_HOME COPILOT_HOME KIRO_HOME XDG_DATA_HOME XDG_STATE_HOME; do export $v="$PWD/data"; done
+for v in HOME AGENTMIND_HOME CLAUDE_CONFIG_DIR CODEX_HOME COPILOT_HOME KIRO_HOME GROK_HOME XDG_DATA_HOME XDG_STATE_HOME; do export $v="$PWD/data"; done
 export PATH=/usr/bin:/bin SHELL=/usr/bin/false
 ```
 
