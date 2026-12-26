@@ -13,8 +13,16 @@ use std::time::{Duration, Instant, SystemTime};
 /// Until a transcript that could not be read is tried again.
 pub const RETRY: Duration = Duration::from_secs(60);
 
-pub const AGENTS: [Agent; 7] =
-    [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot, Agent::Antigravity, Agent::Kiro, Agent::Cursor];
+pub const AGENTS: [Agent; 8] = [
+    Agent::Claude,
+    Agent::Codex,
+    Agent::OpenCode,
+    Agent::Copilot,
+    Agent::Antigravity,
+    Agent::Kiro,
+    Agent::Cursor,
+    Agent::Grok,
+];
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Import {

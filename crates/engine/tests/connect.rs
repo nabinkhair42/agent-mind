@@ -83,6 +83,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         gemini: folder("gemini"),
         kiro: folder("kiro"),
         cursor: folder("cursor"),
+        grok: folder("grok"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };
@@ -177,6 +178,7 @@ fn computers_connect_and_come_back_by_themselves() {
             "CODEX_HOME",
             "COPILOT_HOME",
             "KIRO_HOME",
+            "GROK_HOME",
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",

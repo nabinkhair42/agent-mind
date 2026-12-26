@@ -313,7 +313,7 @@ fn named(agent: Agent, row: &Value) -> Vec<Named<'_>> {
             .filter(|file| is_picture(&file["mime"]))
             .map(|file| file["data"].as_str().map_or_else(|| at(file["url"].as_str()), Named::Here))
             .collect(),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Vec::new(),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => Vec::new(),
     }
 }
 

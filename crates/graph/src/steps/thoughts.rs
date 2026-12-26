@@ -1,6 +1,7 @@
 //! What an agent thought, as each one writes it.
 
 use super::texts;
+use crate::grok;
 use crate::ingest::Agent;
 use serde_json::Value;
 
@@ -54,6 +55,8 @@ pub fn thought(agent: Agent, row: &Value) -> Option<(String, Option<i64>)> {
             let ms = lasted(&time["created"], &time["completed"]).or_else(|| lasted(&time["start"], &time["end"]));
             Some((row["text"].as_str().unwrap_or_default().trim().into(), ms))
         }
+        // One thought can have several rows, so it keeps the spaces at its ends.
+        Agent::Grok => Some((grok::thought(row)?.into(), None)),
         _ => None,
     }
 }

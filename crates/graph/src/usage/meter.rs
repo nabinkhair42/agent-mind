@@ -2,6 +2,7 @@
 
 use super::limits::{self, Limit};
 use super::{Mode, Tokens};
+use crate::grok;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::live;
 use crate::models::{Choice, is_id};
@@ -65,6 +66,16 @@ impl Meter {
     /// `used` is what the session used last, for rows that name no model.
     pub fn row(&mut self, row: &Value, used: &Choice) {
         let at = || row["timestamp"].as_str().and_then(live::seconds).unwrap_or_default();
+        if self.agent == Agent::Grok && !self.helper {
+            if let Some(used) = grok::window(row) {
+                self.window(at(), Some(used), None);
+            }
+            let update = grok::update(row);
+            if update["sessionUpdate"] == "turn_completed" {
+                self.grok(&update["prompt_id"], at(), &update["usage"], None);
+            }
+            return;
+        }
         match (self.agent, row["type"].as_str()) {
             (Agent::Claude, Some("assistant")) => self.claude(row, at()),
             (Agent::Claude, Some("system")) if row["subtype"] == "compact_boundary" && !self.helper => {
@@ -183,6 +194,41 @@ impl Meter {
             );
         }
         self.answer(key, &owner, at, message["model"].as_str(), all, priced(u));
+    }
+
+    /// One turn that version 2 of Grok Build noted beside the transcript.
+    pub fn turn(&mut self, turn: &Value) {
+        let at = turn["endedAt"].as_str().and_then(live::seconds).unwrap_or_default();
+        if !self.helper {
+            self.grok(&turn["turnId"], at, turn, turn["primaryModelId"].as_str());
+        }
+    }
+
+    /// The numbers of one turn of Grok Build, with those of the sub-agents that it started, so theirs are left out. A copy
+    /// of a session begins with the turns of the other one, which keep their ids.
+    fn grok(&mut self, id: &Value, at: i64, about: &Value, model: Option<&str>) {
+        let id = id.as_str().map_or_else(|| format!("{}/{at}", self.session), String::from);
+        let models = about["modelUsage"].as_object().filter(|models| !models.is_empty());
+        let alone = models.is_none_or(|models| models.len() == 1);
+        let parts: Vec<_> = match models {
+            Some(models) => models.iter().map(|(model, part)| (Some(model.as_str()), part)).collect(),
+            None => vec![(model, about)],
+        };
+        for (model, part) in parts {
+            let n = |name: &str| count(&part[name]);
+            let tokens = Tokens::split(
+                n("inputTokens"),
+                n("cachedReadTokens"),
+                n("cacheCreationTokens"),
+                n("outputTokens"),
+                n("reasoningTokens"),
+            );
+            // What the program was billed, 10,000 to a millionth of a dollar.
+            let ticks = part["costUsdTicks"].as_i64().or(about["costUsdTicks"].as_i64().filter(|_| alone));
+            let cost = sane(ticks.filter(|_| about["costIsPartial"] != true).unwrap_or_default() / 10_000);
+            let key = format!("grok/{id}/{}", model.unwrap_or_default());
+            self.answer(key, &self.session.clone(), at, model, tokens, Priced { cost, ..Priced::default() });
+        }
     }
 
     /// One message of OpenCode, whose rows are in a database.

@@ -224,8 +224,13 @@ impl Page {
         {
             live.steps = stream.steps(Some(&self.file));
         }
-        // The files of these do not have it.
-        if matches!(self.source, Some(Source { agent: Agent::Antigravity | Agent::Kiro, .. })) {
+        // The files of these do not have it, and those of version 2 of Grok Build neither.
+        let without = |source: &Source| match source.agent {
+            Agent::Antigravity | Agent::Kiro => true,
+            Agent::Grok => !source.path.ends_with("updates.jsonl"),
+            _ => false,
+        };
+        if self.source.as_ref().is_some_and(without) {
             live.steps.iter_mut().for_each(|now| now.step.id.clear());
         }
         if self.helper() {
@@ -398,7 +403,7 @@ impl Page {
         else {
             return;
         };
-        if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor) && self.helper() {
+        if matches!(agent, Agent::Copilot | Agent::Kiro | Agent::Cursor | Agent::Grok) && self.helper() {
             return; // Its stream is that of the session.
         }
         let (tell, stream) = channel();

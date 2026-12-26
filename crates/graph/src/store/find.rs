@@ -369,5 +369,6 @@ pub(super) fn provider(agent: Agent) -> &'static str {
         Agent::Antigravity => "Antigravity",
         Agent::Kiro => "Kiro",
         Agent::Cursor => "Cursor",
+        Agent::Grok => "Grok Build",
     }
 }

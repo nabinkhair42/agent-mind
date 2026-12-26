@@ -98,6 +98,7 @@ fn folders(root: &Path) -> Folders {
         gemini: at(".gemini"),
         kiro: at("kiro"),
         cursor: at(".cursor"),
+        grok: at("grok"),
         cursor_editor: at("config/Cursor/User/globalStorage/state.vscdb"),
         vscode: at("config/Code"),
     }
@@ -299,6 +300,7 @@ impl Runs {
         command
             .env("COPILOT_HOME", to.copilot)
             .env("KIRO_HOME", to.kiro)
+            .env("GROK_HOME", to.grok)
             .env("XDG_DATA_HOME", member.home.join("share"));
         command.env("XDG_STATE_HOME", member.home.join("state")).env("XDG_CONFIG_HOME", member.home.join("config"));
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();

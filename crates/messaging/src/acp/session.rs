@@ -75,6 +75,9 @@ impl Session {
         let old = if let Opens::Old(old) = opens { Some(old) } else { None };
         let why = |failed| self.provider.why(failed, what);
         let hello = self.link.call("initialize", self.provider.hello(), SLOW).map_err(why)?;
+        if let Some(way) = self.provider.signs_in(&hello)? {
+            self.link.call("authenticate", json!({"methodId": way, "_meta": {"headless": true}}), SLOW).map_err(why)?;
+        }
         let can = &hello["agentCapabilities"];
         {
             let mut now = held(&self.now);

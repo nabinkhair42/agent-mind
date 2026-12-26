@@ -2,6 +2,7 @@
 
 use super::{Item, Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
 use crate::cursor;
+use crate::grok;
 use crate::ingest::{Agent, open};
 use crate::opencode;
 use crate::secrets::clean;
@@ -124,6 +125,14 @@ impl Record {
                         asked = Some(tool(name, input));
                     } else if let Some((_, output)) = cursor::ended(&row).filter(|_| row["id"] == id) {
                         (back, over) = (Some(output.into()), true);
+                    }
+                }
+                Agent::Grok => {
+                    if let Some(cursor::Tool { name, input, .. }) = grok::tools(&row).find(|tool| tool.id == id) {
+                        asked = Some(tool(name, input));
+                    }
+                    if let Some(end) = grok::ended(&row).filter(|end| end.id == id) {
+                        (back, over) = (Some(end.output), true);
                     }
                 }
                 _ => return Ok(None),

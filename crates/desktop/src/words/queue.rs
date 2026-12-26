@@ -25,6 +25,9 @@ fn closed(session: &Session) -> String {
         Some(Agent::Kiro) if here => {
             "Only sessions of Kiro 3 go on here, with its kiro-cli command. Type it in Kiro.".into()
         }
+        Some(Agent::Grok) if here => {
+            "Its grok command is not on this device, so this session cannot go on here.".into()
+        }
         Some(Agent::Copilot) if here => {
             "Its copilot command is not on this device, so this session cannot go on here.".into()
         }

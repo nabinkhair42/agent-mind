@@ -21,6 +21,7 @@ pub struct Folders {
     pub gemini: PathBuf,
     pub kiro: PathBuf,
     pub cursor: PathBuf,
+    pub grok: PathBuf,
     /// The database of Cursor's editor.
     pub cursor_editor: PathBuf,
     /// VS Code's user data folder.
@@ -57,6 +58,7 @@ impl Folders {
             gemini: home.join(".gemini"),
             kiro: folder("KIRO_HOME", ".kiro")?,
             cursor: home.join(".cursor"),
+            grok: folder("GROK_HOME", ".grok")?,
             cursor_editor: editors.join("Cursor").join("User").join("globalStorage").join("state.vscdb"),
             vscode: editors.join("Code"),
         };
@@ -74,6 +76,7 @@ impl Folders {
             (Agent::Antigravity, &self.gemini),
             (Agent::Kiro, &self.kiro),
             (Agent::Cursor, &self.cursor),
+            (Agent::Grok, &self.grok),
         ]);
         // AgentMind writes one down only because Cursor does not. If it ever does, that one counts.
         let mut ours = transcripts(&[(Agent::Cursor, &self.data.join("cursor"))]);

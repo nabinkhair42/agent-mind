@@ -2,6 +2,7 @@ pub mod attached;
 mod cursor;
 pub mod edits;
 mod error;
+mod grok;
 pub mod ingest;
 mod kiro;
 pub mod live;

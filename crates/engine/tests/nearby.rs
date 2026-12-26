@@ -23,6 +23,7 @@ fn open(root: &Path, name: &str) -> App {
         gemini: folder("gemini"),
         kiro: folder("kiro"),
         cursor: folder("cursor"),
+        grok: folder("grok"),
         cursor_editor: folder("cursor-editor"),
         vscode: folder("vscode"),
     };
@@ -74,6 +75,7 @@ fn two_engines_find_and_join_each_other() {
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
             "KIRO_HOME",
+            "GROK_HOME",
         ] {
             std::env::set_var(name, root.join("home"));
         }

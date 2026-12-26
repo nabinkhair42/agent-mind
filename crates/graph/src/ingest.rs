@@ -22,6 +22,7 @@ use read::Transcript;
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
 use crate::error::Res;
+use crate::grok;
 use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::rollout;
@@ -67,18 +68,19 @@ impl Ingester {
         let meta = path.metadata()?;
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
         let (plain, mut state) = (plain(path), (meta.len(), modified));
-        let beside = match agent {
+        let besides = match agent {
             // Claude Code writes in the file beside it that a sub-agent ended, after its last row. The 1 has a graph that
             // knew no sub-agents read them again.
-            Agent::Claude if parent_session(path).is_some() => Some(path.with_extension("meta.json")),
+            Agent::Claude if parent_session(path).is_some() => vec![path.with_extension("meta.json")],
             // Kiro finds a title after the first turn.
-            Agent::Kiro if kiro::parent(path).is_none() => Some(kiro::header(path)),
-            _ => None,
+            Agent::Kiro if kiro::parent(path).is_none() => vec![kiro::header(path)],
+            Agent::Grok => grok::besides(path),
+            _ => Vec::new(),
         };
-        if let Some(about) = beside.map(|beside| beside.metadata()) {
+        for about in besides.iter().map(|beside| beside.metadata()) {
             let changed = about.as_ref().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
             state =
-                (state.0 + 1 + about.map_or(0, |m| m.len()), modified.max(changed.map_or(0, |d| d.as_nanos() as i64)));
+                (state.0 + 1 + about.map_or(0, |m| m.len()), state.1.max(changed.map_or(0, |d| d.as_nanos() as i64)));
         }
         if self.seen.get(path) == Some(&state) {
             return Ok(false);

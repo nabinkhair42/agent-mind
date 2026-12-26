@@ -91,6 +91,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
         copilot: root.join("copilot"),
         gemini: root.join("gemini"),
         kiro: root.join("kiro"),
+        grok: root.join("grok"),
         ..Default::default()
     };
     let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
@@ -145,7 +146,10 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
             .unwrap()
     };
     let counts = |all: Vec<import::Imported>| all.iter().map(|i| (i.sessions, i.at.is_some())).collect::<Vec<_>>();
-    assert_eq!(counts(all()), [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false), (0, false)]);
+    assert_eq!(
+        counts(all()),
+        [(2, true), (0, false), (1, true), (0, false), (0, false), (0, false), (0, false), (0, false)]
+    );
 
     // One look at which nothing is new, after which the reader knows the files from memory.
     agents.wake();
@@ -162,7 +166,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
     assert!(store.conn.query_row(size, [], |r| r.get::<_, i64>(0)).unwrap() > 0, "it was really looked at");
     assert_eq!(
         all().iter().map(|i| (i.sessions, i.at)).collect::<Vec<_>>(),
-        [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None), (0, None)]
+        [(2, Some(5)), (0, None), (1, Some(5)), (0, None), (0, None), (0, None), (0, None), (0, None)]
     );
 
     std::fs::remove_file(day.join("rollout-2026-01-02T03-04-05-c.jsonl.zst")).unwrap();

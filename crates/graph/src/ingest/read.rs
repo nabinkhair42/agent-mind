@@ -9,6 +9,7 @@ use super::rows::{
 };
 use super::{Ingester, Res, copilot_helper};
 use crate::cursor;
+use crate::grok;
 use crate::kiro;
 use crate::live;
 use crate::models::Choice;
@@ -131,7 +132,10 @@ impl Ingester {
         }
         pass.src.used = Some(used);
         pass.src.noted |= start == 0;
-        if let Some(meter) = meter {
+        if let Some(mut meter) = meter {
+            if agent == Agent::Grok {
+                grok::turns(file.plain).iter().for_each(|turn| meter.turn(turn));
+            }
             meter.save(&tx)?;
         }
         if agent == Agent::Codex && !pass.subagent && pass.last.rights.is_none() {
@@ -180,12 +184,13 @@ impl Ingester {
             // Forgetting the subagents' files has them read again, so their edits come back.
             let below = match file.agent {
                 Agent::Kiro => kiro::helpers(file.plain),
-                Agent::Cursor => cursor::helpers(file.plain),
+                Agent::Cursor | Agent::Grok => cursor::helpers(file.plain),
                 _ => file.plain.with_extension(""),
             };
             let below = format!("{}{}", below.to_string_lossy(), std::path::MAIN_SEPARATOR);
             tx.execute("DELETE FROM source WHERE substr(path, 1, length(?1)) = ?1", [below])?;
-            if file.agent == Agent::Codex {
+            // Theirs lie beside all others.
+            if matches!(file.agent, Agent::Codex | Agent::Grok) {
                 let all = "DELETE FROM source WHERE session IN (SELECT substr(src, instr(src, '/') + 1) FROM edge WHERE dst = ?1 AND rel = 'part_of')";
                 tx.execute(all, [&pass.session])?;
             }
@@ -228,6 +233,12 @@ impl Ingester {
             pass.beside = Some(beside);
             used = if now.model.is_some() { now } else { used };
         }
+        if agent == Agent::Grok {
+            let (beside, now) = grok::beside(tx, file.plain, file.state.1, pass)?;
+            pass.beside = Some(beside);
+            used = if now.model.is_some() { now } else { used };
+            grok::resume(pass, tail);
+        }
         Ok(used)
     }
 
@@ -267,6 +278,10 @@ impl Ingester {
         }
         let Reading { pass, used, meter, commands, .. } = &mut *reading;
         pass.key = None;
+        if agent == Agent::Grok {
+            grok::complete(tx, &mut row)?;
+            grok::join(pass, start, &mut row);
+        }
         if agent == Agent::Copilot {
             pass.turns_to(tx, copilot_helper(&row))?;
             if row["type"] == "subagent.started"
@@ -403,6 +418,7 @@ fn whose(tx: &Transaction, file: &Transcript) -> Res<Option<Whose>> {
         Agent::Codex => helper.as_ref().map(|helper| helper.lead.clone()),
         Agent::Kiro => kiro::parent(path),
         Agent::Cursor => cursor::parent(path),
+        Agent::Grok => grok::parent(path),
         _ => None,
     };
     let gone = gone || is_deleted(tx, &parent.clone().unwrap_or_else(|| session_id(agent, file.plain)))?;
@@ -425,7 +441,7 @@ fn begin(
     reader.by_ref().take(src.offset - from).read_to_end(tail)?;
     let mut subagent = match agent {
         Agent::Claude => parent.as_ref().and_then(|session| Subagent::claude(plain, session)),
-        Agent::Kiro | Agent::Cursor => {
+        Agent::Kiro | Agent::Cursor | Agent::Grok => {
             parent.as_ref().map(|session| Subagent::new(session, &session_id(agent, plain), None))
         }
         _ => helper.and_then(Subagent::codex),
@@ -461,6 +477,7 @@ fn events(agent: Agent, row: &Value, pass: &mut Pass) -> Vec<Event> {
         Agent::Antigravity => antigravity_events(row, pass),
         Agent::Kiro => kiro::events(row),
         Agent::Cursor => cursor::events(row, &pass.src.calls),
+        Agent::Grok => grok::events(row, pass),
         Agent::OpenCode => Vec::new(),
     }
 }
@@ -475,7 +492,9 @@ fn time(tx: &Transaction, agent: Agent, pass: &mut Pass, row: &Value) -> Res<Str
     if agent == Agent::Antigravity {
         at = iso(tx, &row["created_at"])?;
     }
-    if let Some(beside) = &mut pass.beside {
+    if let Some(beside) = &mut pass.beside
+        && grok::update(row).is_null()
+    {
         at = beside.time(tx, row)?;
     }
     Ok(at)

@@ -27,6 +27,7 @@ pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
         Agent::Antigravity => "Antigravity",
         Agent::Kiro => "Kiro",
         Agent::Cursor => "Cursor",
+        Agent::Grok => "Grok Build",
     })
 }
 
@@ -40,6 +41,7 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
         Agent::Antigravity => "Antigravity",
         Agent::Kiro => "Kiro",
         Agent::Cursor => "Cursor",
+        Agent::Grok => "Grok",
     })
 }
 
@@ -389,6 +391,7 @@ pub fn state(session: &Session) -> &str {
             Some(Agent::Antigravity) => "Antigravity does not answer",
             Some(Agent::Kiro) => "Kiro does not answer",
             Some(Agent::Cursor) => "Cursor does not answer",
+            Some(Agent::Grok) => "Grok Build does not answer",
             None => "Its agent does not answer",
         },
         // It never says whether it is busy.

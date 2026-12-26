@@ -5,6 +5,7 @@ use super::rows::calls;
 use super::{Ingester, Pass, Res};
 use crate::cursor;
 use crate::error::Error;
+use crate::grok;
 use crate::store::put_node;
 use regex::Regex;
 use rusqlite::Transaction;
@@ -63,9 +64,7 @@ impl Ingester {
         at: &str,
     ) -> Res<()> {
         let mut row: Value = serde_json::from_str(&String::from_utf8_lossy(row)).unwrap_or_default();
-        if row["role"].is_string() {
-            cursor::complete(tx, &mut row)?;
-        }
+        grok::complete(tx, &mut row)?; // It changes only its own rows and those of Cursor.
         let Some(command) = calls(&row).find(|(call, _)| *call == id).map(|(_, command)| command) else {
             return Ok(());
         };

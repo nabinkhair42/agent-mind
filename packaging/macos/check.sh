@@ -22,7 +22,7 @@ printf '#!/bin/sh\nPATH=%s:/usr/bin:/bin\nexport PATH\nexec /bin/sh -c "$2"\n' "
 chmod +x "$work/agents/claude" "$work/agents/codex" "$work/shell"
 
 # env -i, because open passes this terminal's environment on, and the app would then find the real agents.
-# A made-up HOME, because OpenCode, Copilot, VS Code, Antigravity, Kiro and Cursor are found through it.
+# A made-up HOME, because OpenCode, Copilot, VS Code, Antigravity, Kiro, Cursor and Grok Build are found through it.
 env -i HOME="$HOME" /usr/bin/open -n --env HOME="$work" --env PATH="$finder_path" --env SHELL="$work/shell" \
     --env AGENTMIND_HOME="$work/data" --env CLAUDE_CONFIG_DIR="$work/claude" --env CODEX_HOME="$work/codex" \
     --stdout "$work/output" --stderr "$work/output" "$app"

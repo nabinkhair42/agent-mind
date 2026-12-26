@@ -5,6 +5,7 @@ use super::{
     thought_id, tool, transcript,
 };
 use crate::cursor;
+use crate::grok;
 use crate::ingest::{Agent, copilot_helper, open};
 use crate::kiro;
 use crate::opencode;
@@ -149,6 +150,12 @@ impl Found {
             return;
         }
         if let Some((more, ms)) = thought(agent, row) {
+            // Between two messages only a tool ends a thought.
+            if let Some(last) = self.steps.last_mut().filter(|last| agent == Agent::Grok && last.kind == Kind::Thought)
+            {
+                last.more.push_str(&more);
+                return;
+            }
             self.think(thought_id(row).filter(|_| agent == Agent::Codex), more, ms);
         }
         let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -201,6 +208,27 @@ impl Found {
                     && let Some((range, _)) = row["id"].as_str().and_then(|id| self.known.get(id)).cloned()
                 {
                     self.finish(range, failed, output.into(), None);
+                }
+            }
+            Agent::Grok => {
+                // Compared below as numbers.
+                let at = grok::at(row).unwrap_or_default().to_string();
+                for cursor::Tool { id, name, input } in grok::tools(row) {
+                    let known = self.known.get(id).map(|(range, _)| range.clone());
+                    match known.map(|range| &mut self.steps[range]) {
+                        // A later row says more about the same call.
+                        Some([step]) => (step.kind, step.text) = tool(name, input),
+                        Some(_) => {}
+                        None => {
+                            self.begin(&Value::from(Some(id).filter(|id| !id.is_empty())), &at, Some(name), input);
+                        }
+                    }
+                }
+                if let Some(grok::End { id, failed, output }) = grok::ended(row)
+                    && let Some((range, began)) = self.known.get(id).cloned()
+                {
+                    let ms = began.parse().ok().zip(at.parse().ok()).map(|(from, to): (i64, i64)| to - from);
+                    self.finish(range, failed, output, ms.filter(|ms| *ms >= 0));
                 }
             }
             Agent::OpenCode if row["type"] == "tool" => {

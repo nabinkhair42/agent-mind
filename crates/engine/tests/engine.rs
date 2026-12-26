@@ -176,6 +176,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
             "CODEX_HOME",
             "COPILOT_HOME",
             "KIRO_HOME",
+            "GROK_HOME",
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",

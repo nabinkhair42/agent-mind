@@ -2,6 +2,7 @@
 
 use super::copilot;
 use super::files::Agent;
+use crate::grok;
 use crate::kiro;
 use crate::pictures;
 use crate::secrets::clean;
@@ -32,7 +33,7 @@ pub(crate) struct Pass {
     /// What a rewritten transcript said before and has not repeated yet.
     pub(super) stale: HashSet<[String; 3]>,
     /// The agent's own key for the row being read, when it has one, so a row written twice is one message.
-    pub(super) key: Option<String>,
+    pub(crate) key: Option<String>,
     /// It is noted that the agent used a tool since the last message.
     pub(super) worked: bool,
     /// Where Claude Code was at the last row that says it.
@@ -44,8 +45,10 @@ pub(crate) struct Pass {
     /// The call that starts the sub-agent of this row, and the first words of each, which Copilot can write twice.
     pub(super) asked: Value,
     pub(super) prompts: HashMap<String, String>,
-    /// Set for Kiro and Cursor, whose rows do not say everything.
+    /// Set for Kiro, Cursor and version 2 of Grok Build, whose rows do not say everything.
     pub(super) beside: Option<kiro::Beside>,
+    /// The message that the last rows of version 1 of Grok Build are parts of.
+    pub(crate) run: Option<grok::Run>,
 }
 
 impl Pass {
@@ -101,6 +104,7 @@ impl Pass {
             asked: Value::Null,
             prompts: HashMap::new(),
             beside: None,
+            run: None,
             src,
         }
     }

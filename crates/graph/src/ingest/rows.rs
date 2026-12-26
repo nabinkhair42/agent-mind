@@ -10,7 +10,7 @@ use crate::secrets::clean;
 use crate::steps::thought;
 use crate::store::clean_body;
 use crate::turns::{Rights, Why};
-use crate::{cursor, kiro, pictures};
+use crate::{cursor, grok, kiro, pictures};
 pub(in crate::ingest) use codex::{codex_events, codex_turns, imported};
 pub(crate) use codex::{patched, unescape_patch};
 use regex::bytes;
@@ -57,6 +57,7 @@ pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
         Agent::Copilot => COPILOT.is_match(line),
         Agent::Antigravity | Agent::Cursor => true,
         Agent::Kiro => kiro::wanted(line),
+        Agent::Grok => grok::wanted(line),
         Agent::OpenCode => false,
     }
 }
@@ -234,7 +235,8 @@ pub(crate) fn running(agent: Agent, row: &Value, before: Option<u32>) -> Option<
             _ => before,
         },
         // It does not say when a tool ends. The next row is written then.
-        Agent::Cursor => match row["role"].as_str() {
+        Agent::Grok if !row["role"].is_string() => grok::running(row, before),
+        Agent::Cursor | Agent::Grok => match row["role"].as_str() {
             Some("user") => Some(0),
             Some("assistant") => Some(cursor::tools(row).count() as u32).filter(|tools| *tools > 0),
             _ if row["type"] == "turn_ended" => None,
@@ -354,6 +356,7 @@ pub(crate) fn calls(row: &Value) -> impl Iterator<Item = (&str, String)> {
         .chain(codex)
         .chain(copilot)
         .chain(kiro::commands(row))
+        .chain(grok::command(row))
         .filter(|(_, command)| can_commit(command))
         .map(|(id, command)| (id, command.to_string()))
 }

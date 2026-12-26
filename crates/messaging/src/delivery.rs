@@ -54,7 +54,7 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
             Agent::OpenCode => opencode::sessions(&homes.opencode, &start),
             Agent::Copilot => vscode::sessions(&homes.vscode, &start)
                 .and_then(|open| Ok([open, over_acp(store, agent, &start)?].concat())),
-            Agent::Antigravity | Agent::Kiro | Agent::Cursor => over_acp(store, agent, &start),
+            Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => over_acp(store, agent, &start),
             _ => live_sessions(store, homes, agent),
         };
         // Without an answer nothing can be sent, and nothing is late.
@@ -133,7 +133,7 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
                 ),
             }
         }
-        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor => {
+        Agent::Claude | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
             Err("AgentMind cannot send follow-ups to this agent.".into())
         }
     }
