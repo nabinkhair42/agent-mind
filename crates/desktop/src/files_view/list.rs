@@ -5,7 +5,7 @@ use crate::changes_view::{folder, leave_files, note};
 use crate::theme;
 use crate::ui::files;
 use crate::ui::parts;
-use agentmind_desktop::app::GONE;
+use agentmind_desktop::app::{CHANGED_ONLY, GONE};
 use agentmind_desktop::files::kind;
 use agentmind_desktop::tree::{Tree, above};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
@@ -56,8 +56,10 @@ impl FilesView {
                     .into_any_element()
             }),
             Some(Err(why)) if *why == GONE => note(None, "This session's folder is gone.", cx).into_any_element(),
-            Some(Err(why)) => note((!why.contains("My device")).then_some("The files cannot be read"), why.clone(), cx)
-                .into_any_element(),
+            Some(Err(why)) => {
+                note((!why.starts_with(CHANGED_ONLY)).then_some("The files cannot be read"), why.clone(), cx)
+                    .into_any_element()
+            }
             Some(Ok(())) => {
                 let list = &self.list.0;
                 let full = self.full.then(|| {

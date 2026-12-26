@@ -379,7 +379,7 @@ impl App {
             .find(|near| near.peer.id == computer)
             .map_or("this".into(), |near| near.peer.name);
         format!(
-            "Only the files that this session changed open here. If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
+            "{CHANGED_ONLY} If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
         )
     }
 
@@ -388,6 +388,9 @@ impl App {
         self.team.near().iter().find(|near| near.peer.id == computer).and_then(too_old).map_or(Ok(()), Err)
     }
 }
+
+/// How the answer begins when a device gives only what a session changed.
+pub const CHANGED_ONLY: &str = "Only the files that this session changed open here.";
 
 impl Drop for App {
     fn drop(&mut self) {
