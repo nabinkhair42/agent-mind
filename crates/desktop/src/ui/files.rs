@@ -314,8 +314,9 @@ fn shot(backend: &Arc<Backend>, (message, ix): (i64, usize), name: String) -> Sh
 
 /// The `count` pictures that a person sent with a message. Each has its place from the start, so nothing jumps. Those on
 /// another computer are words until it gave them.
-pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64, count: usize, cx: &App) -> Div {
-    let row = h_flex().max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
+pub fn sent_pictures(files: &Entity<Files>, backend: &Arc<Backend>, message: i64, count: usize, cx: &App) -> Stateful<Div> {
+    // Else the pictures of two messages have the same ids, and one takes the clicks of the other.
+    let row = h_flex().id(("pictures", message as u64)).max_w(relative(0.82)).flex_wrap().justify_end().gap(theme::CLOSE);
     let read = files.read(cx).sent.get(&message);
     if let Some(computer) = files.read(cx).computer.as_ref().filter(|_| message >= 0 && !read.is_some_and(|read| read.known)) {
         let what = if count == 1 { "Picture".into() } else { format!("{count} pictures") };
@@ -559,6 +560,7 @@ mod tests {
     use super::*;
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
+    use gpui_kit::component::WindowExt as _;
     use std::path::PathBuf;
 
     #[gpui_kit::test]
@@ -637,6 +639,41 @@ mod tests {
         image::RgbaImage::new(40, 20).save(&file).unwrap();
         assert_eq!([look(false), look(true)], [(false, false), (true, true)], "not at every drawing");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_opens_also_beside_another_message_with_one(cx: &mut TestAppContext) {
+        struct Page(Entity<Files>, Arc<Backend>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                v_flex().w(px(400.)).items_start().children([7, 8].map(|message| sent_pictures(&self.0, &self.1, message, 1, cx)))
+            }
+        }
+        let data = std::env::temp_dir().join(format!("agentmind-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        let backend = Arc::new(Backend::open(agentmind_engine::Folders { data: data.clone(), ..Default::default() }).unwrap());
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let files = cx.update(|cx| cx.new(|_| Files::default()));
+        for message in [7, 8] {
+            let png = png.clone();
+            files.update(cx, |files, cx| files.prepare_these(message, move || Some(vec![Sent::Bytes(png)]), cx));
+        }
+        cx.run_until_parked();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let page = cx.new(|_| Page(files, backend));
+            gpui_kit::component::Root::new(page, window, cx)
+        });
+        // The lower one: the upper one must not take the end of its click.
+        cx.simulate_click(Point { x: px(10.), y: px(110.) }, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1, "the graph has no such message, and that is said");
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[gpui_kit::test]

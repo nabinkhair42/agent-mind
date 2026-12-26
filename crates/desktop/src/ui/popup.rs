@@ -6,7 +6,7 @@ use super::{icons, panel};
 use crate::theme;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
-use gpui_kit::base::layer_priority;
+use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
@@ -337,7 +337,7 @@ impl Menu {
             return row.test_support().into_any_element();
         }
         let beside = self.panel(level + 1, window, cx);
-        let priority = layer_priority(level + 1);
+        let priority = layer_priority(POPUP_PRIORITY + level + 1);
         // Beside the row, or on the other side where the window ends. Its first row stands in line with this one.
         let place = canvas(
             move |row, window, cx| {
@@ -576,7 +576,7 @@ impl At {
 
 impl Render for At {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let layer = |child: Anchored| deferred(child).with_priority(layer_priority(1));
+        let layer = |child: Anchored| deferred(child).with_priority(layer_priority(POPUP_PRIORITY + 1));
         let menu = self.0.as_ref().map(|open| {
             // What is behind does not scroll away from it.
             let still = div().w(window.viewport_size().width).h(window.viewport_size().height).on_scroll(|_, _, cx| cx.stop_propagation());
