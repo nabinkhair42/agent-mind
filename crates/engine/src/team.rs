@@ -9,13 +9,13 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{Store, held};
+use agentmind::store::{States, Store, held};
 use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, LiveSession, Near, Network, Opened, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,9 +73,13 @@ impl Others {
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
         let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
+        let mut noted = None;
         let end = loop {
             if !wait(woken, PAUSE) {
                 break Ok(());
+            }
+            if let Err(e) = note_states(&held(&store), agents, &self.near(), &mut noted) {
+                eprintln!("agentmind: the states of the sessions were not noted: {e}");
             }
             if syncing.is_finished() || watching.is_finished() || sending.is_finished() || asking.is_finished() {
                 break Err("the connection to the team ended".into());
@@ -267,6 +271,30 @@ impl Drop for Theirs {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// Tells the commands of agents, which are programs of their own, what every session of the team does now. Once a minute also
+/// when nothing changed, because a note counts only while the engine runs.
+fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: &mut Option<(States, Instant)>) -> Res<()> {
+    let state = |open: &LiveSession| match open.busy {
+        _ if open.needs_you.is_some() => "Needs you",
+        Some(true) => "Working",
+        Some(false) => "Ready",
+        None => "Open",
+    };
+    let mut now = States { silent: agents.silent().into_keys().map(String::from).collect(), ..States::default() };
+    now.open.extend(agents.live().iter().map(|(id, open)| (id.clone(), state(open).into())));
+    for (n, (computer, _)) in store.computers()? {
+        match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
+            Some(near) => now.open.extend(near.live.sessions.iter().map(|open| (format!("session:@{n}/{}", open.session), state(open).into()))),
+            None => drop(now.silent.insert(format!("@{n}"))),
+        }
+    }
+    if noted.as_ref().is_none_or(|(before, at)| *before != now || at.elapsed() > Duration::from_secs(60)) {
+        store.note_states(&now)?;
+        *noted = Some((now, Instant::now()));
+    }
+    Ok(())
 }
 
 /// The sessions that were open on a computer, and why one of them took no follow-ups.

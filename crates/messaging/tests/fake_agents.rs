@@ -307,7 +307,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         let (all, plugin) = (read("claude-start"), root.join("claude-mod"));
         let (before, after) = all.split_once(&format!("--plugin-dir|{}|--settings|", plugin.display())).unwrap();
         let (settings, after) = after.split_once('|').unwrap();
-        assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file());
+        assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file() && plugin.join("skills/sessions/SKILL.md").is_file());
         format!("{before}{after}")
     };
     assert_eq!(start(&store, &root, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");

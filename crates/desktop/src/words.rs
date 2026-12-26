@@ -10,6 +10,7 @@ pub use usage::{left, money, money_short, span, told, used};
 
 use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;
+use crate::talk::{Verb, talk};
 use crate::worktrees::Left;
 use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
 
@@ -357,6 +358,11 @@ pub fn doing(doing: &Doing) -> String {
         Doing::Thinks(title) => title.clone(),
         Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
         Doing::Asks => "Needs you".into(),
+        Doing::Uses(kind, about) if let Some(talk) = talk(*kind, about) => match talk.verb {
+            Verb::Find => [said(talk.verb, &talk.says, true), &talk.says].join(" ").trim().into(),
+            Verb::Ask => "Asking another session".into(),
+            Verb::Tell => "Telling another session something".into(),
+        },
         Doing::Uses(kind, about) if let Some(words) = bare(*kind, about, true) => words.into(),
         Doing::Uses(kind, about) => {
             let between = if *kind == Kind::Asked && !about.is_empty() { ": " } else { " " };
@@ -386,6 +392,20 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
         (Kind::Used, false) => "Used",
         (Kind::Committed, true) => "Committing",
         (Kind::Committed, false) => "Committed",
+    }
+}
+
+/// What an agent does with another session, before the title of that one or `words` it looks for.
+pub fn said(verb: Verb, words: &str, running: bool) -> &'static str {
+    match (verb, running) {
+        (Verb::Ask, true) => "Asking",
+        (Verb::Ask, false) => "Asked",
+        (Verb::Tell, true) => "Telling",
+        (Verb::Tell, false) => "Told",
+        (Verb::Find, true) if words.is_empty() => "Looking for a session",
+        (Verb::Find, false) if words.is_empty() => "Looked for a session",
+        (Verb::Find, true) => "Looking for a session:",
+        (Verb::Find, false) => "Looked for a session:",
     }
 }
 

@@ -15,6 +15,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind scan                      update the graph once
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
+  agentmind sessions [words]          find a session by its name or words from it (default: the newest)
   agentmind ask <session> <question>  ask a session: a copy of it answers, or else the graph
   agentmind tell <session> <text>     give a session work, which waits in its queue
   agentmind mcp                       run as an MCP server for an agent
@@ -31,7 +32,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "sessions", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended", "claude-window", "claude-limits"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -121,6 +122,7 @@ fn run() -> Res<()> {
             println!("{}", store.recent(arg(1), hours)?)
         }
         "search" => println!("{}", store.search(&words, "")?),
+        "sessions" => println!("{}\n\n{}", mcp::QUOTES, store.find(&words, &mcp::asker().unwrap_or_default(), &messaging::in_shell())?),
         "ask" => {
             let question = args.get(2..).unwrap_or_default().join(" ");
             let id = format!("session:{}", arg(1).trim_start_matches("session:"));
@@ -132,10 +134,8 @@ fn run() -> Res<()> {
             print!("{}", messaging::answered(&store, &node, answer)?)
         }
         "tell" => {
-            // By these the commands of Claude Code and Codex know their session. Codex can have been started by the other.
-            let teller = ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"].into_iter().find_map(|name| std::env::var(name).ok());
             let folder = std::env::current_dir()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let title = messaging::tell(&store, teller.as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
+            let title = messaging::tell(&store, mcp::asker().as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
             println!("This waits in the queue of \"{title}\", and goes when that session is free. Its person can remove it until then.");
         }
         // The Claude Code plugin in crates/messaging/claude-mod calls these five, and the two above.
@@ -147,7 +147,7 @@ fn run() -> Res<()> {
         "claude-ended" => messaging::claude_ended(&store, arg(1), arg(2))?,
         "claude-window" => messaging::claude_window(&store, arg(1), arg(2).parse()?)?,
         "claude-limits" => agentmind::usage::claude_limits(&mut store.conn, &args[1..])?,
-        _ => mcp::serve(&store, std::io::stdin().lock(), std::io::stdout().lock())?,
+        _ => mcp::serve(&store, &messaging::in_shell(), std::io::stdin().lock(), std::io::stdout().lock())?,
     }
     Ok(())
 }

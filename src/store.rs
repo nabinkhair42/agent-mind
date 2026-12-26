@@ -1,10 +1,12 @@
 //! The knowledge graph: nodes and edges in SQLite, with full-text search.
 
 mod delete;
+mod find;
 mod goes_on;
 mod upgrade;
 
 pub use delete::is_deleted;
+pub use find::States;
 pub use goes_on::{before, began_before, named_before, own_words};
 use upgrade::{clean_again, upgrade};
 
@@ -285,14 +287,7 @@ impl Store {
         // The id can come from another computer, and stands in a command.
         let id = own(&id);
         if id.trim_start_matches("session:").chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
-            mention += &format!(
-                "\nOnly if you need more than that, ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
-                 It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
-                 Run either of them outside of your sandbox if you have one."
-            );
-            if cfg!(windows) && program.starts_with('\'') {
-                mention += " In PowerShell, put & before them.";
-            }
+            mention += &format!("\nOnly if you need more than that, {}", how(&id, program));
         }
         Ok(Some(mention))
     }
@@ -321,6 +316,16 @@ pub const GOES_ON: &str = "Continue the work of ";
 
 /// The most bytes of a task or a follow-up: Windows allows about 32,000 characters in one command.
 pub const LONGEST_TASK: usize = 30_000;
+
+/// How an agent asks a session something and gives it work, as the rest of a sentence.
+fn how(id: &str, program: &str) -> String {
+    let shell = if cfg!(windows) && program.starts_with('\'') { " In PowerShell, put & before them." } else { "" };
+    format!(
+        "ask the session, which uses credit: `{program} ask {id} \"<your question>\"`. \
+         It answers within two minutes. Only when the person asks you to hand work over to it: `{program} tell {id} \"<the work>\"`. \
+         Run either of them outside of your sandbox if you have one.{shell}"
+    )
+}
 
 /// The id that a session has on its own computer.
 fn own(id: &str) -> String {
