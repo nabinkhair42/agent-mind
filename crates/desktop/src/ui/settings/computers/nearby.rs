@@ -6,7 +6,7 @@ use super::super::{Note, line, quiet_button, row, say};
 use super::{computer, drawing};
 use crate::theme;
 use agentmind_desktop::app::{Found, HERE, Looking, Nearby, Over, Step};
-use agentmind_desktop::settings::{digits, outcome, over, searching, sharing};
+use agentmind_desktop::settings::{Search, digits, outcome, over, searching, sharing};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{OtpEvent, OtpInput, OtpState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
@@ -196,8 +196,8 @@ impl Finder {
 
     fn list(&self, since: Instant, cx: &mut Context<Self>) -> AnyElement {
         let found = &self.now.found;
-        let note = outcome(&self.now.step)
-            .unwrap_or_else(|| Ok(searching(!found.is_empty(), since.elapsed(), self.now.blocked).into()));
+        let search = Search { found: !found.is_empty(), waited: since.elapsed(), blocked: self.now.blocked };
+        let note = outcome(&self.now.step).unwrap_or_else(|| Ok(searching(search).into()));
         let note = note.map(SharedString::from).map_err(SharedString::from);
         let top = match &self.now.over {
             Some(why) => {

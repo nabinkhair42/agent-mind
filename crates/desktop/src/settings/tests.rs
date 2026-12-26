@@ -104,6 +104,7 @@ fn who_joins_whom_is_told_before_anybody_types() {
 fn looking_and_connecting_say_what_to_do_next() {
     let secs = Duration::from_secs;
     let there = |text: &str| text.starts_with("Press \"Look for devices\"");
+    let searching = |found, waited, blocked| searching(Search { found, waited, blocked });
     assert!(there(searching(false, secs(14), true)) && searching(true, secs(60), true).starts_with("Press Connect"));
     assert_eq!(searching(false, secs(15), false), "No device found yet. Use an invite instead.");
     assert!(searching(false, secs(15), true).starts_with("Allow AgentMind in "));

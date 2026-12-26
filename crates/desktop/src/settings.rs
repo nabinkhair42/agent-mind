@@ -160,8 +160,17 @@ pub fn beginning(invite: &str) -> String {
     format!("{}…", invite.get(..24).unwrap_or_default())
 }
 
-/// What to do while this computer looks for others on the network. `blocked` says that the system itself is in the way.
-pub fn searching(found: bool, waited: Duration, blocked: bool) -> &'static str {
+/// How far looking for other computers on the network has come.
+pub struct Search {
+    /// There is at least one.
+    pub found: bool,
+    pub waited: Duration,
+    /// The system itself is in the way.
+    pub blocked: bool,
+}
+
+/// What to do while this computer looks for others on the network.
+pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
     match blocked {
         _ if found => "Press Connect. The other device then shows a code to type here.",
         _ if waited < Duration::from_secs(15) => r#"Press "Look for devices" on the other device too."#,
