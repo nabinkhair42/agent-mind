@@ -25,7 +25,7 @@ pub struct States {
     pub silent: BTreeSet<String>,
     /// What those that need their person wait for.
     pub waits: BTreeMap<String, String>,
-    /// Why an open session takes no follow-up, as a sentence.
+    /// Why a session takes no follow-up, as a sentence.
     pub blocked: BTreeMap<String, String>,
 }
 
@@ -103,12 +103,26 @@ impl Store {
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('states', unixepoch() || ' ' || ?1)", [text]).map(drop)
     }
 
+    /// Notes why finished sessions cannot go on. There can be thousands, so it is written only when it changes.
+    pub fn note_blocked(&self, blocked: &BTreeMap<String, Vec<&str>>) -> Result<()> {
+        let text = serde_json::to_string(blocked).unwrap_or_default();
+        // Only a look waits for nobody who writes.
+        if self.meta("blocked")?.as_deref() == Some(&text) { Ok(()) } else { self.set_meta("blocked", &text).map(drop) }
+    }
+
     /// None when no engine runs that could know.
     pub(super) fn states(&self) -> Result<Option<States>> {
         let note = self.meta("states")?;
         let Some((at, states)) = note.as_deref().and_then(|note| note.split_once(' ')) else { return Ok(None) };
         let age: i64 = self.conn.query_row("SELECT unixepoch() - ?1", [at.parse::<i64>().unwrap_or_default()], |r| r.get(0))?;
-        Ok(serde_json::from_str(states).ok().filter(|_| (-FRESH..FRESH).contains(&age)))
+        let Some(mut states) = serde_json::from_str::<States>(states).ok().filter(|_| (-FRESH..FRESH).contains(&age)) else { return Ok(None) };
+        let finished = self.meta("blocked")?.and_then(|note| serde_json::from_str::<BTreeMap<String, Vec<String>>>(&note).ok()).unwrap_or_default();
+        for (why, sessions) in finished {
+            for session in sessions.into_iter().filter(|session| !states.open.contains_key(session)) {
+                states.blocked.insert(session, why.clone());
+            }
+        }
+        Ok(Some(states))
     }
 
     /// The answer to an agent whose person speaks of a session in these words. Without words these are the newest. `me` is

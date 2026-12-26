@@ -4,18 +4,19 @@ use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::files;
 use crate::graph;
+use crate::states::note_states;
 use agentmind::attached::{self, Attached};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{States, Store, held};
+use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, LiveSession, Near, Network, Opened, Reach, Team, Work, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -271,35 +272,6 @@ impl Drop for Theirs {
     fn drop(&mut self) {
         self.task.abort();
     }
-}
-
-/// Tells the commands of agents, which are programs of their own, what every session of the team does now. Once a minute also
-/// when nothing changed, because a note counts only while the engine runs.
-fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: &mut Option<(States, Instant)>) -> Res<()> {
-    let state = |open: &LiveSession| match open.busy {
-        _ if open.needs_you.is_some() => "Needs you",
-        Some(true) => "Working",
-        Some(false) => "Ready",
-        None => "Open",
-    };
-    let mut now = States { silent: agents.silent().into_keys().map(String::from).collect(), ..States::default() };
-    let note = |now: &mut States, id: String, open: &LiveSession| {
-        now.waits.extend(open.needs_you.as_deref().map(|why| (id.clone(), clean(why))));
-        now.blocked.extend(graph::refusal(open).map(|why| (id.clone(), clean(&why))));
-        now.open.insert(id, state(open).into());
-    };
-    agents.live().iter().for_each(|(id, open)| note(&mut now, id.clone(), open));
-    for (n, (computer, _)) in store.computers()? {
-        match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
-            Some(near) => near.live.sessions.iter().for_each(|open| note(&mut now, format!("session:@{n}/{}", open.session), open)),
-            None => drop(now.silent.insert(format!("@{n}"))),
-        }
-    }
-    if noted.as_ref().is_none_or(|(before, at)| *before != now || at.elapsed() > Duration::from_secs(60)) {
-        store.note_states(&now)?;
-        *noted = Some((now, Instant::now()));
-    }
-    Ok(())
 }
 
 /// The sessions that were open on a computer, and why one of them took no follow-ups.
