@@ -263,7 +263,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         fs::write(root.join("plugins"), json!([{"id": "agentmind@agentmind", "enabled": enabled, "version": version}]).to_string()).unwrap();
         fs::write(root.join("markets"), json!([market]).to_string()).unwrap();
         fs::write(root.join("changed"), "").unwrap();
-        move_mod(&app, &program).unwrap();
+        move_mod(&root, &app, &program).unwrap();
         read("changed").lines().count() == 3
     };
     let from = |folder: &Path| json!({"name": "agentmind", "source": "directory", "path": folder});
@@ -274,6 +274,19 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(moved(true, now, from(&root.join("deleted"))), "a folder that is gone");
     assert!(!moved(false, now, from(&unpacked)), "the person switched it off");
     assert!(!moved(true, now, json!({"name": "agentmind", "source": "github", "repo": "someone/agentmind"})), "not from a folder");
+
+    // AgentMind ended in the middle of such a move, so the next one adds it again, and only then.
+    let left = root.join("claude-mod-moves");
+    assert!(!left.exists());
+    let gone = || {
+        fs::write(root.join("plugins"), "[]").unwrap();
+        fs::write(root.join("changed"), "").unwrap();
+        move_mod(&root, &app, &program).unwrap();
+        read("changed").lines().count()
+    };
+    assert_eq!(gone(), 0, "the person has no add-on");
+    fs::write(&left, "").unwrap();
+    assert_eq!((gone(), left.exists()), (1, false));
 
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();

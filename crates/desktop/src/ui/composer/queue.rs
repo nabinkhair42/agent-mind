@@ -258,7 +258,7 @@ impl Composer {
         cx.emit(Did::Read);
     }
 
-    pub(super) fn tray(&mut self, held: Option<Notice>, trouble: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn tray(&mut self, question: Option<AnyElement>, held: Option<Notice>, trouble: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
         self.places.resize(count, Bounds::default());
         self.rows.retain(|id, _| self.queue.iter().any(|f| f.id == *id));
@@ -293,6 +293,6 @@ impl Composer {
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0 || trouble.is_some()).then(|| shelf(cx).children((count > 0).then_some(list)).children(trouble.map(|why| problem(why, cx))).child(said))
+        (count > 0 || trouble.is_some() || question.is_some()).then(|| shelf(cx).children(question).children((count > 0).then_some(list)).children(trouble.map(|why| problem(why, cx))).child(said))
     }
 }

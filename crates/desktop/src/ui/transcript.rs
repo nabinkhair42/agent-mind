@@ -20,7 +20,7 @@ use crate::{changes_view, theme};
 use agentmind_desktop::app::Steps;
 use agentmind_desktop::drafts::Pending;
 use agentmind_desktop::files::pictures;
-use agentmind_desktop::graph::{Page, Place, Session};
+use agentmind_desktop::graph::{Page, Permission, Place, Session};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
 use gpui_kit::assets::IconName as Lucide;
@@ -515,6 +515,11 @@ impl Transcript {
     /// The turn that runs, when it can be stopped from here.
     pub fn turn(&self) -> Option<String> {
         self.live.as_ref()?.picture.turn.clone()
+    }
+
+    /// What the agent asks at this moment.
+    pub fn permission(&self) -> Option<Permission> {
+        self.live.as_ref()?.picture.permission.clone()
     }
 
     /// Another picture of what the agent does.

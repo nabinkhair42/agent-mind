@@ -5,7 +5,7 @@ use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
-use agentmind_desktop::graph::{Doing, Kind, Step};
+use agentmind_desktop::graph::{Doing, Kind, Permission, Step};
 use agentmind_desktop::live::{Live, Now};
 use agentmind_desktop::words;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -49,6 +49,7 @@ pub struct Picture {
     waited: i64,
     /// What names the turn for a stop.
     pub turn: Option<String>,
+    pub permission: Option<Permission>,
 }
 
 impl Picture {
@@ -78,6 +79,7 @@ impl Picture {
             since: live.since,
             waited: live.waited,
             turn: live.turn,
+            permission: live.permission,
         }
     }
 }
@@ -154,7 +156,7 @@ impl Following {
         self.over = if new.line.is_some() { None } else { self.over.or_else(|| waits.then(|| (Instant::now(), now()))) };
         if self.over.is_some() {
             // The words may still change, and the line only waits.
-            new = Picture { told: was.told || self.last_key > newest, words: new.words, turn: None, ..was };
+            new = Picture { told: was.told || self.last_key > newest, words: new.words, turn: None, permission: None, ..was };
         } else if new.rows.len() < was.rows.len() {
             self.open.clear(); // These are others.
             self.printed.clear();

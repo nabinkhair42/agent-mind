@@ -1,6 +1,6 @@
 //! One turn of an agent, put together from what its source tells.
 
-use super::{Did, Doing, Live, Now, line};
+use super::{Did, Doing, Live, Now, Permission, line};
 use crate::models::is_id;
 use crate::secrets::{clean, unfinished};
 use crate::steps::{self, Kind, Step, titled};
@@ -46,6 +46,8 @@ pub struct Turn {
     word: String,
     parts: Vec<Part>,
     steps: Vec<Taken>,
+    /// What it asks. More than one when it uses tools side by side.
+    asks: Vec<Permission>,
     /// It said something after `steps`. The next step begins a new list.
     told: bool,
     /// When the source began to tell, until it said something. What was done before stands in the agent's record only.
@@ -95,6 +97,10 @@ impl Turn {
                 self.write(id, What::Question, String::new(), false, at);
                 self.asked.get_or_insert(at);
             }
+            Did::Wants(permission) => {
+                self.goes(at);
+                self.asks.push(permission.checked());
+            }
             Did::Fails { id, output } => {
                 self.take(Did::Ends(id.clone()), at);
                 for taken in self.steps.iter_mut().filter(|taken| taken.id == id) {
@@ -102,6 +108,7 @@ impl Turn {
                 }
             }
             Did::Ends(id) => {
+                self.asks.retain(|asked| asked.id != id);
                 for taken in self.steps.iter_mut().filter(|taken| taken.id == id && taken.runs) {
                     (taken.runs, taken.step.ms, taken.shown) = (false, Some((at - taken.began) * 1000), OnceCell::new());
                 }
@@ -131,6 +138,7 @@ impl Turn {
                 }
                 self.parts.retain(|part| part.what == What::Words);
                 self.steps.clear();
+                self.asks.clear();
                 (self.runs, self.since, self.asked, self.waited, self.name) = (false, None, None, 0, None);
             }
         }
@@ -236,7 +244,7 @@ impl Turn {
         let step = self.parts.iter().rev().find_map(|part| if let What::Tool(kind) = part.what { Some((kind, about(kind, &part.text))) } else { None });
         let agents = self.parts.iter().filter(|part| part.what == What::Tool(Kind::Asked)).count();
         Some(match step {
-            _ if self.asked.is_some() => Doing::Asks,
+            _ if self.asked.is_some() || !self.asks.is_empty() => Doing::Asks,
             _ if !title.is_empty() => Doing::Thinks(title),
             Some((Kind::Asked, _)) if agents > 1 => Doing::Agents(agents),
             Some((kind, about)) => Doing::Uses(kind, about),
@@ -255,7 +263,7 @@ impl Turn {
             return Live { words, ..Live::default() };
         }
         let thought = self.parts.iter().rfind(|part| part.what == What::Thought).map(shown).unwrap_or_default();
-        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), word: self.word.clone(), note: String::new() }
+        Live { doing: self.doing(), thought: titled(&thought).1.into(), steps: self.steps(None), told: self.speaks(), words, since: self.since, waited: self.waited, turn: self.name.clone(), permission: self.asks.first().cloned(), word: self.word.clone(), note: String::new() }
     }
 }
 

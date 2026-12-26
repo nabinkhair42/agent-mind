@@ -209,3 +209,33 @@ fn a_picture_from_another_computer_is_not_believed() {
     // An older or a newer AgentMind leaves out or adds something.
     assert_eq!(serde_json::from_str::<Live>(r#"{"told":true,"later":1}"#).unwrap(), Live { told: true, ..Live::default() });
 }
+
+#[test]
+fn a_question_stands_there_until_somebody_answers_it() {
+    let mut turn = Turn::default();
+    turn.take(Did::Began, 1);
+    let write = json!({ "file_path": "/shop/a.rs", "content": "let a = 1;\nlet b = 2;" });
+    turn.take(Did::Wants(permission("p1", "Bash", &json!({ "command": "rm -r target\nls", "description": "Look", "run_in_background": true }))), 2);
+    turn.take(Did::Wants(permission("p2", "Write", &write)), 2);
+    let live = turn.live(3);
+    let first = live.permission.clone().unwrap();
+    // Everything that would happen, and not only the first line of it.
+    assert_eq!((live.doing, first.open, first.kind, first.text.as_str()), (Some(Doing::Asks), true, Kind::Ran, "rm -r target\nls\nrun_in_background: true"));
+    turn.take(Did::Ends("p1".into()), 4);
+    let second = turn.live(4).permission.unwrap();
+    assert_eq!((second.id.as_str(), second.kind, second.text.as_str()), ("p2", Kind::Changed, "content: let a = 1;\nlet b = 2;".replace("content", "file_path: /shop/a.rs\ncontent").as_str()));
+    turn.take(Did::Ends("p2".into()), 5);
+    assert_eq!((turn.live(5).permission, turn.doing()), (None, Some(Doing::Works)));
+
+    // What does not fit, or needs words, cannot be allowed from here.
+    let long = json!({ "command": "x".repeat(BODY + 1) });
+    let asks = json!({ "questions": [{ "question": "Which one?", "options": [{ "label": "Red" }, { "label": "Blue" }] }] });
+    turn.take(Did::Wants(permission("p3", "Bash", &long)), 6);
+    turn.take(Did::Wants(permission("p4", "AskUserQuestion", &asks)), 6);
+    assert!(!turn.live(6).permission.unwrap().open);
+    turn.take(Did::Ends("p3".into()), 7);
+    let words = turn.live(7).permission.unwrap();
+    assert_eq!((words.open, words.question, words.text.as_str()), (false, true, "Which one?\n- Red\n- Blue"));
+    turn.take(Did::Over, 8);
+    assert_eq!(turn.live(8).permission, None);
+}

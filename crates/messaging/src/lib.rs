@@ -20,7 +20,7 @@ pub use agents::{CLAUDE_NEEDED, RUNNING, add_mod, agent, loads_alone, models, mo
 pub use ask::{ANSWER_TIME, Asked, answer, answer_there, answered, questions, told};
 use begin::known_project;
 pub use begin::{REFUSED, fork, has_transcript, refuses, start, start_from, start_in};
-pub use claude::{follow as claude_follow, in_shell};
+pub use claude::{follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
 pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
@@ -327,8 +327,8 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
     // Only this computer's own sessions have one.
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     let stopped = match Agent::of_source(&path) {
-        // Its mod says how the turn ended, see `claude_ended`.
-        Agent::Claude => return claude::stop(&homes.data, session, turn),
+        // Its mod says how a turn ended that it stopped, see `claude_ended`.
+        Agent::Claude => claude::stop(&homes.data, session, turn)?,
         Agent::Codex => codex::stop(&homes.codex, session, turn)?,
         Agent::OpenCode => opencode::stop(&homes.opencode, session, turn)?,
         Agent::Copilot => vscode::stop(&homes.vscode, session, turn)?,
@@ -339,6 +339,17 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
         change(store, session, |db| turns::stops(db, session, Why::Stopped))?;
     }
     Ok(())
+}
+
+/// Answers what an agent in a session of this computer asks, see `agentmind::live::Permission`. Only for the person of this
+/// computer. Can take three seconds.
+pub fn permit(store: &Store, homes: &Homes, session: &str, id: &str, yes: bool) -> Res<()> {
+    check_session(session)?;
+    let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
+    if Agent::of_source(&path) != Agent::Claude || !agentmind::models::is_id(id) {
+        return Err("AgentMind cannot answer that.".into());
+    }
+    claude::permit(&homes.data, session, id, yes)
 }
 
 pub type Tell<'a> = dyn FnMut(Option<(Did, i64)>) -> bool + 'a;

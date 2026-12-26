@@ -4,7 +4,7 @@
 
 use crate::local::{LIMIT, Timed, Until, connect, wait};
 use crate::{Res, Tell, plugin_alive, signal};
-use agentmind::live::{Did, now, uses};
+use agentmind::live::{Did, now, permission, uses};
 use agentmind::store::held;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -204,6 +204,8 @@ impl Told {
                 // Without a name this Claude Code cannot stop a turn from a mod.
                 out.extend(row["turn"].as_str().map(|turn| Did::Turn(turn.into())));
             }
+            "asks" => out.push(Did::Wants(permission(&text("id"), &text("name"), &row["input"]))),
+            "answered" => out.push(Did::Ends(text("id"))),
             "word" => out.push(Did::Word(text("text"))),
             "step" => {
                 self.end(&mut out);

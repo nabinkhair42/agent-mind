@@ -4,22 +4,30 @@ type Child = { say: (text: string) => void, pieces: string[], heard?: (text: str
 
 // Stands in for Claude Code and for the agentmind program.
 function fakes(on, { drop = undefined, status = 'idle' as string | undefined } = {}) {
-  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1' }
+  const world = { clock: mock.clock(on), queue: [] as object[], runs: [] as string[][], submitted: [] as object[], beats: 0, signs: [] as string[], commands: undefined as string | undefined, ran: [] as object[], refusal: undefined as string | undefined, drop, status, child: undefined as Child | undefined, told: '', opened: [] as string[][], id: 's1', asked: undefined as string[] | undefined, answer: undefined as ((piece: object) => void) | undefined }
   mock.env(on, { HOME: '/home/me' })
   on('session.start', () => ({ cwd: '/work' }))
   on('session.id', () => ({ value: world.id }))
   // Without a child, as with an older agentmind or Claude Code, the mod does the work itself.
   on('process.open', ($, e) => {
+    if (e.argv[1] === 'claude-answer') {
+      world.asked = e.argv
+      return { value: { token: 'asked' as never } }
+    }
     if (world.child === undefined) throw new Error('made up')
     world.opened.push(e.argv)
     return { value: { token: 't' as never } }
   })
-  on('process.read', async () => {
+  on('process.read', async ($, e) => {
+    if (e.subject?.argv[1] === 'claude-answer') return { value: await new Promise((said) => { world.answer = said }) as never }
     const child = world.child!
     const text = child.pieces.shift() ?? await new Promise<string>((heard) => { child.heard = heard })
     return { value: { stream: 'stdout', text } }
   })
-  on('process.close', () => ({ value: undefined }))
+  on('process.close', ($, e) => {
+    if (e.subject?.argv[1] === 'claude-answer') world.answer?.({ exit: { code: null } })
+    return { value: undefined }
+  })
   on('process.send', ($, e) => {
     world.told += e.text
     return { value: undefined }
@@ -360,4 +368,42 @@ test('the word of Claude Code itself is told when it changes, and its line stays
   await line({ message: 'Compacting…' })
   await world.clock.advance(1)
   expect(told()).toHaveLength(3)
+})
+
+test('a question of Claude Code is answered from AgentMind, or there, whichever comes first', async ($, on) => {
+  const world = fakes(on)
+  const said = child(world)
+  on('classic.PermissionRequest', () => ({}))
+  await $.session.start(start)
+  said.say('beat\nlive\n')
+  await world.clock.advance(1)
+  const ask = () => $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' } })
+  const told = () => world.told.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ kind }) => kind === 'asks' || kind === 'answered')
+  for (const [answer, decision] of [['allow', { behavior: 'allow' }], ['deny', { behavior: 'deny', message: 'The user denied this.' }], ['help', undefined]] as const) {
+    world.told = ''
+    const result = ask()
+    await world.clock.advance(1)
+    const [{ id, name, input }] = told()
+    expect(world.asked).toEqual(['agentmind', 'claude-answer', 's1', id])
+    expect({ name, input }).toEqual({ name: 'Bash', input: { command: 'ls' } })
+    world.answer!({ stream: 'stdout', text: `${answer}\n` })
+    expect((await result).decision).toEqual(decision)
+    expect(told()[1]).toEqual({ kind: 'answered', id })
+  }
+  const result = ask()
+  await world.clock.advance(1)
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.session.state({ status: 'busy' })
+  expect((await result).decision).toBe(undefined)
+})
+
+test('a turn that ran before the mod was there gets its name, also while it waits for an answer', async ($, on) => {
+  const world = fakes(on, { status: 'waiting' })
+  const said = child(world)
+  on('turn.abort', () => ({ deny: 'the running turn is 07e48581-4e27-4215-a950-d59b41b012c9 (asked for none)' }) as never)
+  await $.session.start(start)
+  await world.clock.advance(1)
+  said.say('beat\nlive\n')
+  await world.clock.advance(1)
+  expect(world.told).toContain('"turn":"07e48581-4e27-4215-a950-d59b41b012c9"')
 })

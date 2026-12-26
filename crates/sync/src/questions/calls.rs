@@ -92,6 +92,11 @@ impl Team {
         self.ask(computer, &Ask::Stop { session: session.into(), turn: turn.into() }).await
     }
 
+    /// Allows or denies what an agent asks on the person's own other computer.
+    pub async fn permit(&self, computer: &str, session: &str, id: &str, yes: bool) -> Res<()> {
+        self.ask(computer, &Ask::Permit { session: session.into(), id: id.into(), yes }).await
+    }
+
     /// The files a session changed, read on the computer that owns the session.
     pub async fn changed_files(&self, computer: &str, session: &str, scope: Scope) -> Res<Vec<FileChange>> {
         self.ask(computer, &Ask::ChangedFiles { session: session.into(), scope }).await

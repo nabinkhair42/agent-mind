@@ -375,7 +375,16 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 
 Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
-**A session keeps the add-on it started with**, also after an update of it. One from before AgentMind 0.3.0 names no turn, so nothing could be stopped there. The add-on writes `joins 2` into its `.alive` file when it does. For a session that says less, AgentMind leaves a `.renew` file, and the add-on then runs `/reload-plugins` once, when the session is free. That shows as one line in the session. Tried with 2.1.352, in a window and in the background.
+## Answering a question
+
+Claude Code raises `classic.PermissionRequest` for a mod when it asks for a permission, with `tool_name` and `tool_input`. It shows its own question at the same time, and takes back that one when the mod answers `{ decision: { behavior: "allow" } }` or `deny` with a `message`. A hook has ten seconds of its own time, but the time in which it reads from a child does not count. So the mod starts `agentmind claude-answer <session> <question>` for each question, and reads from it until there is an answer. When the person answers in Claude Code, `session.state` leaves `waiting`, and the mod ends the child. Tried with 2.1.352 as VS Code starts it: allow, deny, and an answer there.
+
+**A session keeps the add-on it started with**, also after an update of it. One from before AgentMind 0.3.0 names no turn, so nothing could be stopped there. The add-on writes `joins 2` into its `.alive` file when it does. Tried with 2.1.352, 2.1.358 and a stand-in model:
+
+- An open session, in VS Code or a terminal, loads an installed add-on anew when it sees that it was taken out and added again. Both within a second can go unnoticed, so AgentMind waits eight seconds in between. This works also while the session waits for an answer. A file `claude-mod-moves` lets the next start finish the move when AgentMind ended in between. Switching the add-on off and on is not enough.
+- `/reload-plugins` does not work in VS Code: "isn't available over a remote connection in this session", and that line stands in the conversation. AgentMind 0.3.1 did this.
+- A session in the background has a copy of the add-on that only `/reload-plugins` loads anew. AgentMind leaves it a `.renew` file, and the add-on runs the command when the session is free. One that waits for an answer is never free. Its turn is stopped with `claude stop <short id>`, which puts the whole session down; it goes on with the next follow-up. AgentMind names such a turn by its process.
+- A turn that ran before the add-on was there has told its name already. `$.turn.abort` with a wrong name is refused with a sentence that holds the right one, so the add-on reads it there.
 
 The add-on's module does not load when it reads `$.turn.abort` without calling it. The call exists in every Claude Code that takes the add-on and was tried here (2.1.337, 2.1.345 and 2.1.352).
 
@@ -383,7 +392,7 @@ The add-on's module does not load when it reads `$.turn.abort` without calling i
 
 | Agent | Command | Limit |
 |---|---|---|
-| Claude Code | `claude --bg --plugin-dir <copy of the mod> --settings <where agentmind is> [--model=…] [--effort=…] -- <text>`, so that it takes follow-ups also where the mod is not installed | stops at a permission question until someone runs `claude attach` |
+| Claude Code | `claude --bg --plugin-dir <copy of the mod> --settings <where agentmind is> [--model=…] [--effort=…] -- <text>`, so that it takes follow-ups also where the mod is not installed | stops at a permission question until someone answers it in AgentMind or runs `claude attach` |
 | Codex | `codex exec --json [--model=…] [-c model_reasoning_effort="…"] -` | can only read files in a folder that the person has not trusted in Codex; in a trusted one it can write (tried). Codex leaves these tasks out of its own lists |
 
 **In a worktree.** A task that begins in a linked worktree stays there. `claude --bg` otherwise moves into one below `.claude/worktrees/` before its first edit, [by its documentation](https://code.claude.com/docs/en/agent-view.md); AgentMind then shows that worktree, but goes on from the folder where the session began, because Claude Code finds it only there. Claude Code trusts a worktree when its main checkout is trusted. Codex is expected to do the same, which was not tried: else a task in a new worktree can only read.

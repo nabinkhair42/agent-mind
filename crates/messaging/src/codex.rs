@@ -231,7 +231,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_task_of_ours_is_stopped_by_the_name_of_its_turn() {
-        let mut child = agents::launch("sleep", &|command| Ok(drop(command.arg("60")))).unwrap();
+        let mut child = agents::launch("sleep", &|command| {
+            command.arg("60");
+            Ok(())
+        }).unwrap();
         began("ours", child.id());
         let turn = our_turn("ours").unwrap();
         let ends = std::thread::spawn(move || {

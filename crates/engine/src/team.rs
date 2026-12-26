@@ -424,6 +424,12 @@ impl Handler for Here {
         Ok(())
     }
 
+    fn permit(&self, session: &str, id: &str, yes: bool) -> Reply<()> {
+        permit(&self.folders, session, id, yes)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     fn live(&self) -> Live {
         let store = held(&self.store);
         let live = self.agents.live();
@@ -589,6 +595,12 @@ pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
 pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
+}
+
+/// The same for an answer to what an agent asks.
+pub(crate) fn permit(folders: &Folders, session: &str, id: &str, yes: bool) -> Reply<()> {
+    let store = Store::open(&folders.graph()).map_err(app::text)?;
+    messaging::permit(&store, &folders.homes(), session, id, yes).map_err(|e| clean(&app::text(e)))
 }
 
 /// The graph's id for one of this computer's sessions. A teammate's session is never found by it, because only this

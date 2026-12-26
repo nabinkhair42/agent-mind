@@ -31,7 +31,7 @@ fn main() {
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
-    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-next", "claude-done", "claude-ended"].contains(&command) {
+    if !["run", "invite", "join", "team", "remove", "scan", "recent", "search", "ask", "tell", "mcp", "claude-follow", "claude-answer", "claude-next", "claude-done", "claude-ended"].contains(&command) {
         println!("{HELP}");
         return Ok(());
     }
@@ -73,6 +73,9 @@ fn run() -> Res<()> {
     // One runs beside each open Claude Code session, so it opens no graph.
     if command == "claude-follow" {
         return messaging::claude_follow(&folders.data, arg(1), std::io::stdout().lock());
+    }
+    if command == "claude-answer" {
+        return messaging::wait_for_answer(&folders.data, arg(1), arg(2));
     }
     let mut store = store::Store::open(&folders.graph())?;
 
@@ -135,7 +138,7 @@ fn run() -> Res<()> {
             let title = messaging::tell(&store, teller.as_deref(), &folder, arg(1), &args.get(2..).unwrap_or_default().join(" "))?;
             println!("This waits in the queue of \"{title}\", and goes when that session is free. Its person can remove it until then.");
         }
-        // The Claude Code plugin in crates/messaging/claude-mod calls these three, and the one above.
+        // The Claude Code plugin in crates/messaging/claude-mod calls these three, and the two above.
         "claude-next" => print!("{}", messaging::claude_next(&store, arg(1), arg(2) == "busy")?.unwrap_or_default()),
         "claude-done" => {
             let id = arg(1).parse().map_err(|_| "the message id must be a number")?;

@@ -144,6 +144,10 @@ pub trait Handler: Send + Sync + 'static {
     fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// Allows or denies what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
+    fn permit(&self, _session: &str, _id: &str, _yes: bool) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
     fn live(&self) -> Live {
         Live::default()
     }

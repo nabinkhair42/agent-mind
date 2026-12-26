@@ -178,6 +178,17 @@ impl App {
         self.agents.wake();
         Ok(())
     }
+
+    /// Allows or denies what a picture of the session said that its agent asks, see `Live::permission`. On another computer
+    /// only when that is the person's own. Can take three seconds.
+    pub fn permit(&self, session: &str, id: &str, yes: bool) -> Reply<()> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.team.ask(&computer, async |team| team.permit(&computer, &there, id, yes).await);
+        }
+        crate::team::permit(&self.folders, session.trim_start_matches("session:"), id, yes)?;
+        self.agents.wake();
+        Ok(())
+    }
 }
 
 /// The longest description of a command that is shown.

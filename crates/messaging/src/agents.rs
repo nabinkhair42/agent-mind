@@ -1,7 +1,7 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
-use crate::claude::MODE;
-use crate::codex;
+use crate::claude::{self, MODE};
+use crate::{codex, delivery};
 use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
 use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
@@ -157,10 +157,17 @@ pub fn add_mod(place: Option<(&Path, &Path)>) -> Res<()> {
 
 /// Moves a mod that the person added before to this AgentMind, when Claude Code still has the one of an AgentMind elsewhere,
 /// whose folder may be gone, or an older one. Never adds it for someone who does not have it, and leaves one that is off.
-pub fn move_mod(folder: &Path, program: &Path) -> Res<()> {
+pub fn move_mod(data: &Path, folder: &Path, program: &Path) -> Res<()> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let list = |args: &[&str]| run("claude", &[&["plugin"], args, &["list", "--json"]].concat(), None, QUICK)?.checked();
     let plugins: Vec<Value> = serde_json::from_str(&list(&[])?)?;
+    // Between taking it out and adding it again AgentMind can end, and then the next one goes on here.
+    let moves = data.join("claude-mod-moves");
+    if moves.exists() && !plugins.iter().any(|p| p["id"] == ADD_ON) {
+        let done = install(folder, program).and_then(|_| Ok(std::fs::remove_file(moves)?));
+        forget();
+        return done;
+    }
     let Some(plugin) = plugins.iter().find(|p| p["id"] == ADD_ON && p["enabled"] == true) else { return Ok(()) };
     let markets: Vec<Value> = serde_json::from_str(&list(&["marketplace"])?)?;
     // One that does not come from a folder was not added by AgentMind.
@@ -169,7 +176,13 @@ pub fn move_mod(folder: &Path, program: &Path) -> Res<()> {
     if same && !older(plugin["version"].as_str().unwrap_or_default(), env!("CARGO_PKG_VERSION")) {
         return Ok(());
     }
-    let done = take_out().and_then(|_| install(folder, program));
+    std::fs::write(&moves, "")?;
+    // An open session loads the new one only when it saw the old one go, also while it waits for an answer.
+    let done = take_out().and_then(|_| {
+        delivery::let_go(data);
+        install(folder, program)?;
+        Ok(std::fs::remove_file(moves)?)
+    });
     forget();
     done
 }
@@ -489,7 +502,8 @@ pub(crate) fn claude_rows(extra: &[&str]) -> Res<Vec<Value>> {
 }
 
 fn claude_session(row: &Value) -> Option<LiveSession> {
-    row["pid"].as_u64()?; // Without a pid it is a background session that is not running.
+    let pid = row["pid"].as_u64()?; // Without a pid it is a background session that is not running.
+    claude::note_job(row["sessionId"].as_str()?, (row["kind"] == "background").then_some(pid));
     Some(LiveSession {
         agent: Agent::Claude,
         session: row["sessionId"].as_str()?.into(),

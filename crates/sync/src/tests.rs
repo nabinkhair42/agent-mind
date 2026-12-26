@@ -1370,7 +1370,10 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
 
-    // A teammate is told of none, and nothing leaves with one.
+    cat.permit(&ana.id(), "s", "p1", true).await.unwrap();
+
+    // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
+    assert!(dan.permit(&ana.id(), "s", "p1", true).await.is_err());
     assert_eq!(dan.session_modes(&ana.id(), "plan").await.unwrap(), Modes::default());
     assert!(dan.ask::<Modes>(&ana.id(), &Ask::SessionModes { session: "plan".into() }).await.is_err(), "also when it asks all the same");
     assert!(matches!(dan.follow_up(&ana.id(), "r3", "s", "hi", &plan).await, Delivery::Refused(why) if why.starts_with("ana takes no mode from this device")));
@@ -1400,6 +1403,9 @@ impl Handler for Models {
     }
     fn session_models(&self, session: &str) -> Result<Vec<Model>, String> {
         Ok(vec![Model { id: "opus".into(), name: format!("Opus for {session}"), ..Model::default() }])
+    }
+    fn permit(&self, session: &str, id: &str, yes: bool) -> Result<(), String> {
+        if (session, id, yes) == ("s", "p1", true) { Ok(()) } else { Err("another question".into()) }
     }
     fn stop(&self, session: &str, turn: &str) -> Result<(), String> {
         if turn == "t1" && session == "s" { Ok(()) } else { Err(format!("no {turn} in {session}")) }
@@ -1782,6 +1788,10 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     does(&["ls password=zebrafish1", "make"]);
     let (same, live) = next(MESSAGE_WAIT).await.unwrap();
     assert_eq!((same, live.steps.len(), live.steps[0].step.text.as_str()), (1, 1, "make"));
+    let asks = agentmind::live::Permission { id: "p1".into(), open: true, question: false, kind: agentmind::steps::Kind::Ran, about: "make".into(), text: "make".into() };
+    agent.send_modify(|live| live.permission = Some(asks));
+    let asked = next(MESSAGE_WAIT).await.unwrap().1.permission.unwrap();
+    assert_eq!((asked.text.as_str(), asked.open), ("make", false), "a teammate sees it and cannot answer");
     assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");
     conn.close(0u32.into(), b"");
     eventually("nobody reads for one who left", async || agent.receiver_count() == 0).await;

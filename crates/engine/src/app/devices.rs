@@ -116,7 +116,7 @@ impl App {
 
     /// As `messaging::move_mod`. Nothing to say when it fails: Settings show what the add-on needs.
     pub fn move_claude_mod(&self, folder: &Path, program: &Path) {
-        let _ = messaging::move_mod(folder, program);
+        let _ = messaging::move_mod(&self.folders.data, folder, program);
         self.renew_claude_mods();
         self.agents.wake();
     }

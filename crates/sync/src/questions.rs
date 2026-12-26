@@ -95,6 +95,8 @@ pub(crate) enum Ask {
     Question { session: String, text: String },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
     Stop { session: String, turn: String },
+    /// Only for a question that such a picture has open, which it is for the person's own computers alone.
+    Permit { session: String, id: String, yes: bool },
 }
 
 impl Team {
@@ -118,7 +120,7 @@ impl Team {
             let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
             let answer = match check(&ask) {
                 Err(e) => Err(e.to_string()),
-                Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
+                Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, &peer, id).await,
                 Ok(()) if let Ask::Give { file } = ask => {
                     self.take_file(conn, (&mut tx, &mut rx), file, peer).await?;
                     continue;
@@ -147,7 +149,7 @@ impl Team {
     }
 
     /// Sends each new picture of what an agent does, and nothing while nothing changes. A removal closes the connection.
-    async fn tell_pictures(&self, conn: &Connection, tx: &mut SendStream, id: String) -> Res<()> {
+    async fn tell_pictures(&self, conn: &Connection, tx: &mut SendStream, peer: &Peer, id: String) -> Res<()> {
         let handler = self.handler.clone();
         let mut news = match tokio::task::spawn_blocking(move || handler.follow(&id)).await? {
             Ok(news) => news,
@@ -163,7 +165,12 @@ impl Team {
             let same = told.iter().zip(&live.steps).take_while(|(before, now)| before == now).count();
             told = live.steps.clone();
             live.steps.drain(..same);
+            let (handler, peer) = (self.handler.clone(), peer.clone());
             let next = tokio::task::spawn_blocking(move || {
+                // A teammate sees the question, and only the person of this computer answers it.
+                if let Some(permission) = &mut live.permission {
+                    permission.open &= handler.trusts(&peer);
+                }
                 let next = clean(&Ok::<Next, String>((same, live.clone()))).map_err(|e| e.to_string())?;
                 if next.to_string().len() <= MAX_PICTURE / 2 {
                     return Ok(next);
@@ -252,6 +259,8 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
         Ask::SessionModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
+        Ask::Permit { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Permit { session, id, yes } => serde_json::to_value(handler.permit(&session, &id, yes)?),
         Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
         Ask::Diff { session, scope, path } => {
             let changed = match listed.take() {
@@ -339,13 +348,13 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
     let (request, text, names) = match ask {
         Ask::Live { .. } | Ask::Files { .. } | Ask::Move { .. } | Ask::Models { .. } | Ask::SessionModels { .. } | Ask::SessionModes { .. } => return Ok(()),
         Ask::Follow { id } | Ask::Steps { message: id } | Ask::Pictures { message: id } if id.len() <= MAX_ID => return Ok(()),
-        Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } if id.len() + other.len() <= MAX_ID => return Ok(()),
+        Ask::Work { id, from: other } | Ask::Output { id, step: other } | Ask::Stop { session: id, turn: other } | Ask::Permit { session: id, id: other, .. } if id.len() + other.len() <= MAX_ID => return Ok(()),
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
         Ask::SessionFiles { session } if session.len() <= MAX_ID => return Ok(()),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => return Ok(()),
         Ask::OpenFile { session, path, .. } if session.len() <= MAX_ID && path.len() <= MAX_ID => return Ok(()),
         Ask::Question { session, text } if session.len() <= MAX_ID && !text.trim().is_empty() && text.len() <= MAX_TEXT => return Ok(()),
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } | Ask::Stop { .. } => return Err("The request is not valid.".into()),
+        Ask::SessionFiles { .. } | Ask::FindFile { .. } | Ask::OpenFile { .. } | Ask::Give { .. } | Ask::Pictures { .. } | Ask::Follow { .. } | Ask::Steps { .. } | Ask::Work { .. } | Ask::Output { .. } | Ask::Question { .. } | Ask::Stop { .. } | Ask::Permit { .. } => return Err("The request is not valid.".into()),
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => {
             // The hash ends up on a git command line.
             return match scope {

@@ -72,6 +72,10 @@ _Avoid_: Run, round
 To end the turn that runs, before the agent is done. The session stays open, and its queue is paused.
 _Avoid_: Cancel, interrupt, kill, abort
 
+**Permission question**:
+What an agent asks before it uses a tool that it may not use by itself. A person allows or denies it.
+_Avoid_: Approval, prompt, request
+
 **Thinking**:
 What a model writes for itself before it answers. The finished piece is a thought.
 _Avoid_: Reasoning

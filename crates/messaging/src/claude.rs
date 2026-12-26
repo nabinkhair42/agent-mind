@@ -18,7 +18,7 @@ use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,9 +26,9 @@ use std::time::{Duration, Instant};
 
 /// How long a follow-up for a session that is open, but cannot take it, waits before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);
-/// How long the mod has to take a stop. It looks five times a second.
+/// How long the mod has to take a stop or an answer. It looks five times a second.
 const STOPS: Duration = Duration::from_secs(3);
-const SILENT: &str = "Claude Code did not answer. Stop it there.";
+const SILENT: &str = "Claude Code did not answer.";
 /// Claude Code's name for the mode in which it asks before it changes anything.
 const ASKS: &str = "default";
 /// The one mode that the mod can turn on in a session that is open.
@@ -192,7 +192,13 @@ pub fn choices(data: &Path, session: &str, transcript: &Path, now: Option<&str>)
 
 /// Whether an open session runs in the background, where nobody has a window of it that would close. False without an answer.
 pub(crate) fn in_background(session: &str) -> bool {
-    claude_rows(&[]).is_ok_and(|rows| rows.iter().any(|row| row["sessionId"] == session && row["kind"] == "background"))
+    jobs().iter().any(|job| job == session)
+}
+
+/// All of these.
+pub(crate) fn jobs() -> Vec<String> {
+    let rows = claude_rows(&[]).unwrap_or_default();
+    rows.iter().filter(|row| row["kind"] == "background").filter_map(|row| Some(row["sessionId"].as_str()?.into())).collect()
 }
 
 /// The options that a session from the background was started with and keeps when it goes on with others. None where it would
@@ -401,12 +407,71 @@ pub fn follow(data: &Path, session: &str, out: impl Write) -> Res<()> {
 
 /// Hands the name of a turn to the mod, which stops it if it still runs. The child of the mod takes the file away, so
 /// one that nobody took is gone again and stops nothing later.
-pub fn stop(data: &Path, session: &str, turn: &str) -> Res<()> {
+///
+/// True when no mod says how the turn ended: then the session itself was put down, see [`job_turn`].
+pub fn stop(data: &Path, session: &str, turn: &str) -> Res<bool> {
+    let Some(pid) = turn.strip_prefix(JOB) else { return hand(data, session, "stop", turn).map(|()| false) };
+    let rows = claude_rows(&[])?;
+    let row = rows.iter().find(|row| row["sessionId"] == session && row["kind"] == "background" && row["pid"].as_u64() == pid.parse().ok());
+    let Some(short) = row.and_then(|row| row["id"].as_str()).filter(|id| session.starts_with(id) && !id.is_empty()) else { return Ok(false) };
+    run("claude", &["stop", short], None, QUICK)?.checked().map(|_| true)
+}
+
+const JOB: &str = "job-";
+
+/// The name of the turn that runs in a session of the background, for [`stop`], when its mod is an old one that tells none.
+/// It can wait for an answer that nobody sees there, and then it never gets the new mod. Nobody has a window of it that
+/// would close, and it goes on with the next follow-up.
+pub fn job_turn(data: &Path, session: &str) -> Option<String> {
+    held(&JOBS).get(session).filter(|_| !mod_is_new(data, session)).map(|pid| format!("{JOB}{pid}"))
+}
+
+/// The sessions of the background with their programs, as Claude Code listed them last.
+static JOBS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn note_job(session: &str, pid: Option<u64>) {
+    let mut jobs = held(&JOBS);
+    match pid {
+        Some(pid) => jobs.insert(session.into(), pid),
+        None => jobs.remove(session),
+    };
+}
+
+/// Answers a question of Claude Code, see `Permission`. Nothing happens when it was answered there meanwhile.
+pub fn permit(data: &Path, session: &str, id: &str, yes: bool) -> Res<()> {
+    hand(data, session, "answer", &format!("{id} {}", if yes { "allow" } else { "deny" }))
+}
+
+/// Runs beside one question for as long as the mod waits for its answer, and prints that.
+pub fn wait_for_answer(data: &Path, session: &str, id: &str) -> Res<()> {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        // Claude Code is gone, also when it was killed.
+        std::process::exit(0);
+    });
+    println!("{}", answered(&signal(data, session, "answer"), id));
+    Ok(())
+}
+
+fn answered(file: &Path, id: &str) -> &'static str {
+    loop {
+        let said = std::fs::read_to_string(file).unwrap_or_default();
+        for answer in ["allow", "deny"] {
+            if said.strip_prefix(id) == Some(&format!(" {answer}")) && std::fs::remove_file(file).is_ok() {
+                return answer;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Leaves something for a child of the mod, which takes the file away.
+fn hand(data: &Path, session: &str, name: &str, text: &str) -> Res<()> {
     if !plugin_alive(data, session) {
         return Err(SILENT.into());
     }
-    let file = signal(data, session, "stop");
-    std::fs::write(&file, turn)?;
+    let file = signal(data, session, name);
+    std::fs::write(&file, text)?;
     let began = Instant::now();
     while began.elapsed() < STOPS {
         if !file.exists() {
@@ -534,6 +599,30 @@ mod tests {
 
     fn prompt(mode: &str, kind: Option<&str>) -> Value {
         json!({ "type": "user", "permissionMode": mode, "sessionKind": kind, "message": { "content": "made up" } })
+    }
+
+    #[test]
+    fn an_answer_reaches_only_the_question_it_is_for() {
+        let data = std::env::temp_dir().join(format!("agentmind-answers-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("claude")).unwrap();
+        assert!(permit(&data, "s", "q1", true).is_err(), "nobody is there");
+        std::fs::write(signal(&data, "s", "alive"), "joins 2").unwrap();
+        let file = signal(&data, "s", "answer");
+        let (one, two) = (file.clone(), file.clone());
+        std::thread::spawn(move || answered(&one, "q")); // The beginning of the name of another one.
+        let waits = std::thread::spawn(move || answered(&two, "q1"));
+        permit(&data, "s", "q1", false).unwrap();
+        assert_eq!(waits.join().unwrap(), "deny");
+        assert!(permit(&data, "s", "q2", true).is_err() && !file.exists(), "a late answer stays for nobody");
+
+        // Only an old mod in the background is stopped as a whole.
+        note_job("s", Some(7));
+        assert_eq!(job_turn(&data, "s"), None);
+        std::fs::write(signal(&data, "s", "alive"), "joins").unwrap();
+        assert_eq!(job_turn(&data, "s").as_deref(), Some("job-7"));
+        note_job("s", None);
+        assert_eq!(job_turn(&data, "s"), None);
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

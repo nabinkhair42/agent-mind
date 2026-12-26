@@ -6,6 +6,7 @@ mod choice;
 pub mod chooser;
 mod looks;
 mod other;
+mod permission;
 mod pieces;
 mod queue;
 mod send;
@@ -24,7 +25,7 @@ use super::{SendNow, Shared, StopEditing, folder, icons, now, picker, session_me
 use crate::theme;
 use agentmind_desktop::app::{Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
-use agentmind_desktop::graph::{Agent, Session, State};
+use agentmind_desktop::graph::{Agent, Permission, Session, State};
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn, Step};
@@ -97,6 +98,9 @@ pub struct Composer {
     /// The turn that runs, when it can be stopped from here, and the one that the person stops.
     turn: Option<String>,
     stopping: Option<String>,
+    /// What the agent asks, and the question that the person has just answered.
+    permission: Option<Permission>,
+    answering: Option<String>,
     /// Holds the follow-up that is being edited, and those behind it.
     holding: Task<()>,
     /// The keyboard brought the cursor here, so the box shows that it has it. After a click the caret is enough.
@@ -161,6 +165,8 @@ impl Composer {
             checking: Task::ready(()),
             turn: None,
             stopping: None,
+            permission: None,
+            answering: None,
             holding: Task::ready(()),
             ringed: false,
             focused: false,
@@ -387,11 +393,14 @@ impl Render for Composer {
         let held = words::held(&session, &self.queue, &self.today);
         // Nothing is said twice.
         let notice = words::notice(&session).filter(|_| other.is_none() && starting.is_none()).filter(|notice| notice.step.is_some() || held.is_none());
+        // The answers stand above the box.
+        let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.open));
         let trouble = {
             let drafts = self.shared.drafts();
             drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned()
         };
-        let (tray, add) = (self.tray(held, trouble, window, cx), chooser::add_button(&self.chooser, open, cx));
+        let question = self.question(&session, window, cx);
+        let (tray, add) = (self.tray(question, held, trouble, window, cx), chooser::add_button(&self.chooser, open, cx));
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());

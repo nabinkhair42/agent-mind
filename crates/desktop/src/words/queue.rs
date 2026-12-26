@@ -1,9 +1,9 @@
 //! What the box and its tray say about follow-ups.
 
 use super::time::clock;
-use super::{asks, computer, folder, program, there, who};
+use super::{asks, computer, folder, program, shown_path, speaker, there, who};
 use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Followup, Given, REFUSED, Way, unsure};
-use crate::graph::{Agent, Paused, Rights, Session, State};
+use crate::graph::{Agent, Kind, Paused, Permission, Rights, Session, State};
 
 /// Why no session of Kiro takes a follow-up, open or not.
 pub const KIRO_ONLY_READ: &str = "Kiro takes no follow-ups yet. It lets only one program use a session.";
@@ -67,6 +67,20 @@ fn rights(rights: Rights) -> &'static str {
 /// Where the person can stop what cannot be stopped from here.
 pub fn stop_there(session: &Session) -> String {
     format!("Stop it in {}{}", program(session), there(session))
+}
+
+/// Who asks, and for what: "Claude wants to run this on Studio".
+pub fn wants(asked: &Permission, session: &Session) -> String {
+    let (name, there) = (session.agent.map_or("The agent", |agent| speaker(Some(agent))), there(session));
+    let about = shown_path(&asked.about);
+    match asked.kind {
+        _ if asked.question => format!("{name} waits for your answer{there}"),
+        Kind::Ran => format!("{name} wants to run this{there}"),
+        Kind::Changed => format!("{name} wants to change {about}{there}"),
+        Kind::Read => format!("{name} wants to read {about}{there}"),
+        Kind::Searched => format!("{name} wants to search for {about}{there}"),
+        _ => format!("{name} wants to use {about}{there}"),
+    }
 }
 
 /// What will happen to a follow-up, or why it cannot be sent.

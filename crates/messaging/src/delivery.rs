@@ -439,7 +439,7 @@ pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     })
 }
 
-/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop` and `.renew`.
+/// The files the Claude plugin shares with AgentMind: `.waiting`, `.alive`, `.state`, `.commands`, `.live`, `.stop`, `.answer` and `.renew`.
 pub(super) fn signal(data: &Path, session: &str, name: &str) -> PathBuf {
     data.join("claude").join(format!("{session}.{name}"))
 }
@@ -455,16 +455,33 @@ pub(super) fn mod_is_new(data: &Path, session: &str) -> bool {
     plugin_alive(data, session) && std::fs::read(signal(data, session, "alive")).is_ok_and(|says| says == b"joins 2")
 }
 
-/// Lets each open session that still runs the mod of an older AgentMind load it again as soon as it is free. Claude Code does
-/// that only when told: until then such a session could not be stopped from here.
+/// How long an open session has to see that its mod was taken out. It looks at its settings every few seconds, and tells
+/// nobody: 4 seconds were enough when tried.
+const LETS_GO: Duration = Duration::from_secs(8);
+
+/// Waits until each open session has let go of the mod that was taken out.
+pub(super) fn let_go(data: &Path) {
+    if with_mod(data).iter().any(|session| plugin_alive(data, session)) {
+        std::thread::sleep(LETS_GO);
+    }
+}
+
+/// The sessions whose mod said that it runs, also long ago.
+fn with_mod(data: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
+    files.filter_map(|file| Some(file.file_name().to_string_lossy().strip_suffix(".alive")?.to_string())).collect()
+}
+
+/// Lets each session of the background that still runs the mod of an older AgentMind load it again as soon as it is free.
+/// Claude Code does that only when told, and `move_mod` reaches the others.
 pub fn renew_mods(data: &Path) -> Res<()> {
     claude::renew_copy(data)?;
-    for file in std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten() {
-        let name = file.file_name().to_string_lossy().into_owned();
-        if let Some(session) = name.strip_suffix(".alive").filter(|session| plugin_alive(data, session) && !mod_is_new(data, session)) {
-            std::fs::write(signal(data, session, "renew"), "")?;
-            std::fs::write(signal(data, session, "waiting"), "")?;
-        }
+    let old: Vec<_> = with_mod(data).into_iter().filter(|session| plugin_alive(data, session) && !mod_is_new(data, session)).collect();
+    let jobs = if old.is_empty() { Vec::new() } else { claude::jobs() };
+    // In a window the command would only be refused, and stand in the conversation.
+    for session in old.iter().filter(|session| jobs.contains(session)) {
+        std::fs::write(signal(data, session, "renew"), "")?;
+        std::fs::write(signal(data, session, "waiting"), "")?;
     }
     Ok(())
 }

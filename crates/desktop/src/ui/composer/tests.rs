@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::updates::Updates;
 use agentmind_desktop::app::App as Backend;
-use agentmind_desktop::graph::Latest;
+use agentmind_desktop::graph::{Kind, Latest};
 use gpui_kit::test::TestWindowExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -36,5 +36,13 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     };
     assert_eq!([button(None, ""), button(Some("t"), ""), button(Some("t"), "And the coupon?")], ["Stop it in its agent", "Stop the agent", "Send the follow-up"]);
     assert!(icons::Icons.load("stop.svg").unwrap().is_some());
+    // What it asks stands above the box, and only who may answer has the buttons.
+    let mut asks = |open| {
+        let asked = Permission { id: "p".into(), open, question: false, kind: Kind::Ran, about: "cargo publish".into(), text: "cargo publish".into() };
+        composer.update(cx, |composer, cx| composer.asks(Some(asked), cx));
+        cx.run_until_parked();
+        cx.update(|window, _| (window.find_all("permission")[0].label().unwrap().to_string(), window.find_all("allow").len(), window.find_all("deny").len()))
+    };
+    assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), n, n)));
     std::fs::remove_dir_all(data).unwrap();
 }

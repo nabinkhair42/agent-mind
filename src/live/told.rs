@@ -1,9 +1,9 @@
 //! What the rows of each agent's transcript tell.
 
-use super::Did;
+use super::{Did, Permission};
 use crate::ingest::{Agent, Event, claude_running, said, texts};
 use crate::pictures;
-use crate::steps::{self, thought, thought_id, tool};
+use crate::steps::{self, Kind, thought, thought_id, tool};
 use serde_json::Value;
 
 /// The use of a tool, or a question when that is what the tool is for.
@@ -15,6 +15,25 @@ pub fn uses(id: &str, name: &str, input: &Value) -> Did {
             Did::Uses { id: id.into(), kind, about }
         }
     }
+}
+
+/// What an agent asks before it uses a tool.
+pub fn permission(id: &str, name: &str, input: &Value) -> Permission {
+    let question = matches!(uses(id, name, input), Did::Asks(_));
+    let (kind, about) = tool(name, input);
+    let command = Some(&about).filter(|about| kind == Kind::Ran && !about.is_empty()).cloned();
+    // The first two say nothing about what happens, and the command stands above.
+    let hidden: &[&str] = if command.is_some() { &["description", "timeout", "command"] } else { &[] };
+    let rest = input.as_object().into_iter().flatten().filter(|(name, _)| !hidden.contains(&name.as_str()));
+    let rest = rest.filter(|_| !question).map(|(name, value)| value.as_str().map_or_else(|| format!("{name}: {value}"), |text| format!("{name}: {text}")));
+    let mut asked = Vec::new();
+    for one in input["questions"].as_array().into_iter().flatten().filter(|_| question) {
+        asked.extend(one["question"].as_str().map(String::from));
+        asked.extend(one["options"].as_array().into_iter().flatten().filter_map(|option| Some(format!("- {}", option["label"].as_str()?))));
+    }
+    asked.extend(input["plan"].as_str().filter(|_| question).map(String::from));
+    let text = command.into_iter().chain(rest).chain(asked).collect::<Vec<_>>().join("\n");
+    Permission { id: id.into(), open: !question, question, kind, about, text }
 }
 
 /// What one row of a transcript tells. `helper` is true for the transcript of a sub-agent.

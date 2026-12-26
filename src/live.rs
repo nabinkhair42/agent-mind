@@ -7,11 +7,11 @@ mod turn;
 
 use crate::models::is_id;
 use crate::steps::{self, Kind, Step};
-use crate::store::clean_body;
+use crate::store::{BODY, clean_body};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-pub use told::{told, uses};
+pub use told::{permission, told, uses};
 pub use turn::Turn;
 
 /// One thing a source tells. An `id` is the source's own, and texts are as they come: `Turn` cleans them.
@@ -33,6 +33,8 @@ pub enum Did {
     Uses { id: String, kind: Kind, about: String },
     /// It waits for the person.
     Asks(String),
+    /// The same, and this is what it wants to do.
+    Wants(Permission),
     /// The thought, the words, the tool or the question with this id is over.
     Ends(String),
     /// The same for a tool that failed, with what it printed.
@@ -75,10 +77,35 @@ pub struct Live {
     pub waited: i64,
     /// What names the running turn for a stop. None when it cannot be stopped from AgentMind.
     pub turn: Option<String>,
+    /// What it asks the person at this moment, when the agent tells it.
+    pub permission: Option<Permission>,
     /// What the agent itself says while it works, such as "Calculating…". Empty when it says nothing.
     pub word: String,
     /// Why nobody can say more, as a sentence. Only for a session on another computer.
     pub note: String,
+}
+
+/// A question of an agent that waits for the person: whether it may use a tool, or one that needs words.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Permission {
+    pub id: String,
+    /// It can be allowed or denied from here.
+    pub open: bool,
+    /// It needs an answer in words, or a look at a plan.
+    pub question: bool,
+    pub kind: Kind,
+    /// The file or the name of the tool, on one line.
+    pub about: String,
+    /// All that would happen: the command, or everything that the tool gets.
+    pub text: String,
+}
+
+impl Permission {
+    /// Without secrets. Nobody can allow from here what does not fit, because they would not see all of it.
+    fn checked(self) -> Self {
+        let open = self.open && is_id(&self.id) && self.text.chars().count() <= BODY;
+        Self { open, about: line(&self.about), text: clean_body(&self.text), ..self }
+    }
 }
 
 /// The most steps and texts that are taken from another computer.
@@ -102,6 +129,7 @@ impl Live {
             since: self.since.map(|since| since.clamp(0, now)),
             waited: self.waited.clamp(0, now),
             turn: self.turn.filter(|turn| is_id(turn)),
+            permission: self.permission.map(Permission::checked),
             word: line(&self.word),
             note: String::new(),
         }
