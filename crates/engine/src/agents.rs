@@ -6,6 +6,7 @@ mod folders;
 pub use folders::Folders;
 
 use crate::app::{Followup, Way};
+use crate::awake;
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
 use crate::live::wants;
@@ -56,6 +57,8 @@ pub struct Agents {
     parts: Mutex<Vec<Running>>,
     /// What the sub-agents on this computer do, as the reader saw it.
     doing: Mutex<HashMap<String, Doing>>,
+    /// This computer does not go to sleep by itself while an agent works.
+    awake: AtomicBool,
 }
 
 type Running = (Part, Sender<()>, JoinHandle<()>);
@@ -69,6 +72,7 @@ enum Part {
     Queue,
     Read,
     Team,
+    Awake,
 }
 
 /// What an agent said about its open sessions when it last answered.
@@ -107,6 +111,8 @@ impl Agents {
         add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &tell, &|| others.tell(), woken)));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
         add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
+        let agents = self.clone();
+        add(Part::Awake, keep("keeping this computer awake", move |woken| awake::run(&agents, woken)));
     }
 
     /// False when something still goes on after `LONGEST_STOP`.
@@ -197,6 +203,15 @@ impl Agents {
                 None => !pause.over,
             })
             .collect())
+    }
+
+    pub fn stays_awake(&self) -> bool {
+        self.awake.load(Ordering::Relaxed)
+    }
+
+    pub fn stay_awake(&self, on: bool) {
+        self.awake.store(on, Ordering::Relaxed);
+        self.wake_parts(&[Part::Awake]);
     }
 
     pub fn vscode_runs(&self) -> bool {

@@ -57,6 +57,8 @@ pub struct Layout {
     pub file_list: bool,
     /// AgentMind looks for new versions by itself.
     pub updates: bool,
+    /// This device does not go to sleep by itself while an agent works.
+    pub awake: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
     /// None until the window was moved or got another size.
@@ -75,6 +77,7 @@ impl Default for Layout {
             wrap: false,
             file_list: true,
             updates: true,
+            awake: false,
             cost: false,
             window: None,
         }

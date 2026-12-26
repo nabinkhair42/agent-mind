@@ -48,7 +48,7 @@ struct Command {
 
 static COMMANDS: [Command; 10] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
-    Command { name: "Settings: General", also: "preferences version updates", does: Does::Settings(Page::General) },
+    Command { name: "Settings: General", also: "preferences version updates awake sleep", does: Does::Settings(Page::General) },
     Command { name: "Settings: Usage", also: "preferences tokens", does: Does::Settings(Page::Usage) },
     // Looking for computers shows this one to the network, so that is left to the button on the page.
     Command { name: "Settings: Devices", also: "preferences connect look for", does: Does::Settings(Page::Computers) },

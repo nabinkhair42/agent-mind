@@ -1,0 +1,125 @@
+//! Keeps this computer from going to sleep by itself while an agent works, when the person wants that.
+
+use crate::agents::{Agents, Res, wait};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+const LOOK: Duration = Duration::from_secs(5);
+/// A computer nobody uses sleeps at once when it may. This leaves time for a follow-up that waits.
+const AFTER: Duration = Duration::from_secs(60);
+
+pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
+    let (mut worked, mut held) = (None, None);
+    loop {
+        if agents.live().values().any(|open| open.busy == Some(true)) {
+            worked = Some(Instant::now());
+        }
+        let needed = agents.stays_awake() && worked.is_some_and(|at: Instant| at.elapsed() < AFTER);
+        if needed != held.is_some() {
+            held = needed.then(Hold::new);
+        }
+        if !wait(woken, LOOK) {
+            return Ok(());
+        }
+    }
+}
+
+/// The computer stays awake until this is dropped. The screen can turn off.
+#[cfg(unix)]
+struct Hold(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Hold {
+    fn new() -> Self {
+        use std::process::{Command, Stdio};
+        // `cat` ends with its input, also when AgentMind crashes.
+        let mut command = if cfg!(target_os = "macos") {
+            let mut command = Command::new("/usr/bin/caffeinate");
+            command.args(["-i", "/bin/cat"]);
+            command
+        } else {
+            let mut command = Command::new("systemd-inhibit");
+            command.args(["--what=idle", "--mode=block", "--who=AgentMind", "--why=An agent works", "cat"]);
+            command
+        };
+        let child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        Self(child.inspect_err(|e| eprintln!("agentmind: could not keep this computer awake: {e}")).ok())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            drop(child.stdin.take());
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Windows counts it for the thread that asked, so it is made and dropped in the same one.
+#[cfg(windows)]
+struct Hold;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
+#[cfg(windows)]
+impl Hold {
+    fn new() -> Self {
+        // SAFETY: it takes only a number. ES_CONTINUOUS and ES_SYSTEM_REQUIRED.
+        unsafe { SetThreadExecutionState(0x8000_0001) };
+        Self
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Hold {
+    fn drop(&mut self) {
+        // SAFETY: as above. ES_CONTINUOUS alone takes it back.
+        unsafe { SetThreadExecutionState(0x8000_0000) };
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use agentmind_sync::LiveSession;
+    use std::process::Command;
+    use std::sync::{Arc, mpsc::channel};
+
+    #[test]
+    fn it_stays_awake_only_while_an_agent_works_and_the_person_wants_it() {
+        // macOS says for whom it stays awake, which is a program that we started.
+        let ours = || {
+            let said = |program: &str, args: &[&str]| String::from_utf8(Command::new(program).args(args).output().unwrap().stdout).unwrap();
+            let held = said("pmset", &["-g", "assertions"]);
+            said("pgrep", &["-P", &std::process::id().to_string()]).lines().any(|id| held.contains(&format!("'/bin/cat' (pid {id})")))
+        };
+        let becomes = |state: bool| (0..100).any(|_| ours() == state || { std::thread::sleep(Duration::from_millis(50)); false });
+        let agents = Arc::new(Agents::default());
+        let (wake, woken) = channel();
+        let there = agents.clone();
+        let thread = std::thread::spawn(move || run(&there, &woken).unwrap());
+        agents.set_open("session:a", LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(true), ..LiveSession::default() });
+        wake.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ours(), "nobody asked for it");
+        agents.stay_awake(true);
+        wake.send(()).unwrap();
+        assert!(becomes(true));
+        agents.stay_awake(false);
+        wake.send(()).unwrap();
+        assert!(becomes(false));
+        agents.stay_awake(true);
+        wake.send(()).unwrap();
+        assert!(becomes(true));
+        drop(wake); // The engine stops.
+        thread.join().unwrap();
+        assert!(!ours());
+    }
+}

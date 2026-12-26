@@ -94,6 +94,7 @@ impl Main {
         agentmind_desktop::update::clean();
 
         let layout = Rc::new(Cell::new(Layout::load()));
+        engine.stay_awake(layout.get().awake);
         let updates = cx.new(|cx| Updates::new(layout.clone(), cx));
         let shared = ui::Shared {
             backend: Arc::new(engine),

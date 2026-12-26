@@ -404,6 +404,11 @@ impl App {
         self.agents.import_again();
     }
 
+    /// Whether this computer goes to sleep by itself while an agent works on it.
+    pub fn stay_awake(&self, on: bool) {
+        self.agents.stay_awake(on);
+    }
+
     pub fn detail(&self, session: &str) -> Reply<Detail> {
         let computer = self.elsewhere(session)?.map(|(computer, _)| computer);
         let store = self.graph()?.store();

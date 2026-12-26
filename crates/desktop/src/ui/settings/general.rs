@@ -1,4 +1,4 @@
-//! The look, what closing the window does, and new versions.
+//! The look, what closing the window does, whether the device stays awake, and new versions.
 
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
@@ -11,8 +11,10 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
+const AWAKE: &str = "Keep this device awake";
+
 pub fn page(shared: &Shared, cx: &App) -> Div {
-    let cards = v_flex().gap(theme::NEAR).child(window(shared.clone(), cx)).child(versions(shared.clone(), cx));
+    let cards = v_flex().gap(theme::NEAR).child(window(shared.clone(), cx)).child(sessions(shared.clone(), cx)).child(versions(shared.clone(), cx));
     v_flex().child(heading(Page::General, cx)).child(cards)
 }
 
@@ -31,6 +33,17 @@ fn window(shared: Shared, cx: &App) -> Div {
     // On a Mac it does what every Mac app does.
     let closing = (!cfg!(target_os = "macos")).then(|| row("closing-note", "Closing the window", Ok(CLOSING.into()), div(), cx));
     card("Window", None, std::iter::once(look).chain(closing).map(IntoElement::into_any_element), None, cx)
+}
+
+fn sessions(shared: Shared, cx: &App) -> Div {
+    let on = shared.layout.get().awake;
+    let switch = Switch::new("awake").accessibility_label(AWAKE).checked(on).on_click(move |on, window, cx| {
+        shared.keep_layout(|layout| layout.awake = *on, cx);
+        shared.backend.stay_awake(*on);
+        window.refresh();
+    });
+    let awake = row("awake-note", AWAKE, Ok("Only while an agent works. Closing the lid still puts it to sleep.".into()), switch, cx);
+    card("Sessions", None, [awake.into_any_element()], None, cx)
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {
