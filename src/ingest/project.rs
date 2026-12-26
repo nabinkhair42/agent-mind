@@ -1,6 +1,7 @@
 //! The project that a folder belongs to, named the same way on every computer.
 
 use super::{Ingester, Pass, Res};
+use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Store, local_id, put_edge, put_node};
 use crate::worktree;
@@ -39,6 +40,17 @@ impl Ingester {
         let id = format!("file:{project}:{name}");
         put_node(tx, &id, "file", &name, "", at)?;
         Ok(pass.did(tx, "edited", &id, at)?)
+    }
+
+    /// Writes the session and its project, and returns the node of the project.
+    pub(crate) fn put_session(&mut self, tx: &Transaction, pass: &mut Pass, used: &Choice, at: &str) -> Res<String> {
+        let project = self.project(tx, &pass.src.cwd)?;
+        let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
+        let (id, session) = (format!("project:{}", project.id), pass.session.clone());
+        put_node(tx, &id, "project", &project.label, "", at)?;
+        put_node(tx, &session, "session", title, &used.body(), at)?;
+        pass.link(tx, &session, "in", &id, at)?;
+        Ok(id)
     }
 
     /// The worktree of the same repository that a session is in now, when it did not begin there.

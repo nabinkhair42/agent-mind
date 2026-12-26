@@ -36,7 +36,7 @@ The first line of every source file says what it holds. A large part is one file
 
 | File | Its folder has |
 |---|---|
-| `src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, one pass over a transcript (`pass.rs`), and what the rows of each agent say |
+| `src/ingest.rs`, the reader | where transcripts are, the project of a folder, commits, one pass over a transcript (`read.rs`), and what the rows of each agent say |
 | `src/store.rs`, the graph | the upgrade of an older graph |
 | `crates/messaging/src/lib.rs` | `queue.rs` for what waits, `delivery.rs` for how it reaches the agent, `outgoing.rs` for other computers, `begin.rs` for new tasks and forks, and one file for each agent |
 | `crates/engine/src/app.rs`, all that the window can ask | changes, files, conversations, follow-ups, devices, and new tasks |
