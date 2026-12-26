@@ -18,8 +18,7 @@ pub struct Used {
     /// When each of them began, the oldest first and none left out: `2026-01-02 14:00`, or `2026-01-02` for a day.
     pub times: Vec<String>,
     pub parts: Vec<Part>,
-    /// How many sessions each agent has on each computer.
-    pub sessions: Vec<(i64, String, usize)>,
+    pub sessions: Vec<Sessions>,
     /// False while old transcripts are still being counted.
     pub complete: bool,
 }
@@ -35,6 +34,15 @@ pub struct Part {
     /// Its place in `times`.
     pub time: usize,
     pub spent: Spent,
+}
+
+/// How many sessions an agent has on a computer.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sessions {
+    /// As in `Part`.
+    pub computer: i64,
+    pub agent: String,
+    pub count: usize,
 }
 
 /// The number of this computer, which has none in the team.
@@ -65,9 +73,9 @@ impl Used {
             agents.entry(&part.agent).or_default().0 += part.spent;
             *models.entry((&part.agent, &part.model)).or_default() += part.spent;
         }
-        for (_, agent, count) in self.sessions.iter().filter(|(on, agent, _)| shown(*on, agent)) {
-            sums.sessions += count;
-            agents.entry(agent).or_default().1 += count;
+        for of in self.sessions.iter().filter(|of| shown(of.computer, &of.agent)) {
+            sums.sessions += of.count;
+            agents.entry(&of.agent).or_default().1 += of.count;
         }
         sums.agents = agents.into_iter().map(|(agent, (spent, count))| (agent.clone(), spent, count)).collect();
         sums.models =
@@ -133,7 +141,7 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
             .into_iter()
             .map(|((computer, agent, model, time), spent)| Part { computer, agent, model, time, spent })
             .collect(),
-        sessions: sessions.into_iter().map(|((computer, agent), count)| (computer, agent, count)).collect(),
+        sessions: sessions.into_iter().map(|((computer, agent), count)| Sessions { computer, agent, count }).collect(),
         complete: !waits(conn)?,
     })
 }
