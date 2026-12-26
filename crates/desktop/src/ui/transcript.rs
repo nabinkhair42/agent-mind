@@ -1,6 +1,7 @@
 //! The conversation of one session, newest message at the bottom.
 
 mod actions;
+mod done;
 mod drawn;
 mod open;
 mod prose;
