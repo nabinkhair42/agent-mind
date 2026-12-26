@@ -80,6 +80,7 @@ fn read(rows: &[Row]) -> Vec<String> {
                 What::Step(step) => [&step.verb, &step.text, &step.rest].map(|part| part.as_str()).join(" ").trim().into(),
                 What::Text => row.body.to_string(),
                 What::Note(note) => note.to_string(),
+                What::Todos(list) => list.iter().map(|todo| format!("{:?} {}", todo.state, todo.text)).collect::<Vec<_>>().join(", "),
                 What::Printed { asked, quiet, text, .. } => format!("{asked} | {quiet} | {text}"),
             };
             format!("{}{what}{}", "  ".repeat(done.depth), if done.open.is_some() { " >" } else { "" })
@@ -214,6 +215,11 @@ fn an_opened_line_shows_the_steps_and_joins_those_of_one_kind() {
     numbers.sort_unstable();
     numbers.dedup();
     assert!(numbers.len() == 12 && numbers[0] > 0, "each has its own, and the line has 0");
+    // A changed list opens to what it said.
+    let plan = Step { more: "- [x] Tests\n- [~] Docs\n".into(), ..step(Kind::Used, "ccd_turn update_plan") };
+    let rows = opened(7, false, Steps { steps: vec![plan, step(Kind::Used, "TodoWrite")], note: None });
+    assert_eq!(read(&rows), ["  Updated the plan >", "  Updated the plan"]);
+    assert_eq!(read(&rows[0].done.as_ref().unwrap().inner), ["    Done Tests, Now Docs"]);
     // A line that is only a thought opens to its words at once.
     assert_eq!(read(&opened(7, true, Steps { steps: vec![thought], note: None })), ["  In cents."]);
 }

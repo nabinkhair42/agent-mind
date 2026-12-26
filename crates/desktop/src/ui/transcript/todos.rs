@@ -1,7 +1,7 @@
 //! The list of things an agent has to do, with what is over and what it works on.
 
 use crate::theme;
-use crate::ui::{icons, secret};
+use crate::ui::secret;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::live::{Todo, todo::State};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -24,13 +24,13 @@ pub fn card(id: impl Into<ElementId>, all: &[Todo], cx: &App) -> Stateful<Div> {
     let shown = shown(all);
     let line = |ix: usize| {
         let (text, state) = (shown_path(&all[ix].text), all[ix].state);
-        let (icon, color, says) = match state {
-            State::Done => (Icon::new(IconName::CircleCheck).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground).into_any_element(), theme.muted_foreground, "Done"),
-            State::Now => (icons::runs(cx).into_any_element(), theme.foreground, "Now"),
-            State::Open => (Icon::new(assets::IconName::CircleDashed).with_size(theme::SMALL_ICON).text_color(theme.muted_foreground).into_any_element(), theme.muted_foreground, "Open"),
+        let (icon, mark, color, says) = match state {
+            State::Done => (Icon::new(IconName::CircleCheck), theme.muted_foreground, theme.muted_foreground, "Done"),
+            State::Now => (Icon::new(assets::IconName::CircleDot), theme.link, theme.foreground, "Now"),
+            State::Open => (Icon::new(assets::IconName::CircleDashed), theme.muted_foreground, theme.muted_foreground, "Open"),
         };
         let words = div().flex_1().min_w_0().text_color(color).child(secret::whole("to-do", &text, cx));
-        h_flex().id(ix).role(Role::ListItem).aria_label(format!("{says}: {text}")).w_full().items_start().gap(theme::CLOSE).child(h_flex().h_6().flex_none().child(icon)).child(words.line_height(rems(1.5)))
+        h_flex().id(ix).role(Role::ListItem).aria_label(format!("{says}: {text}")).w_full().items_start().gap(theme::CLOSE).child(h_flex().h_6().flex_none().child(icon.with_size(theme::SMALL_ICON).text_color(mark))).child(words.line_height(rems(1.5)))
     };
     let rest = all.len() - shown.end;
     v_flex()

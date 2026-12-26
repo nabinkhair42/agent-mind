@@ -268,7 +268,7 @@ impl Changes {
     fn gone(&self, cx: &mut Context<Self>) -> AnyElement {
         let files = if matches!(self.compare, Compare::Commit(_)) { &[][..] } else { &self.edited };
         let text = if files.is_empty() { "" } else { "It edited these files." };
-        let list = v_flex().id("edited").flex_shrink(1.).min_h_0().max_w_full().overflow_y_scroll().my(theme::CLOSE).gap(theme::TIGHT);
+        let list = v_flex().id("edited").flex_shrink(1.).min_h_0().max_w_full().overflow_y_scroll().items_start().my(theme::CLOSE).gap(theme::TIGHT);
         let list = list.font_family(cx.theme().mono_font_family.clone()).text_size(theme::SMALL).children(files.iter().map(|path| div().flex_none().child(shown_path(path))));
         note(Some("This session's folder is gone"), text, cx).child(list).children(self.to_commits(cx)).into_any_element()
     }

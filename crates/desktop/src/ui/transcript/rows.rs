@@ -133,7 +133,7 @@ pub(super) fn live(rows: &[Row], live: &Following, names: (&'static str, Option<
     let words: Vec<Row> = live.new_words(&said).map(|(key, body)| Row { key, body: body.clone(), ..Row::default() }).collect();
     let steps = live.steps(&said);
     let line = live.line(!steps.is_empty(), view, cx).map(|line| div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE)));
-    let todos = live.todos(cx).map(|card| div().w_full().flex().justify_center().pb(theme::NEAR).child(card.max_w(theme::MEASURE)));
+    let todos = live.todos(cx).map(|card| div().w_full().flex().justify_center().pt(theme::CLOSE).pb(theme::NEAR).child(card.max_w(theme::MEASURE)));
     let steps = (0..steps.len()).map(|ix| message(&steps, ix, names, view, window, cx)).collect::<Vec<_>>();
     // The steps led to the last words, or came after all of them.
     let before = if live.picture.told || line.is_none() { words.len().saturating_sub(1) } else { words.len() };

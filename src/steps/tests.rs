@@ -385,3 +385,29 @@ fn files_and_commits_of_the_graph_stand_where_they_were_made() {
     assert_eq!(all, ["Changed src/a.rs", "Ran git commit -m x", "Committed Count in cents", "Ran cargo test", "Changed src/of-a-helper.rs"]);
     assert_eq!(merge(Vec::new(), known.clone(), &files), known, "what a teammate's session shows");
 }
+
+#[test]
+fn a_finished_turn_has_one_line_for_its_list() {
+    let (dir, mut store) = setup("list");
+    let row = |role: &str, part: Value| json!({"type":role,"timestamp":at(1),"message":{"content":[part]}});
+    let uses = |id: &str, name: &str, input: Value| row("assistant", json!({"type":"tool_use","id":id,"name":name,"input":input}));
+    let plan = |id: &str, input: Value| uses(id, "mcp__ccd_turn__update_plan", input);
+    read(&mut store, Agent::Claude, &dir.join(format!("projects/s/{A}.jsonl")), &[
+        row("user", json!({"type":"text","text":"Go"})),
+        plan("a", json!({"items":[{"content":"Tests with password=zebrafish1","status":"in_progress"},{"content":"Docs","status":"pending"}]})),
+        uses("b", "Bash", json!({"command":"cargo test"})),
+        row("assistant", json!({"type":"text","text":"The tests pass."})),
+        plan("c", json!({"advance":true})),
+        uses("d", "Bash", json!({"command":"cargo doc"})),
+        plan("e", json!({"done":[2]})),
+        uses("f", "mcp__ccd_turn__wrap_up", json!({"recap":"Done."})),
+        row("assistant", json!({"type":"text","text":"All done."})),
+    ]);
+    let list = |docs: &str| format!("Used ccd_turn update_plan: - [{docs}] Docs");
+    let shown = |text: &str| words(&before(&store, text).unwrap()).into_iter().map(|line| line.replace("- [x] Tests with password=[secret removed: password]\n", "").replace("- [~] Tests with password=[secret removed: password]\n", "").trim().to_string()).collect::<Vec<_>>();
+    assert_eq!(shown("The tests pass."), [list(" "), "Ran cargo test".into()]);
+    // The list was made before an earlier message.
+    assert_eq!(shown("All done."), ["Ran cargo doc".into(), list("x")]);
+    drop(store); // Windows does not delete an open file.
+    std::fs::remove_dir_all(dir).unwrap();
+}

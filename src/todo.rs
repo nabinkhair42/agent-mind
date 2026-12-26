@@ -190,7 +190,7 @@ impl List {
                 if input["status"] == "deleted" {
                     self.all.retain(|todo| todo.id != wanted);
                 } else if let Some(todo) = self.all.iter_mut().find(|todo| todo.id == wanted) {
-                    todo.state = input["status"].as_str().map_or(todo.state.clone(), state);
+                    todo.state = input["status"].as_str().map_or(todo.state, state);
                     todo.text = input["subject"].as_str().map_or(todo.text.clone(), String::from);
                 }
             }

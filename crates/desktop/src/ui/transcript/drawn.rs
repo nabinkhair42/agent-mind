@@ -64,7 +64,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
             // As high as the button, because the one can become the other.
             if done.open.is_some() { place.flex().child(button(label.to_string()).child(words)) } else { place.child(words.h_6()) }
         }
-        What::Todos(list) => place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx))),
+        What::Todos(list) => place.py(theme::TIGHT).child(todos::card(ElementId::from(format!("to-do-{key}-{n}")), list, cx)),
         What::Note(note) => place.py(theme::TIGHT).child(note.clone()),
         What::Text => {
             let text = text_of(row, view, cx);

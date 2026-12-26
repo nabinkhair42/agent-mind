@@ -300,7 +300,7 @@ impl Page {
             let all = todo::of_opencode(db.as_ref(), session).unwrap_or_default();
             let mine = !self.todos.is_empty() || all.iter().any(|todo| todo.state != State::Done);
             self.todos = if mine { todo::checked(&all) } else { Vec::new() };
-            self.list = Some(List { changed: Some(i64::MAX - 1), ..List::default() });
+            self.list.get_or_insert_default().changed = Some(now());
         }
         let Some(Source { agent, tail: Some(tail), .. }) = &mut self.source else { return };
         let (anew, rows) = tail.rows();
