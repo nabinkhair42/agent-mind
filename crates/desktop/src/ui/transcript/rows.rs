@@ -92,8 +92,8 @@ pub enum What {
     /// What a thought says, which is the body of its row.
     Text,
     /// What came back from a step: the whole command, a quiet line such as "… 120 earlier lines", and the last lines.
-    /// `said` means that both are words of agents and nothing of a program.
-    Printed { asked: SharedString, quiet: SharedString, text: SharedString, said: bool },
+    /// `said` means that both are words of agents and nothing of a program. `about` is the session that they are about.
+    Printed { about: Option<String>, asked: SharedString, quiet: SharedString, text: SharedString, said: bool },
     Note(SharedString),
     /// What the agent had to do, and how far it came.
     Todos(Vec<Todo>),
@@ -261,8 +261,8 @@ pub(super) fn came_back(read: Result<Option<Output>, String>) -> What {
     let (talk, text) = (talk(Kind::Ran, &output.asked), output.text.unwrap_or_default());
     // The tool of our MCP server has no command.
     let said = talk.is_some() || text.starts_with(QUOTES);
-    let text = if said { unquoted(&text) } else { text };
-    What::Printed { asked: talk.map_or(output.asked, |talk| talk.says).into(), quiet: quiet.into(), text: text.into(), said }
+    let (about, text) = if said { unquoted(&text) } else { (None, text) };
+    What::Printed { about, asked: talk.map_or(output.asked, |talk| talk.says).into(), quiet: quiet.into(), text: text.into(), said }
 }
 
 pub fn row(key: i64, n: usize, depth: usize, what: What, inner: Vec<Row>) -> Row {
@@ -319,11 +319,10 @@ fn in_words(step: &Step, runs: bool) -> Shown {
     let talk = talk(step.kind, &step.text);
     // "Failed" stands before "running a command".
     let bare = match &talk {
-        Some(talk) => Some(words::said(talk.verb, &talk.says, runs || step.failed)),
+        Some(talk) => Some(words::said(talk, runs || step.failed)),
         None => words::bare(step.kind, &step.text, runs || step.failed),
     };
     let (text, rest) = match step.kind {
-        _ if let Some(talk) = talk.as_ref().filter(|talk| talk.verb == Verb::Find && !step.failed) => (shown_path(&talk.says), String::new()),
         _ if bare.is_some() => (bare.filter(|_| step.failed).map(str::to_lowercase).unwrap_or_default(), String::new()),
         Kind::Read | Kind::Changed => name_of(&step.text),
         Kind::Committed => (shown_path(&step.text), step.more.clone()),
@@ -335,7 +334,11 @@ fn in_words(step: &Step, runs: bool) -> Shown {
         _ if step.failed => "Failed".into(),
         kind => bare.unwrap_or_else(|| words::step(kind, runs)).into(),
     };
-    let kind = talk.as_ref().map_or(step.kind, |talk| if talk.verb == Verb::Find { Kind::Searched } else { Kind::Asked });
+    let kind = talk.as_ref().map_or(step.kind, |talk| match talk.verb {
+        Verb::Find => Kind::Searched,
+        Verb::Read => Kind::Looked,
+        Verb::Ask | Verb::Tell => Kind::Asked,
+    });
     Shown {
         kind,
         to: talk.map(|talk| talk.to).filter(|to| !to.is_empty()),

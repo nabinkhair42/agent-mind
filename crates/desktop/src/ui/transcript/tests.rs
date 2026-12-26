@@ -155,12 +155,14 @@ fn what_sessions_say_to_each_other_reads_as_that() {
         now(false, true, "agentmind tell session:b 'Do it'"),
         now(false, false, "agentmind ask session:b x | tee y"),
         now(true, false, "agentmind ask session:b 'Why cents?'"),
+        now(false, false, "agentmind read 'the cart' 10"),
+        now(false, false, "agentmind read tell:42"),
     ];
     let rows = steps(NOW, &list);
     let to: Vec<_> = rows.iter().map(|row| match &row.done.as_ref().unwrap().what { What::Step(step) => step.to.as_deref(), _ => None }).collect();
     // The title of the session stands behind these words.
-    assert_eq!(read(&rows), ["  Looked for a session: sign in >", "  Asked >", "  Failed telling >", "  Ran agentmind ask session:b x | tee y >", "  Asking"]);
-    assert_eq!(to, [None, Some("session:b"), Some("session:b"), None, Some("session:b")]);
+    assert_eq!(read(&rows), ["  Looked for a session: >", "  Asked >", "  Failed telling >", "  Ran agentmind ask session:b x | tee y >", "  Asking", "  Looked at >", "  Looked at what it told >"]);
+    assert_eq!(to, [Some("sign in"), Some("session:b"), Some("session:b"), None, Some("session:b"), Some("the cart"), Some("tell:42")]);
     let output = |asked: &str, text: String| came_back(Ok(Some(Output { asked: asked.into(), text: Some(text), cut: 0 })));
     let What::Printed { asked, text, said: true, .. } = output("agentmind ask session:b 'Why cents?'", format!("{QUOTES}\n\n{ANSWERS}\n> To round once.")) else { panic!() };
     assert_eq!([&*asked, &*text], ["Why cents?", "To round once."]);

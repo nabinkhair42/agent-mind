@@ -18,6 +18,7 @@ use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
+use std::sync::Arc;
 
 /// One of the rows before a message, with all of them.
 pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcript>, cx: &App) -> AnyElement {
@@ -49,7 +50,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
     let block = || div().mb(theme::CLOSE).px(theme::NEAR).py(theme::CLOSE).rounded(theme::SURFACE_RADIUS).bg(cx.theme().muted)
         .font_family(mono.clone()).text_size(theme::SMALL).line_height(theme::CODE_LINE);
     let place = match &done.what {
-        What::Printed { asked, quiet, text, said } => {
+        What::Printed { asked, quiet, text, said, .. } => {
             let words = div()
                 .children((!asked.is_empty()).then(|| div().text_color(cx.theme().foreground).child(secret::whole("asked", asked, cx))))
                 .children((!quiet.is_empty()).then(|| div().font_family(cx.theme().font_family.clone()).child(quiet.clone())))
@@ -71,6 +72,14 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
             place.pb(theme::CLOSE).child(div().pl(theme::SMALL_ICON + theme::CLOSE).line_height(relative(theme::READING_LINES)).child(text))
         }
         What::Step(step) => {
+            // They stay until the whole is there.
+            let came = next.filter(|_| done.open == Some(true)).and_then(|next| next.done.as_ref()).and_then(|done| if let What::Printed { about, .. } = &done.what { Some(about) } else { None });
+            let to = step.to.as_ref().map(|to| {
+                let (session, title) = talk::other(&view.read(cx).shared.sessions.borrow(), to, came.and_then(|about| about.as_deref()));
+                let title = SharedString::from(title);
+                (to_session(session, title.clone(), view, cx), title)
+            });
+            let (to, to_title) = to.unzip();
             let color = if step.failed { theme::danger(cx.theme()) } else { quiet };
             let text = div().min_w_0().text_color(cx.theme().foreground).when(step.kind == Kind::Ran, |d| d.font_family(mono.clone()).text_size(theme::SMALL));
             // A long folder is cut before the name of the file, and a long message before the hash of the commit.
@@ -84,11 +93,10 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
                 .child(if step.runs { icons::runs(cx).into_any_element() } else { icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element() })
                 .child(div().flex_none().text_color(color).child(step.verb.clone()))
                 .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
-                .children(step.to.as_ref().map(|to| to_session(to, "another session", view, cx).0))
+                .children(to)
                 .when(!step.rest.is_empty(), |d| d.child(div().min_w_0().truncate().when(step.kind == Kind::Committed, |d| d.flex_none()).child(step.rest.clone())))
                 .children(chevron);
-            let to = step.to.as_ref().map_or_else(SharedString::default, |to| to_session(to, "another session", view, cx).1);
-            let label = [&step.verb, &step.text, &to, &step.rest].map(|part| part.as_str()).join(" ");
+            let label = [&step.verb, &step.text, &to_title.unwrap_or_default(), &step.rest].map(|part| part.as_str()).into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
             let words = match &step.file {
                 _ if done.open.is_some() => button(label).child(words).into_any_element(),
                 Some(path) if step.kind == Kind::Read => {
@@ -104,9 +112,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
             };
             let took = div().flex_none().text_size(theme::SMALL).child(step.took.clone());
             let line = h_flex().w_full().h(theme::STEP).gap(theme::APART).child(div().flex().flex_1().min_w_0().child(words)).child(took);
-            // They stay until the whole is there.
-            let whole = done.open == Some(true) && next.is_some_and(|next| matches!(next.done, Some(Done { what: What::Printed { .. }, .. })));
-            let lines = (!step.last.is_empty() && !whole).then(|| block().ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
+            let lines = (!step.last.is_empty() && came.is_none()).then(|| block().ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
             place.child(line).children(lines)
         }
     };
@@ -116,7 +122,7 @@ pub(super) fn done(rows: &[Row], ix: usize, done: &Done, view: &Entity<Transcrip
 fn icon(step: &Shown) -> Icon {
     match step.kind {
         _ if step.failed => Icon::new(IconName::CircleX),
-        _ if step.to.is_some() => Icon::new(assets::IconName::MessageSquare),
+        Kind::Asked if step.to.is_some() => Icon::new(assets::IconName::MessageSquare),
         Kind::Thought => Icon::new(assets::IconName::Brain),
         Kind::Ran => Icon::new(IconName::SquareTerminal),
         Kind::Read => Icon::new(IconName::File),
@@ -129,26 +135,27 @@ fn icon(step: &Shown) -> Icon {
     }
 }
 
-/// The title of a session in a line that opens, as a link to it, and the title alone. `or` stands there when this computer does
-/// not know the session.
-fn to_session(id: &str, or: &str, view: &Entity<Transcript>, cx: &App) -> (AnyElement, SharedString) {
+/// The name of a session in a line that opens, as a link to it when this computer knows the session.
+fn to_session(session: Option<Arc<agentmind_desktop::graph::Session>>, title: SharedString, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let shared = view.read(cx).shared.clone();
-    let session = talk::find(&shared.sessions.borrow(), id);
-    let title = SharedString::from(session.as_ref().map_or(or, |session| &session.title).to_string());
     let name = div().id("to-session").min_w_0().text_color(cx.theme().foreground).child(secret::line("to", &title, cx));
-    let Some(session) = session else { return (name.into_any_element(), title) };
+    let Some(session) = session else { return name.into_any_element() };
     let (view, open) = (view.clone(), OpenSession { id: session.id.clone(), hit: None });
-    let name = on_rest(name, session, shared, false).test_support().role(Role::Link).aria_label(title.clone()).cursor_pointer().hover(|d| d.underline());
+    let name = on_rest(name, session, shared, false).test_support().role(Role::Link).aria_label(title).cursor_pointer().hover(|d| d.underline());
     let name = name.on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())));
     // The line around it must not open too.
-    (div().min_w_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(name).into_any_element(), title)
+    div().min_w_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(name).into_any_element()
 }
 
 /// A message of another agent session: one quiet line, which opens to all of it.
 fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let (row, quiet, open) = (&rows[ix], cx.theme().muted_foreground, view.read(cx).unfolded.contains(&rows[ix].key));
     let (name, title) = match &told.by {
-        Some(by) => to_session(by, &told.title, view, cx),
+        Some(by) => {
+            let session = talk::find(&view.read(cx).shared.sessions.borrow(), by);
+            let title = session.as_ref().map_or(told.title.clone(), |session| session.title.clone().into());
+            (to_session(session, title.clone(), view, cx), title)
+        }
         None => (div().min_w_0().truncate().child(told.title.clone()).into_any_element(), told.title.clone()),
     };
     let words = h_flex()

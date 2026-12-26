@@ -33,14 +33,17 @@ pub struct States {
     pub does: BTreeMap<String, Does>,
 }
 
+/// Words that say nothing in the name of a session: people say "the cart session".
+pub const FILLERS: [&str; 6] = ["the", "a", "an", "session", "sessions", "chat"];
+
 /// The words of a name in small letters. Dashes, dots and the like only separate them.
 fn words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect()
 }
 
-/// Without those that say nothing, unless there are no others: people say "the cart session".
+/// Without the fillers, unless there are no others.
 fn telling(mut words: Vec<String>) -> Vec<String> {
-    let filler = |word: &String| ["the", "a", "an", "session", "sessions", "chat"].contains(&word.as_str());
+    let filler = |word: &String| FILLERS.contains(&word.as_str());
     if !words.iter().all(filler) {
         words.retain(|word| !filler(word));
     }

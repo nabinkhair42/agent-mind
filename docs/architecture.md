@@ -123,7 +123,7 @@ A branch and an edit at one message (`crates/messaging/src/cut.rs`) have the age
 
 `agentmind sessions` and the MCP tool `find_session` are programs of their own too (`src/store/find.rs`). Which sessions are open only the engine knows, so it notes that in the private table `meta`, under `states`: when it changes, and at least each minute. A note older than 150 seconds counts for nothing, and then the state is "not known". Our program only lists what fits. The agent that asked picks the session.
 
-The window recognizes `agentmind ask`, `tell` and `sessions` in the text of a step (`crates/desktop/src/talk.rs`). So the graph and what devices send each other stay as they are, and older sessions show it too.
+The window recognizes `agentmind ask`, `tell`, `read` and `sessions` in the text of a step (`crates/desktop/src/talk.rs`). So the graph and what devices send each other stay as they are, and older sessions show it too.
 
 ## Window
 
