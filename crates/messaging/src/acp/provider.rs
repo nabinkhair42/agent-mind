@@ -70,6 +70,17 @@ impl Provider {
         }
     }
 
+    /// Whether the mode without checks belongs to the program from its start, or to the session from its opening. Copilot has
+    /// an option for it that can change at any time.
+    pub fn opens_free(&self) -> bool {
+        matches!(self.agent, Agent::Antigravity | Agent::Kiro)
+    }
+
+    /// The options that turn it on for the whole program.
+    pub fn freeing(&self) -> &'static [&'static str] {
+        if self.agent == Agent::Antigravity { &["--dangerously-skip-permissions"] } else { &[] }
+    }
+
     /// The name that AgentMind has for a mode of this provider.
     pub fn mode<'a>(&self, id: &'a str) -> &'a str {
         match (self.agent, id.rsplit('#').next().unwrap_or(id)) {

@@ -136,8 +136,25 @@ pub fn commands(user_data: &Path, session: &str) -> Vec<crate::Command> {
 
 /// Where a model keeps how hard it thinks (VS Code 1.151).
 const EFFORT: &str = "thinkingLevel";
-/// Where a chat keeps how the agent works. What it may do without a question is another value, `autoApprove`, and stays.
+/// Where a chat keeps how the agent works.
 const MODE: &str = "mode";
+/// Where it keeps what the agent may do without a question. AgentMind changes that only for "Allow all" and back.
+const APPROVES: &str = "autoApprove";
+const ALL: &str = "autoApprove";
+
+/// A mode in the words of the editor, for a chat with these `values`.
+fn setting(mode: &str, values: &Value) -> Value {
+    match mode {
+        _ if modes::unchecked(mode) => json!({ APPROVES: ALL }),
+        _ if values[APPROVES] == ALL => json!({ MODE: mode, APPROVES: "default" }),
+        _ => json!({ MODE: mode }),
+    }
+}
+
+/// Whether a chat with these `values` has taken over a `setting`. The editor answers also when it refused.
+fn took(values: &Value, setting: &Value) -> bool {
+    setting.as_object().into_iter().flatten().all(|(name, wanted)| values[name] == *wanted)
+}
 
 /// The models that the editor with this session offers for it.
 pub fn models(user_data: &Path, session: &str) -> Res<Vec<Model>> {
@@ -159,8 +176,13 @@ pub fn modes(user_data: &Path, session: &str) -> Res<Modes> {
         Some(host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).ok()?["snapshot"]["state"].take())
     });
     let state = state.take(1).next().ok_or("Open this session in VS Code to choose another mode.")?;
-    let now = state["config"]["values"][MODE].as_str().and_then(|id| modes::known(Agent::Copilot, id));
-    Ok(Modes { all: if now.is_some() { modes::offered(Agent::Copilot) } else { Vec::new() }, now })
+    let (values, levels) = (&state["config"]["values"], state["config"]["schema"]["properties"][APPROVES]["enum"].as_array());
+    let id = if values[APPROVES] == ALL { modes::offered(Agent::Copilot).pop().map(|mode| mode.id) } else { values[MODE].as_str().map(String::from) };
+    let Some(now) = id.and_then(|id| modes::known(Agent::Copilot, &id)) else { return Ok(Modes::default()) };
+    // An organization can take that level away.
+    let frees = values[APPROVES].is_string() && levels.is_none_or(|levels| levels.iter().any(|level| level == ALL));
+    let all = modes::offered(Agent::Copilot).into_iter().filter(|mode| frees || !mode.is_unchecked()).collect();
+    Ok(Modes { now: Some(now), all, note: if frees { String::new() } else { "VS Code does not offer Allow all here.".into() } })
 }
 
 /// The last turn of the chat ended with an error that VS Code can repeat, such as used-up credit. Until somebody does
@@ -230,11 +252,11 @@ pub fn send(user_data: &Path, session: &str, key: &str, text: &str, now: bool, g
             return None;
         }
         if let Some(mode) = &choice.mode {
-            let action = json!({ "type": "chat/configChanged", "config": { MODE: mode } });
+            let setting = setting(mode, &state["config"]["values"]);
+            let action = json!({ "type": "chat/configChanged", "config": setting });
             let _ = host.ask("dispatchAction", json!({ "channel": chat, "clientSeq": 1, "action": action }));
-            // It answers also when it refused, so the chat itself has to show it.
             let now = host.call("subscribe", json!({ "channel": chat, "view": { "turns": 1 } })).unwrap_or_default();
-            if now["snapshot"]["state"]["config"]["values"][MODE] != mode.as_str() {
+            if !took(&now["snapshot"]["state"]["config"]["values"], &setting) {
                 return Some(Err("VS Code did not change the mode, so nothing was sent.".into()));
             }
         }

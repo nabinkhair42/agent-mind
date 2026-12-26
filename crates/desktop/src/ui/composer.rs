@@ -474,7 +474,7 @@ impl Render for Composer {
             }
             let whole = SharedString::from(format!("Mode: {name}"));
             let words = div().min_w_0().truncate().child(name);
-            let quiet = chip().id("mode").flex_none().max_w(theme::COMPUTER).text_size(theme::SMALL).text_color(theme.muted_foreground).role(Role::Status).aria_label(whole.clone());
+            let quiet = chip().id("mode").flex_none().max_w(theme::BRANCH).text_size(theme::SMALL).text_color(theme.muted_foreground).role(Role::Status).aria_label(whole.clone());
             let quiet = quiet.child(icons::mode(id.as_deref()).with_size(theme::SMALL_ICON).flex_none());
             if self.narrow { outside(quiet, whole).into_any_element() } else { quiet.child(words).into_any_element() }
         });

@@ -16,6 +16,13 @@ pub struct Mode {
     pub about: String,
 }
 
+impl Mode {
+    /// Whether nothing is asked in it. A person is asked before they turn it on, whatever another computer says about it.
+    pub fn is_unchecked(&self) -> bool {
+        unchecked(&self.id)
+    }
+}
+
 /// The modes of one session.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +31,8 @@ pub struct Modes {
     pub now: Option<Mode>,
     /// Those that a follow-up can choose. Empty when it can choose none.
     pub all: Vec<Mode>,
+    /// Why there are fewer than the agent has, in one short line. Else empty.
+    pub note: String,
 }
 
 type Row = (Agent, &'static str, &'static str, &'static str);
@@ -54,36 +63,57 @@ const OFFERED: [Row; 22] = [
     (Kiro, "plan", "Plan", "Looks around and writes a plan"),
 ];
 
-/// Known, so that a session can show them, and never offered: without any check nobody would stop a mistake, and
-/// `dontAsk` works only with rules that the person wrote for it.
-const SHOWN: [Row; 3] = [(Claude, "dontAsk", "Don't ask", ""), (Claude, "bypassPermissions", "Bypass permissions", ""), (Codex, "full-access", "Full access", "")];
+/// Those in which nobody stops a mistake. Only the person turns one on, after a question, and only for that session or task
+/// (ADR 0016). Cursor documents none for its protocol.
+const UNCHECKED: [Row; 5] = [
+    (Claude, BYPASS, "Bypass permissions", ASKS_NOTHING),
+    (Codex, "full-access", "Full access", ASKS_NOTHING),
+    (Copilot, "allow-all", "Allow all", ASKS_NOTHING),
+    (Antigravity, "always-proceed", "Always proceed", ASKS_NOTHING),
+    (Kiro, "allow-all", "Allow all", ASKS_NOTHING),
+];
+const ASKS_NOTHING: &str = "Does everything without asking";
+pub const BYPASS: &str = "bypassPermissions";
+
+/// Known, so that a session can show it, and never offered: it works only with rules that the person wrote for it.
+const SHOWN: Row = (Claude, "dontAsk", "Don't ask", "");
 
 fn mode(&(_, id, name, about): &Row) -> Mode {
     Mode { id: id.into(), name: name.into(), about: about.into() }
 }
 
-/// The modes that AgentMind can give this agent. Whether one session takes them is for `session_modes` of the messaging.
+fn all() -> impl Iterator<Item = &'static Row> {
+    OFFERED.iter().chain(&UNCHECKED)
+}
+
+/// The modes that AgentMind can give this agent, the one without checks last. Whether one session takes them is for
+/// `session_modes` of the messaging.
 pub fn offered(agent: Agent) -> Vec<Mode> {
-    OFFERED.iter().filter(|row| row.0 == agent).map(mode).collect()
+    all().filter(|row| row.0 == agent).map(mode).collect()
+}
+
+/// Whether nothing is asked in the mode with this id.
+pub fn unchecked(id: &str) -> bool {
+    UNCHECKED.iter().any(|row| row.1 == id)
 }
 
 /// The mode with this id, also one that is not offered.
 pub fn known(agent: Agent, id: &str) -> Option<Mode> {
-    OFFERED.iter().chain(&SHOWN).find(|row| row.0 == agent && row.1 == id).map(mode)
+    all().chain([&SHOWN]).find(|row| row.0 == agent && row.1 == id).map(mode)
 }
 
 pub const REFUSED: &str = "AgentMind does not offer this mode, so nothing was sent.";
 
 /// Refuses a mode that this agent is not offered. It can come from another computer.
 pub fn check(agent: Agent, id: Option<&str>) -> Result<(), String> {
-    if id.is_none_or(|id| OFFERED.iter().any(|row| row.0 == agent && row.1 == id)) { Ok(()) } else { Err(REFUSED.into()) }
+    if id.is_none_or(|id| all().any(|row| row.0 == agent && row.1 == id)) { Ok(()) } else { Err(REFUSED.into()) }
 }
 
 impl Modes {
     /// What another computer says, with `short` for its words.
     pub fn from_there(self, short: impl Fn(&str) -> String) -> Self {
         let mode = |mode: Mode| is_id(&mode.id).then(|| Mode { name: Some(short(&mode.name)).filter(|name| !name.is_empty()).unwrap_or(mode.id.clone()), about: short(&mode.about), id: mode.id });
-        Self { now: self.now.and_then(mode), all: self.all.into_iter().filter_map(mode).take(50).collect() }
+        Self { now: self.now.and_then(mode), all: self.all.into_iter().filter_map(mode).take(50).collect(), note: short(&self.note) }
     }
 }
 
@@ -92,11 +122,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_mode_without_any_check_is_known_and_never_offered() {
-        for (agent, open) in [(Claude, "bypassPermissions"), (Claude, "dontAsk"), (Codex, "full-access")] {
-            assert!(known(agent, open).is_some() && check(agent, Some(open)).is_err());
-            assert!(offered(agent).iter().all(|mode| mode.id != open));
+    fn a_mode_without_any_check_stands_last() {
+        for agent in [Claude, Codex, Copilot, Antigravity, Kiro] {
+            let all = offered(agent);
+            let (last, others) = all.split_last().unwrap();
+            assert!(last.is_unchecked() && !others.iter().any(Mode::is_unchecked) && check(agent, Some(&last.id)).is_ok());
         }
+        assert!(!offered(Cursor).iter().any(Mode::is_unchecked));
+        assert!(known(Claude, "dontAsk").is_some() && check(Claude, Some("dontAsk")).is_err());
+        assert!(check(Codex, Some(BYPASS)).is_err());
         assert!(check(Codex, Some("read-only")).is_ok() && check(Codex, None).is_ok());
         assert!(check(Codex, Some("plan")).is_err() && check(Cursor, Some("autopilot")).is_err() && check(Kiro, Some("autonomous")).is_err(), "each agent has its own");
     }
@@ -104,7 +138,7 @@ mod tests {
     #[test]
     fn what_another_computer_says_is_looked_at() {
         let mode = |id: &str, name: &str| Mode { id: id.into(), name: name.into(), about: String::new() };
-        let said = Modes { now: Some(mode("--yolo", "Plan")), all: vec![mode("a b", "Odd"), mode("plan", "")] };
-        assert_eq!(said.from_there(str::to_string), Modes { now: None, all: vec![mode("plan", "plan")] });
+        let said = Modes { now: Some(mode("--yolo", "Plan")), all: vec![mode("a b", "Odd"), mode("plan", "")], note: "Open there".into() };
+        assert_eq!(said.from_there(str::to_string), Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into() });
     }
 }

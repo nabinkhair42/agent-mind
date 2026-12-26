@@ -14,6 +14,7 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose model and strength | yes | yes | yes | yes | yes | yes | yes | yes |
 | Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes |
+| [The mode without checks](modes.md#without-checks) | yes | yes | impossible⁵ | yes | yes | impossible⁵ | yes | yes |
 | Allow or deny what it asks | yes | [in its shared server](agents.md#answering-a-question) | yes | yes | yes | yes | yes | yes |
 | Its own `/commands` | yes | no | yes | yes | yes | yes | yes | yes |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -37,3 +38,4 @@ The notes in the table:
 - ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown.
 - ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.
 - ⁴ A new task for Copilot goes to its program `copilot`, which needs no open window. Where that is not installed, VS Code takes it, and has to run.
+- ⁵ OpenCode has no such mode: the person's own rules say what its agents may do. For Cursor nothing public says how to set it for its server.

@@ -180,7 +180,7 @@ fn listed_models(listed: &Value, own: &str) -> Res<Vec<Model>> {
 pub fn modes(state: &Path, session: &str) -> Res<Modes> {
     let (found, listed) = offers(state, session, "agent")?;
     let all = listed_modes(&listed);
-    Ok(Modes { now: all.iter().find(|mode| found["data"]["agent"] == mode.id.as_str()).cloned(), all })
+    Ok(Modes { now: all.iter().find(|mode| found["data"]["agent"] == mode.id.as_str()).cloned(), all, ..Modes::default() })
 }
 
 fn listed_modes(listed: &Value) -> Vec<Mode> {

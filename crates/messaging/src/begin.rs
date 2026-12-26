@@ -2,7 +2,8 @@
 
 use super::queue::{check, enqueue, may_choose, named};
 use super::delivery::with_pictures;
-use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, is_id, opencode, vscode};
+use super::modes::NOT_YOURS;
+use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, free, is_id, opencode, vscode};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -59,7 +60,7 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
         modes::check(agent, choice.mode.as_deref())?;
     }
     let taken = || with_pictures(&homes.data, text, sender);
-    match agent {
+    let session = match agent {
         Agent::Claude => agents::start_claude(&homes.data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
         // A teammate's task would run with nobody beside it who can answer what the agent asks.
@@ -67,7 +68,11 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
         Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
         Agent::Copilot if in_vscode(homes, agent) => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, text, choice),
+    }?;
+    if agent != Agent::OpenCode && free::frees(choice) {
+        free::note(&homes.data, &session, true)?;
     }
+    Ok(session)
 }
 
 /// Whether a new task can start with an agent on this computer. Can take ten seconds.
@@ -126,6 +131,9 @@ pub fn again(store: &Store) -> Res<Vec<(Agent, bool, String)>> {
 pub fn start_from(store: &Store, homes: &Homes, agent: Agent, cwd: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
+    if told && choice.mode.is_some() {
+        return Err(NOT_YOURS.into());
+    }
     // What the person sent from another computer of theirs may read what one typed here may.
     let sender = if store.is_mine(&sender.id)? && !told { None } else { Some(&*sender.id) };
     start_for(homes, agent, &known_project(store, cwd)?, sender, &text, choice)
@@ -137,13 +145,15 @@ pub fn fork(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &st
     let mut stmt = store.conn.prepare("SELECT cwd FROM source WHERE session = ?1 AND cwd <> ''")?;
     let cwd = stmt.query_row([session], |r| r.get::<_, String>(0)).optional()?;
     let cwd = &cwd.filter(|_| is_id(session)).ok_or("That session is not on this computer.")?;
+    let path = super::source(store, session)?.unwrap_or_default().0;
+    let choice = free::copied(&homes.data, agent, session, Path::new(&path), &Choice::default());
     // The task would begin without it.
     if agent == Agent::Claude && !has_transcript(store, session)? {
         return Err(Blocked::TranscriptGone.into());
     }
     match agent {
-        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &Choice::default()),
-        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &Choice::default()),
+        Agent::Claude => agents::start_claude(&homes.data, &known_project(store, cwd)?, Some(session), None, text, &choice),
+        Agent::Codex => agents::start_codex(&known_project(store, cwd)?, Some(session), text, &choice),
         Agent::OpenCode => {
             let copy = opencode::fork(&homes.opencode, session, None)?;
             // Through the queue, so an answer that gets lost makes no second copy.

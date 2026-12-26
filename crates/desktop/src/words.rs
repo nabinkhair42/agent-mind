@@ -40,6 +40,11 @@ pub fn speaker(agent: Option<Agent>) -> &'static str {
     })
 }
 
+/// What a mode without checks means, for the question before it is turned on. `here` is for this device.
+pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
+    format!("{} then changes files and runs commands on {} device without asking you. Nobody stops a mistake.", speaker(agent), if here { "this" } else { "that" })
+}
+
 /// How hard a model thinks, from the agent's own word for it.
 pub fn effort(name: &str) -> String {
     let mut letters = name.chars();

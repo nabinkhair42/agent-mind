@@ -8,6 +8,7 @@ mod claude;
 mod codex;
 mod cut;
 mod delivery;
+mod free;
 pub mod github;
 mod local;
 mod modes;
@@ -27,6 +28,7 @@ pub use codex::our_turn as codex_turn;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, renew_mods, signs};
 use delivery::{Sent, UNSURE, caught_up, change, claim, mod_is_new, next_mode, plugin_alive, set_status, signal, source};
+pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;
 pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
@@ -111,6 +113,8 @@ pub enum Blocked {
     BackgroundOff,
     /// It ran in the background before, and would go on with more rights than it had last.
     OtherRights,
+    /// Claude Code starts its mode without checks only after the person accepted its own warning once.
+    WarningFirst,
 }
 
 /// What this computer has of an agent.
@@ -146,7 +150,7 @@ pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the Agen
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -160,6 +164,7 @@ impl Blocked {
         Self::OpenElsewhere,
         Self::BackgroundOff,
         Self::OtherRights,
+        Self::WarningFirst,
     ];
 
     /// The one that a sentence stands for, also when it is the reason of a failed follow-up. Then the window can offer
@@ -185,6 +190,7 @@ impl std::fmt::Display for Blocked {
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
             Self::BackgroundOff => "Background sessions are switched off in Claude Code, so AgentMind cannot go on with a finished session.",
             Self::OtherRights => "Claude Code would give this session more rights than it had. Open it in Claude Code to go on.",
+            Self::WarningFirst => "Claude Code wants you to accept its warning about this mode first. Run claude --dangerously-skip-permissions once in a terminal and say yes, then send this again.",
         })
     }
 }

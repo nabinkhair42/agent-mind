@@ -10,9 +10,10 @@ pub use live::listen;
 
 use crate::agents::{BUILT_IN, NotFound, QUICK, SLOW, agent, claude_choice, claude_rows, run, signed_in};
 use crate::modes::NOT_YOURS;
-use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, mod_is_new, next_mode, offered, plugin_alive, set_status, signal};
+use crate::{Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, FollowUps, Homes, REFUSED, Res, UNSURE, caught_up, claim, command, free, mod_is_new, next_mode, offered, plugin_alive, set_status, signal};
 use agentmind::ingest;
 use agentmind::models::{Choice, is_id};
+use agentmind::modes::BYPASS;
 use agentmind::{attached, modes, pictures};
 use agentmind::store::{Store, held};
 use agentmind::team::NOT_TYPED;
@@ -101,7 +102,8 @@ pub fn deliver(store: &Store, homes: &Homes) -> Res<usize> {
         // Before it starts: the mod in the session can ask for the next one while Claude Code is still starting, and it
         // takes one that is "sending" for one that it lost. After that, the transcript has the last word, see `confirm`.
         set_status(store, &quiet.session, followup.id, "given")?;
-        let result = go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
+        let give = || go_on(&homes.data, &quiet, rows.next(), &followup.text, followup.sender.as_deref(), &followup.choice);
+        let result = free::check(store, homes, Agent::Claude, &quiet.session, &followup).and_then(|()| free::around(&homes.data, &quiet.session, &followup.choice, give));
         match &result {
             Ok(()) if followup.sender.is_none() && command(&followup.text).is_some() => set_status(store, &quiet.session, followup.id, "sent")?, // It leaves no words.
             Ok(()) => {}
@@ -179,16 +181,32 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
     }
 }
 
-/// The modes that a follow-up can choose, for a session that is in the mode `now`.
-pub fn choices(data: &Path, session: &str, transcript: &Path, now: Option<&str>) -> Vec<modes::Mode> {
-    let all = modes::offered(Agent::Claude);
-    if can_start(data, session, transcript).is_ok() {
-        return all;
+/// The mode of a session, and those that a follow-up can choose.
+pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
+    let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
+    let now = last.last().map(|mode| mode.name.as_str());
+    let known = |id: Option<&str>| id.and_then(|id| modes::known(Agent::Claude, id));
+    let given = free::since(data, session);
+    match can_start(data, session, transcript) {
+        Ok(()) => {
+            // Without a yes in AgentMind a finished one does not go on in that mode, see `mode`.
+            let now = if now == Some(BYPASS) && given.is_none() && !plugin_alive(data, session) { Some(ASKS) } else { now };
+            let off = given.is_some_and(|since| last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS));
+            modes::Modes { now: known(now), all, note: if off { SWITCHED_OFF.into() } else { String::new() } }
+        }
+        Err(why) => {
+            // The present one stands there too, so that a choice can be taken back.
+            let able = now != Some(PLAN) && mod_is_new(data, session);
+            let few = |mode: &modes::Mode| able && mode.id == PLAN || Some(mode.id.as_str()) == now;
+            let open = why.to_string() == CLAUDE_KEEPS;
+            modes::Modes { now: known(now), all: if open || able { all.into_iter().filter(few).collect() } else { Vec::new() }, note: if open { OPEN_THERE.into() } else { String::new() } }
+        }
     }
-    // The present one stands there too, so that a choice can be taken back.
-    let few = |mode: &modes::Mode| mode.id == PLAN || Some(mode.id.as_str()) == now;
-    if now != Some(PLAN) && mod_is_new(data, session) { all.into_iter().filter(few).collect() } else { Vec::new() }
 }
+
+const OPEN_THERE: &str = "Open in Claude Code. Change other modes there with Shift+Tab.";
+/// Claude Code says nothing about it and starts in another mode.
+const SWITCHED_OFF: &str = "Claude Code did not take Bypass permissions. Your settings or your organization switched it off.";
 
 /// Whether an open session runs in the background, where nobody has a window of it that would close. False without an answer.
 pub(crate) fn in_background(session: &str) -> bool {
@@ -259,23 +277,26 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
     }
     modes::check(Agent::Claude, choice.mode.as_deref())?;
     signed_in()?;
+    let modes = modes(&quiet.transcript)?;
+    // What another session here wrote gives no right to read what a person sent: nothing is from "".
+    let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
+    let freed = reader.is_none() && free::since(data, &quiet.session).is_some();
+    // It would wake without checks again, and the person turned that on only in Claude Code.
+    let lowers = reader.is_none() && !freed && modes.last().is_some_and(|mode| mode.name == BYPASS);
     let mut carries = Vec::new();
     let row = match row {
-        Some(row) if *choice != Choice::default() => {
+        Some(row) if *choice != Choice::default() || lowers => {
             carries = carried(data, &quiet.transcript, row, choice).ok_or(KEEPS_MODEL)?;
             put_down(&quiet.session, row)?;
             None
         }
         row => row,
     };
-    let modes = modes(&quiet.transcript)?;
-    let mode = match choice.mode.as_deref().unwrap_or(mode(&modes)) {
+    let mode = match choice.mode.as_deref().unwrap_or(mode(&modes, freed)) {
         // Limits such as `--disallowedTools` are lost with this start, and the person does not see a teammate's words.
         "acceptEdits" | "auto" if sender.is_some() && row.is_none() => ASKS,
         mode => mode,
     };
-    // What another session here wrote gives no right to read what a person sent: nothing is from "".
-    let reader = sender.or(text.starts_with(NOT_TYPED).then_some(""));
     let (with_mod, chosen) = (with_mod(data, reader)?, claude_choice(choice));
     let mut args = vec!["--resume", &quiet.session, "--bg"];
     match row {
@@ -311,6 +332,7 @@ fn go_on(data: &Path, quiet: &Quiet, row: Option<&Value>, text: &str, sender: Op
 pub fn refused(err: &str) -> Option<Blocked> {
     let says = |words: &str| err.contains(words);
     match () {
+        _ if says("requires accepting the disclaimer") => Some(Blocked::WarningFirst),
         _ if says("Workspace not trusted") => Some(Blocked::FolderNotTrusted),
         _ if says("is disabled by") => Some(Blocked::BackgroundOff),
         _ => None,
@@ -323,6 +345,7 @@ struct Mode {
     background: bool,
     /// The row is a prompt, so the mode was used.
     prompt: bool,
+    at: i64,
 }
 
 /// Every mode that a transcript names, in order. It also notes one that was chosen and never used.
@@ -336,7 +359,7 @@ fn modes(transcript: &Path) -> Res<Vec<Mode>> {
         let row: Value = serde_json::from_slice(&line).unwrap_or_default();
         // A helper can have a mode of its own.
         if let Some(name) = row["permissionMode"].as_str().filter(|_| row["isSidechain"] != true) {
-            modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user" });
+            modes.push(Mode { name: name.into(), background: row["sessionKind"] == "bg", prompt: row["type"] == "user", at: row["timestamp"].as_str().and_then(agentmind::live::seconds).unwrap_or(0) });
         }
     }
     Ok(modes)
@@ -348,14 +371,15 @@ pub(crate) fn present(transcript: &Path) -> Option<String> {
 }
 
 /// The mode to go on in: the last one. Where that is not known, and instead of the one that allows everything, it asks
-/// before each change. `plan` is stricter, but there nothing could be done.
-fn mode(modes: &[Mode]) -> &str {
+/// before each change. `plan` is stricter, but there nothing could be done. `freed` says that the person turned that one on
+/// for this session in AgentMind, and that these are their words.
+fn mode(modes: &[Mode], freed: bool) -> &str {
     const KNOWN: [&str; 5] = [ASKS, "acceptEdits", "plan", "auto", "dontAsk"];
-    modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name)).unwrap_or(ASKS)
+    modes.last().map(|mode| mode.name.as_str()).filter(|name| KNOWN.contains(name) || freed && *name == BYPASS).unwrap_or(ASKS)
 }
 
 pub(crate) fn last_mode(transcript: &Path) -> Res<String> {
-    Ok(mode(&modes(transcript)?).into())
+    Ok(mode(&modes(transcript)?, false).into())
 }
 
 /// What Claude Code notes of a session in the background (tried with 2.1.352).
@@ -628,6 +652,7 @@ mod tests {
 
     #[test]
     fn it_goes_on_in_the_last_mode_and_never_without_any_check() {
+        let mode = |modes: &[Mode]| super::mode(modes, false).to_string();
         assert_eq!(mode(&[]), "default");
         assert_eq!(mode(&read(&[prompt("auto", None), prompt("acceptEdits", None)])), "acceptEdits");
         // Chosen after the last prompt. What a person writes about modes is not one.
@@ -639,6 +664,7 @@ mod tests {
         for other in ["bypassPermissions", "somethingNew"] {
             assert_eq!(mode(&read(&[prompt("auto", None), prompt(other, None)])), "default");
         }
+        assert_eq!(super::mode(&read(&[prompt(BYPASS, None)]), true), BYPASS, "only after a yes of the person");
     }
 
     #[test]
@@ -705,7 +731,7 @@ mod tests {
         let wakes = |flags: Value, rows: &[Value]| {
             std::fs::write(home.join("jobs/short/state.json"), json!({ "respawnFlags": flags }).to_string()).unwrap();
             let modes = read(rows);
-            keeps(&job(&transcript, &row).and_then(|job| super::flags(&job)).unwrap(), &modes, mode(&modes))
+            keeps(&job(&transcript, &row).and_then(|job| super::flags(&job)).unwrap(), &modes, mode(&modes, false))
         };
         let (bg, saved) = (Some("bg"), |mode: &str| json!(["--permission-mode", mode]));
         assert!(wakes(saved("acceptEdits"), &[prompt("acceptEdits", bg)]));

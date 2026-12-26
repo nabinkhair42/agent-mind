@@ -7,7 +7,7 @@ use agentmind::models::Choice;
 use agentmind::{steps, usage};
 use agentmind::store::Store;
 use agentmind::team::Peer;
-use agentmind_messaging::{Agent, Homes, again, can_start, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop, task_models, task_modes};
+use agentmind_messaging::{Agent, Homes, again, can_start, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, KEPT, tell, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop, task_models, task_modes};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -46,6 +46,7 @@ fn agent(name: &str, args: &[String]) {
         ("copilot", "--version") => return println!("GitHub Copilot CLI 1.0.130."),
         (_, "--version") => return println!("{name} 3.1.0"),
         ("agy", "conversations list --limit 0") => return print!("{}", fs::read_to_string(root().join("listed")).unwrap()),
+        ("agy", "acp --dangerously-skip-permissions") => note(name, "runs free"),
         ("cursor-agent" | "agy", "acp") | ("kiro-cli", "acp --agent-engine=v3") | ("copilot", "--acp --stdio") => note(name, "runs"),
         other => panic!("{other:?}"),
     }
@@ -56,11 +57,13 @@ fn agent(name: &str, args: &[String]) {
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
     // Antigravity has the older form here.
+    let all_allowed = std::cell::Cell::new(false);
     let options = |mode: &str, model: &str| {
         let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
         json!({ "configOptions": [
             { "id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": all(modes) },
             { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
+            { "id": if name == "copilot" { "allow_all" } else { "other" }, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
         ] })
     };
     let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
@@ -81,6 +84,7 @@ fn agent(name: &str, args: &[String]) {
             }
             _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
             "session/new" => {
+                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
                 let mut result = opened(false);
                 result["sessionId"] = session.into();
                 answer(result);
@@ -88,12 +92,18 @@ fn agent(name: &str, args: &[String]) {
             }
             "session/load" => {
                 note(name, &format!("load {}", params["sessionId"].as_str().unwrap()));
+                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
                 now.0 = modes[1].into();
                 says("Said long ago");
                 answer(opened(true));
             }
             "session/set_config_option" => {
                 note(name, &format!("set {} {}", params["configId"].as_str().unwrap(), params["value"].as_str().unwrap()));
+                if params["configId"] == "allow_all" {
+                    all_allowed.set(params["value"] == "on");
+                    answer(options(&now.0, &now.1));
+                    continue;
+                }
                 let part = if params["configId"] == "mode" { &mut now.0 } else { &mut now.1 };
                 *part = params["value"].as_str().unwrap().into();
                 answer(options(&now.0, &now.1));
@@ -222,6 +232,7 @@ fn sessions_run_over_the_protocol() {
         assert_eq!(models(&homes, agent).unwrap().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["small", "big"]);
         assert_eq!(runs(name), 1, "the models are known from the session");
         source(path, session);
+        store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Cart', '', '2026-01-02T03:04:05Z')", [session]).unwrap();
         assert!(again(&store).unwrap().contains(&(agent, false, session.to_string())));
         // Copilot's own program comes before VS Code, and what a task can choose is from it.
         fs::create_dir_all(root.join("vscode/agent-host")).unwrap();
@@ -306,6 +317,53 @@ fn sessions_run_over_the_protocol() {
         deliver(&store, &homes, agent).unwrap();
         assert_eq!(status(session), "sent");
         next();
+
+        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor has no such mode.
+        let free = task_modes(&homes, agent).unwrap().pop().unwrap();
+        if agent == Agent::Cursor {
+            assert!(!free.is_unchecked());
+        } else {
+            let frees = || match agent {
+                Agent::Antigravity => has(name, "runs free"),
+                Agent::Kiro => has(name, r#"preset ["allow-all"]"#),
+                _ => has(name, "set allow_all on"),
+            };
+            enqueue_with(&store, session, "free", &Choice { mode: Some(free.id.clone()), ..none.clone() }).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((status(session).as_str(), has(name, "prompt free"), frees()), ("sent", 1, 1), "{:?}", got(name));
+            next();
+            let now = || session_modes(&store, &homes, session).unwrap().now;
+            assert_eq!(now(), Some(free.clone()));
+            for ended in [false, true] {
+                if ended {
+                    end_ours();
+                    assert_eq!(now(), Some(free.clone()));
+                }
+                enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
+                deliver(&store, &homes, agent).unwrap();
+                assert!(status(session) == format!("failed: {KEPT}") || ended && status(session).contains("Only the person"), "{}", status(session));
+                tell(&store, None, "/made/up", session, "from an agent").unwrap();
+                deliver(&store, &homes, agent).unwrap();
+                assert_eq!(status(session), format!("failed: {KEPT}"), "{ended}");
+            }
+            enqueue(&store, session, "still free").unwrap();
+            go_on(&store, session).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((has(name, "prompt still free"), frees()), (1, 2), "{:?}", got(name));
+            next();
+            // Another mode ends it, and then others may write again.
+            enqueue_with(&store, session, "checked", &Choice { mode: Some(mode.into()), ..none.clone() }).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            next();
+            assert!(has(name, "prompt checked") == 1 && now().is_none_or(|mode| !mode.is_unchecked()));
+            assert!(agent != Agent::Copilot || got(name).iter().rfind(|row| row.contains("allow_all")).unwrap().ends_with(" off"));
+            tell(&store, None, "/made/up", session, "from an agent").unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((status(session).as_str(), frees()), ("sent", 2));
+            next();
+            // What follows counts the programs from here.
+            fs::write(root.join(name), "runs\nruns\n").unwrap();
+        }
 
         // Its program ends before it said anything: nobody knows, so it never goes twice.
         enqueue(&store, session, "die").unwrap();

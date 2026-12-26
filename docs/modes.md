@@ -2,22 +2,44 @@
 
 A mode says what an agent may do without a question, or how it goes about its work. Each agent has its own, and AgentMind shows the names that the agent uses itself. Looked up on 25 and 26 December 2026.
 
-| Agent | What the prompt box offers | New task | Next follow-up |
-|---|---|---|---|
-| Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | yes | a finished session, and one in the background; in one that is open in a window only Plan |
-| Codex 0.178.0 | Read only, Workspace, Approve for me | yes | a finished session, or one in Codex's shared server |
-| OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | yes | yes, while its server runs |
-| Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | yes, while VS Code runs, where the program `copilot` is not installed | yes, while it is open in the editor |
-| Copilot in the terminal | Interactive, Plan | yes | a finished session, and one that AgentMind runs |
-| Antigravity | Default, Accept edits, Auto, Plan | yes | the same |
-| Kiro 3 | Default, Spec, Quick spec, Bug fix, Plan | yes | the same |
-| Cursor | Agent, Plan, Ask | yes | the same |
+| Agent | What the prompt box offers | [Without checks](#without-checks) | New task | Next follow-up |
+|---|---|---|---|---|
+| Claude Code 2.1.352 | Manual, Accept edits, Plan, Auto | Bypass permissions | yes | a finished session, and one in the background; in one that is open in a window only Plan |
+| Codex 0.178.0 | Read only, Workspace, Approve for me | Full access | yes | a finished session, or one in Codex's shared server |
+| OpenCode 2.6.4 | its agents, such as Build and Plan, also the person's own | none of its own | yes | yes, while its server runs |
+| Copilot in VS Code 1.151.1 | Interactive, Plan, Autopilot | Allow all | yes, while VS Code runs, where the program `copilot` is not installed | yes, while it is open in the editor |
+| Copilot in the terminal | Interactive, Plan | Allow all | yes | a finished session, and one that AgentMind runs |
+| Antigravity | Default, Accept edits, Auto, Plan | Always proceed | yes | the same |
+| Kiro 3 | Default, Spec, Quick spec, Bug fix, Plan | Allow all | yes | the same |
+| Cursor | Agent, Plan, Ask | not offered | yes | the same |
 
 "Tried" below means with the real program, a made-up home and a stand-in model. The rest is from the documentation or the source, and was run with stand-ins only.
 
+## Without checks
+
+The agent does everything without asking. The mode stands last in the menu, in red, and asks before it is turned on. Who can choose it, and what a teammate and `agentmind tell` can still do then, is in [decision 0016](adr/0016-modes.md).
+
+| Agent | How AgentMind sets it |
+|---|---|
+| Claude Code | [`--permission-mode bypassPermissions`](https://code.claude.com/docs/en/permission-modes) at a start |
+| Codex | [`danger-full-access` with approval `never`](https://learn.chatgpt.com/docs/agent-approvals-security); in the shared server the profile `:danger-full-access` |
+| Copilot in VS Code | [`autoApprove`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentHostSchema.ts) of the chat, called ["Allow all"](https://code.visualstudio.com/docs/agents/run/approvals) there |
+| Copilot in the terminal | its session option [`allow_all`](https://github.com/github/copilot-cli/blob/main/changelog.md) |
+| Antigravity | `agy acp --dangerously-skip-permissions`; its own name for the mode is "always-proceed" |
+| Kiro | [`policyPreset: ["allow-all"]`](https://kiro.dev/docs/permissions) when the session opens, never saved |
+
+- **Claude Code can refuse it.** Until the person accepted its warning once, it starts nothing, and AgentMind says which command shows the warning. Where `disableBypassPermissionsMode` is set, it starts in another mode without a word; the menu then says that the mode was switched off. Both tried.
+- **OpenCode** has no such mode. What its agents may do is in the person's own rules.
+- **Cursor** has `--force` for its command line, but nothing public says how to set it over the Agent Client Protocol.
+- A Codex session copied from one with Full access begins in Workspace.
+- All but Claude Code were tested with stand-ins only.
+
+## Fewer modes than usual
+
+A session can offer fewer modes than its provider has. The menu then ends with one quiet line that says why, such as "Open in Claude Code. Change other modes there with Shift+Tab."
+
 ## Not offered
 
-- **Modes without any check:** Bypass permissions in Claude Code, Full access in Codex, and "Allow all" in VS Code. Nobody would stop a mistake. A session that is in one shows its name.
 - **Autopilot** in Copilot's command line, where it also allows everything, and **Autonomous** in Kiro. A session that comes back in one is set to the mode that asks.
 - **Don't ask** in Claude Code. It refuses all that the person has not allowed by a rule of their own, and [no menu of Claude Code has it](https://code.claude.com/docs/en/permission-modes).
 - **Plan in Codex.** It is not a permission but a collaboration mode. Only the shared server takes it, and it wants the model with it.
@@ -57,7 +79,7 @@ The app and the editor have [a menu below the prompt box](https://learn.chatgpt.
 
 ## Copilot
 
-- **In VS Code** a session of the agent host has [`mode`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentHostSchema.ts) in the settings of its chat. AgentMind changes it with `chat/configChanged`, looks at the chat once more, and sends the message only when the mode is there. `autoApprove` is a setting of its own and stays as it is.
+- **In VS Code** a session of the agent host has [`mode`](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/agentHost/common/agentHostSchema.ts) in the settings of its chat. AgentMind changes it with `chat/configChanged`, looks at the chat once more, and sends the message only when the mode is there. `autoApprove` is a setting of its own. It changes only when the person turns "Allow all" on, or chooses another mode after it.
 - Ask, Edit and Agent belong to the editor's own chats, which AgentMind does not see.
 - **In the terminal** [Shift+Tab and `--mode`](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-copilot-cli) change it. AgentMind sets it as below. Of a session that it does not run, it takes the mode from the last `session.mode_changed`.
 
@@ -65,7 +87,7 @@ The app and the editor have [a menu below the prompt box](https://learn.chatgpt.
 
 Copilot in the terminal, Antigravity, Kiro and Cursor name their modes when a session opens. AgentMind offers those of its own list that the server names too, and sets one with [`session/set_config_option`](https://agentclientprotocol.com/protocol/session-config-options) or, where the server has the older form, [`session/set_mode`](https://agentclientprotocol.com/protocol/session-modes). A mode that the server does not have fails before anything is sent. Not tried with the real programs.
 
-- **Copilot** has a second option `allow_all`, which stays from an earlier run. AgentMind switches it off before it sends anything.
+- **Copilot** has a second option `allow_all`, which stays from an earlier run. AgentMind switches it off before it sends anything, unless the person turned it on here for this session.
 - **Kiro** shows `vibe` as Default. The person's own agents are modes there too. AgentMind shows the name of one that is on, and does not offer them.
 - Of a finished session AgentMind does not know the mode. Without a choice it goes on as the server opens it.
 

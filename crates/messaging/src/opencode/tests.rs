@@ -157,7 +157,7 @@ fn a_session_changes_its_mode_before_it_gets_the_text() {
         })
     });
     let mode = |id: &str| Mode { id: id.into(), name: id.to_uppercase(), about: "Does this".into() };
-    assert_eq!(modes(&dir, "ses_a").unwrap(), Modes { now: Some(mode("build")), all: vec![mode("build"), mode("mine")] });
+    assert_eq!(modes(&dir, "ses_a").unwrap(), Modes { now: Some(mode("build")), all: vec![mode("build"), mode("mine")], ..Modes::default() });
     requests.lock().unwrap().clear();
     let with = |id: &str| Choice { mode: Some(id.into()), ..Choice::default() };
     send(&dir, "ses_a", "k", "hi", false, &[], &with("mine")).unwrap();

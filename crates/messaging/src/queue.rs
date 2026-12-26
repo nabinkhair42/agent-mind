@@ -31,6 +31,9 @@ pub(super) const THEIRS: &str = "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FR
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Follow-up", sender, text)?;
+    if told && choice.mode.is_some() {
+        return Err(modes::NOT_YOURS.into());
+    }
     insert(store, session, &text, Some(&sender.id), told.then_some(""), choice)
 }
 

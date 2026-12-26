@@ -40,7 +40,7 @@ use agentmind_changes as changes;
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
-pub use agentmind::modes::{Mode, Modes};
+pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind_messaging as messaging;
 pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, VSCODE_OFF, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};

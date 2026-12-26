@@ -1,6 +1,6 @@
 //! New Copilot sessions in VS Code, and the models that one can begin with.
 
-use super::{Host, IDS, MODE, ask, fits, held, message, used_by};
+use super::{Host, IDS, ask, fits, held, message, setting, took, used_by};
 use crate::agents::{RUNNING, SLOW};
 use crate::local::{LIMIT, Until, coded, uuid};
 use crate::{Res, Sent};
@@ -39,8 +39,9 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
     fits(&models, choice)?;
     // Else the editor makes a worktree of its own for each session.
     let mut config = json!({ "isolation": "folder" });
-    if let Some(mode) = &choice.mode {
-        config[MODE] = mode.as_str().into();
+    let chosen = choice.mode.as_ref().map_or(json!({}), |mode| setting(mode, &config));
+    for (name, value) in chosen.as_object().into_iter().flatten() {
+        config[name] = value.clone();
     }
     let id = uuid()?;
     let session = format!("ahp-session:/{id}");
@@ -48,7 +49,7 @@ pub fn start(user_data: &Path, folder: &Path, text: &str, pictures: &[Sent], cho
     let state = host.call("subscribe", json!({ "channel": session }))?["snapshot"]["state"].take();
     // An editor drops a session that has no words and nobody who looks at it, so nothing stays behind after an error.
     let set = &state["config"]["values"];
-    if set["isolation"] == "worktree" || choice.mode.as_ref().is_some_and(|mode| set[MODE] != mode.as_str()) {
+    if set["isolation"] == "worktree" || !took(set, &chosen) {
         return Err("VS Code did not take the folder or the mode, so the task did not start.".into());
     }
     let chat = state["defaultChat"].as_str().or(state["chats"][0]["resource"].as_str()).ok_or("VS Code did not open a chat for the task.")?.to_string();
