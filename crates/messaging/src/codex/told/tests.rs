@@ -1,0 +1,102 @@
+use super::*;
+use agentmind::live::{Doing, Turn};
+
+fn event(method: &str, params: Value) -> Value {
+    json!({ "method": method, "params": params, "emittedAtMs": 20_000 })
+}
+
+#[test]
+fn the_running_turn_and_all_that_follows() {
+    let (mut told, mut turn) = (Told::default(), Turn::default());
+    let command = json!({ "type": "commandExecution", "id": "c", "command": "/bin/sh -lc 'ls'", "commandActions": [{ "type": "listFiles", "command": "ls" }] });
+    let items = json!([
+        { "type": "agentMessage", "id": "a", "text": "Said long ago", "startedAtMs": 1000, "completedAtMs": 2000 },
+        { "type": "agentMessage", "id": "b", "text": "Cut off", "startedAtMs": 3000, "completedAtMs": null },
+        { "type": "reasoning", "id": "r", "summary": ["**One**", "**Counting apples**\n\nI look"], "startedAtMs": 10000, "completedAtMs": null }
+    ]);
+    told.joined(&json!({ "status": "inProgress", "startedAt": 1, "items": items }))
+        .into_iter()
+        .for_each(|(did, at)| turn.take(did, at));
+    let live = turn.live(20);
+    assert_eq!((live.doing, live.since, live.words), (Some(Doing::Thinks("Counting apples".into())), Some(1), vec![]));
+
+    let mut after = |method: &str, params: Value| {
+        told.message(&event(method, params)).into_iter().for_each(|(did, at)| turn.take(did, at));
+        turn.live(20)
+    };
+    assert_eq!(
+        after("item/reasoning/summaryTextDelta", json!({ "itemId": "r", "summaryIndex": 1, "delta": " closely. " }))
+            .thought,
+        "I look closely."
+    );
+    let next = after("item/reasoning/summaryPartAdded", json!({ "itemId": "r", "summaryIndex": 2 }));
+    assert_eq!((next.doing, next.thought), (Some(Doing::Thinks(String::new())), String::new()));
+    assert_eq!(after("item/started", json!({ "item": command })).doing, Some(Doing::Uses(Kind::Ran, "ls".into())));
+    assert_eq!(after("item/completed", json!({ "item": command })).doing, Some(Doing::Works));
+    after("item/started", json!({ "item": { "type": "agentMessage", "id": "m", "text": "" } }));
+    assert_eq!(
+        after("item/agentMessage/delta", json!({ "itemId": "m", "delta": "Three apples so far, " })).words,
+        ["Three apples so far,"]
+    );
+    let whole = json!({ "type": "agentMessage", "id": "m", "text": "Three apples so far, all red." });
+    assert_eq!(after("item/completed", json!({ "item": whole })).words, ["Three apples so far, all red."]);
+    // A follow-up joins. What it was writing it writes again, and it could end in a piece of a secret.
+    after("item/started", json!({ "item": { "type": "agentMessage", "id": "n", "text": "" } }));
+    assert_eq!(
+        after("item/agentMessage/delta", json!({ "itemId": "n", "delta": "The key ghp_a1B2" })).words[1..],
+        ["The key"]
+    );
+    assert_eq!(
+        after("item/started", json!({ "item": { "type": "userMessage", "id": "u" } })).words,
+        ["Three apples so far, all red."]
+    );
+    assert_eq!(after("turn/completed", json!({})).doing, None);
+    assert_eq!(told.joined(&json!({ "status": "completed" })).len(), 1);
+}
+
+#[test]
+fn a_question_waits_until_the_terminal_answered_it() {
+    let (mut told, mut turn) = (Told::default(), Turn::default());
+    let ask = |params: Value| json!({ "id": 0, "method": "item/commandExecution/requestApproval", "params": params, "emittedAtMs": 20_000 });
+    let command = ask(
+        json!({ "itemId": "c", "command": "/bin/zsh -lc 'rm cart.rs'", "cwd": "/shop", "reason": "It is old", "availableDecisions": ["accept", "cancel"] }),
+    );
+    for (message, doing) in [
+        (event("turn/started", json!({})), Doing::Works),
+        (command, Doing::Asks),
+        (event("serverRequest/resolved", json!({ "requestId": 0 })), Doing::Works),
+    ] {
+        told.message(&message).into_iter().for_each(|(did, at)| turn.take(did, at));
+        assert_eq!(turn.live(20).doing, Some(doing));
+    }
+    let mut asks = |method: &str, params: Value| {
+        let told = told.message(&json!({ "id": 7, "method": method, "params": params })).pop().unwrap().0;
+        let Did::Wants(asked) = told else { panic!("{told:?}") };
+        (asked.id, asked.open, asked.text)
+    };
+    let run = "item/commandExecution/requestApproval";
+    let all = json!({ "itemId": "c", "command": "rm cart.rs", "cwd": "/shop", "additionalPermissions": { "network": { "enabled": true } } });
+    assert_eq!(
+        asks(run, all),
+        (
+            "ask/7/c".into(),
+            true,
+            "rm cart.rs\nadditionalPermissions: {\"network\":{\"enabled\":true}}\ncwd: /shop".into()
+        )
+    );
+    assert!(
+        !asks(run, json!({ "command": "ls", "availableDecisions": ["acceptForSession"] })).1,
+        "a yes would hold for longer"
+    );
+    assert!(!asks(run, json!({ "command": "ls", "kind": "writeStdin" })).1);
+    let change = "item/fileChange/requestApproval";
+    assert!(!asks(change, json!({ "itemId": "f" })).1, "nobody knows what it changes");
+    let file = json!([{ "path": "cart.rs", "kind": { "type": "update" }, "diff": "-one\n+two" }]);
+    told.began(&json!({ "type": "fileChange", "id": "f", "changes": file }));
+    let Did::Wants(asked) =
+        told.message(&json!({ "id": 8, "method": change, "params": { "itemId": "f" } })).pop().unwrap().0
+    else {
+        panic!()
+    };
+    assert_eq!((asked.open, asked.about, asked.text), (true, "cart.rs".into(), "update cart.rs\n-one\n+two".into()));
+}

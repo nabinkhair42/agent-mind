@@ -334,7 +334,7 @@ Claude Code has no stream of its own for a session that is open in a terminal, b
 - If the session is open after all, Claude Code sends the words to a copy with another id and still exits with 0. AgentMind compares the id it prints with the session's, and stops the copy.
 - Exit code 0 proves nothing. Of two starts at the same moment both reported success and one message was lost. AgentMind starts one at a time, and a follow-up is sent only when the transcript has its words.
 - **The mod comes along for the next follow-up.** The session is open then, in the background, and without the mod the only ways in are a made-up terminal, or a stop and a new start, which cuts off work in the background. `--plugin-dir` makes Claude Code write into the folder of the mod, so it gets a copy in AgentMind's data folder, never the one inside the signed app. When the mod is installed as well, only the one given this way runs.
-- It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/lib.rs` has a value for each reason.
+- It cannot go on when Claude Code says `Workspace not trusted`, or that `--bg` `is disabled by` a setting or a variable. `Blocked` in `crates/messaging/src/blocked.rs` has a value for each reason.
 
 Thinking is in the transcript with its time (`thinkingDurationMs`), but its text is empty unless the person switched on `showThinkingSummaries`. A turn's time is `durationMs` on a `system` row with the subtype `turn_duration`.
 

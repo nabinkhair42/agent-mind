@@ -1,0 +1,193 @@
+//! What the stand-ins for the agents of the protocol answer. The folder `FAKE` holds what they got.
+
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::{env, fs};
+
+pub fn root() -> PathBuf {
+    env::var("FAKE").unwrap().into()
+}
+
+fn note(name: &str, what: &str) {
+    fs::File::options()
+        .append(true)
+        .create(true)
+        .open(root().join(name))
+        .unwrap()
+        .write_all(format!("{what}\n").as_bytes())
+        .unwrap();
+}
+
+fn say(message: Value) {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{message}").unwrap();
+    out.flush().unwrap();
+}
+
+pub fn agent(name: &str, args: &[String]) {
+    let args = args.join(" ");
+    match (name, args.as_str()) {
+        ("copilot", "--version") => return println!("GitHub Copilot CLI 1.0.130."),
+        (_, "--version") => return println!("{name} 3.1.0"),
+        ("agy", "conversations list --limit 0") => {
+            return print!("{}", fs::read_to_string(root().join("listed")).unwrap());
+        }
+        ("agy", "acp --dangerously-skip-permissions") => note(name, "runs free"),
+        ("cursor-agent" | "agy", "acp")
+        | ("kiro-cli", "acp --agent-engine=v3")
+        | ("grok", "--no-auto-update agent stdio")
+        | ("copilot", "--acp --stdio") => note(name, "runs"),
+        other => panic!("{other:?}"),
+    }
+    let (first, modes) = match name {
+        "cursor-agent" => ("made-cursor", ["agent", "plan"]),
+        "agy" => ("made-agy", ["default", "plan"]),
+        "kiro-cli" => ("sess_kiro", ["vibe", "autonomous"]),
+        "grok" => ("made-grok", ["none", "none"]),
+        _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
+    };
+    let session = std::cell::Cell::new(first);
+    // Antigravity has the older form here.
+    let all_allowed = std::cell::Cell::new(false);
+    let options = |mode: &str, model: &str| {
+        let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
+        // Grok Build names no modes.
+        let mode = json!({ "id": "mode", "category": if name == "grok" { "other" } else { "mode" }, "type": "select", "currentValue": mode, "options": all(modes) });
+        json!({ "configOptions": [
+            mode,
+            { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
+            { "id": if name == "copilot" { "allow_all" } else { "other" }, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(["on", "off"]) },
+        ] })
+    };
+    let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
+        "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } });
+    let opened = |old: bool| if name == "agy" { older.clone() } else { options(modes[old as usize], "small") };
+    let update = |update: Value| {
+        say(
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session.get(), "update": update } }),
+        )
+    };
+    let says = |text: &str| {
+        update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }))
+    };
+    let mut signed_in = name != "grok";
+    let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let got: Value = serde_json::from_str(&line).unwrap();
+        let (id, params) = (&got["id"], &got["params"]);
+        let answer = |result: Value| say(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        let refuse = |code: i64, why: &str| {
+            say(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": why } }))
+        };
+        match got["method"].as_str().unwrap_or_default() {
+            "initialize" => {
+                println!("not JSON");
+                let can = if name == "agy" { json!({ "fork": {} }) } else { json!({}) };
+                let ways =
+                    if name == "grok" { json!([{ "id": "grok.com" }, { "id": "cached_token" }]) } else { json!([]) };
+                answer(
+                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
+                );
+            }
+            _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
+            "authenticate" => {
+                note(name, &format!("signs in {}", params["methodId"].as_str().unwrap()));
+                signed_in = true;
+                answer(json!({}));
+            }
+            _ if !signed_in => refuse(-32000, "Authentication required"),
+            "session/new" => {
+                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
+                let mut result = opened(false);
+                result["sessionId"] = session.get().into();
+                answer(result);
+                update(
+                    json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }] }),
+                );
+            }
+            "session/fork" => {
+                note(name, &format!("fork {}", params["sessionId"].as_str().unwrap()));
+                session.set("made-copy");
+                let mut result = opened(true);
+                result["sessionId"] = "made-copy".into();
+                answer(result);
+            }
+            "session/load" => {
+                note(name, &format!("load {}", params["sessionId"].as_str().unwrap()));
+                note(name, &format!("preset {}", params["_meta"]["kiro"]["policyPreset"]));
+                now.0 = modes[1].into();
+                says("Said long ago");
+                answer(opened(true));
+            }
+            "session/set_config_option" => {
+                note(
+                    name,
+                    &format!("set {} {}", params["configId"].as_str().unwrap(), params["value"].as_str().unwrap()),
+                );
+                if params["configId"] == "allow_all" {
+                    all_allowed.set(params["value"] == "on");
+                    answer(options(&now.0, &now.1));
+                    continue;
+                }
+                let part = if params["configId"] == "mode" { &mut now.0 } else { &mut now.1 };
+                *part = params["value"].as_str().unwrap().into();
+                answer(options(&now.0, &now.1));
+            }
+            method @ ("session/set_mode" | "session/set_model") => {
+                note(name, &format!("{method} {}", params["modeId"].as_str().or(params["modelId"].as_str()).unwrap()));
+                answer(json!({}));
+            }
+            "session/prompt" => {
+                let text = params["prompt"][0]["text"].as_str().unwrap();
+                note(name, &format!("prompt {text}"));
+                match text {
+                    "refuse" => refuse(-32602, "made up"),
+                    "die" => std::process::exit(1),
+                    "wait" => {
+                        turn = id.clone();
+                        update(
+                            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }),
+                        );
+                    }
+                    "ask" => {
+                        turn = id.clone();
+                        update(
+                            json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "List", "kind": "execute", "status": "pending", "rawInput": { "command": "ls -la" } }),
+                        );
+                        let options = json!([{ "optionId": "all", "name": "Always", "kind": "allow_always" }, { "optionId": "yes", "name": "Yes", "kind": "allow_once" }, { "optionId": "no", "name": "No", "kind": "reject_once" }]);
+                        say(
+                            json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session.get(), "toolCall": { "toolCallId": "t1" }, "options": options } }),
+                        );
+                    }
+                    _ => {
+                        update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }));
+                        says("Do");
+                        says("ne");
+                        answer(json!({ "stopReason": "end_turn" }));
+                    }
+                }
+            }
+            "session/cancel" => {
+                say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "cancelled" } }))
+            }
+            "_session/steer" => {
+                note(name, &format!("steer {}", params["message"].as_str().unwrap()));
+                update(
+                    json!({ "sessionUpdate": "session_info_update", "_meta": { "kiro": { "kind": "steering_injected", "messageId": "m1" } } }),
+                );
+                answer(json!({ "queued": true, "messageId": "m1" }));
+            }
+            // The answer to a permission.
+            "" => {
+                note(name, &format!("chosen {}", got["result"]["outcome"]["optionId"].as_str().unwrap_or("nothing")));
+                update(
+                    json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "cart.rs" } }] }),
+                );
+                says("Listed");
+                say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "end_turn" } }));
+            }
+            other => refuse(-32601, other),
+        }
+    }
+}

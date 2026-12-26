@@ -1,5 +1,6 @@
 //! Questions and requests to one other computer: what its sessions do, their changes, follow-ups and new tasks.
 
+mod answers;
 mod calls;
 mod handler;
 
@@ -7,20 +8,17 @@ pub use calls::Delivery;
 pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Work};
 
 use crate::contact::{cut, receive, send, why_closed};
-use crate::exchange::last_change;
-use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
-use agentmind::live::{Live as Picture, Now};
+use agentmind::live::Live as Picture;
 use agentmind::models::Choice;
-use agentmind::store::{Store, held};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope};
-use iroh::endpoint::{Connection, SendStream, VarInt};
+use iroh::endpoint::{Connection, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 pub(crate) const MAX_ASK: usize = 512 * 1024;
 pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
@@ -168,241 +166,10 @@ impl Team {
         conn.close(VarInt::from_u32(0), b"");
         reply
     }
-
-    /// Answers one question after the other, until the teammate hangs up.
-    pub(crate) async fn reply(&self, conn: &Connection, peer: Peer) -> Res<()> {
-        let mut listed = None;
-        while let Ok((mut tx, mut rx)) = conn.accept_bi().await {
-            // Another process can remove a computer too, and its name can be another one than when it called.
-            let Some(peer) = self.peer(&peer.id).await? else {
-                conn.close(REFUSED, b"");
-                break;
-            };
-            let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
-            let answer = match check(&ask) {
-                Err(e) => Err(e.to_string()),
-                Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, &peer, id).await,
-                Ok(()) if let Ask::Give { file } = ask => {
-                    self.take_file(conn, (&mut tx, &mut rx), file, peer).await?;
-                    continue;
-                }
-                Ok(()) if let Ask::Pictures { message } = ask => {
-                    self.show(&mut tx, message, &peer).await?;
-                    continue;
-                }
-                Ok(()) if let Ask::OpenFile { session, path, known } = ask => {
-                    self.show_file(&mut tx, (session, path), known, peer).await?;
-                    continue;
-                }
-                Ok(()) if matches!(ask, Ask::FollowUp { .. } | Ask::NewTask { .. }) => {
-                    self.carry_out(ask, peer).await?.map(Value::from)
-                }
-                Ok(()) => {
-                    let (handler, store) = (self.handler.clone(), self.store.clone());
-                    let mut last = listed.take();
-                    let looked_up =
-                        tokio::task::spawn_blocking(move || (look_up(&*handler, &store, &peer, ask, &mut last), last))
-                            .await;
-                    let (answer, last) = looked_up
-                        .unwrap_or_else(|_| (Err("there was an unexpected problem in AgentMind there".into()), None));
-                    listed = last;
-                    answer
-                }
-            };
-            send(&mut tx, &clean(&answer)?).await?;
-        }
-        Ok(())
-    }
-
-    /// Sends each new picture of what an agent does, and nothing while nothing changes. A removal closes the connection.
-    async fn tell_pictures(&self, conn: &Connection, tx: &mut SendStream, peer: &Peer, id: String) -> Res<()> {
-        let handler = self.handler.clone();
-        let mut news = match tokio::task::spawn_blocking(move || handler.follow(&id)).await? {
-            Ok(news) => news,
-            Err(why) => return send(tx, &clean(&Err::<Next, _>(why))?).await,
-        };
-        let mut told: Vec<Now> = Vec::new();
-        loop {
-            tokio::select! {
-                changed = news.changed() => if changed.is_err() { return Ok(()) },
-                _ = conn.closed() => return Ok(()),
-            }
-            let mut live = news.borrow_and_update().clone();
-            let same = told.iter().zip(&live.steps).take_while(|(before, now)| before == now).count();
-            told = live.steps.clone();
-            live.steps.drain(..same);
-            let (handler, peer) = (self.handler.clone(), peer.clone());
-            let next = tokio::task::spawn_blocking(move || {
-                // A teammate sees the question, and only the person of this computer answers it.
-                if let Some(permission) = &mut live.permission {
-                    permission.open &= handler.trusts(&peer);
-                }
-                let next = clean(&Ok::<Next, String>((same, live.clone()))).map_err(|e| e.to_string())?;
-                if next.to_string().len() <= MAX_PICTURE / 2 {
-                    return Ok(next);
-                }
-                live.steps.iter_mut().for_each(|now| now.step.more.clear());
-                clean(&Ok::<Next, String>((same, live))).map_err(|e| e.to_string())
-            });
-            send(tx, &next.await??).await?;
-            sleep(PACE).await;
-        }
-    }
-
-    /// The request is written down before the handler runs, so a crash can lose it but never repeat it.
-    pub(crate) async fn carry_out(&self, ask: Ask, peer: Peer) -> Res<Result<String, String>> {
-        let (Ask::FollowUp { request, .. } | Ask::NewTask { request, .. }) = &ask else {
-            return Err("not a message".into());
-        };
-        let (id, request) = (peer.id.clone(), request.clone());
-        let kind = (id.clone(), matches!(ask, Ask::NewTask { .. }));
-        let lock = held(&self.requests).entry(kind).or_default().clone();
-        let _one_at_a_time = lock.lock().await;
-        let (i, r) = (id.clone(), request.clone());
-        let earlier = self.db(move |s| {
-            s.cursor(&i)?; // Fails if the computer was removed while this waited.
-            let earlier = s.begin_request(&i, &r)?;
-            if earlier.is_none() && s.requests(&i)? > MAX_REQUESTS {
-                s.end_request(&i, &r, None)?;
-                return Ok(Err("it has received too many requests from this computer this week".to_string()));
-            }
-            Ok(Ok(earlier))
-        });
-        let earlier = match earlier.await? {
-            Ok(earlier) => earlier,
-            Err(e) => return Ok(Err(e)),
-        };
-        match earlier {
-            Some(reply) if reply.is_empty() => {
-                return Ok(Err(
-                    "this was received earlier but may not have finished. Check there before sending it again".into(),
-                ));
-            }
-            Some(reply) => return Ok(Ok(reply)),
-            None => {}
-        }
-        let handler = self.handler.clone();
-        let done = tokio::task::spawn_blocking(move || match &ask {
-            Ask::NewTask { agent, folder, text, choice, .. } => {
-                let live = handler.live();
-                if !live.agents.contains(agent) || !live.folders.contains(folder) {
-                    return Err("that agent or project folder is not available there".to_string());
-                }
-                handler.new_task(agent, folder, text, choice, &peer)
-            }
-            Ask::FollowUp { session, text, choice, .. } => handler.follow_up(session, text, choice, &peer),
-            _ => Err(NOT_ACCEPTED.into()),
-        })
-        .await?;
-        let reply = done.clone().ok();
-        self.db(move |s| Ok(s.end_request(&id, &request, reply.as_deref())?)).await?;
-        Ok(done)
-    }
 }
 
 /// How many steps are the same as in the picture before, and a picture that has only those after them.
 type Next = (usize, Picture);
-
-/// Of which session and scope the diffs were asked last, and what was found.
-struct Listed {
-    session: String,
-    scope: Scope,
-    changed: Changed,
-}
-
-/// Answers what only reads. Nothing here needs to be remembered for a retry. `listed` lives as long as the connection.
-fn look_up(
-    handler: &dyn Handler,
-    store: &Mutex<Store>,
-    peer: &Peer,
-    ask: Ask,
-    listed: &mut Option<Listed>,
-) -> Result<Value, String> {
-    let answer = match ask {
-        Ask::Live { about } => {
-            let last = last_change(&held(store));
-            let fates = about.into_iter().take(100).map(|request| {
-                // Only this teammate's own requests are found.
-                let queued = held(store).reply(&peer.id, &request).ok().flatten();
-                let fate = queued.map_or(Fate::Gone, |queued| handler.fate(&queued, peer));
-                (request, fate)
-            });
-            let live = handler.live();
-            let mine = handler.trusts(peer);
-            let refuses = if mine { Vec::new() } else { live.refuses };
-            let limits = if mine { live.limits } else { Vec::new() };
-            let news: News = (
-                Live {
-                    lists_and_moves: true,
-                    tells_steps: true,
-                    tells_context: true,
-                    answers: true,
-                    refuses,
-                    limits,
-                    modes: mine && live.modes,
-                    ..live
-                },
-                last.map_err(|e| e.to_string())?,
-                fates.collect(),
-            );
-            serde_json::to_value(news)
-        }
-        Ask::Models { agent } if !handler.live().agents.contains(&agent) => {
-            return Err("that agent is not available there".into());
-        }
-        Ask::Models { agent } => serde_json::to_value(handler.models(&agent)?),
-        Ask::SessionModels { session } => serde_json::to_value(handler.session_models(&session)?),
-        Ask::SessionModes { .. } | Ask::TaskModes { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
-        Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
-        Ask::TaskModes { agent } if !handler.live().agents.contains(&agent) => {
-            return Err("that agent is not available there".into());
-        }
-        Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
-        Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
-        Ask::Permit { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
-        Ask::Permit { session, id, yes } => serde_json::to_value(handler.permit(&session, &id, yes)?),
-        Ask::ChangedFiles { session, scope } => serde_json::to_value(handler.changed_files(&session, &scope)?.files),
-        Ask::Diff { session, scope, path } => {
-            let changed = match listed.take() {
-                Some(last) if last.session == session && last.scope == scope => last.changed,
-                _ => handler.changed_files(&session, &scope)?,
-            };
-            let Listed { changed, .. } = listed.insert(Listed { session, scope, changed });
-            let file =
-                changed.files.iter().find(|f| f.path == path).ok_or("that file has no changes in this session")?;
-            serde_json::to_value(shorten(handler.diff(changed, file)?))
-        }
-        Ask::Files { folder } => {
-            if !handler.live().folders.contains(&folder) {
-                return Err("that project folder is not available there".into());
-            }
-            serde_json::to_value(handler.files(&folder)?)
-        }
-        Ask::SessionFiles { .. } | Ask::FindFile { .. } if !handler.trusts(peer) => return Err(ONLY_MINE.into()),
-        Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session)?),
-        Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
-        Ask::Move { request, before } => {
-            // Only this teammate's own requests are found.
-            let queued =
-                |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());
-            let moved = queued(&request).ok_or("it does not know this follow-up")?;
-            let before = before.map(|before| queued(&before).ok_or("it does not know this follow-up")).transpose()?;
-            serde_json::to_value(handler.move_follow_up(&moved, before.as_deref(), peer)?)
-        }
-        Ask::Steps { message } => serde_json::to_value(handler.steps(&message)?),
-        Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
-        Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
-        Ask::Context { session } => serde_json::to_value(handler.context(&session)?),
-        Ask::Question { session, text } => serde_json::to_value(handler.answer(&session, &text)?),
-        _ => return Err(NOT_ACCEPTED.into()),
-    };
-    let answer = answer.map_err(|e| e.to_string())?;
-    // Half, because marking removed secrets can make the text longer.
-    if answer.to_string().len() > MAX_ANSWER / 2 {
-        return Err("there is too much to send".into());
-    }
-    Ok(answer)
-}
 
 /// Cuts a diff to a size that can be sent, and hides private keys: they span lines, but lines are cleaned one by one.
 pub(crate) fn shorten(mut diff: Diff) -> Diff {

@@ -47,7 +47,7 @@ struct Offered {
     projects: Vec<String>,
     agents: Vec<String>,
     /// See `messaging::again`.
-    again: Vec<(Agent, bool, String)>,
+    again: Vec<messaging::Again>,
     stuck: BTreeMap<String, Vec<String>>,
     worktrees: BTreeMap<String, Option<String>>,
 }
@@ -169,8 +169,7 @@ impl Handler for Here {
                 agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true)
             }
         };
-        let again =
-            again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
+        let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();
         let starts = starts
             .iter()
             .filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex))

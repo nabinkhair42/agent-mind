@@ -300,9 +300,7 @@ impl<'a> Reader<'a> {
             .any(|said| said.known && said.live.values().any(|open| open.busy == Some(true)));
         // One that just took a follow-up may not say yet that it works.
         let works = works
-            || messaging::standing(&self.store)?
-                .iter()
-                .any(|(status, ..)| matches!(status.as_str(), "sending" | "given"));
+            || messaging::standing(&self.store)?.iter().any(|one| matches!(one.status.as_str(), "sending" | "given"));
         // With very many transcripts a look takes longer, and must not become all that this computer does.
         Ok(if works { SOON.max(took * 10).min(LOOK) } else { LOOK })
     }
