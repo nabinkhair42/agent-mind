@@ -1,6 +1,6 @@
 # AgentMind product
 
-AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People can open a session, read its changes and send the next instruction. Agents can ask what other sessions already did. The words used here are defined in the [glossary](../GLOSSARY.md).
+AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People can open a session, read its changes and send the next instruction. Agents can ask what other sessions already did. AgentMind is no harness: it runs no model and no agent of its own, and only organizes the sessions of the agents that people already use. The words used here are defined in the [glossary](../GLOSSARY.md).
 
 ## Problem
 
