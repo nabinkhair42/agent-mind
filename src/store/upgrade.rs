@@ -1,7 +1,7 @@
 //! Brings a graph of an older version up to date.
 
 use super::{clean_body, triggers};
-use crate::ingest::Agent;
+use crate::ingest::{Agent, parent_session};
 use crate::{rollout, secrets, usage};
 use crate::store::LATEST_TIME;
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
@@ -180,7 +180,7 @@ fn reread_moved(tx: &Transaction) -> Result<()> {
     for (path, cwd) in all {
         let named = cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let its = Path::new(&path).parent().and_then(Path::file_name).is_some_and(|folder| folder.to_string_lossy() == named);
-        if Agent::of_source(&path) == Agent::Claude && !its {
+        if Agent::of_source(&path) == Agent::Claude && parent_session(Path::new(&path)).is_none() && !its {
             tx.execute("UPDATE source SET size = -1, hash = 0 WHERE path = ?1", [path])?;
         }
     }
