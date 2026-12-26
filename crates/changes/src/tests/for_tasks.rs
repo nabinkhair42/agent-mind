@@ -1,0 +1,164 @@
+//! The worktrees that AgentMind makes for tasks.
+
+use super::super::worktrees::*;
+use super::*;
+
+/// A project with a space and an umlaut in its path, on a branch that is ahead of main, and a place for worktrees.
+fn shop() -> (Temp, PathBuf, PathBuf) {
+    let t = Temp::folder();
+    t.init("my shöp");
+    let shop = Temp(t.0.join("my shöp"));
+    shop.put("web/cart.rs", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+    shop.put(".gitignore", "*.secret\n");
+    shop.commit();
+    shop.git(&["checkout", "-q", "-b", "dev"]);
+    shop.put("dev.rs", "dev\n");
+    shop.commit();
+    let (main, root) = (shop.0.clone(), t.0.join("own place/3f2a/my shöp"));
+    std::mem::forget(shop); // `t` removes it.
+    (t, main, root)
+}
+
+fn at(folder: &Path) -> std::mem::ManuallyDrop<Temp> {
+    std::mem::ManuallyDrop::new(Temp(folder.to_path_buf()))
+}
+
+fn read(path: PathBuf) -> String {
+    fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n")
+}
+
+#[test]
+fn a_worktree_has_a_branch_of_its_own_and_what_was_not_committed() {
+    let (_t, main, root) = shop();
+    let shop = at(&main);
+    shop.git(&["branch", "old", "main"]);
+    assert_eq!(starts(&main).unwrap()[0], "refs/heads/dev");
+    assert_eq!(starts(&main).unwrap().len(), 3);
+    shop.put("web/cart.rs", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+    shop.put("new.rs", "new\n");
+    shop.put("key.secret", "x");
+    // Neither a hook nor a filter of the repository runs.
+    let trap = main.parent().unwrap().join("ran");
+    let run = format!("touch '{}'", trap.display());
+    shop.put(".git/hooks/post-checkout", format!("#!/bin/sh\n{run}\n"));
+    #[cfg(unix)]
+    fs::set_permissions(main.join(".git/hooks/post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    shop.git(&["config", "filter.trap.smudge", &format!("{run}; cat")]);
+    shop.git(&["config", "filter.trap.clean", &format!("{run}; cat")]);
+    shop.put(".git/info/attributes", "* filter=trap\n");
+    let before = fs::read(main.join(".git/index")).unwrap();
+
+    let place = make(&main.join("web"), "refs/heads/dev", &root, "agentmind/cart-3f2a").unwrap();
+    assert!(!trap.exists(), "something of the repository ran");
+    assert_eq!(place, root.join("web"));
+    assert_eq!((read(root.join("web/cart.rs")).lines().next(), read(root.join("new.rs")).as_str()), (Some("ONE"), "new\n"));
+    assert!(!root.join("key.secret").exists() && root.join("dev.rs").exists());
+    assert_eq!(before, fs::read(main.join(".git/index")).unwrap(), "the person's index is not touched");
+    assert_eq!(branches(&root).unwrap(), ("agentmind/cart-3f2a".into(), "dev".into()), "compared with where it began, not with main");
+    fs::remove_file(main.join(".git/info/attributes")).unwrap();
+    let log = shop.git(&["log", "--all", "--reflog", "--format=%s"]);
+    assert!(!log.is_empty(), "git still reads the whole history");
+
+    // From another branch, only what is committed there.
+    let other = root.parent().unwrap().join("other");
+    make(&main, "refs/heads/old", &other, "agentmind/other-1").unwrap();
+    assert!(!other.join("new.rs").exists() && !other.join("dev.rs").exists());
+    assert!(make(&main, "refs/heads/old", &other, "agentmind/other-1").unwrap_err().to_string().starts_with("Git refused: "));
+    assert!(make(&main, "refs/heads/none", &other, "agentmind/x").unwrap_err().to_string().contains("no longer there"));
+    assert!(make(&main, "--force", &other, "agentmind/x").is_err());
+}
+
+#[test]
+fn work_comes_back_whole_or_not_at_all() {
+    let (_t, main, root) = shop();
+    let (shop, tree) = (at(&main), at(&root));
+    shop.put("draft.rs", "draft\n");
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    assert!(bring_back(&root, &main).unwrap_err().to_string().contains("already has all"));
+
+    tree.put("web/cart.rs", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nNINE\n");
+    tree.commit();
+    tree.put("picture.bin", [0u8, 159, 1, 0, 255]);
+    fs::remove_file(root.join("dev.rs")).unwrap();
+    // What the person did meanwhile stays, in the same file too.
+    shop.put("web/cart.rs", "mine\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+    assert_eq!(bring_back(&root, &main).unwrap(), 3);
+    assert_eq!(read(main.join("web/cart.rs")), "mine\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nNINE\n");
+    assert!(!main.join("dev.rs").exists() && fs::read(main.join("picture.bin")).unwrap().len() == 5);
+    assert_eq!(shop.git(&["branch", "--show-current"]), "dev");
+
+    // Once more, only what is new since then. One file in the way keeps all of it out.
+    tree.put("web/cart.rs", "one\ntwo\nthree\nfour\nfive\nsix\nseven\nEIGHT\nNINE\n");
+    tree.put("notes.md", "from the agent\n");
+    shop.put("notes.md", "from the person\n");
+    let why = bring_back(&root, &main).unwrap_err().to_string();
+    assert!(why.starts_with("Nothing was changed") && why.contains("notes.md") && !why.contains("cart.rs"), "{why}");
+    assert_eq!(read(main.join("notes.md")), "from the person\n");
+    assert!(read(main.join("web/cart.rs")).contains("eight"));
+    fs::remove_file(main.join("notes.md")).unwrap();
+    assert_eq!(bring_back(&root, &main).unwrap(), 2);
+    assert!(read(main.join("web/cart.rs")).contains("EIGHT") && read(main.join("notes.md")) == "from the agent\n");
+    assert!(fs::read_dir(main.join(".git")).unwrap().flatten().all(|f| !f.file_name().to_string_lossy().starts_with("agentmind")));
+
+    // A worktree that an agent made has no notes of ours.
+    let theirs = root.with_file_name("theirs");
+    shop.git(&["worktree", "add", "-q", "--detach", theirs.to_str().unwrap()]);
+    at(&theirs).put("theirs.rs", "x\n");
+    assert_eq!(bring_back(&theirs, &main).unwrap(), 1);
+    assert_eq!(read(main.join("theirs.rs")), "x\n");
+}
+
+#[test]
+fn only_what_the_person_was_told_of_is_removed() {
+    let (_t, main, root) = shop();
+    let (shop, tree) = (at(&main), at(&root));
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    let clean = left(&root).unwrap();
+    assert_eq!(clean, Left { files: 0, commits: 0, branch: Some("agentmind/cart".into()) });
+    tree.put("new.rs", "x\n");
+    let why = remove(&main, &root, &clean).unwrap_err().to_string();
+    assert!(why.contains("Something changed") && root.join("new.rs").exists());
+    tree.commit();
+    tree.put("later.rs", "x\n");
+    let seen = left(&root).unwrap();
+    assert_eq!((seen.files, seen.commits), (1, 1));
+    remove(&main, &root, &seen).unwrap();
+    assert!(!root.exists());
+    assert_eq!(shop.git(&["log", "-1", "--format=%s", "agentmind/cart"]), "work", "its commits stay on its branch");
+
+    make(&main, "refs/heads/dev", &root, "agentmind/next").unwrap();
+    remove(&main, &root, &left(&root).unwrap()).unwrap();
+    assert!(!shop.git(&["branch", "--list"]).contains("agentmind/next"), "an empty branch goes too");
+
+    // A task that did not begin leaves nothing behind, and one that did is left alone.
+    shop.put("draft.rs", "draft\n");
+    make(&main, "refs/heads/dev", &root, "agentmind/failed").unwrap();
+    tree.put("work.rs", "x\n");
+    assert!(undo(&main, &root).is_err() && root.join("work.rs").exists());
+    fs::remove_file(root.join("work.rs")).unwrap();
+    undo(&main, &root).unwrap();
+    assert!(!root.exists() && main.join("draft.rs").exists());
+
+    // Without a branch nothing would keep the commits, so they are counted.
+    shop.git(&["worktree", "add", "-q", "--detach", root.to_str().unwrap()]);
+    tree.commit();
+    assert_eq!(left(&root).unwrap(), Left { files: 0, commits: 1, branch: None });
+    // A lock says that somebody needs it, and no force gets past it.
+    shop.git(&["worktree", "lock", root.to_str().unwrap()]);
+    tree.put("new.rs", "x\n");
+    assert!(remove(&main, &root, &left(&root).unwrap()).is_err() && root.join("new.rs").exists());
+}
+
+#[test]
+fn a_long_path_is_no_obstacle() {
+    let (_t, main, root) = shop();
+    let shop = at(&main);
+    let deep = format!("{}/{}/{}.rs", "a".repeat(60), "b".repeat(60), "c".repeat(60));
+    shop.git(&["config", "core.longpaths", "true"]);
+    shop.put(&deep, "x\n");
+    shop.commit();
+    make(&main, "refs/heads/dev", &root, "agentmind/deep").unwrap();
+    assert!(!shop.git(&["ls-files"]).is_empty() && left(&root).unwrap().files == 0);
+    remove(&main, &root, &left(&root).unwrap()).unwrap();
+    assert!(!root.exists());
+}

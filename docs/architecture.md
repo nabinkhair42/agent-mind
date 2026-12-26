@@ -32,7 +32,7 @@ flowchart LR
 | Window | `crates/desktop/` | the engine |
 | Command line | `crates/cli/` | the engine, and the graph for agents |
 
-The first line of every source file says what it holds. A large part is one file with a folder of the same name beside it, and tests of some length are in a `tests.rs` there:
+The first line of every source file says what it holds. A large part is one file with a folder of the same name beside it, and tests of some length are in a `tests.rs` there, by topic in `tests/` when they are many:
 
 | File | Its folder has |
 |---|---|
