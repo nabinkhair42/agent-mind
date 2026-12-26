@@ -92,6 +92,13 @@ pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     Ok(store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?)
 }
 
+/// Changes with everything that happens to a follow-up: each state, how many are in it, and which.
+pub fn standing(store: &Store) -> Res<Vec<(String, i64, i64)>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare_cached("SELECT status, count(*), sum(id) FROM follow_up GROUP BY status")?;
+    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)
+}
+
 /// Changes when a follow-up from a teammate or another agent session arrives, ends or is removed: the last one, how many, and how many ended.
 pub fn from_teammates(store: &Store) -> Res<(i64, i64, i64)> {
     store.conn.execute_batch(SCHEMA)?;

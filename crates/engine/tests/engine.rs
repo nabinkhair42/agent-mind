@@ -6,7 +6,7 @@ use agentmind::turns;
 use agentmind_engine::app::{AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Link, Past, THIS_COMPUTER, Way};
 use agentmind_engine::{Folders, Network};
 use agentmind_engine::live::Doing;
-use agentmind_engine::graph::{Agent, Paused, Place, Rights, Session, State, SubAgentState};
+use agentmind_engine::graph::{Agent, Page, Paused, Place, Rights, Session, State, SubAgentState};
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
 use iroh::{Endpoint, EndpointId, RelayMode};
@@ -602,12 +602,21 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     // What it thought is read there when somebody looks here, and stays out of this graph.
     let mut page = app.messages(&there, Place::Latest).unwrap();
     assert!(until_true(20, &|| app.messages(&there, Place::Latest).unwrap().messages.last().unwrap().body == "Three apples."));
-    page = app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().unwrap_or(page);
+    page = app.late_work(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().unwrap_or(page);
     let last = page.messages.last().unwrap();
     assert_eq!(last.thought.as_ref().map(|thought| (thought.title.as_str(), thought.text)), Some(("Counting apples", true)), "{last:?}");
-    assert!(app.work_there(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().is_none(), "it is asked once");
+    assert!(app.late_work(&there, app.messages(&there, Place::Latest).unwrap()).unwrap().is_none(), "it is asked once");
     let steps = app.steps(last.key).unwrap();
     assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
+    // What an older AgentMind did not note about a session here comes after its page, and once.
+    let own = format!("session:{OPEN}");
+    assert!(app.late_work(&own, app.messages(&own, Place::Latest).unwrap()).unwrap().is_none());
+    graph.conn.execute("UPDATE source SET noted = 0", []).unwrap();
+    let page = app.messages(&own, Place::Latest).unwrap();
+    let whole = app.late_work(&own, page.clone()).unwrap().unwrap();
+    let keys = |page: &Page| page.messages.iter().map(|m| m.key).collect::<Vec<_>>();
+    assert!(!keys(&page).is_empty() && keys(&whole) == keys(&page));
+    assert!(app.late_work(&own, page).unwrap().is_none());
     let kept: i64 = graph.conn.query_row("SELECT count(*) FROM node WHERE id || label || body LIKE '%Counting apples%' OR body LIKE '%I look.%'", [], |r| r.get(0)).unwrap();
     assert_eq!(kept, 0);
     // With full access only ben goes on with it, and ana hears that before she writes.
@@ -711,7 +720,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
         assert!(begun.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(!other.computers()[1].online);
+    assert!(until_true(10, &|| other.computers().get(1).is_some_and(|ana| !ana.online)));
     drop(other);
 
     // A finished session says that it goes on, and what it may do then. What its rows say of its last turn shows while it is open.

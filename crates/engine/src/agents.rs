@@ -35,6 +35,10 @@ pub type Res<T> = Result<T, Box<dyn Error>>;
 pub const PAUSE: Duration = Duration::from_secs(3);
 /// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.
 const LOOK: Duration = Duration::from_millis(1500);
+/// The same while an agent works, which somebody may be watching here or on another computer.
+const SOON: Duration = Duration::from_millis(500);
+/// Between two looks at the queue while something is in it: the Claude Code mod takes a follow-up without telling.
+const QUICK: Duration = Duration::from_millis(200);
 /// How long sub-agents are read before the sessions get another turn.
 const LONG: Duration = Duration::from_secs(10);
 /// Longer than an agent may take to accept a follow-up.
@@ -552,6 +556,7 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
             }
         }
         import::note(&store.conn, &mut new)?;
+        let looked = begun.elapsed();
         let found = if !more && held(&agents.reading).before.is_some() { Some(import::sessions(&store.conn)?) } else { None };
         let first = !more && !agents.caught_up.swap(true, Ordering::Relaxed);
         if !more {
@@ -588,7 +593,12 @@ fn read(folders: &Folders, agents: &Agents, worked: &impl Fn(&[Agent]), changed:
                 }
             };
         }
-        if !more && !wait(woken, if due(count_at) { Duration::from_millis(110) } else { LOOK }) {
+        let works = held(&agents.said).values().any(|said| said.known && said.live.values().any(|open| open.busy == Some(true)));
+        // One that just took a follow-up may not say yet that it works.
+        let works = works || messaging::standing(&store)?.iter().any(|(status, ..)| matches!(status.as_str(), "sending" | "given"));
+        // With very many transcripts a look takes longer, and must not become all that this computer does.
+        let rest = if works { SOON.max(looked * 10).min(LOOK) } else { LOOK };
+        if !more && !wait(woken, if due(count_at) { Duration::from_millis(110) } else { rest }) {
             return Ok(());
         }
     }
@@ -664,9 +674,13 @@ fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
 fn tend(folders: &Folders, agents: &Agents, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
-    let (mut seen, mut theirs) = ((0, 0), (0, 0, 0));
+    let (mut seen, mut theirs, mut queue) = ((0, 0), (0, 0, 0), Vec::new());
     loop {
         messaging::tend(&store)?;
+        let before = std::mem::replace(&mut queue, messaging::standing(&store)?);
+        if before != queue {
+            agents.read_now(); // What an agent took stands in its transcript soon.
+        }
         // Before the first reading, one that went on meanwhile still looks stopped.
         let since = held(&agents.after_reset).filter(|_| agents.caught_up());
         let resumes = since.map(|since| messaging::go_on_after_reset(&store, since)).transpose()?.unwrap_or_default();
@@ -675,7 +689,7 @@ fn tend(folders: &Folders, agents: &Agents, changed: &impl Fn(), answered: &impl
             changed();
         }
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
-        let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
+        let now = (store.conn.total_changes(), written(&store)?);
         if std::mem::replace(&mut seen, now) != now {
             changed();
             // Not for every write: a sync writes too, and would bring about the next one.
@@ -684,10 +698,38 @@ fn tend(folders: &Folders, agents: &Agents, changed: &impl Fn(), answered: &impl
                 answered();
             }
         }
-        if !wait(woken, PAUSE) {
+        if !rest(&store, &queue, now.1, woken)? {
             return Ok(());
         }
     }
+}
+
+/// Another number after each write of another connection.
+fn written(store: &Store) -> Res<i64> {
+    Ok(store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+}
+
+/// Waits like `wait`, and also ends when somebody changed the `queue`, as it was when the graph had this `version`.
+fn rest(store: &Store, queue: &[(String, i64, i64)], mut version: i64, woken: &Receiver<()>) -> Res<bool> {
+    if !queue.iter().any(|(status, ..)| matches!(status.as_str(), "waiting" | "sending" | "given")) {
+        return Ok(wait(woken, PAUSE));
+    }
+    let begun = Instant::now();
+    while begun.elapsed() < PAUSE {
+        match woken.recv_timeout(QUICK) {
+            Ok(()) => {
+                woken.try_iter().for_each(drop);
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Ok(false),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let now = written(store)?;
+        if std::mem::replace(&mut version, now) != now && messaging::standing(store)? != queue {
+            break;
+        }
+    }
+    Ok(true)
 }
 
 /// The graph holds conversations, so only this user may open the folder.

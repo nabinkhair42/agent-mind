@@ -33,7 +33,7 @@ use delivery::{Sent, UNSURE, caught_up, change, claim, mod_is_new, next_mode, pl
 pub use free::KEPT;
 pub use modes::session_modes;
 use outgoing::insert_to;
-pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, status_for, tried, unanswered};
+pub use outgoing::{awaited, ended, enqueue_to, fail_old, from_teammates, move_there, next_for, standing, status_for, tried, unanswered};
 use queue::{check, check_session, insert, offered, signed};
 pub use queue::{all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from, enqueue_with, forget, go_on, hold, move_from, move_to, queued, remove, reword, send_again, send_now, tend};
 pub use resets::go_on_after_reset;

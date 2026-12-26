@@ -193,3 +193,27 @@ fn a_panic_ends_only_the_work_that_caused_it() {
     drop(wake);
     thread.join().unwrap();
 }
+
+/// The Claude Code mod takes a follow-up in a process of its own, and the person waits to see that.
+#[test]
+fn what_another_process_takes_from_the_queue_shows_at_once() {
+    let root = std::env::temp_dir().join(format!("agentmind-taken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let folders = Folders { data: root.clone(), ..Default::default() };
+    let theirs = Store::open(&folders.graph()).unwrap();
+    messaging::standing(&theirs).unwrap(); // Makes the table.
+    let row = "INSERT INTO follow_up(session, text, computer, status, at) VALUES ('a', 'Made up', NULL, 'waiting', unixepoch())";
+    theirs.conn.execute(row, []).unwrap();
+    let ((wake, woken), (told, tell)) = (channel(), channel());
+    let tending = spawn(move || tend(&folders, &Agents::default(), &|| told.send(()).unwrap(), &|| {}, &woken).is_ok());
+    while tell.recv_timeout(PAUSE / 2).is_ok() {} // Until it rests.
+    let begun = Instant::now();
+    theirs.conn.execute("UPDATE follow_up SET status = 'sending', claimed_at = unixepoch()", []).unwrap();
+    tell.recv_timeout(PAUSE).unwrap();
+    assert!(begun.elapsed() < PAUSE / 3, "{:?}", begun.elapsed());
+    drop(wake);
+    assert!(tending.join().unwrap());
+    drop(theirs);
+    std::fs::remove_dir_all(&root).unwrap();
+}
