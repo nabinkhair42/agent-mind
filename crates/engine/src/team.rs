@@ -277,18 +277,27 @@ impl Drop for Theirs {
 /// The sessions that were open on a computer, and why one of them took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
-/// Keeps what is open on a computer for when it is offline, also after a restart here. `noted` saves writing the same again.
+/// Keeps what is open on a computer, and which of its sessions are in a worktree, for when it is offline, also after a
+/// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     let open: Open = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean))).collect();
-    let Ok(open) = serde_json::to_string(&open) else { return };
-    if noted.get(&near.peer.id) != Some(&open) && store.set_meta(&format!("open:{}", near.peer.id), &open).is_ok() {
-        noted.insert(near.peer.id.clone(), open);
+    for (what, now) in [("open", serde_json::to_string(&open)), ("worktrees", serde_json::to_string(&near.live.worktrees))] {
+        let (key, Ok(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
+        if noted.get(&key) != Some(&now) && store.set_meta(&key, &now).is_ok() {
+            noted.insert(key, now);
+        }
     }
 }
 
 /// What was open on a computer when it was last online. None when that is not known.
 pub fn last_open_on(store: &Store, computer: &str) -> Option<Open> {
     serde_json::from_str(&store.meta(&format!("open:{computer}")).ok()??).ok()
+}
+
+/// The sessions of a computer that worked in a worktree when it was last online, by its own ids, each with the branch.
+pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<String>> {
+    let noted = store.meta(&format!("worktrees:{computer}")).ok().flatten();
+    noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
 }
 
 /// The computers that have stopped knowing this one since the last time. Each comes once: what it takes after that shows
@@ -381,6 +390,7 @@ struct Offer {
     /// See `messaging::again`.
     again: Vec<(Agent, bool, String)>,
     stuck: BTreeMap<String, Vec<String>>,
+    worktrees: BTreeMap<String, Option<String>>,
 }
 
 /// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
@@ -457,21 +467,23 @@ impl Handler for Here {
         if !offer.as_ref().is_some_and(|o| o.change == change && o.at.elapsed() < OFFER) {
             let (projects, folders) = graph::folders(&store.conn).unwrap_or_default().into_iter().map(|f| (f.project, f.path)).unzip();
             // An agent that has worked here is installed here.
-            let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
+            let sources = graph::sources(&store.conn).unwrap_or_default();
+            let worktrees = graph::worktrees(&sources);
+            let mut agents: Vec<_> = sources.into_values().map(|s| s.0.name().into()).collect();
             agents.sort();
             agents.dedup();
             let again = messaging::again(&store).unwrap_or_default();
             let stuck = messaging::stuck(&store).unwrap_or_default();
-            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again, stuck });
+            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again, stuck, worktrees });
         }
-        let (folders, projects, agents, again, stuck) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone(), o.stuck.clone())).unwrap_or_default();
+        let (folders, projects, agents, again, stuck, worktrees) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone(), o.stuck.clone(), o.worktrees.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
         let starts = self.agents.starts();
         // One of OpenCode needs only the program with which tasks start.
         let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
         let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
         let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
-        Live { sessions, folders, projects, agents, again, stuck, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
+        Live { sessions, folders, projects, agents, again, stuck, worktrees, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {
@@ -660,6 +672,23 @@ mod tests {
         let mut gone = HashSet::new();
         let new = [Link::Online, Link::Removed, Link::Removed, Link::Online, Link::Removed].map(|link| newly_gone(&near(link), &mut gone).len());
         assert_eq!(new, [0, 1, 0, 0, 1]);
+    }
+
+    #[test]
+    fn a_worktree_there_is_known_also_when_that_computer_is_offline() {
+        let dir = std::env::temp_dir().join(format!("agentmind-trees-{}", std::process::id()));
+        let (tree, main) = (dir.join("tree"), dir.join("shop"));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir_all(main.join(".git/worktrees/tree")).unwrap();
+        std::fs::write(tree.join(".git"), "gitdir: ../shop/.git/worktrees/tree\n").unwrap();
+        std::fs::write(main.join(".git/worktrees/tree/HEAD"), "ref: refs/heads/fix/cart\n").unwrap();
+        let sources = [("a", tree.clone()), ("b", tree), ("c", main)].map(|(id, folder)| (own(id), (Agent::Claude, folder)));
+        let live = Live { worktrees: graph::worktrees(&sources.into()), ..Live::default() };
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        note_open(&store, &Near { peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() }, mine: false, link: Link::Online, live }, &mut HashMap::new());
+        assert_eq!(worktrees_on(&store, "ben"), ["a", "b"].map(|id| (id.into(), Some("fix/cart".into()))).into());
+        assert!(worktrees_on(&store, "cy").is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -262,7 +262,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 
 ### After a stop, an error or used-up credit
 
-The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
+The queue of the session pauses, so that no follow-up is lost to the same error. The agent's own rows say why a turn ended, and `src/turns.rs` keeps it. A named time of new credit lets the queue go on by itself a minute later. Else the person does, with "Continue" or, after a stop or an error, by writing something new. "Continue" also works before the named time: a person who signed in to another account with the agent's own program goes on in the same session. With "Continue after a limit resets" in Settings, a session with nothing in its queue gets the word "Continue" at the named time, once for each time that the credit ran out (`crates/messaging/src/resets.rs`). AgentMind never touches a login, and cannot see that the account is another one. In VS Code both also repeat a failed turn, because nothing else moves its queue.
 
 | Agent | Out of credit | Time of new credit | Stopped by the person |
 |---|---|---|---|

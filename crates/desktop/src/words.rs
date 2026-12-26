@@ -198,9 +198,10 @@ pub fn broke(session: &Session) -> bool {
     session.paused == Some(Paused::Error) && matches!(session.state, State::Ready | State::Open | State::Finished) && matches!(Column::of(session), Column::Ready | Column::Finished)
 }
 
-/// That the account of a session has no credit left, and until when if its agent said it.
+/// That the account of a session has no credit left, and until when if its agent said it, or when it goes on by itself.
 pub fn out_of_credit(session: &Session, today: &str) -> Option<String> {
     match session.paused.as_ref()? {
+        Paused::Credit { until: Some(at) } if session.resumes => Some(format!("Continues at {}", clock(at, today))),
         Paused::Credit { until: Some(at) } => Some(format!("Out of credit until {}", clock(at, today))),
         Paused::Credit { until: None } => Some("Out of credit".into()),
         _ => None,

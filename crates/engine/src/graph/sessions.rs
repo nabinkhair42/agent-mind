@@ -10,7 +10,7 @@ use agentmind::turns::Why;
 use agentmind::worktree;
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, OptionalExtension, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -71,7 +71,7 @@ pub struct Session {
     pub needs_you: Option<String>,
     pub blocked: Option<String>,
     pub folder: Option<PathBuf>,
-    /// The linked worktree that `folder` is in. Never known for a teammate's session.
+    /// The linked worktree that `folder` is in. Of a teammate's session only the branch is known.
     pub worktree: Option<Worktree>,
     pub latest: Latest,
     /// How many of its sub-agents work now.
@@ -97,6 +97,8 @@ pub struct Session {
     /// `App::send_now` is possible at this moment. Never for a teammate's session.
     pub joinable: bool,
     pub paused: Option<Paused>,
+    /// It goes on by itself when it has credit again, because the person wants that.
+    pub resumes: bool,
     /// What it goes on with, the same as before. Only with `goes_on`, and only when it is known.
     pub rights: Option<Rights>,
     /// The sessions of other agents that this one goes on with, the latest first. The window shows all of them as one chat.
@@ -224,6 +226,7 @@ impl Graph {
                     copies: false,
                     joinable: open.is_some_and(|o| o.joins && o.can_send && o.busy == Some(true) && o.needs_you.is_none()),
                     paused: None,
+                    resumes: false,
                     rights: None,
                     earlier: Vec::new(),
                     speaks: None,
@@ -245,6 +248,13 @@ pub fn projects(conn: &Connection) -> Result<Vec<String>> {
     conn.prepare_cached("SELECT label FROM node WHERE kind = 'project' ORDER BY at DESC, label")?
         .query_map([], |r| r.get(0))?
         .collect()
+}
+
+/// The sessions here that work in a linked worktree, by their agents' own ids, each with its branch.
+pub fn worktrees(sources: &HashMap<String, (Agent, PathBuf)>) -> BTreeMap<String, Option<String>> {
+    let mut known: HashMap<&Path, Option<Worktree>> = HashMap::new();
+    let mut branch = |folder| known.entry(folder).or_insert_with(|| in_worktree(folder)).as_ref().map(|tree| tree.branch.clone());
+    sources.iter().filter_map(|(id, (_, folder))| Some((id.trim_start_matches("session:").into(), branch(folder)?))).collect()
 }
 
 /// The worktree of a folder, with its branch as it may be shown.

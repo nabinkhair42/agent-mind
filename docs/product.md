@@ -33,7 +33,7 @@ People run several agents at once, on several computers. They lose track of whic
 | A menu of this computer at the foot of the sidebar, with buttons for Settings and new versions beside it | Built; looked at on macOS. New versions have no public place yet, so that button only opens General |
 | A card beside a session in the sidebar while the pointer rests on it: whole title, last message or what it needs, project, computer and agent | Built |
 | Pin a session to the top of the sidebar, and archive one until something happens in it; both on this computer only | Built on macOS |
-| Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. Not for a teammate's sessions, whose computer does not say it | Built |
+| Sessions in worktrees, also those that Claude Code and Codex make, stand under their project with a mark and the branch, also when the worktree is gone. The mark and the branch of sessions on other computers too, as they were when that computer was last online; it needs this version as well | Built; tested with made-up computers |
 | Give a session a name of its own, on this computer only | Built on macOS |
 | Menus of the app: the menu bar of a Mac, and File, Edit, View and Help in the top row on Windows | Built |
 | The version, in About, Settings and beside a connected computer that has an older one | Built on macOS |
@@ -108,6 +108,7 @@ The session view is for reading. It does not edit, stage or undo changes. Only "
 | Send to a GitHub Copilot session of VS Code, also a finished one, while VS Code runs. Else the follow-up waits for it, and the box offers to open VS Code | Built |
 | One follow-up at a time. It counts as sent only when the agent's own transcript shows it | Built |
 | After a stop, an error or used-up credit the follow-ups wait, until the person lets them go on or the agent has credit again. Signed in to another account with the agent's own program, the person clicks Continue and the same session goes on | Built; tested with made-up sessions, not with two real accounts |
+| Sessions that ran out of credit go on by themselves, a minute after the time that the agent named, when the person turns that on in Settings > General. AgentMind sends "Continue", or the follow-ups that wait. Not for sessions that the person stopped, archived or continued elsewhere, and not for Copilot, which names no time. The computer has to be awake, and AgentMind has to run | Built; tested with made-up sessions, not with a real limit |
 | Send one waiting follow-up into the running turn, for Claude Code, OpenCode, Copilot in VS Code, and Codex in its shared server | Built; tried with stand-in models on macOS |
 | Stop the turn that runs, here and on another computer, with the button of the empty prompt box: Claude Code with the add-on, Codex in its shared server or started by AgentMind, OpenCode, and Copilot in VS Code. Elsewhere the button is dimmed and says why. The queue then waits. An offline computer never gets it later | Built; tried with stand-in models |
 | See what a session of Claude Code, Codex (in its shared server), OpenCode or Copilot in VS Code asks, and allow or deny it, here and on the person's own other computer ([decision 0019](adr/0019-answer-a-question.md)). Questions in words and plans are shown, and answered in the agent | Built; tried with each of them and a stand-in model on macOS |
@@ -155,7 +156,7 @@ Sending was tested with stand-in agents, and with the real Claude Code, OpenCode
 | Updates by itself while the app runs | Built |
 | Keeps working on a computer without a screen, with `agentmind run` | Built, tried on macOS and Linux, not on a real Windows computer |
 | Keeps working when the window is closed, until the person quits | Built on macOS and on Windows, there with an icon beside the clock that nobody has tried yet. On Linux, closing the window quits |
-| Keeps the computer awake while an agent works on it, and for a minute after, when the person turns that on in Settings > General. The screen can turn off. Closing the lid still puts it to sleep, and Windows on battery can too. `agentmind run` without a window does not do it | Built; tested on macOS, only compiled for Windows, not tried on Linux, where it needs systemd |
+| Keeps the computer awake while an agent works on it, for a minute after, and for the last five hours before a session goes on by itself, when the person turns that on in Settings > General. The screen can turn off. Closing the lid still puts it to sleep, and Windows on battery can too. `agentmind run` without a window does not do it | Built; tested on macOS, only compiled for Windows, not tried on Linux, where it needs systemd |
 | Reads OpenCode sessions, versions 1 and 2 | Built |
 | Reads GitHub Copilot sessions, from the terminal and VS Code | Built |
 | Reads Antigravity sessions | Built, not tried on a real conversation |

@@ -448,6 +448,7 @@ mod tests {
             blocked: blocked.then(|| "made up".into()),
             folder: None,
             worktree: None,
+            resumes: false,
             latest: Default::default(),
             agents_working: 0,
             queued: 0,

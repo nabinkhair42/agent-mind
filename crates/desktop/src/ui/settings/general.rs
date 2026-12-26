@@ -1,4 +1,4 @@
-//! The look, what closing the window does, whether the device stays awake, and new versions.
+//! The look, what closing the window does, what sessions may do on their own, and new versions.
 
 use super::super::updates::State;
 use super::super::{RestartToUpdate, Shared, parts, updates};
@@ -10,8 +10,10 @@ use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const AWAKE: &str = "Keep this device awake";
+const AFTER_RESET: &str = "Continue after a limit resets";
 
 pub fn page(shared: &Shared, cx: &App) -> Div {
     let cards = v_flex().gap(theme::NEAR).child(window(shared.clone(), cx)).child(sessions(shared.clone(), cx)).child(versions(shared.clone(), cx));
@@ -36,14 +38,22 @@ fn window(shared: Shared, cx: &App) -> Div {
 }
 
 fn sessions(shared: Shared, cx: &App) -> Div {
-    let on = shared.layout.get().awake;
-    let switch = Switch::new("awake").accessibility_label(AWAKE).checked(on).on_click(move |on, window, cx| {
+    let now = shared.layout.get();
+    let kept = shared.clone();
+    let switch = Switch::new("after-reset").accessibility_label(AFTER_RESET).checked(now.after_reset.is_some()).on_click(move |on, window, cx| {
+        let since = on.then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64));
+        kept.keep_layout(|layout| layout.after_reset = since, cx);
+        kept.backend.go_on_after_reset(since);
+        window.refresh();
+    });
+    let after = row("after-reset-note", AFTER_RESET, Ok("Sessions that ran out of credit go on by themselves. This uses your credit.".into()), switch, cx);
+    let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
         window.refresh();
     });
-    let awake = row("awake-note", AWAKE, Ok("Only while an agent works. Closing the lid still puts it to sleep.".into()), switch, cx);
-    card("Sessions", None, [awake.into_any_element()], None, cx)
+    let awake = row("awake-note", AWAKE, Ok("Only while an agent works or is about to continue. Closing the lid still puts it to sleep.".into()), switch, cx);
+    card("Sessions", None, [after, awake].map(IntoElement::into_any_element), None, cx)
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {

@@ -2,16 +2,20 @@
 
 use crate::agents::{Agents, Res, wait};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOOK: Duration = Duration::from_secs(5);
 /// A computer nobody uses sleeps at once when it may. This leaves time for a follow-up that waits.
 const AFTER: Duration = Duration::from_secs(60);
+/// How long before a session has credit again the computer stays awake for it. A limit of a few hours is over by then, and
+/// one of a week would keep it awake for days.
+const BEFORE: i64 = 5 * 3600;
 
 pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
     let (mut worked, mut held) = (None, None);
     loop {
-        if agents.live().values().any(|open| open.busy == Some(true)) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64);
+        if agents.live().values().any(|open| open.busy == Some(true)) || agents.resumes().values().any(|until| until - now < BEFORE) {
             worked = Some(Instant::now());
         }
         let needed = agents.stays_awake() && worked.is_some_and(|at: Instant| at.elapsed() < AFTER);
@@ -115,6 +119,10 @@ mod tests {
         agents.stay_awake(false);
         wake.send(()).unwrap();
         assert!(becomes(false));
+        // None works, and one goes on by itself when its limit resets.
+        agents.set_open("session:a", LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(false), ..LiveSession::default() });
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        agents.set_resumes([("a".into(), now + 3600)].into());
         agents.stay_awake(true);
         wake.send(()).unwrap();
         assert!(becomes(true));

@@ -18,7 +18,7 @@ pub(crate) use messages::chain;
 pub use messages::{before, Ended, Message, Page, Place, Question, Thought, messages, node_id, owner, questions, today};
 use rusqlite::{InterruptHandle, Result};
 pub use search::{Found, Hit};
-pub use sessions::{Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources};
+pub use sessions::{Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources, worktrees};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};

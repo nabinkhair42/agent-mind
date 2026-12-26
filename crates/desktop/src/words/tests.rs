@@ -171,6 +171,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let credit = paused(Agent::Codex, Paused::Credit { until: Some("2026-01-31 14:05".into()) });
     assert_eq!(says(&credit, one), Some(("Out of credit until 14:05".into(), Some(Step::Continue))));
     assert_eq!(out_of_credit(&credit, "2026-01-30").unwrap(), "Out of credit until 31 Jan, 14:05");
+    assert_eq!(out_of_credit(&Session { resumes: true, ..credit.clone() }, "2026-01-31").unwrap(), "Continues at 14:05");
     assert_eq!(out_of_credit(&codex, ""), None, "it was stopped");
     let there = Session { computer: Some("Ben".into()), ..codex };
     assert_eq!(says(&there, one), Some(("Codex was stopped there".into(), None)));

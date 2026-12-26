@@ -20,7 +20,7 @@ use agentmind::turns;
 use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_sync::LiveSession;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -59,6 +59,10 @@ pub struct Agents {
     doing: Mutex<HashMap<String, Doing>>,
     /// This computer does not go to sleep by itself while an agent works.
     awake: AtomicBool,
+    /// Since when sessions go on by themselves once they have credit again. None when the person does not want that.
+    after_reset: Mutex<Option<i64>>,
+    /// Those that will, by the agent's own id, and when each has credit again.
+    resumes: Mutex<BTreeMap<String, i64>>,
 }
 
 type Running = (Part, Sender<()>, JoinHandle<()>);
@@ -107,8 +111,8 @@ impl Agents {
         };
         let agents = self.clone();
         add(Part::Read, keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken)));
-        let (f, tell, others) = (folders.clone(), changed.clone(), team.clone());
-        add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &tell, &|| others.tell(), woken)));
+        let (f, agents, tell, others) = (folders.clone(), self.clone(), changed.clone(), team.clone());
+        add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &agents, &tell, &|| others.tell(), woken)));
         let (f, agents, team) = (folders.clone(), self.clone(), team.clone());
         add(Part::Team, keep("team sync", move |woken| team.run(&f, &agents, &changed, woken)));
         let agents = self.clone();
@@ -188,6 +192,11 @@ impl Agents {
         self.hear(Agent::Claude, Some([(session.into(), open)].into()));
     }
 
+    #[cfg(test)]
+    pub fn set_resumes(&self, resumes: BTreeMap<String, i64>) {
+        *held(&self.resumes) = resumes;
+    }
+
     /// The open sessions of every agent that answers.
     pub fn live(&self) -> LiveMap {
         held(&self.said).values().filter(|said| said.known).flat_map(|said| said.live.clone()).collect()
@@ -212,6 +221,15 @@ impl Agents {
     pub fn stay_awake(&self, on: bool) {
         self.awake.store(on, Ordering::Relaxed);
         self.wake_parts(&[Part::Awake]);
+    }
+
+    pub fn resumes(&self) -> BTreeMap<String, i64> {
+        held(&self.resumes).clone()
+    }
+
+    pub fn go_on_after_reset(&self, since: Option<i64>) {
+        *held(&self.after_reset) = since;
+        self.wake_parts(&[Part::Queue]);
     }
 
     pub fn vscode_runs(&self) -> bool {
@@ -644,11 +662,18 @@ fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()
 }
 
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
-fn tend(folders: &Folders, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
+fn tend(folders: &Folders, agents: &Agents, changed: &impl Fn(), answered: &impl Fn(), woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let (mut seen, mut theirs) = ((0, 0), (0, 0, 0));
     loop {
         messaging::tend(&store)?;
+        // Before the first reading, one that went on meanwhile still looks stopped.
+        let since = held(&agents.after_reset).filter(|_| agents.caught_up());
+        let resumes = since.map(|since| messaging::go_on_after_reset(&store, since)).transpose()?.unwrap_or_default();
+        let before = std::mem::replace(&mut *held(&agents.resumes), resumes.clone());
+        if before != resumes {
+            changed();
+        }
         // Moves on when this connection or any other, such as the Claude Code mod's, writes to the graph.
         let now = (store.conn.total_changes(), store.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?);
         if std::mem::replace(&mut seen, now) != now {

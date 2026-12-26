@@ -2,11 +2,13 @@
 
 use super::begin::{first, start};
 use super::{ALL, APPROVES, Host, copilot_id, fits, find, setting, used_by};
-use crate::local::uuid;
+use crate::agents::SLOW;
+use crate::local::{Until, uuid};
 use crate::{Res, Sent};
 use agentmind::models::Choice;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::Instant;
 
 const UNFORKED: &str = "VS Code did not make a copy that ends there, so nothing was sent.";
 
@@ -28,6 +30,8 @@ pub enum Keep<'a> {
 /// Makes the copy, gives it its first words and returns Copilot's id for it. Like `start` it waits for the first answer.
 pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &str, pictures: &[Sent], choice: &Choice) -> Res<String> {
     let (mut host, chat) = find(user_data, session).ok_or("Open this session in VS Code first. It makes the copy.")?;
+    // A long chat takes longer to copy than to find.
+    host.stream.get_mut().until(Instant::now() + SLOW);
     if choice.model.is_some() {
         fits(&host.models()?, choice)?;
     }

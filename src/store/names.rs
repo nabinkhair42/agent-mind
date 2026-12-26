@@ -51,16 +51,19 @@ impl Store {
         Ok(all)
     }
 
-    /// The window keeps these in a file of its own beside the graph. Without one, or with a broken one, there are none.
-    pub(super) fn given(&self) -> BTreeMap<String, String> {
-        #[derive(serde::Deserialize, Default)]
-        #[serde(default)]
-        struct Kept {
-            names: BTreeMap<String, String>,
-        }
+    /// The window keeps this in a file of its own beside the graph. Without one, or with a broken one, there is nothing.
+    fn kept(&self) -> Kept {
         let file = self.conn.path().filter(|path| !path.is_empty()).map(|path| std::path::Path::new(path).with_file_name("sessions.json"));
-        let kept: Kept = file.and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok()).unwrap_or_default();
-        kept.names.into_iter().map(|(session, name)| (session, line(&clean(&name), 120))).collect()
+        file.and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok()).unwrap_or_default()
+    }
+
+    /// Whether a session is one that the person still has before them: not archived, and not gone on in another one.
+    pub fn stands(&self, session: &str) -> Result<bool> {
+        Ok(!self.kept().archived.contains_key(session) && self.newest(session)? == session)
+    }
+
+    pub(super) fn given(&self) -> BTreeMap<String, String> {
+        self.kept().names.into_iter().map(|(session, name)| (session, line(&clean(&name), 120))).collect()
     }
 
     /// The newest session of a chat that went on with another agent, which stands for all of it. `engine::graph::chats` has
@@ -74,6 +77,14 @@ impl Store {
         }
         Ok(now)
     }
+}
+
+/// What the person did with their sessions, by the id of each.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Kept {
+    names: BTreeMap<String, String>,
+    archived: BTreeMap<String, i64>,
 }
 
 fn goes_on_in(conn: &Connection, session: &str) -> Result<Option<String>> {

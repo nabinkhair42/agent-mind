@@ -46,6 +46,9 @@ pub struct Live {
     /// Finished sessions of the other agents that a computer of the same person can go on with.
     #[serde(default)]
     pub again: Vec<String>,
+    /// Its sessions that work in a linked worktree, each with the branch there. None is a commit without a branch.
+    #[serde(default)]
+    pub worktrees: BTreeMap<String, Option<String>>,
     /// The agents with which a computer of the same person can start a task there, beside Claude Code and Codex. An older
     /// AgentMind starts only these two.
     #[serde(default)]

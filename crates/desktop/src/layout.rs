@@ -59,6 +59,8 @@ pub struct Layout {
     pub updates: bool,
     /// This device does not go to sleep by itself while an agent works.
     pub awake: bool,
+    /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
+    pub after_reset: Option<i64>,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
     /// None until the window was moved or got another size.
@@ -78,6 +80,7 @@ impl Default for Layout {
             file_list: true,
             updates: true,
             awake: false,
+            after_reset: None,
             cost: false,
             window: None,
         }

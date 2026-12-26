@@ -95,6 +95,7 @@ impl Main {
 
         let layout = Rc::new(Cell::new(Layout::load()));
         engine.stay_awake(layout.get().awake);
+        engine.go_on_after_reset(layout.get().after_reset);
         let updates = cx.new(|cx| Updates::new(layout.clone(), cx));
         let shared = ui::Shared {
             backend: Arc::new(engine),

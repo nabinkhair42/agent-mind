@@ -230,7 +230,7 @@ As soon as the board has sessions of another computer, every card and row says o
 
 An empty column shows nothing below its name.
 
-A session that is out of credit says so in the footer, in quiet grey, with the time if its agent named one: "Out of credit until 14:05". Beside it stands how many follow-ups wait. Below it stands the way out, as quiet words that can be clicked: "Continue in another agent". Nothing else is said about it.
+A session that is out of credit says so in the footer, in quiet grey, with the time if its agent named one: "Out of credit until 14:05", or "Continues at 14:05" when it goes on by itself. Beside it stands how many follow-ups wait. Below it stands the way out, as quiet words that can be clicked: "Continue in another agent". Nothing else is said about it.
 
 A session whose last turn ended with an error says "Stopped with an error" in red, in the footer, in its row in Finished and in the badge on its page. It stays in its column, and the words go as soon as it works again.
 
