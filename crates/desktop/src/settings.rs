@@ -1,6 +1,6 @@
 //! What Settings says about the team and the agents, and what it accepts.
 
-use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone};
+use crate::app::{AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, MAX_NAME, Over, Reply, Step, Why, loads_alone, program};
 use crate::graph::{Agent, Session, State};
 use crate::import::{Import, Imported, Unread};
 use crate::words::{self, AddOn, ago, count};
@@ -238,13 +238,17 @@ fn install(name: &str) -> String {
 }
 
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {
-    let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), agent.name());
+    let (name, program) = (words::agent(Some(agent)).unwrap_or_default(), program(agent));
     let open = || sessions_here(agent, sessions).filter(|s| !matches!(s.state, State::Finished | State::Elsewhere | State::Looking | State::Unknown));
     let (all, can) = (open().count(), open().filter(|s| s.blocked.is_none()).count());
     let step = |needs, line: &str, step: &str, command: Option<&str>| Standing { needs: Some(needs), line: line.into(), step: Some(step.into()), command: command.map(Into::into), add_on: None };
     let (version, follow_ups) = match state {
         // They also run in an editor or an app, without a command.
-        AgentState::NotFound if matches!(agent, Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor) => ("", &FollowUps::Ready),
+        AgentState::NotFound if agent == Agent::Copilot => ("", &FollowUps::Ready),
+        AgentState::NotFound if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor) => {
+            let line = format!("Its sessions are shown here. To write to them, install its {program} command.");
+            return Standing { line, ..Standing::default() };
+        }
         AgentState::NotFound => {
             let line = format!("The {program} command was not found on this device.");
             return step("Not found", &line, &install(name), Some(&format!("{program} --version")))
@@ -274,9 +278,6 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
                 _ => format!("Follow-ups reach {can} of {all} open sessions."),
             };
             match agent {
-                Agent::Antigravity => Standing { line: "Its sessions are shown here. They take no follow-ups yet.".into(), ..Standing::default() },
-                Agent::Kiro => Standing { line: format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ), ..Standing::default() },
-                Agent::Cursor => Standing { line: format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ), ..Standing::default() },
                 Agent::Claude if all == can => Standing { line, add_on: Some(AddOn::Remove), ..Standing::default() },
                 Agent::Claude => {
                     let (needs, how, command) = match loads_alone(version) {
@@ -286,8 +287,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
                     Standing { add_on: Some(AddOn::Remove), ..step(needs, &line, how, command) }
                 }
                 _ if all == can => Standing { line, ..Standing::default() },
-                Agent::Copilot => Standing { line: format!("{line} Only sessions in VS Code take them."), ..Standing::default() },
-                Agent::Codex | Agent::OpenCode => Standing { line, ..Standing::default() },
+                _ => Standing { line, ..Standing::default() },
             }
         }
     }
@@ -515,9 +515,7 @@ mod tests {
         assert!(absent(Agent::OpenCode, &AgentState::NotFound, std::slice::from_ref(&free)), "only another agent was used here");
         assert!(!absent(Agent::Claude, &AgentState::NotFound, std::slice::from_ref(&free)) && !absent(Agent::Codex, &found(FollowUps::Ready), &[]));
         let line = |agent| standing(agent, &AgentState::NotFound, &[]).line;
-        assert_eq!(line(Agent::Antigravity), "Its sessions are shown here. They take no follow-ups yet.");
-        assert_eq!(line(Agent::Kiro), format!("Its sessions are shown here. {}", words::KIRO_ONLY_READ));
-        assert_eq!(line(Agent::Cursor), format!("Its sessions are shown here. {}", words::CURSOR_ONLY_READ));
+        assert_eq!(line(Agent::Cursor), "Its sessions are shown here. To write to them, install its cursor-agent command.");
         assert_eq!(line(Agent::Copilot), "Ready");
         assert_eq!(says(found(FollowUps::Ready), &[]), ("", "Ready".into(), "".into()));
         assert_eq!(says(found(FollowUps::Ready), &[free.clone(), free.clone()]), ("", "Ready".into(), "".into()));

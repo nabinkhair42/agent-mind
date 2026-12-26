@@ -41,8 +41,9 @@ pub fn can_fork(session: &Session) -> bool {
     }
 }
 
-/// The agents that AgentMind can start a task with.
-pub const STARTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+/// The agents that AgentMind can start a task with, in the order of the menu. Which of them can on one computer, `App::can_start`
+/// says.
+pub const STARTS: [Agent; 6] = [Agent::Claude, Agent::Codex, Agent::Cursor, Agent::Antigravity, Agent::Kiro, Agent::Copilot];
 
 /// The other agents that can go on with the work of a session of this computer, of those that are installed.
 pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {

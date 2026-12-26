@@ -235,6 +235,12 @@ pub fn of(conn: &Connection, session: &str) -> Result<Option<Usage>> {
     Ok((usage != Usage::default()).then_some(usage))
 }
 
+/// Notes how full the window of a session is, by its id without `session:`, as its agent says it at this moment.
+pub fn fills(conn: &Connection, session: &str, used: i64, size: i64) -> Result<()> {
+    let sql = "INSERT OR REPLACE INTO context VALUES ('session:' || ?1, ?2, ?3, nullif(?4, 0))";
+    conn.prepare_cached(sql)?.execute(params![session, live::now(), sane(used), sane(size)]).map(drop)
+}
+
 /// Most lines that a session tells a teammate: one for each model of a day, and of each hour in the last ones.
 const TOLD: usize = 200;
 

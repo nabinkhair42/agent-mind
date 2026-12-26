@@ -1,6 +1,6 @@
 # Delete takes a session out of AgentMind and not from its agent
 
-"Delete" in the menu of a session takes the whole chat out of the knowledge graph, with its queue, its draft, its pin and name, and AgentMind's own copies of its pictures. The transcript stays where the agent keeps it, because AgentMind never writes there. The question before it says so.
+"Delete" in the menu of a session takes the whole chat out of the knowledge graph, with its queue, its draft, its pin and name, AgentMind's own copies of its pictures, and the transcript that AgentMind itself wrote for a Cursor session ([decision 0022](0022-agent-client-protocol.md)). Every other transcript stays where the agent keeps it, because AgentMind never writes there. The question before it says so.
 
 The transcript would bring the session back with the next scan. So the graph remembers the id, and only that, and the reader passes it over from then on. There is no way back in the app.
 

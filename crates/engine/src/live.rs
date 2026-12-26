@@ -186,8 +186,9 @@ impl Page {
         if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
             live.steps = stream.steps(Some(&self.file));
         }
-        if matches!(self.source, Some(Source { agent: Agent::OpenCode, .. })) {
-            live.steps.iter_mut().for_each(|now| now.step.id.clear()); // `Record::output` does not read its database.
+        // `Record::output` does not read the database of the first, and the files of the others do not have it.
+        if matches!(self.source, Some(Source { agent: Agent::OpenCode | Agent::Antigravity | Agent::Kiro, .. })) {
+            live.steps.iter_mut().for_each(|now| now.step.id.clear());
         }
         if self.helper() {
             live.turn = None; // A sub-agent ends with the turn of its session.

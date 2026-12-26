@@ -357,10 +357,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 
     fs::write(root.join("silent"), "").unwrap();
-    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
+    assert!(models(&homes, Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
     fs::remove_file(root.join("silent")).unwrap();
     fs::write(root.join("no-models"), "").unwrap();
-    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
+    assert!(models(&homes, Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
     fs::remove_file(root.join("no-models")).unwrap();
     let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
         id: id.into(),
@@ -369,12 +369,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         effort: effort.map(String::from),
     };
     let claude = [model("opus", "Claude Opus 5.5", &["low", "max"], None), model("opusplan", "Opus Plan Mode", &[], None)];
-    assert_eq!(models(Agent::Claude).unwrap(), claude);
-    assert_eq!(models(Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
+    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude);
+    assert_eq!(models(&homes, Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
     assert!(!read("claude-models").starts_with(&here) && read("claude-models").contains("|--safe-mode|-p|"), "not in the project");
     fs::write(root.join("no-models"), "").unwrap();
-    assert_eq!(models(Agent::Claude).unwrap(), claude, "asking again starts no program");
-    assert!(models(Agent::OpenCode).unwrap().is_empty());
+    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude, "asking again starts no program");
+    assert!(models(&homes, Agent::OpenCode).unwrap().is_empty());
 
     let id = "00000000-0000-7000-8000-000000000001";
     let row = r#"{"type":"session_meta","payload":{"cwd":"/w","source":"cli"}}"#;

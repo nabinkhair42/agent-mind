@@ -5,22 +5,33 @@ The goal is one row of "yes" for every feature. "no" means not built yet, "impos
 | Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro |
 |---|---|---|---|---|---|---|---|---|
 | Show its sessions | yes | yes | yes | yes | yes | yes | yes | yes |
-| Follow an answer as it is written | yes | yes | yes | yes | no | no | no | no |
-| Start a task | yes | yes | no | no | no | no | no | no |
-| Another provider's chat goes on in it | yes | yes | no | no | no | no | no | no |
-| Send a follow-up | yes | yes | yes | yes | no | no | no | no |
-| Send now, into the running turn | yes | yes | yes | yes | no | no | no | no |
-| Stop | yes | yes | yes | yes | no | no | no | no |
-| Choose model and strength | yes | yes | yes | yes | no | no | no | no |
-| Choose the mode | yes | yes | yes | yes | no | no | no | no |
-| Allow or deny what it asks | yes | no | no | no | no | no | no | no |
-| Its own `/commands` | yes | no | yes | yes | no | no | no | no |
-| Pictures and files | yes | yes | yes | yes | no | no | no | no |
+| Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes |
+| Start a task | yes | yes | no | no | yes | yes | yes | yes |
+| Another provider's chat goes on in it | yes | yes | no | no | yes | yes | yes | yes |
+| Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes |
+| Send now, into the running turn | yes | yes | yes | yes | yes | impossible¹ | yes | yes |
+| Stop | yes | yes | yes | yes | yes | yes | yes | yes |
+| Choose model and strength | yes | yes | yes | yes | yes | yes | yes | yes |
+| Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes |
+| Allow or deny what it asks | yes | no | no | no | yes | yes | yes | yes |
+| Its own `/commands` | yes | no | yes | yes | yes | yes | yes | yes |
+| Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes |
 | Fork | yes | yes | yes | no | no | no | no | no |
 | Edit a message, branch at an answer | yes | yes | yes | no | no | no | no | no |
-| Its steps open | yes | yes | no | yes | yes | no | no | no |
+| Its steps open | yes | yes | no | yes | yes | yes | no² | no² |
 | Its sub-agents | yes | no | yes | no | no | no | no | no |
-| Tokens | yes | yes | yes | yes | yes | no | no | no |
+| Tokens | yes | yes | yes | yes | yes | impossible³ | no³ | impossible³ |
 | A copy of the session answers another agent | yes | yes | no | no | no | no | no | no |
 
-Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com). It works for sessions that AgentMind starts and for closed ones. No protocol joins a session that a person has open in the provider's own window.
+Copilot in a terminal, Cursor, Antigravity and Kiro each have a server that speaks the [Agent Client Protocol](https://agentclientprotocol.com), and AgentMind [runs it](adr/0022-agent-client-protocol.md) for the sessions that it starts and for closed ones. The "yes" of these four is about such sessions, and was tested with stand-ins only. No protocol joins a session that a person has open in the provider's own window. Which closed ones go on:
+
+- **Copilot:** all of its terminal.
+- **Cursor:** those that began in AgentMind. Its server finds no others.
+- **Antigravity:** those of its command line `agy`.
+- **Kiro:** those of version 3.
+
+The notes in the table:
+
+- ¹ In Cursor a second message ends the running turn, so it waits instead.
+- ² Their files do not say what came back from a tool, or only one source says so. While AgentMind follows an answer, its steps are shown.
+- ³ Cursor and Antigravity do not write tokens down, and Kiro counts credits. Antigravity's server tells those of a turn, but not of the turns before, so a sum would be wrong.

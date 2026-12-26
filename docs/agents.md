@@ -1,6 +1,6 @@
 # Working with the agents
 
-AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro and Cursor: their parts come from public source code. When something stops working after an update, start here.
+AgentMind depends on how other companies' programs behave, and those can change with any update. This page holds what we found, checked in December 2026 with Claude Code 2.1.352, Codex 0.178.0, OpenCode 2.6.4, VS Code 1.151.1 and Copilot CLI 1.0.129. Of Cursor only the first messages of `cursor-agent acp` 2026.11.22 were tried. Antigravity was not run: its part comes from its documentation and from what its files look like. Neither were Kiro and Cursor: their parts come from public source code. When something stops working after an update, start here.
 
 ## Transcripts
 
@@ -116,7 +116,7 @@ Cursor, **not tried with a real Cursor**. Its maker documents no format, but say
 | Codex | a lock on `~/.codex/thread-writer-locks/<id>.lock`, and the rows of the transcript | that the session is open; whether a turn runs (`task_started` without `task_complete` or `turn_aborted`), and why the last one stopped. Nothing says that it waits for a permission |
 | OpenCode | its background server | whether each session is busy, and whether it waits for a permission or an answer |
 | Copilot in VS Code | VS Code's agent host | whether each session is busy, and whether it waits for the user |
-| Copilot in the terminal, Antigravity, Kiro, Cursor | nothing is read | they show as Finished |
+| Copilot in the terminal, Antigravity, Kiro, Cursor | their server, for a session that [AgentMind runs](#over-the-agent-client-protocol) | whether it is busy, and whether it asks. In a window of their own nothing is read, and they show as Finished |
 
 ### The open page
 
@@ -129,7 +129,8 @@ The page on screen, and nothing else, also follows what its agent does at this m
 | Codex, in its shared server | that server | the summary, while it is written | yes | yes |
 | Codex elsewhere, also a finished session that a follow-up started again | the end of the transcript | the summary, when it is over | no, whole messages | yes |
 | Copilot in VS Code | the chat's actions from the agent host | while it thinks | yes | yes |
-| Copilot in the terminal, Antigravity | the end of the transcript | when it is over | no | yes |
+| Copilot in the terminal, Antigravity, Kiro, Cursor, while AgentMind runs them | `session/update` of their server | where they send it | yes | yes |
+| Copilot in the terminal and Antigravity elsewhere | the end of the transcript | when it is over | no | yes |
 | OpenCode, also its sub-agents | `GET /api/event` of its background server | while it thinks | yes | yes |
 | A teammate's session | that computer's list of open sessions | no | no | only that it works |
 
@@ -235,7 +236,7 @@ That an agent took a message does not say that it will read it. A follow-up is "
 | Codex | `codex exec resume`, [as above](#sending-a-follow-up), with the rights the session had |
 | OpenCode | The same request. When no server runs, `opencode service start` starts one without a window, only when a follow-up goes out. It does not when the person switched the service off |
 | Copilot in VS Code | The same action. The host loads the old chat by itself, but only while VS Code runs. With VS Code closed the follow-up waits. `code agent host` is no way around that: it keeps other sessions and has no login |
-| Copilot in the terminal | Nothing. `workspace.yaml` beside the transcript tells it from one of VS Code, whose `client_name` is `vscode-agent-host` |
+| Copilot in the terminal, Antigravity's `agy`, Kiro 3, and Cursor sessions that began in AgentMind | Their program [with the protocol](#over-the-agent-client-protocol). `workspace.yaml` beside Copilot's transcript tells one of the terminal from one of VS Code, whose `client_name` is `vscode-agent-host` |
 
 ### After a stop, an error or used-up credit
 
@@ -248,7 +249,7 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 | OpenCode, version 2 | an `idle` message with one of seven error types (`NO_CREDIT` in `src/opencode.rs`) | `retryAfterMs` | `idle` with the outcome `interrupted` |
 | Copilot | `session.error` of the type `quota`, or the code `user_weekly_rate_limited` | none | `abort` with the reason `user_initiated`, `remote_command` or `user_abort` |
 
-**Copilot in the terminal:** read only for now. Both routes were tried in a real terminal session with a stand-in model:
+**Copilot in the terminal, while a person has it open:** nothing goes there. Both routes were tried in a real terminal session with a stand-in model:
 
 | Route | While it works | While it is idle | Catch |
 |---|---|---|---|
@@ -257,15 +258,29 @@ The queue of the session pauses, so that no follow-up is lost to the same error.
 
 The extension is the one to build, once Copilot no longer calls extensions experimental.
 
-**Antigravity:** read only. Its documentation now describes two ways in, and neither was tried: `agy acp` for a closed conversation of the terminal program, and `agentapi send-message` from a sidecar, a small program that the app starts after the person allows it. By one user's report the second joins the running turn.
-
 **Following a session live** (`listen` in `crates/messaging/src/lib.rs`): VS Code sends thinking, words, tools and times to whoever stays subscribed to a chat, also from the middle of a turn. OpenCode does the same with `GET /api/event`, but replays nothing.
 
 Claude Code has no stream of its own for a session that is open in a terminal, but the mod hears each piece in `turn.step` (`crates/messaging/src/claude/live.rs`). The page listens on a port of this computer and names it in `claude/<id>.live`, with two random words by which the page and the mod's child know each other. The child connects, and the mod passes thinking, words and tools on through it. A page that opens in the middle of an answer gets that answer from its beginning. The file goes when the page closes, and without a page nothing is passed on. Sub-agents are left out: for them only the transcript is read.
 
-**Kiro:** read only. Its documentation says that a session can be active in one process at a time, and a second one is refused ([report](https://github.com/kirodotdev/Kiro/issues/12853)). So an open session cannot be reached. `kiro-cli acp` can go on with a closed one and start new tasks. Neither is built.
+### Over the Agent Client Protocol
 
-**Cursor:** read only. For its command line there was a documented way, which was not tried: `cursor-agent -p --resume <id> "<words>"` in the session's folder. Without `--force` it refuses what would need the person's approval. `agent acp` can pass such questions on, but keeps its sessions [apart from the others](https://harnessnotes.com/session-transcripts/format?harness=cursor-agent). Those pages now lead to [Grok Build](https://docs.grok.com/build/cli/headless-scripting), where the same is `grok -p --resume <id>`, and nothing says whether it can go on with a chat of Cursor. Nothing is documented for a chat of the editor or for one that is open, and [the two do not share their chats](https://forum.cursor.com/t/cursor-cli-and-editor-should-sync/154679).
+`crates/messaging/src/acp` runs one program for each session, see [ADR 0022](adr/0022-agent-client-protocol.md). **Tried with a real program: only Cursor's first messages, without a login.** The rest is from the [protocol](https://agentclientprotocol.com/protocol/schema), from public source and from rows that [Kiro Crew](https://github.com/kirodotdev/KiroCrew) recorded.
+
+| | Cursor | Antigravity | Kiro | Copilot in the terminal |
+|---|---|---|---|---|
+| Program | `cursor-agent acp` | `agy acp` | `kiro-cli acp --agent-engine=v3` | `copilot --acp --stdio` |
+| Sessions that go on | those that began over the protocol, kept in `~/.cursor/acp-sessions/` | those of `agy`, not of the App or the editor | those of version 3 | all of the terminal |
+| Open in its own window | cannot happen | `agy conversations list` says `active`. A message to such a one would be lost without a word | it refuses by itself ([report](https://github.com/kirodotdev/Kiro/issues/12853)) | `inuse.<pid>.lock` beside the transcript, while that process lives. Not documented |
+| Send now | no: a second prompt ends the running turn | a second prompt | `_session/steer`, and `steering_injected` says that the agent read it | a second prompt, since 1.0.125 |
+| Models | plain names only with `_meta.parameterizedModelPicker` | `session/set_model` or an option | an option | an option |
+
+- **Not signed in** is the error `-32000`. Kiro uses that number also for a session that it does not find. AgentMind never calls `authenticate`: Cursor's opens a browser.
+- **The commands** come in `available_commands_update`. Those that change what the agent may do, such as `/yolo`, are left out.
+- **A permission** names its options with a `kind`. Kiro's does not repeat what the tool gets, so that comes from the `tool_call` before it. A question of Cursor's comes as a permission with several ways to allow it, and gets no buttons.
+- **`session/load`** tells the whole conversation again. That is no news and is left out.
+- **Models for a new task** are named only by an open session. AgentMind keeps what the last one named for a week, in `~/.agentmind/acp`. Without that it opens an empty session there and asks the server to delete it.
+- **Cursor** does not end when its input does, so AgentMind ends the program. A chosen model becomes Cursor's default for later sessions over the protocol. It writes no transcript for them, so AgentMind keeps one in `~/.agentmind/cursor`.
+- **Antigravity** also has `agentapi send-message`, from a small program that its app starts after the person allows it. By one user's report that joins the running turn of an open session. Not built.
 
 **Going on with a finished Claude Code session** (`crates/messaging/src/claude.rs`, tried with 2.1.352 on macOS with a stand-in model): `claude --resume <full id> --bg --permission-mode <last mode> --plugin-dir <copy of the mod> --settings <where agentmind is> -- "<words>"`, in the session's own folder. It stays the same session with the same model, and the words count as the person's. A leading `/compact` runs as a command.
 
@@ -310,6 +325,7 @@ AgentMind copies each picture into its data folder ([decision 0011](adr/0011-pic
 |---|---|
 | OpenCode 2.6.4 | The picture itself. The same prompt request has [`files: [{uri, name}]`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/prompt-input.ts), where `uri` can be a `data:` address, up to 20 MB, also with `delivery: "queue"` |
 | Copilot in VS Code | The picture itself. By its source, a message has [`attachments`](https://microsoft.github.io/agent-host-protocol/reference/chat.html) of the type `embeddedResource` with base64 `data` |
+| Copilot in the terminal, Cursor, Antigravity, Kiro | The picture itself, as a part `image` of the [prompt](https://agentclientprotocol.com/protocol/content), where the server says that it takes them. Else a path in the text |
 | Claude Code | A path in the text, which it reads with its own tool. A mod's prompt is text, and pasted pictures and `@file` "are not expanded" in it |
 | Codex | A path in the text, which it opens with its tool `view_image`. `codex queue` "does not support image attachments". Its app server does, but is experimental |
 
@@ -377,7 +393,8 @@ Read in the public source and types in December 2026, and tried with stand-ins o
 | Codex | `turn/interrupt` with `threadId` and `turnId`, in its [shared server](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server/README.md). It answers when the turn is over. An empty `turnId` stops a session that starts, so AgentMind never sends one | Refuses when another turn runs |
 | OpenCode 2 | [`POST /api/session/<id>/interrupt`](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/core/src/plugin/skill/opencode/api/session/interrupt.md). With `resume=true` it would go on with what waits, so AgentMind leaves that out | Nothing: a turn has no name. AgentMind names it by the `idle` message before it, and looks right before whether that is still the last one |
 | Copilot in VS Code | The action [`chat/turnCancelled`](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-chat/actions.ts) with the `turnId`, which a client may send | VS Code 1.151.1 stops whatever runs in that chat, so AgentMind looks at `activeTurn` first |
-| Antigravity, Kiro, Cursor, Copilot in a terminal | No public way in | |
+| Antigravity, Kiro, Cursor, Copilot in the terminal, while AgentMind runs them | [`session/cancel`](https://agentclientprotocol.com/protocol/prompt-turn). When the turn still runs after six seconds, AgentMind ends the program, and the session stays | Nothing: a turn has no name. AgentMind numbers them, and it is the only one that writes |
+| The same in a window of their own | No public way in | |
 
 Claude Code also ends a turn that waits for a permission (tried with 2.1.352).
 
@@ -456,8 +473,7 @@ Not possible, and the window says so:
 - **An open Claude Code session without the add-on**, or with one from before 0.3.1. `/model <name>`, also when the mod runs it, [becomes the person's default for new sessions](https://code.claude.com/docs/en/agent-view), so AgentMind never does that.
 - **A Claude Code session in the background with a worktree that Claude Code made itself**, for what only a new start can change. See below.
 - **A Codex session that is open in a program of its own.** `codex queue` refuses `--model`, and a second server must not write to a session that is locked.
-- **Copilot in the terminal, Antigravity, Kiro.** Nothing public does it from outside.
-- **Cursor.** AgentMind only reads its sessions.
+- **Copilot in the terminal, Antigravity, Kiro and Cursor** in a window of their own. In a session that AgentMind runs or starts again, the server names what can be chosen.
 
 **A Claude Code session from the background goes on with other options only after it left the list there.** Any option beside `--resume` [makes a copy](https://code.claude.com/docs/en/agent-view) of a session that is still in it. So AgentMind runs `claude stop <short id>`, `claude rm <short id>` and then `claude --resume <id> --bg` with the options. Tried with 2.1.352: the id and the conversation stay, and it takes about three seconds. `claude rm` deletes a worktree that Claude Code made for the session, so there AgentMind refuses. It refuses too when the session was started without any check, or with a mod or settings that are not ours.
 
@@ -480,7 +496,7 @@ What surprised:
 | Codex | `token_usage_record`, one row for each answer, since 0.153.0. Before that the `token_count` events | `input_tokens` includes both cache numbers, `output_tokens` the reasoning. `model_context_window` is the window size |
 | OpenCode | `tokens` in the data of a message | `input` is without the cache, `output` without the reasoning. No window size |
 | Copilot | `session.usage_record`, one for each answer, in newer command lines. Else only the sums in `session.shutdown` | `inputTokens` includes the cache. The limit of the window is only sent to a running client |
-| Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows nothing |
+| Antigravity | not in the transcripts that AgentMind reads, only in its own database files and its running server | shows no sums. In a session that AgentMind runs, [`usage_update`](https://agentclientprotocol.com/protocol/schema) says how full the window is, for this and any other server that sends it |
 | Kiro | counts credits. One reader names token fields in the files of version 2, and no second source confirms them | shows nothing |
 | Cursor | not in the transcripts. By [CodeBurn](https://github.com/getagentseal/codeburn/tree/2dac5e8a1f37cf90dcdb1bdacf9441045bc7b03b), the numbers in the database of the editor stay 0 | shows nothing |
 

@@ -38,6 +38,10 @@ pub struct Live {
     /// Finished sessions of these agents that only the person there can go on with.
     #[serde(default)]
     pub refuses: Vec<String>,
+    /// The agents with which a computer of the same person can start a task there, beside Claude Code and Codex. An older
+    /// AgentMind starts only these two.
+    #[serde(default)]
+    pub starts: Vec<String>,
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,

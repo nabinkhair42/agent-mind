@@ -1,7 +1,7 @@
 //! Tasks that start, and sessions that go on in a copy.
 
 use super::queue::{check, enqueue, may_choose, named};
-use super::{Agent, Blocked, Homes, Res, agents, is_id, opencode};
+use super::{Agent, Blocked, Homes, Res, acp, agents, is_id, opencode};
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
@@ -56,7 +56,10 @@ fn start_for(data: &Path, agent: Agent, folder: &Path, sender: Option<&str>, tex
     match agent {
         Agent::Claude => agents::start_claude(data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
-        _ => Err("AgentMind can only start Claude Code and Codex sessions for now.".into()),
+        // A teammate's task would run with nobody beside it who can answer what the agent asks.
+        _ if acp::speaks(agent) && sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
+        _ if acp::speaks(agent) => acp::start(data, agent, folder, text, choice),
+        _ => Err("AgentMind cannot start this agent yet.".into()),
     }
 }
 

@@ -41,7 +41,7 @@ pub use agentmind_changes::{FileChange, Kind};
 pub use agentmind::models::{Choice, Model};
 pub use agentmind::modes::{Mode, Modes};
 use agentmind_messaging as messaging;
-pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, unsure};
+pub use agentmind_messaging::{ANSWERS, ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, AgentState, Blocked, CLAUDE_NEEDED, CLAUDE_SILENT, Command, FollowUps, Given, MAX_BYTES, REFUSED, RUNNING, loads_alone, program, unsure};
 use agentmind_sync::{self as sync, Near, Network};
 pub use agentmind_sync::{Opened, What};
 pub use agentmind_sync::{Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby};
@@ -316,7 +316,8 @@ impl App {
                 session.was_open = last.as_ref().is_some_and(|last| last.contains_key(&session.id));
             } else if let (State::Finished, Some(agent)) = (session.state, session.agent) {
                 let id = session.id.trim_start_matches("session:");
-                if matches!(agent, Agent::OpenCode | Agent::Copilot) {
+                let itself = messaging::runs_itself(&store, id).map_err(text)?;
+                if !itself && !matches!(agent, Agent::Claude | Agent::Codex) {
                     session.goes_on = messaging::starts_again(&store, id).map_err(text)?;
                     session.needs_app = session.goes_on && agent == Agent::Copilot && !self.agents.vscode_runs();
                 } else {

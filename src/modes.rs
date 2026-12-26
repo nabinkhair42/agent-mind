@@ -1,7 +1,7 @@
 //! The modes that an agent works in: what it may do without a question, or how it goes about its work. `docs/modes.md`
 //! says where each of them comes from, and which agents take one from AgentMind.
 
-use crate::ingest::Agent::{self, Claude, Codex, Copilot};
+use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Kiro};
 use crate::models::is_id;
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,7 @@ pub struct Modes {
 type Row = (Agent, &'static str, &'static str, &'static str);
 
 /// Those of OpenCode are the person's own agents, so its server lists them.
-const OFFERED: [Row; 10] = [
+const OFFERED: [Row; 22] = [
     (Claude, "default", "Manual", "Asks before each change"),
     (Claude, "acceptEdits", "Accept edits", "Edits files without asking"),
     (Claude, "plan", "Plan", "Looks around and writes a plan"),
@@ -40,6 +40,18 @@ const OFFERED: [Row; 10] = [
     (Copilot, "interactive", "Interactive", "Works step by step with you"),
     (Copilot, "plan", "Plan", "Plans first, then does it"),
     (Copilot, "autopilot", "Autopilot", "Goes on until it is done"),
+    (Cursor, "agent", "Agent", "Asks before it runs commands"),
+    (Cursor, "plan", "Plan", "Looks around and writes a plan"),
+    (Cursor, "ask", "Ask", "Answers and changes nothing"),
+    (Antigravity, "default", "Default", "Asks before each change"),
+    (Antigravity, "accept-edits", "Accept edits", "Edits files without asking"),
+    (Antigravity, "auto", "Auto", "Asks only for what looks risky"),
+    (Antigravity, "plan", "Plan", "Looks around and writes a plan"),
+    (Kiro, "vibe", "Default", "Works step by step with you"),
+    (Kiro, "spec", "Spec", "Writes a specification first"),
+    (Kiro, "quick-spec", "Quick spec", "A shorter specification first"),
+    (Kiro, "bug-fix", "Bug fix", "Finds the cause before the fix"),
+    (Kiro, "plan", "Plan", "Looks around and writes a plan"),
 ];
 
 /// Known, so that a session can show them, and never offered: without any check nobody would stop a mistake, and
@@ -86,7 +98,7 @@ mod tests {
             assert!(offered(agent).iter().all(|mode| mode.id != open));
         }
         assert!(check(Codex, Some("read-only")).is_ok() && check(Codex, None).is_ok());
-        assert!(check(Codex, Some("plan")).is_err() && check(Agent::Cursor, Some("plan")).is_err(), "each agent has its own");
+        assert!(check(Codex, Some("plan")).is_err() && check(Cursor, Some("autopilot")).is_err() && check(Kiro, Some("autonomous")).is_err(), "each agent has its own");
     }
 
     #[test]
