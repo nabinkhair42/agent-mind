@@ -15,7 +15,7 @@ An edit takes messages away from the chat only. Files that the agent changed aft
 
 - After an edit there are two sessions with the same beginning, on the board and in the agent's own list. The person can archive the old one. A follow-up that waits in the old one still goes there.
 - An agent that does not know the place of the cut would copy everything. So AgentMind looks into the copy before anything goes on in it, and says that the agent has to be updated. OpenCode names the message in its answer when it does not know it, and its copy is not looked at.
-- Copilot's copy has no name before its first answer. So the new words do not wait in the queue: AgentMind gives them to the copy itself, as it does with a new task in VS Code. The copy has the mode of the old chat.
+- Copilot's copy has no name before its first answer. So the new words do not wait in the queue: AgentMind gives them to the copy itself, as it does with a new task in VS Code. The copy has the mode of the old chat, but never the one without checks (ADR 0016).
 - Codex and VS Code cut only between two turns. A branch begins after the last answer of a turn, and a message that joined a running turn cannot be changed alone.
 - A copy has the rights that the session had last, never those without any check. When the first message of a Claude Code session is changed there is nothing to copy, so an ordinary new session begins, with the rights of one.
 - A fork of Codex holds only its new rows and names the file with the others. The reader joins the two, so that the page of a copy shows what was said before it.

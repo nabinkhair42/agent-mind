@@ -5,7 +5,7 @@ use super::picker::{self, Chosen};
 use super::model_menu::{self, Pick, PickMode};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, icons};
-use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply};
+use agentmind_desktop::app::{Choice, HERE, Mode, Model, Reply, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
@@ -23,6 +23,8 @@ pub struct AgentMenu {
     reading: Task<()>,
     opener: Entity<Opener>,
     modes: Entity<Opener>,
+    /// The mode without checks, only for the next task with this agent on this computer.
+    free: Option<((String, &'static str), String)>,
 }
 
 impl EventEmitter<Chosen> for AgentMenu {}
@@ -30,7 +32,7 @@ impl EventEmitter<Chosen> for AgentMenu {}
 impl AgentMenu {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
         let agent = Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
-        let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new), modes: cx.new(Opener::new) };
+        let mut this = Self { shared, agent, computer: HERE.into(), lists: HashMap::new(), reading: Task::ready(()), opener: cx.new(Opener::new), modes: cx.new(Opener::new), free: None };
         this.read(cx);
         this
     }
@@ -94,12 +96,20 @@ impl AgentMenu {
 
     /// The one that was chosen last. None leaves it to the agent.
     fn mode(&self) -> Option<Mode> {
-        let last = self.shared.last.borrow().modes.get(self.agent.name()).cloned()?;
+        let free = self.free.as_ref().filter(|(key, _)| *key == self.key()).map(|(_, id)| id.clone());
+        let last = free.or_else(|| self.shared.last.borrow().modes.get(self.agent.name()).cloned().filter(|id| !unchecked(id)))?;
         self.modes().into_iter().find(|mode| mode.id == last)
     }
 
+    /// The task started, and the next one begins with the usual checks.
+    pub fn started(&mut self, cx: &mut Context<Self>) {
+        self.free = None;
+        cx.notify();
+    }
+
     fn pick_mode(&mut self, mode: Option<Mode>, cx: &mut Context<Self>) {
-        {
+        self.free = mode.as_ref().filter(|mode| mode.is_unchecked()).map(|mode| (self.key(), mode.id.clone()));
+        if self.free.is_none() {
             let (mut last, agent) = (self.shared.last.borrow_mut(), self.agent.name().to_string());
             match mode {
                 Some(mode) => last.modes.insert(agent, mode.id),
@@ -157,7 +167,8 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let (menu, view) = (this.read(cx), this.clone());
     let pick: PickMode = Rc::new(move |mode, cx| view.update(cx, |this, cx| this.pick_mode(mode, cx)));
     let free = format!("{} decides", words::speaker(Some(menu.agent)));
-    model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), pick)
+    let risk = words::without_checks(Some(menu.agent), menu.computer == HERE);
+    model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), &risk, "", pick)
 }
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {

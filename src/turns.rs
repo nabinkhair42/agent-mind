@@ -66,7 +66,7 @@ impl Rights {
     }
 
     /// From a permission mode of Claude Code, only where it plainly is one of the three: the others ask or judge each
-    /// time. AgentMind never goes on without any check, so `bypassPermissions` is none of them either.
+    /// time. `bypassPermissions` is none of them either: that takes the person's own yes.
     pub(crate) fn of_claude(mode: &str) -> Option<Self> {
         match mode {
             "plan" => Some(Self::Read),

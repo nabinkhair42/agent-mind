@@ -134,8 +134,9 @@ fn host(name: &'static str, calls: Arc<Mutex<Vec<Value>>>) -> u16 {
                             state["queuedMessages"].as_array_mut().unwrap().extend(taken.cloned());
                             // This editor lets nobody go on by itself.
                             let changed = calls.iter().rev().filter_map(|c| c["params"]["action"]["config"]["mode"].as_str()).find(|mode| *mode != "autopilot");
+                            let level = calls.iter().rev().find_map(|c| c["params"]["action"]["config"]["autoApprove"].as_str());
                             if name == "sdk" {
-                                state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": "default" } });
+                                state["config"] = json!({ "values": { "mode": changed.unwrap_or("interactive"), "autoApprove": level.unwrap_or("default") } });
                             }
                         }
                         json!({ "id": id, "result": { "snapshot": { "state": state } } })
@@ -258,15 +259,20 @@ fn a_chat_changes_its_mode_before_it_gets_the_text() {
     let endpoint = json!({ "type": "tcp", "host": "127.0.0.1", "port": host("sdk", calls.clone()) });
     std::fs::write(entries.join("sdk.json"), json!({ "schemaVersion": 2, "connectionToken": "quokka-77", "endpoint": endpoint }).to_string()).unwrap();
     let now = || modes(&dir, "sdk-1").map(|modes| (modes.now.unwrap().name, modes.all.len())).unwrap();
-    assert_eq!(now(), ("Interactive".into(), 3));
+    assert_eq!(now(), ("Interactive".into(), 4));
     let with = |id: &str| send(&dir, "sdk-1", "k", id, false, false, &[], &Choice { mode: Some(id.into()), ..Choice::default() }).map_err(|e| e.to_string());
     with("plan").unwrap();
-    assert_eq!(now(), ("Plan".into(), 3));
-    assert!(with("autopilot").unwrap_err().contains("did not change the mode") && with("allow-all").unwrap_err().contains("does not offer"));
+    assert_eq!(now(), ("Plan".into(), 4));
+    with("allow-all").unwrap();
+    assert_eq!(now(), ("Allow all".into(), 4));
+    with("plan").unwrap();
+    assert_eq!(now(), ("Plan".into(), 4), "the checks are back");
+    assert!(with("autopilot").unwrap_err().contains("did not change the mode") && with("full-access").unwrap_err().contains("does not offer"));
     std::fs::remove_dir_all(&dir).unwrap();
     let calls = calls.lock().unwrap();
     let actions: Vec<_> = calls.iter().filter(|c| c["method"] == "dispatchAction").map(|c| &c["params"]["action"]).collect();
-    assert_eq!(actions.len(), 3, "no words go in another mode");
+    assert_eq!(actions.len(), 7, "no words go in another mode");
+    assert_eq!((&actions[2]["config"], &actions[4]["config"]), (&json!({ "autoApprove": "autoApprove" }), &json!({ "mode": "plan", "autoApprove": "default" })));
     assert_eq!((actions[0], &actions[1]["message"]["text"]), (&json!({ "type": "chat/configChanged", "config": { "mode": "plan" } }), &json!("plan")));
 }
 

@@ -442,7 +442,7 @@ impl Handler for Here {
     }
 
     fn task_modes(&self, agent: &str) -> Reply<Modes> {
-        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)? })
+        Ok(Modes { now: None, all: messaging::task_modes(&self.folders.homes(), known(agent)?).map_err(text)?, ..Modes::default() })
     }
 
     fn session_models(&self, session: &str) -> Reply<Vec<Model>> {

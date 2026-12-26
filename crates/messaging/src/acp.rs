@@ -11,7 +11,7 @@ mod told;
 
 use crate::agents::{self, QUICK};
 use crate::delivery::{Claimed, change, set_status, with_pictures};
-use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell};
+use crate::{Agent, Blocked, Command, LiveSession, REFUSED, Res, Tell, free};
 use agentmind::live::{Did, now};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Modes};
@@ -57,7 +57,8 @@ pub fn version(agent: Agent) -> Option<Res<String>> {
 
 /// Starts a session with a task, or a copy of the session `from`, and returns its id. `data` is AgentMind's own folder. Can take a minute.
 pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
-    let session = Session::open(provider(agent).ok_or("AgentMind cannot start this agent.")?, folder, from.map_or(Opens::New, Opens::Copy))?;
+    let provider = provider(agent).ok_or("AgentMind cannot start this agent.")?;
+    let session = Session::open(provider, folder, from.map_or(Opens::New, Opens::Copy), free::frees(choice) && provider.opens_free())?;
     let begun = begin(data, &session).and_then(|()| {
         remember(data, agent, &session.models());
         session.choose(choice)?;
@@ -99,7 +100,15 @@ pub fn copies(data: &Path, agent: Agent) -> bool {
 /// Hands a follow-up to a session, whose program starts first when it has none. An error says that nothing
 /// was sent, or that nobody knows.
 pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, may_start: bool) -> Res<()> {
-    let session = match ours(&live.session) {
+    // Without another word of the person it goes on as they chose, also with a new program.
+    let free = followup.choice.mode.as_deref().map_or_else(|| free::since(data, &live.session).is_some(), modes::unchecked);
+    let mut running = ours(&live.session);
+    let again = running.take_if(|session| session.provider.opens_free() && session.free() != free);
+    if let Some(session) = &again {
+        session.close();
+        held(&OURS).remove(&live.session);
+    }
+    let session = match running {
         Some(session) => session,
         None if !may_start => return Err(REFUSED.into()),
         None => {
@@ -108,14 +117,20 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             if !folder.is_dir() {
                 return Err(Blocked::FolderGone.into());
             }
-            provider.alone(&live.session, Path::new(&path))?;
-            let session = Session::open(provider, folder, Opens::Old(&live.session))?;
+            if again.is_none() {
+                provider.alone(&live.session, Path::new(&path))?;
+            }
+            let session = Session::open(provider, folder, Opens::Old(&live.session), free && provider.opens_free())?;
             begin(data, &session).inspect_err(|_| session.close())?;
             session
         }
     };
     let (text, pictures) = if session.takes_pictures() { with_pictures(data, &followup.text, followup.sender.as_deref())? } else { (followup.text.clone(), Vec::new()) };
-    let done = session::hand_over(&session, &text, &pictures, followup);
+    let choice = Choice { mode: followup.choice.mode.clone().or_else(|| free.then(|| free_mode(live.agent)).flatten()), ..followup.choice.clone() };
+    let done = session::hand_over(&session, &text, &pictures, followup, &choice);
+    if done.is_ok() {
+        free::note(data, &live.session, session.free())?;
+    }
     settle(store, &live.session, &session)?;
     done
 }
@@ -213,9 +228,19 @@ pub fn session_models(data: &Path, agent: Agent, session: &str) -> Res<Vec<Model
     ours(session).map_or_else(|| models(data, agent), |session| Ok(session.models()))
 }
 
-/// The modes of a session. None is known of a finished one, and it can go on in each.
-pub fn session_modes(agent: Agent, session: &str) -> Modes {
-    ours(session).map_or_else(|| Modes { now: None, all: modes(agent) }, |session| session.modes())
+/// The modes of a session. A finished one can go on in each, and only the one without checks is known of it.
+pub fn session_modes(data: &Path, agent: Agent, session: &str) -> Modes {
+    let finished = || Modes { now: free::since(data, session).and_then(|_| modes::known(agent, &free_mode(agent)?)), all: modes(agent), ..Modes::default() };
+    ours(session).map_or_else(finished, |session| session.modes())
+}
+
+fn free_mode(agent: Agent) -> Option<String> {
+    modes(agent).pop().filter(modes::Mode::is_unchecked).map(|mode| mode.id)
+}
+
+/// Whether a program of ours runs this session without checks.
+pub fn is_free(session: &str) -> bool {
+    ours(session).is_some_and(|session| session.free())
 }
 
 /// The modes that a session over the protocol can be in. Copilot's Autopilot also allows everything there, which it does not
@@ -238,7 +263,7 @@ pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
         return Ok(known);
     }
     std::fs::create_dir_all(provider::notes(data))?;
-    let session = Session::open(provider, &provider::notes(data), Opens::New)?;
+    let session = Session::open(provider, &provider::notes(data), Opens::New, false)?;
     note_copies(data, &session);
     let models = session.models();
     session.forget();

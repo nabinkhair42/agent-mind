@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, can_start, claude_next, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, task_modes, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, KEPT, add_mod, agent as state_of, can_start, claude_next, codex_turn, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, task_modes, tell, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -342,14 +342,17 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     start(&store, &homes, Agent::Codex, cwd, text, &chosen).unwrap();
     assert_eq!(read("codex-start"), format!("{here}|exec|--json|--model=opus[1m]|-c|model_reasoning_effort=\"high\"|-|{text}"));
     let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
-    let as_set = |sandbox: &str, reviewer: &str| format!("-c|sandbox_mode=\"{sandbox}\"|-c|approval_policy=\"on-request\"|-c|approvals_reviewer=\"{reviewer}\"|");
+    let as_set = |sandbox: &str, reviewer: &str| {
+        let asks = if sandbox == "danger-full-access" { "never" } else { "on-request" };
+        format!("-c|sandbox_mode=\"{sandbox}\"|-c|approval_policy=\"{asks}\"|-c|approvals_reviewer=\"{reviewer}\"|")
+    };
     start(&store, &homes, Agent::Claude, cwd, text, &Choice { mode: Some("plan".into()), ..chosen.clone() }).unwrap();
     assert_eq!(with_mod(), format!("{here}|--bg|--permission-mode|plan|--model=opus[1m]|--effort=high|--|{text}|"));
-    for (id, sandbox, reviewer) in [("read-only", "read-only", "user"), ("workspace", "workspace-write", "user"), ("approve-for-me", "workspace-write", "auto_review")] {
+    for (id, sandbox, reviewer) in [("read-only", "read-only", "user"), ("workspace", "workspace-write", "user"), ("approve-for-me", "workspace-write", "auto_review"), ("full-access", "danger-full-access", "user")] {
         start(&store, &homes, Agent::Codex, cwd, text, &mode(id)).unwrap();
         assert_eq!(read("codex-start"), format!("{here}|exec|--json|{}-|{text}", as_set(sandbox, reviewer)));
     }
-    for (agent, never) in [(Agent::Claude, "bypassPermissions"), (Agent::Claude, "read-only"), (Agent::Codex, "full-access"), (Agent::Codex, "danger-full-access")] {
+    for (agent, never) in [(Agent::Claude, "dontAsk"), (Agent::Claude, "read-only"), (Agent::Codex, "bypassPermissions"), (Agent::Codex, "danger-full-access")] {
         assert!(start(&store, &homes, agent, cwd, "odd", &mode(never)).unwrap_err().to_string().contains("does not offer"), "{never}");
     }
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
@@ -546,13 +549,45 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     };
     store.conn.execute(source, [file.to_str().unwrap(), moded, cwd]).unwrap();
     let write = json!({ "type": "workspace-write" });
-    assert_eq!(now(json!({ "sandbox_policy": write, "approvals_reviewer": "auto_review" })), (Some("Approve for me".into()), 3));
+    assert_eq!(now(json!({ "sandbox_policy": write, "approvals_reviewer": "auto_review" })), (Some("Approve for me".into()), 4));
     assert_eq!(now(json!({ "sandbox_policy": { "type": "danger-full-access" } })).0.as_deref(), Some("Full access"));
     assert_eq!(now(json!({ "sandbox_policy": write, "active_permission_profile": { "id": "mine" } })).0, None, "the person's own rights are none of ours");
     assert_eq!(now(json!({ "sandbox_policy": write, "active_permission_profile": { "id": ":workspace" } })).0.as_deref(), Some("Workspace"));
     enqueue_with(&store, moded, text, &mode("read-only")).unwrap();
     assert_eq!(deliver(), 1);
     assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{moded}|--json|{}-|{text}", as_set("read-only", "user")));
+
+    // Without checks after a yes of the person, and then only with their words. A copy of it asks again.
+    let row = |at: &str, kind: &str| {
+        let meta = json!({ "type": "session_meta", "payload": { "cwd": cwd, "source": "cli" } });
+        format!("{meta}\n{}", json!({ "type": "turn_context", "timestamp": at, "payload": { "sandbox_policy": { "type": kind } } }))
+    };
+    store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Cart', '', '2026-01-02T03:04:05Z')", [moded]).unwrap();
+    let rests = || while codex_turn(moded).is_some() { std::thread::sleep(Duration::from_millis(50)) };
+    enqueue_with(&store, moded, text, &mode("full-access")).unwrap();
+    fs::write(&file, format!("{}\n", row("2026-01-02T03:04:05.000Z", "workspace-write"))).unwrap();
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE status = 'given'", []).unwrap();
+    rests();
+    assert_eq!(deliver(), 1);
+    assert_eq!(read("codex-start"), format!("{here}|exec|resume|--skip-git-repo-check|{moded}|--json|{}-|{text}", as_set("danger-full-access", "user")));
+    for shows in ["workspace-write", "danger-full-access"] {
+        for teller in [true, false] {
+            store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE status = 'given'", []).unwrap();
+            rests();
+            fs::write(&file, format!("{}\n", row("2026-01-02T03:04:05.000Z", shows))).unwrap();
+            if teller { tell(&store, None, "/made/up", moded, "from an agent").map(drop).unwrap() } else { enqueue_from(&store, moded, &sam, "from Sam", &Choice::default()).map(drop).unwrap() }
+            assert_eq!(deliver(), 0, "{shows} {teller}");
+            let status = queued(&store, moded).unwrap().pop().unwrap().status;
+            assert!(status == format!("failed: {KEPT}") || status.contains("Only the person at that computer"), "{status}");
+        }
+    }
+    go_on(Agent::Codex, moded).unwrap();
+    assert!(read("codex-start").contains(&format!("{}fork|{moded}|", as_set("workspace-write", "user"))), "{}", read("codex-start"));
+    // Codex shows a later turn in another mode, so it was changed there.
+    fs::write(&file, format!("{}\n", row("2099-01-02T03:04:05.000Z", "workspace-write"))).unwrap();
+    rests();
+    tell(&store, None, "/made/up", moded, "from an agent").unwrap();
+    assert_eq!(deliver(), 1);
 
     // A teammate starts one only where it is known that it has no full access. What the person wrote behind it goes on.
     let refused = "failed: Only the person at that computer can go on with this session.";

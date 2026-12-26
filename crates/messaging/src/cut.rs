@@ -7,7 +7,7 @@ use crate::ask::run;
 use crate::local::uuid;
 use crate::delivery::with_pictures;
 use crate::vscode::{self, Keep, Said};
-use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, goes_on, has_transcript, is_id, known_project, opencode, start_in};
+use crate::{Agent, Blocked, Homes, Res, check, claude, codex, enqueue_with, free, goes_on, has_transcript, is_id, known_project, opencode, start_in};
 use agentmind::ingest::{Ingester, open};
 use agentmind::models::Choice;
 use agentmind::pictures::{self, Picture};
@@ -90,6 +90,7 @@ fn message<'a>(store: &Store, session: &'a str, key: &'a str) -> Res<Message<'a>
 fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Choice, without: bool) -> Res<String> {
     check(text)?;
     let agent = Agent::of_source(&message.path);
+    let choice = &free::copied(&homes.data, agent, message.session, Path::new(&message.path), choice);
     if matches!(agent, Agent::Claude | Agent::Codex) && !goes_on(agent)? {
         return Err(format!("{} is not on this computer.", if agent == Agent::Claude { "Claude Code" } else { "Codex" }).into());
     }

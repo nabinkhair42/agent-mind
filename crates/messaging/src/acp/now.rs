@@ -41,6 +41,8 @@ pub struct Now {
     pub copies: bool,
     pub steers: Steers,
     pub replays: bool,
+    /// The person turned the checks off.
+    pub free: bool,
     /// The options that the server names: the model, how hard it thinks, the mode and others.
     options: Vec<Value>,
     /// Older forms of the same.
@@ -92,7 +94,7 @@ impl What {
 type Change = (&'static str, Value);
 
 impl Now {
-    pub fn new(provider: &'static Provider) -> Self {
+    pub fn new(provider: &'static Provider, free: bool) -> Self {
         Self {
             provider,
             id: String::new(),
@@ -100,6 +102,7 @@ impl Now {
             copies: false,
             steers: Steers::No,
             replays: false,
+            free,
             options: Vec::new(),
             older: json!({}),
             commands: Vec::new(),
@@ -171,10 +174,20 @@ impl Now {
         }))
     }
 
-    /// What takes a session back that would do everything unasked. Nobody sits beside it to stop a mistake.
+    /// Copilot's own switch for its mode without checks.
+    fn switch(&self) -> Option<&Value> {
+        self.options.iter().find(|option| option["id"] == "allow_all")
+    }
+
+    /// What takes a session back that would do everything unasked, unless the person wants that. Nobody sits beside it to stop
+    /// a mistake.
     pub fn safer(&self) -> Res<Vec<Change>> {
-        let free = self.options.iter().filter(|option| option["id"] == "allow_all" && option["currentValue"] != "off");
-        let mut changes: Vec<_> = free.map(|option| ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": "off"}))).collect();
+        let wanted = if self.free { "on" } else { "off" };
+        if self.free && self.switch().is_none() && !self.provider.opens_free() {
+            return Err(format!("{} does not offer this mode here, so nothing was sent.", self.provider.name).into());
+        }
+        let switch = self.switch().filter(|option| option["currentValue"] != wanted);
+        let mut changes: Vec<_> = switch.into_iter().map(|option| ("session/set_config_option", json!({"sessionId": self.id, "configId": option["id"], "value": wanted}))).collect();
         let (all, present) = self.offers(What::Mode);
         if present.is_some_and(|mode| unchecked(self.provider.mode(mode))) {
             let asks = all.iter().map(|(mode, _)| self.provider.mode(mode)).find(|mode| modes::known(self.provider.agent, mode).is_some() && !unchecked(mode));
@@ -218,7 +231,12 @@ impl Now {
         let present = present.map(|value| (self.provider.mode(value), all.iter().find(|(id, _)| *id == value).map_or("", |(_, name)| name)));
         // One that the person made has only the name that they gave it.
         let now = present.map(|(id, name)| modes::known(agent, id).unwrap_or_else(|| Mode { id: id.into(), name: name.into(), about: String::new() }));
-        Modes { now, all: modes::offered(agent).into_iter().filter(|mode| listed.contains(&mode.id.as_str()) && !unchecked(&mode.id)).collect() }
+        let (wanted, frees) = (super::modes(agent), self.switch().is_some() || self.provider.opens_free());
+        let there = |mode: &Mode| if mode.is_unchecked() { frees } else { listed.contains(&mode.id.as_str()) };
+        let (all, missing): (Vec<_>, Vec<_>) = wanted.into_iter().partition(there);
+        let now = all.last().filter(|mode| self.free && mode.is_unchecked()).cloned().or(now);
+        let note = if missing.is_empty() || all.is_empty() { String::new() } else { format!("{} offers no other modes here.", self.provider.name) };
+        Modes { now, all, note }
     }
 
     /// Whether the agent has not started on a prompt.

@@ -1,7 +1,7 @@
 //! A copy of a Copilot session in VS Code, up to its end or to one of its turns, which goes on with other words.
 
 use super::begin::{first, start};
-use super::{Host, copilot_id, fits, find, used_by};
+use super::{ALL, APPROVES, Host, copilot_id, fits, find, setting, used_by};
 use crate::local::uuid;
 use crate::{Res, Sent};
 use agentmind::models::Choice;
@@ -43,7 +43,7 @@ pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &s
     let turns = |state: &Value| state["turns"].as_array().cloned().unwrap_or_default();
     let kept = turns(&state).iter().position(|other| other["id"] == turn["id"]).map(|place| place + 1);
     let right = if Some(turns(&made).len()) == kept { Ok(()) } else { Err(UNFORKED.into()) };
-    let ready = right.and_then(|()| choice.mode.as_ref().map_or(Ok(()), |mode| host.set_mode(&copy, mode)));
+    let ready = right.and_then(|()| changed(choice, &made["config"]["values"]).map_or(Ok(()), |setting| host.set(&copy, &setting)));
     if ready.is_err() {
         let _ = host.ask("disposeChat", json!({ "channel": copy }));
         ready?;
@@ -51,6 +51,11 @@ pub fn fork(user_data: &Path, session: &str, folder: &Path, keep: Keep, text: &s
     // A session of its own, where the person switched that on. Else the copy is one more chat of the old one.
     let _ = host.ask("moveChat", json!({ "channel": copy, "destination": { "kind": "newSession" } }));
     first(&mut host, &copy, text, pictures, choice)
+}
+
+/// The settings that a copy with these `values` gets. Without a new yes of the person it asks again (ADR 0016).
+fn changed(choice: &Choice, values: &Value) -> Option<Value> {
+    choice.mode.as_ref().map(|mode| setting(mode, values)).or_else(|| (values[APPROVES] == ALL).then(|| json!({ APPROVES: "default" })))
 }
 
 /// The last turn that the copy keeps. None when there is nothing before the message.
@@ -116,6 +121,16 @@ mod tests {
         state["activeTurn"] = turn("c", "09.000", "three");
         assert_eq!(kept(&state, Keep::With(answer("2026-01-02T03:04:07.000Z"))), Ok(Some("b".into())));
         assert!(kept(&state, Keep::With(answer("2026-01-02T03:04:10.000Z"))).unwrap_err().contains("Wait"));
+    }
+
+    #[test]
+    fn a_copy_asks_again() {
+        let mode = |id: &str| Choice { mode: Some(id.into()), ..Choice::default() };
+        let (free, asks) = (json!({ APPROVES: ALL }), json!({ APPROVES: "default" }));
+        assert_eq!(changed(&Choice::default(), &free), Some(asks.clone()));
+        assert_eq!(changed(&Choice::default(), &asks), None);
+        assert_eq!(changed(&mode("plan"), &free), Some(json!({ "mode": "plan", APPROVES: "default" })));
+        assert_eq!(changed(&mode("allow-all"), &asks), Some(free));
     }
 
     #[test]

@@ -2,12 +2,12 @@
 //! prompt box of a session share them.
 
 use super::popup::{Item, Opener, Opens, Row, Take};
-use super::{icons, picker};
+use super::{icons, parts, picker};
 use crate::theme;
 use agentmind_desktop::app::{Mode, Model};
 use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -42,16 +42,39 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     main.into_iter().map(row).chain(last).collect()
 }
 
-/// The modes with what each allows. `free` is the line of a first row that leaves it to the agent, where that is possible.
-pub fn modes(all: &[Mode], now: Option<&str>, free: Option<String>, pick: PickMode) -> Vec<Row> {
+/// The modes with what each allows, and last the one without checks, which asks before it is turned on. `free` is the line of
+/// a first row that leaves it to the agent, where that is possible. `risk` is what the question says, and `note` why there are
+/// so few.
+pub fn modes(all: &[Mode], now: Option<&str>, free: Option<String>, risk: &str, note: &str, pick: PickMode) -> Vec<Row> {
     let row = |mode: Option<&Mode>, name: &str, about: &str| {
         let (pick, picked, id) = (pick.clone(), mode.cloned(), mode.map(|mode| mode.id.as_str()));
-        let take = move |_: &mut Window, cx: &mut App| pick(picked.clone(), cx);
+        let (asks, risk) = (mode.filter(|mode| mode.is_unchecked() && id != now).map(|mode| format!("Turn on {}?", mode.name)), risk.to_string());
+        let loses = mode.is_some_and(Mode::is_unchecked);
+        let take = move |window: &mut Window, cx: &mut App| {
+            let Some(asks) = asks.clone() else { return pick(picked.clone(), cx) };
+            let (pick, picked, risk) = (pick.clone(), picked.clone(), risk.clone());
+            window.open_alert_dialog(cx, move |alert, _, cx| {
+                let (pick, picked) = (pick.clone(), picked.clone());
+                parts::asking_to_lose(alert, asks.clone(), risk.clone(), "Turn on", cx).on_ok(move |_, _, cx| {
+                    pick(picked.clone(), cx);
+                    true
+                })
+            });
+        };
         let about = Some(about.to_string().into()).filter(|about: &SharedString| !about.is_empty());
-        Row::Item(Item { name: name.to_string().into(), icon: Some(Box::new(icons::mode(id))), about, now: id == now, take: Some(Rc::new(take)), ..Item::default() })
+        Row::Item(Item { name: name.to_string().into(), icon: Some(Box::new(icons::mode(id))), about, now: id == now, loses, take: Some(Rc::new(take)), ..Item::default() })
     };
     let first = free.map(|about| row(None, "Default", &about));
-    first.into_iter().chain(all.iter().map(|mode| row(Some(mode), &mode.name, &mode.about))).collect()
+    let (unchecked, usual): (Vec<&Mode>, Vec<&Mode>) = all.iter().partition(|mode| mode.is_unchecked());
+    let of = |mode: &&Mode| row(Some(mode), &mode.name, &mode.about);
+    let mut rows: Vec<Row> = first.into_iter().chain(usual.iter().map(of)).collect();
+    for last in [unchecked.iter().map(of).collect(), (!note.is_empty()).then(|| Row::Line(note.to_string().into())).into_iter().collect::<Vec<_>>()] {
+        if !rows.is_empty() && !last.is_empty() {
+            rows.push(Row::Rule);
+        }
+        rows.extend(last);
+    }
+    rows
 }
 
 /// The words of the button: "Opus 5.5 · High". The strength is quieter.
@@ -71,5 +94,5 @@ pub fn mode_button<T: 'static>(opener: &Entity<Opener>, owner: &Entity<T>, rows:
     let words = label(if narrow { String::new() } else { name }, None, cx);
     let button = picker::button("Mode", icons::mode(id), words, false, true, opener.read(cx).is_open(), disabled, cx).when(narrow, |b| b.tooltip(said.clone()));
     let opens = Opens::new("mode", "Mode", owner, rows, button.accessibility_label(said)).opener(opener).anchor(Anchor::BottomRight).aside();
-    div().flex_none().max_w(theme::COMPUTER).child(opens)
+    div().flex_none().max_w(theme::BRANCH).child(opens)
 }
