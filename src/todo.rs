@@ -32,14 +32,12 @@ pub struct Todo {
 // shortcut: a list from before the last 64 MB of a transcript is not found, read all of it if such long sessions matter.
 const BACK: u64 = 64 << 20;
 
-/// What the list of a session of this computer says now. Empty when its agent keeps none, or in a form not known here.
-pub fn todos(conn: &Connection, session: &str) -> Vec<Todo> {
-    let path = steps::transcript(conn, session).ok().and_then(|(path, _)| path).unwrap_or_default();
-    let agent = Agent::of_source(&path);
+/// What the list in the transcript of a session of this computer says now. Empty when its agent keeps none, or in a form not known here.
+pub(crate) fn todos(agent: Agent, path: &str) -> Vec<Todo> {
     if agent == Agent::OpenCode {
         return path.rsplit_once('#').and_then(|(db, id)| of_opencode(Path::new(db), id).ok()).unwrap_or_default();
     }
-    List::until(agent, &path, None).all
+    List::until(agent, path, None).all
 }
 
 /// The name of a tool without the program that brings it, when that is the app of Claude Code.

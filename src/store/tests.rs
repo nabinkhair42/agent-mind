@@ -549,6 +549,7 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     let states = States {
         open: [("session:a".into(), "Working".into()), ("session:@1/r".into(), "Needs you".into())].into(),
         waits: [("session:@1/r".into(), "Wants to run ls".into())].into(),
+        does: [("session:@1/r".into(), Does { now: Some("runs ls".into()), to_do: crate::todo::from_text("- [x] Look\n- [ ] Sign out") })].into(),
         ..States::default()
     };
     store.note_states(&states).unwrap();
@@ -574,6 +575,7 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     assert!(with.contains("The last messages:\n\n> [") && with.contains("] user: Sent through AgentMind") && !with.contains("Begin"), "{with}");
     let theirs = store.read("session:r", None, "me", "agentmind").unwrap();
     assert!(theirs.contains("> state: Waits for its person: Wants to run ls\n") && theirs.contains("> it has not answered yet\n") && theirs.contains("> computer: Studio Mac\n"), "{theirs}");
+    assert!(theirs.contains("> to do, 1 of 2 done:\n>   Sign out\n") && !theirs.contains("> now: "), "it does nothing while it waits: {theirs}");
     assert_eq!(store.read("gone", None, "me", "agentmind").unwrap(), NOTHING);
 
     // What waits for it, and why.

@@ -7,6 +7,7 @@ use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
+use agentmind::store::Does;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -100,6 +101,9 @@ pub struct LiveSession {
     /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
     #[serde(skip)]
     pub joins: bool,
+    /// What it does and still has to do. An older AgentMind does not say.
+    #[serde(default)]
+    pub does: Does,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

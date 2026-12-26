@@ -4,7 +4,7 @@ use crate::agents::{Agents, Folders, PAUSE, Res, wait};
 use crate::app::{self, Reply, text};
 use crate::files;
 use crate::graph;
-use crate::states::note_states;
+use crate::states::{Works, note_states};
 use agentmind::attached::{self, Attached};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
@@ -63,7 +63,7 @@ impl Others {
         woken: &Receiver<()>,
     ) -> Res<()> {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
-        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default(), answering: Semaphore::new(ANSWERING) };
+        let here = Here { folders: folders.clone(), store: store.clone(), agents: agents.clone(), offer: Mutex::default(), works: Works::default(), answering: Semaphore::new(ANSWERING) };
         let runtime = Arc::new(Runtime::new()?);
         let team = Team::open(&folders.data, store.clone(), here, self.network.clone());
         let news = team.changes();
@@ -365,6 +365,7 @@ struct Here {
     store: Arc<Mutex<Store>>,
     agents: Arc<Agents>,
     offer: Mutex<Option<Offer>>,
+    works: Works,
     answering: Semaphore,
 }
 
@@ -444,11 +445,12 @@ impl Handler for Here {
     }
 
     fn live(&self) -> Live {
-        let store = held(&self.store);
         let live = self.agents.live();
+        let mut works = self.works.of(&self.store, live.keys());
+        let store = held(&self.store);
         let paused = self.agents.paused(&store, &live).unwrap_or_default();
         let pause = |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
-        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), ..session }).collect();
+        let mut sessions: Vec<_> = live.into_iter().map(|(id, session)| sync::LiveSession { paused: pause(&id), does: works.remove(&id).unwrap_or_default(), ..session }).collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         let change = store.conn.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0)).unwrap_or_default();
         let mut offer = held(&self.offer);

@@ -9,6 +9,7 @@ mod upgrade;
 
 pub use delete::is_deleted;
 pub(crate) use delete::take_out;
+pub use facts::{Does, does};
 pub use find::States;
 pub use goes_on::{before, began_before, named_before, own_words};
 pub(crate) use names::put_names;

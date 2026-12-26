@@ -128,6 +128,7 @@ fn sessions_are_newest_first_with_their_state_and_latest_line() {
             blocked: None,
             paused: None,
             joins: true,
+            does: Default::default(),
         },
     )]);
     let sessions = graph.sessions(&live).unwrap();

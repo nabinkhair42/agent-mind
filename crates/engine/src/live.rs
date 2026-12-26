@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_turn_that_nobody_ends_does_not_run_for_ever() {
-        let open = |busy, started_at| LiveSession { agent: "claude".into(), session: "a".into(), busy, started_at, needs_you: None, can_send: true, blocked: None, joins: false, paused: None };
+        let open = |busy, started_at| LiveSession { agent: "claude".into(), session: "a".into(), busy, started_at, needs_you: None, can_send: true, blocked: None, joins: false, paused: None, does: Default::default() };
         let mut runs = Turn::default();
         runs.take(Did::Began, 1000);
         let mut rests = Turn::default();
@@ -578,7 +578,7 @@ mod tests {
         read(&mut store);
 
         let app = Arc::new(App::open(folders.clone()).unwrap());
-        app.agents.set_open(&format!("session:{lead}"), LiveSession { agent: "claude".into(), session: lead.into(), busy: Some(true), started_at: Some(1), needs_you: None, can_send: true, blocked: None, joins: false, paused: None });
+        app.agents.set_open(&format!("session:{lead}"), LiveSession { agent: "claude".into(), session: lead.into(), busy: Some(true), started_at: Some(1), needs_you: None, can_send: true, blocked: None, joins: false, paused: None, does: Default::default() });
         assert_eq!(app.keeps_messages(&format!("session:{lead}")), Some("While it works"));
         let sub_agent = format!("subagent:{lead}/agent-abc123");
         let follow = |id: &str| {

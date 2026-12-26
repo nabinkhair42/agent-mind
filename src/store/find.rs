@@ -1,6 +1,6 @@
 //! Finds sessions by their names, for an agent whose person speaks of one in their own words. The agent picks the right one.
 
-use super::{NOTHING, Store, how, known, line, when};
+use super::{NOTHING, Store, Does, how, known, line, when};
 use crate::ingest::Agent;
 use crate::team::{from_computer, told_agent};
 use rusqlite::{OptionalExtension, Result, params};
@@ -27,6 +27,8 @@ pub struct States {
     pub waits: BTreeMap<String, String>,
     /// Why a session takes no follow-up, as a sentence.
     pub blocked: BTreeMap<String, String>,
+    /// What the open sessions of other computers do and still have to do. Those here say it in their transcripts.
+    pub does: BTreeMap<String, Does>,
 }
 
 /// The words of a name in small letters. Dashes, dots and the like only separate them.

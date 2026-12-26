@@ -8,10 +8,11 @@ use crate::live::{self, Doing, Turn, seconds, told};
 use crate::secrets::clean;
 use crate::steps::{self, Kind};
 use crate::team::{sent_by, told_agent};
-use crate::todo::{State, todos};
+use crate::todo::{self, State, Todo, todos};
 use crate::turns::{self, Why};
 use crate::pictures;
 use rusqlite::{Connection, OptionalExtension, Result, params};
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 
 /// How much of what was said is shown: characters and lines.
@@ -29,6 +30,20 @@ const FULL: Size = Size { question: (700, 6), answer: (1200, 10), list: 8, here:
 const SHORT: Size = Size { question: (200, 2), answer: (400, 4), list: 3, here: false };
 /// How far before the end of a transcript the running turn is looked for.
 const BACK: u64 = 1 << 20;
+
+/// What only the transcript of a session says, so only its own computer can read it. Without secrets.
+#[derive(Serialize, Deserialize, Default, PartialEq, Clone, Debug)]
+#[serde(default)]
+pub struct Does {
+    /// What the turn that runs does, on one line.
+    pub now: Option<String>,
+    pub to_do: Vec<Todo>,
+}
+
+/// Reads up to 64 MB of a transcript.
+pub fn does(agent: Agent, path: &str) -> Does {
+    Does { now: doing(agent, path).map(|now| line(&clean(&now), 200)), to_do: todo::checked(&todos(agent, path)) }
+}
 
 /// Who wrote a message of the kind `user`, and what, without the quotes and signs that AgentMind put around it.
 struct Asked {
@@ -117,10 +132,12 @@ impl Store {
         };
         out += &format!("project: {}\ncomputer: {}\n", line(&project, 120), line(&computer, 100));
         out += &format!("provider: {}\nstate: {state}\n", agent.map_or("unknown", super::find::provider));
-        if state == "Working"
-            && let Some(doing) = agent.zip(path.as_deref()).and_then(|(agent, path)| doing(agent, path))
-        {
-            out += &format!("now: {}\n", line(&doing, 200));
+        let does = match here.and(agent).zip(path.as_deref()) {
+            Some((agent, path)) => does(agent, path),
+            None => states.as_ref().and_then(|states| states.does.get(&id)).cloned().unwrap_or_default(),
+        };
+        if let Some(now) = does.now.filter(|_| state == "Working") {
+            out += &format!("now: {}\n", line(&now, 200));
         }
         out += &format!("last active: {}\n", ago(&at));
         let next = self.newest(&id)?;
@@ -161,9 +178,7 @@ impl Store {
         for (what, rel) in [("commits", "committed"), ("files changed", "edited")] {
             out += &self.since(&id, rel, since, size.list)?.map_or(String::new(), |all| format!("{what} since its person asked: {all}\n"));
         }
-        if here.is_some() {
-            out += &to_do(&self.conn, &id, size.list);
-        }
+        out += &to_do(&does.to_do, size.list);
         let bare = id.trim_start_matches("session:");
         if let Some((count, first)) = waits(&self.conn, bare)? {
             let first = if size.here { format!(", the next one: {}", line(&clean(&Asked::new(&first, String::new()).text), 160)) } else { String::new() };
@@ -262,15 +277,14 @@ fn doing(agent: Agent, path: &str) -> Option<String> {
     })
 }
 
-fn to_do(conn: &Connection, id: &str, most: usize) -> String {
-    let all = todos(conn, id);
+fn to_do(all: &[Todo], most: usize) -> String {
     let open: Vec<_> = all.iter().filter(|todo| todo.state != State::Done).collect();
     if open.is_empty() {
         return String::new();
     }
     let mut out = format!("to do, {} of {} done:\n", all.len() - open.len(), all.len());
     for todo in open.iter().take(most) {
-        out += &format!("  {}{}\n", if todo.state == State::Now { "(now) " } else { "" }, line(&clean(&todo.text), 120));
+        out += &format!("  {}{}\n", if todo.state == State::Now { "(now) " } else { "" }, line(&todo.text, 120));
     }
     out + &if open.len() > most { format!("  and {} more\n", open.len() - most) } else { String::new() }
 }
