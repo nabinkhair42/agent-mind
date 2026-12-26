@@ -186,6 +186,10 @@ impl Page {
         if let Some(stream) = stream.filter(|stream| stream.runs() && !matches!(self.source, Some(Source { agent: Agent::Codex, .. }))) {
             live.steps = stream.steps(Some(&self.file));
         }
+        // The files of these do not have it.
+        if matches!(self.source, Some(Source { agent: Agent::Antigravity | Agent::Kiro, .. })) {
+            live.steps.iter_mut().for_each(|now| now.step.id.clear());
+        }
         if self.helper() {
             live.turn = None; // A sub-agent ends with the turn of its session.
         } else if live.turn.is_none() && matches!(self.source, Some(Source { agent: Agent::Codex, .. })) {

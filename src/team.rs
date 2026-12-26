@@ -80,6 +80,10 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_usage', '1')", [])? == 1 {
         tx.execute("UPDATE computer SET cursor = 0", [])?;
     }
+    // The same for the costs, which came with the tokens later.
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('knows_costs', '1')", [])? == 1 {
+        tx.execute("UPDATE computer SET cursor = 0", [])?;
+    }
     let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
     // Numbers go on from the time in microseconds. A graph that was lost, or restored from a backup, would
     // otherwise repeat numbers that teammates have already seen.

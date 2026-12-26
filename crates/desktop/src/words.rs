@@ -2,12 +2,15 @@
 
 mod queue;
 mod time;
+mod usage;
 
-pub use queue::{CURSOR_ONLY_READ, KIRO_ONLY_READ, AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants};
+pub use queue::{AddOn, Notice, Step, brief, fixed, held, lacks, notice, plainly, refusal, sending, stop_there, waits, wants};
 pub use time::{ago, clock, ended, lasts, moment, thinking, time, time_short, took, worked};
+pub use usage::{left, money, money_short, span, told, used};
 
 use crate::app::{Part, Tokens, Window, shown_path, unsure};
 use crate::board::Column;
+use crate::talk::{Verb, talk};
 use crate::worktrees::Left;
 use crate::graph::{Agent, Commit, Doing, Kind, Paused, Session, State, SubAgent, SubAgentState};
 
@@ -91,6 +94,26 @@ pub fn removing(left: &Left) -> String {
     });
     let kept = (files.is_none() && commits.is_none()).then(|| "All work in it is committed and on another branch. ".to_string());
     format!("{}This deletes its folder, with the files that git ignores. The session stays.", [files, commits, kept].into_iter().flatten().collect::<String>())
+}
+
+/// The button that leads to an earlier session of a chat, which still has something to say.
+pub fn earlier(session: &Session) -> String {
+    match session.queued {
+        _ if session.failed.is_some() => "Not delivered".into(),
+        0 => "Show".into(),
+        queued => format!("{} waiting", number(queued)),
+    }
+}
+
+/// What the person should know before a session goes. `team` says that others have it too.
+pub fn deleting(session: &Session, team: bool) -> String {
+    let from = if team { "It goes from AgentMind, here and for your team." } else { "It goes from AgentMind." };
+    let kept = match agent(session.agent) {
+        Some(name) if session.earlier.is_empty() => format!("{name} keeps its own copy."),
+        _ => "The providers keep their own copies.".into(),
+    };
+    let tree = if session.worktree.as_ref().is_some_and(|tree| tree.ours) { " Its worktree stays." } else { "" };
+    format!("{from} {kept}{tree}")
 }
 
 /// Who worked on it and where, as far as that is known and worth saying.
@@ -335,6 +358,11 @@ pub fn doing(doing: &Doing) -> String {
         Doing::Thinks(title) => title.clone(),
         Doing::Agents(n) => format!("Waiting for {}", count(*n, "agent")),
         Doing::Asks => "Needs you".into(),
+        Doing::Uses(kind, about) if let Some(talk) = talk(*kind, about) => match talk.verb {
+            Verb::Find => [said(talk.verb, &talk.says, true), &talk.says].join(" ").trim().into(),
+            Verb::Ask => "Asking another session".into(),
+            Verb::Tell => "Telling another session something".into(),
+        },
         Doing::Uses(kind, about) if let Some(words) = bare(*kind, about, true) => words.into(),
         Doing::Uses(kind, about) => {
             let between = if *kind == Kind::Asked && !about.is_empty() { ": " } else { " " };
@@ -364,6 +392,20 @@ pub fn step(kind: Kind, running: bool) -> &'static str {
         (Kind::Used, false) => "Used",
         (Kind::Committed, true) => "Committing",
         (Kind::Committed, false) => "Committed",
+    }
+}
+
+/// What an agent does with another session, before the title of that one or `words` it looks for.
+pub fn said(verb: Verb, words: &str, running: bool) -> &'static str {
+    match (verb, running) {
+        (Verb::Ask, true) => "Asking",
+        (Verb::Ask, false) => "Asked",
+        (Verb::Tell, true) => "Telling",
+        (Verb::Tell, false) => "Told",
+        (Verb::Find, true) if words.is_empty() => "Looking for a session",
+        (Verb::Find, false) if words.is_empty() => "Looked for a session",
+        (Verb::Find, true) => "Looking for a session:",
+        (Verb::Find, false) => "Looked for a session:",
     }
 }
 

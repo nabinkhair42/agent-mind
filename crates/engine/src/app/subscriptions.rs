@@ -1,0 +1,74 @@
+//! What is left of the subscriptions, on this computer and on the person's other ones.
+
+use super::{App, Reply, text};
+use crate::graph::Agent;
+use agentmind::live;
+use agentmind::usage::{self, Limit};
+use agentmind::usage_by_time::HERE;
+use rusqlite::{Connection, Result};
+
+/// How much of the subscription of an agent is used, as it said it last.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Allowance {
+    pub agent: Agent,
+    /// When that was, in seconds since 1970.
+    pub at: i64,
+    /// The shortest one first.
+    pub windows: Vec<Span>,
+}
+
+/// One window of a subscription.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Span {
+    /// How long it is. 0 for a limit of money.
+    pub minutes: i64,
+    /// In percent. None when it began anew since then.
+    pub used: Option<i64>,
+    /// When it begins anew, or did: in seconds since 1970, and the local time as `2026-01-31 14:05`.
+    pub until: Option<(i64, String)>,
+}
+
+impl App {
+    /// By the number of the computer, as in `usage`. A teammate's never comes here.
+    pub fn subscriptions(&self) -> Reply<Vec<(i64, Allowance)>> {
+        let store = self.graph()?.adder();
+        let computers = store.computers().map_err(text)?;
+        let mut left: Vec<_> = self.subscriptions_on(&store.conn, None)?.into_iter().map(|left| (HERE, left)).collect();
+        for near in self.team.near() {
+            if let Some((n, _)) = computers.iter().find(|(_, (id, _))| *id == near.peer.id) {
+                left.extend(self.subscriptions_on(&store.conn, Some(&near.peer.id))?.into_iter().map(|left| (*n, left)));
+            }
+        }
+        Ok(left)
+    }
+
+    /// `computer` is None for this one. Another one tells this only when the person there called this computer their own,
+    /// and here it counts only when the person says the same.
+    pub(super) fn subscriptions_on(&self, conn: &Connection, computer: Option<&str>) -> Reply<Vec<Allowance>> {
+        let limits = match computer {
+            None => usage::limits(conn).map_err(text)?,
+            Some(id) => {
+                let near = self.team.near().into_iter().find(|near| near.peer.id == id && near.mine && near.link.online());
+                near.map(|near| near.live.limits.into_iter().take(20).map(Limit::checked).collect()).unwrap_or_default()
+            }
+        };
+        read(conn, limits).map_err(text)
+    }
+}
+
+/// `limits` are by agent.
+fn read(conn: &Connection, limits: Vec<Limit>) -> Result<Vec<Allowance>> {
+    let now = live::now();
+    let mut clock = conn.prepare_cached("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')")?;
+    let mut all: Vec<Allowance> = Vec::new();
+    for limit in limits {
+        let Some(agent) = Agent::named(&limit.agent) else { continue };
+        let until = limit.until.map(|until| Ok::<_, rusqlite::Error>((until, clock.query_row([until], |r| r.get(0))?))).transpose()?;
+        let window = Span { minutes: limit.minutes, used: (!limit.is_over(now)).then_some(limit.used as i64), until };
+        match all.last_mut().filter(|left| left.agent == agent) {
+            Some(left) => left.windows.push(window),
+            None => all.push(Allowance { agent, at: limit.at, windows: vec![window] }),
+        }
+    }
+    Ok(all)
+}

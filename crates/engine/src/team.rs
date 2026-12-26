@@ -9,13 +9,13 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::store::{Store, held};
+use agentmind::store::{States, Store, held};
 use agentmind::team::Peer;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent, Outcome};
-use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, Near, Network, Opened, Reach, Team, Work, random_id};
+use agentmind_sync::{self as sync, Changed, Delivery, Fate, Handler, Link, Live, LiveSession, Near, Network, Opened, Reach, Team, Work, random_id};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,9 +73,13 @@ impl Others {
         let watching = runtime.spawn(self.clone().watch(team.clone(), news, changed.clone()));
         let sending = runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
+        let mut noted = None;
         let end = loop {
             if !wait(woken, PAUSE) {
                 break Ok(());
+            }
+            if let Err(e) = note_states(&held(&store), agents, &self.near(), &mut noted) {
+                eprintln!("agentmind: the states of the sessions were not noted: {e}");
             }
             if syncing.is_finished() || watching.is_finished() || sending.is_finished() || asking.is_finished() {
                 break Err("the connection to the team ended".into());
@@ -269,6 +273,30 @@ impl Drop for Theirs {
     }
 }
 
+/// Tells the commands of agents, which are programs of their own, what every session of the team does now. Once a minute also
+/// when nothing changed, because a note counts only while the engine runs.
+fn note_states(store: &Store, agents: &Agents, near: &[Near], noted: &mut Option<(States, Instant)>) -> Res<()> {
+    let state = |open: &LiveSession| match open.busy {
+        _ if open.needs_you.is_some() => "Needs you",
+        Some(true) => "Working",
+        Some(false) => "Ready",
+        None => "Open",
+    };
+    let mut now = States { silent: agents.silent().into_keys().map(String::from).collect(), ..States::default() };
+    now.open.extend(agents.live().iter().map(|(id, open)| (id.clone(), state(open).into())));
+    for (n, (computer, _)) in store.computers()? {
+        match near.iter().find(|near| near.peer.id == computer && near.link.online()) {
+            Some(near) => now.open.extend(near.live.sessions.iter().map(|open| (format!("session:@{n}/{}", open.session), state(open).into()))),
+            None => drop(now.silent.insert(format!("@{n}"))),
+        }
+    }
+    if noted.as_ref().is_none_or(|(before, at)| *before != now || at.elapsed() > Duration::from_secs(60)) {
+        store.note_states(&now)?;
+        *noted = Some((now, Instant::now()));
+    }
+    Ok(())
+}
+
 /// The sessions that were open on a computer, and why one of them took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
@@ -372,6 +400,8 @@ struct Offer {
     /// The project of each folder.
     projects: Vec<String>,
     agents: Vec<String>,
+    /// See `messaging::again`.
+    again: Vec<(Agent, bool, String)>,
 }
 
 /// A folder can be removed without a change in the graph. Until this is over, a task there fails with a message.
@@ -450,11 +480,17 @@ impl Handler for Here {
             let mut agents: Vec<_> = graph::sources(&store.conn).unwrap_or_default().into_values().map(|s| s.0.name().into()).collect();
             agents.sort();
             agents.dedup();
-            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents });
+            let again = messaging::again(&store).unwrap_or_default();
+            *offer = Some(Offer { at: Instant::now(), change, folders, projects, agents, again });
         }
-        let (folders, projects, agents) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone())).unwrap_or_default();
+        let (folders, projects, agents, again) = offer.as_ref().map(|o| (o.folders.clone(), o.projects.clone(), o.agents.clone(), o.again.clone())).unwrap_or_default();
         let goes_on = [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.agents.goes_on(*agent) == Ok(true)).map(|agent| agent.name().into());
-        Live { sessions, folders, projects, agents, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, version: crate::start::VERSION.into(), ..Default::default() }
+        let starts = self.agents.starts();
+        // One of OpenCode needs only the program with which tasks start.
+        let here = |agent: Agent, vscode: bool| if vscode { self.agents.vscode_runs() } else { agent == Agent::OpenCode && starts.contains(&agent) || self.agents.goes_on(agent) == Ok(true) };
+        let again = again.into_iter().filter(|(agent, vscode, _)| here(*agent, *vscode)).map(|(.., session)| session).collect();
+        let starts = starts.iter().filter(|agent| !matches!(agent, Agent::Claude | Agent::Codex)).map(|agent| agent.name().into()).collect();
+        Live { sessions, folders, projects, agents, again, starts, goes_on: goes_on.collect(), refuses: messaging::refuses(&store).unwrap_or_default(), chooses: true, switches: true, modes: true, takes_files: true, limits: agentmind::usage::limits(&store.conn).unwrap_or_default(), version: crate::start::VERSION.into(), ..Default::default() }
     }
 
     fn follow(&self, id: &str) -> Reply<watch::Receiver<agentmind::live::Live>> {

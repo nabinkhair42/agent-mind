@@ -30,18 +30,17 @@ impl Composer {
         self.session.as_ref().map(|session| self.shared.next_agents(session)).unwrap_or_default()
     }
 
-    pub(super) fn ask_others(&mut self, cx: &mut Context<Self>) {
-        let (backend, agents) = (self.shared.backend.clone(), self.others());
-        self.asking_others = cx.spawn(async move |this, cx| {
-            for agent in agents {
-                let backend = backend.clone();
-                let models = cx.background_spawn(async move { backend.models(HERE, agent) }).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.others.retain(|(other, _)| *other != agent);
-                    this.others.push((agent, models));
-                    cx.notify();
-                });
-            }
+    /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
+    pub(super) fn ask_other(&mut self, cx: &mut Context<Self>) {
+        let Some((agent, _)) = self.other() else { return };
+        let backend = self.shared.backend.clone();
+        self.asking_other = cx.spawn(async move |this, cx| {
+            let models = cx.background_spawn(async move { backend.models(HERE, agent) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.others.retain(|(other, _)| *other != agent);
+                this.others.push((agent, models));
+                cx.notify();
+            });
         });
     }
 
@@ -64,7 +63,8 @@ impl Composer {
         let (id, name) = (session.id.clone(), mention::mention(&hide(&mention::title(&session.title))));
         let task = task::go_on_with(&name, &text, None);
         named.retain(|(_, known, _)| *known != id);
-        named.push((name, id.clone(), None));
+        // First, because the chat is known by the first session that a message names.
+        named.insert(0, (name, id.clone(), None));
         self.starting = Some((id.clone(), agent));
         {
             let mut drafts = self.shared.drafts();
@@ -78,7 +78,7 @@ impl Composer {
             let (backend, old) = (shared.backend.clone(), id.clone());
             let started = cx
                 .background_spawn(async move {
-                    let task = whole(&task, &named, |id| if id == old { backend.hand_over(id) } else { backend.mention(id, true) })?;
+                    let task = whole(&task, &named, |id| if id == old { backend.hand_over(id, task.len()) } else { backend.mention(id, true) })?;
                     backend.start_task(HERE, agent, &folder, &task, &picked.choice())
                 })
                 .await;
@@ -124,13 +124,20 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let chosen = other.as_ref().map(|(agent, _)| *agent);
     let agents = std::iter::once(None).chain(others.iter().copied().map(Some)).map(|agent| {
         let (of, this) = (agent.or(session.agent), this.clone());
-        let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.take_other(agent.map(|agent| (agent, Picked::default())), cx));
-        Item { now: agent == chosen, ..Item::new(words::agent(of).unwrap_or("Its own agent"), icons::agent(of), take) }
+        let take = move |_: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                if agent != this.other().map(|(agent, _)| agent) {
+                    this.take_other(agent.map(|agent| (agent, Picked::default())), cx);
+                    this.ask_other(cx);
+                }
+            });
+        };
+        Item { now: agent == chosen, stays: true, ..Item::new(words::agent(of).unwrap_or("Its own agent"), icons::agent(of), take) }
     });
     let mut rows: Vec<Row> = if others.is_empty() { Vec::new() } else { agents.map(Row::Item).chain([Row::Rule]).collect() };
     let this = this.clone();
     let list = |list: Option<&Reply<Vec<Model>>>, of: Option<Agent>, picked: &Picked, pick: model_menu::Pick| match list {
-        None => vec![Row::Line("Looking for models".into())],
+        None => vec![Row::Soon("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(words::plainly(why).into())],
         Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{} decides which model it uses", words::speaker(of)).into())],
         Some(Ok(all)) => model_menu::models(all, picked, pick),

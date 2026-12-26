@@ -6,7 +6,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
-use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, claude_next, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, unsure};
+use agentmind_messaging::{ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, can_start, claude_next, deliver, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, task_modes, unsure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -314,7 +314,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         let (all, plugin) = (read("claude-start"), root.join("claude-mod"));
         let (before, after) = all.split_once(&format!("--plugin-dir|{}|--settings|", plugin.display())).unwrap();
         let (settings, after) = after.split_once('|').unwrap();
-        assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file());
+        assert!(settings.contains("agentmind@inline") && plugin.join("hooks/register.js").is_file() && plugin.join("skills/sessions/SKILL.md").is_file());
         format!("{before}{after}")
     };
     assert_eq!(start(&store, &homes, Agent::Claude, cwd, text, &none).unwrap(), "7c5dcf5d-full");
@@ -363,10 +363,10 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert!(!read("codex-start").ends_with("odd"), "nothing started");
 
     fs::write(root.join("silent"), "").unwrap();
-    assert!(models(Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
+    assert!(models(&homes, Agent::Codex).unwrap_err().to_string().contains("did not answer in time"));
     fs::remove_file(root.join("silent")).unwrap();
     fs::write(root.join("no-models"), "").unwrap();
-    assert!(models(Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
+    assert!(models(&homes, Agent::Claude).unwrap_err().to_string().contains("did not answer. Update it"));
     fs::remove_file(root.join("no-models")).unwrap();
     let model = |id: &str, name: &str, efforts: &[&str], effort: Option<&str>| Model {
         id: id.into(),
@@ -375,12 +375,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         effort: effort.map(String::from),
     };
     let claude = [model("opus", "Claude Opus 5.5", &["low", "max"], None), model("opusplan", "Opus Plan Mode", &[], None)];
-    assert_eq!(models(Agent::Claude).unwrap(), claude);
-    assert_eq!(models(Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
+    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude);
+    assert_eq!(models(&homes, Agent::Codex).unwrap(), [model("gpt-6-sol", "GPT 6 Sol", &["low"], Some("low"))]);
     assert!(!read("claude-models").starts_with(&here) && read("claude-models").contains("|--safe-mode|-p|"), "not in the project");
     fs::write(root.join("no-models"), "").unwrap();
-    assert_eq!(models(Agent::Claude).unwrap(), claude, "asking again starts no program");
-    assert!(models(Agent::OpenCode).unwrap().is_empty());
+    assert_eq!(models(&homes, Agent::Claude).unwrap(), claude, "asking again starts no program");
+    assert!(models(&homes, Agent::OpenCode).unwrap().is_empty());
 
     let id = "00000000-0000-7000-8000-000000000001";
     let row = r#"{"type":"session_meta","payload":{"cwd":"/w","source":"cli"}}"#;
@@ -424,6 +424,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     assert_eq!(read("codex-queue"), format!("queue|--thread|{id}|--message={text}|queue|--thread|{id}|--message={long}|"));
     assert_eq!(given(), [("sent".into(), None), taken]);
     assert_eq!(queued(&store, "7c5dcf5d-full").unwrap()[0].status, "waiting");
+
+    // Copilot has no program here, so its tasks start in VS Code once that ran.
+    assert!(!can_start(&homes, Agent::Copilot) && !can_start(&homes, Agent::OpenCode));
+    fs::create_dir_all(homes.vscode.join("agent-host")).unwrap();
+    assert!(can_start(&homes, Agent::Copilot) && task_modes(&homes, Agent::Copilot).unwrap().iter().any(|mode| mode.id == "autopilot"));
+    fs::remove_dir_all(homes.vscode.join("agent-host")).unwrap();
 
     // Codex's shared server tells what a session does, for as long as somebody wants to know. The other sessions are not in it.
     let socket = codex_home.join("app-server-control/app-server-control.sock");

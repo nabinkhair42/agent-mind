@@ -2,7 +2,7 @@
 
 use super::queue::{check, enqueue, may_choose, named};
 use super::delivery::with_pictures;
-use super::{Agent, Blocked, Homes, Res, agents, is_id, opencode, vscode};
+use super::{Agent, AgentState, Blocked, Homes, Res, acp, agents, is_id, opencode, vscode};
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
 use agentmind::store::Store;
@@ -62,24 +62,64 @@ fn start_for(homes: &Homes, agent: Agent, folder: &Path, sender: Option<&str>, t
     match agent {
         Agent::Claude => agents::start_claude(&homes.data, folder, None, sender, text, choice),
         Agent::Codex => agents::start_codex(folder, None, text, choice),
+        // A teammate's task would run with nobody beside it who can answer what the agent asks.
+        _ if sender.is_some() => Err("Only the person at that computer can start this agent.".into()),
         Agent::OpenCode => taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice)),
-        Agent::Copilot => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
-        Agent::Antigravity | Agent::Kiro | Agent::Cursor => Err("AgentMind cannot start a session of this agent.".into()),
+        Agent::Copilot if in_vscode(homes, agent) => taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice)),
+        Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor => acp::start(&homes.data, agent, folder, text, choice),
     }
 }
 
-/// The models that an agent here offers for a new task. Empty when it offers none. Can take ten seconds.
+/// Whether a new task can start with an agent on this computer. Can take ten seconds.
+pub fn can_start(homes: &Homes, agent: Agent) -> bool {
+    match agent {
+        Agent::Claude | Agent::Codex => agents::agent(agent, false) != AgentState::NotFound,
+        _ => agents::is_here(agent) || in_vscode(homes, agent),
+    }
+}
+
+/// Copilot starts with its own program, which needs no other window, and in VS Code only where that is missing. What a task
+/// can choose has to come from the same one. VS Code leaves this folder when its agents have run once.
+fn in_vscode(homes: &Homes, agent: Agent) -> bool {
+    agent == Agent::Copilot && !agents::is_here(agent) && homes.vscode.join("agent-host").is_dir()
+}
+
+/// The models that an agent here offers for a new task. Empty when it offers none. Can take ten seconds, and longer for one of
+/// ADR 0022.
 pub fn task_models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
     match agent {
         Agent::OpenCode => opencode::models_here(&homes.opencode),
-        Agent::Copilot => vscode::models_here(&homes.vscode),
-        _ => agents::models(agent),
+        _ if in_vscode(homes, agent) => vscode::models_here(&homes.vscode),
+        _ => agents::models(homes, agent),
     }
 }
 
 /// The modes that a new task can begin in. Can take ten seconds for an agent that is asked for them.
 pub fn task_modes(homes: &Homes, agent: Agent) -> Res<Vec<Mode>> {
-    if agent == Agent::OpenCode { opencode::modes_here(&homes.opencode) } else { Ok(modes::offered(agent)) }
+    match agent {
+        Agent::OpenCode => opencode::modes_here(&homes.opencode),
+        _ if in_vscode(homes, agent) => Ok(modes::offered(agent)),
+        _ => Ok(start_modes(agent)),
+    }
+}
+
+/// Those that are known without asking. Of Copilot they are the ones that both of its ways have.
+pub fn start_modes(agent: Agent) -> Vec<Mode> {
+    if acp::speaks(agent) { acp::modes(agent) } else { modes::offered(agent) }
+}
+
+/// The finished sessions of the agents other than Claude Code and Codex that can go on with a follow-up, the newest first, with
+/// their agent and whether VS Code has to run for it.
+// shortcut: only 200, for the same reason as in `refuses`. An older one goes on from this computer.
+pub fn again(store: &Store) -> Res<Vec<(Agent, bool, String)>> {
+    let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
+    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+    let goes = |(session, path): (String, String)| match Agent::of_source(&path) {
+        Agent::Claude | Agent::Codex => None,
+        agent if agent == Agent::OpenCode || acp::takes(&path) => Some((agent, false, session)),
+        agent => (agent == Agent::Copilot).then_some((agent, true, session)),
+    };
+    Ok(all.into_iter().filter_map(goes).take(200).collect())
 }
 
 /// Like `start`, for another computer in the team. The agent is told who sent the task.

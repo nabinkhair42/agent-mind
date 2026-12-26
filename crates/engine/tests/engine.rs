@@ -146,7 +146,8 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     }
     // The stand-in shell keeps a missing program from leading to a real agent.
     let shell = format!("#!/bin/sh\nprintf '\\n%s' '{}:/usr/bin:/bin'\n", bin.display());
-    for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("shell", &shell)] {
+    let opencode = "#!/bin/sh\n[ \"$1\" = --version ] && echo 2.6.4\n";
+    for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("opencode", opencode), ("shell", &shell)] {
         fs::write(bin.join(name), script).unwrap();
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -250,8 +251,9 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     let usage = app.detail(&asks).unwrap().usage.unwrap();
     assert_eq!((usage.total.total(), usage.window.unwrap().used, app.detail(&open).unwrap().usage), (90, 90, None));
     let (used, computers) = app.usage(Past::Days(100_000)).unwrap();
-    assert_eq!((used.sums(None, None).agents, computers), (vec![("claude".into(), usage.total, 1)], vec![(0, THIS_COMPUTER.into())]));
-    assert_eq!(app.usage(Past::Hours(24)).unwrap().0.sums(None, None).total.total(), 0, "that was not today");
+    let shares: Vec<_> = used.sums(None, None).agents.into_iter().map(|(agent, spent, sessions)| (agent, spent.tokens, sessions)).collect();
+    assert_eq!((shares, computers), (vec![("claude".into(), usage.total, 1)], vec![(0, THIS_COMPUTER.into())]));
+    assert_eq!(app.usage(Past::Hours(24)).unwrap().0.sums(None, None).total.tokens.total(), 0, "that was not today");
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 
     // It is committed and pushed, so the default branch has all of it.
@@ -521,7 +523,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     assert!(mention.contains(&format!("\n> session: session:{}\n", there.split_once('/').unwrap().1)) && mention.contains("\n> project: "), "{mention}");
     assert!(app.mention(&asks, false).unwrap().contains(&format!("\n> session: {asks}\n")));
     assert!(app.mention("session:gone", true).is_err());
-    let all = app.hand_over(&asks).unwrap();
+    let all = app.hand_over(&asks, 0).unwrap();
     for part in [&format!("\n> session: {asks}\n"), &format!("\n> folder: {}\n", shop.display()), "\n> branch: ", "\n> files edited, latest first: cart.rs\n", "\n> user: Add coupons with password="] {
         assert!(all.contains(part) && !all.contains("zebrafish1"), "{part} in {all}");
     }
@@ -615,6 +617,16 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     until(40, &|find| find(&theirs).is_some_and(|s| is_open(&s) && !s.goes_on));
     let mine = format!("@1/{OPEN}");
     wait_for(&other, &their_changes, 40, &|find| find(&mine).is_some_and(|s| is_open(&s) && s.latest.line == "Go on alone"));
+    // One of the other agents goes on only from the person's own device, and so does a new task with it.
+    let ana = other.computers()[1].id.clone();
+    let goes_on = |goes: bool| wait_for(&other, &their_changes, 40, &|find| find("@1/ses_made_up").is_some_and(|s| s.state == State::Finished && s.goes_on == goes));
+    goes_on(false);
+    assert!(other.can_start(&ana, Agent::Codex) && !other.can_start(&ana, Agent::OpenCode));
+    other.set_mine(&ana, true).unwrap();
+    goes_on(true);
+    assert!(other.can_start(&ana, Agent::OpenCode) && !other.can_start(&ana, Agent::Cursor));
+    other.set_mine(&ana, false).unwrap();
+    goes_on(false);
     // The agents of a teammate's session, while it is open and after it is closed.
     let shared = format!("@1/{ASKS}");
     wait_for(&other, &their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));

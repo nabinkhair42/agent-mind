@@ -5,7 +5,7 @@ use super::read::Shown;
 use super::words::Changed;
 use super::{Changes, FindFile, FoldAll, ShowCommits, SideBySide, Wrap, words};
 use crate::theme;
-use crate::ui::popup::Opens;
+use crate::ui::popup::{Opens, floating};
 use crate::ui::{panel, parts, secret};
 use agentmind_desktop::app;
 use agentmind_desktop::app::{Compare, shown_path};
@@ -89,17 +89,16 @@ impl Changes {
         let list = self.finder.as_ref().map(|(list, _)| list.clone());
         let finder = Popover::new("find-file")
             .anchor(Anchor::TopRight)
-            // As the search over all sessions looks.
-            .p(theme::TIGHT)
-            .rounded(theme::SURFACE_RADIUS)
-            .border_color(cx.theme().sidebar_accent)
+            .offset(theme::TIGHT)
+            .appearance(false)
             .open(list.is_some())
             .on_open_change(move |open, window, cx| view.update(cx, |this, cx| this.find(*open, window, cx)))
             // The popover takes the focus when it opens, and it belongs to the field in it.
             .when_some(self.finder.as_ref(), |popover, (list, _)| popover.track_focus(&list.focus_handle(cx)))
             .trigger(button("files", Lucide::ListTree, "Go to a file", &FindFile))
-            .content(move |_, _, _| {
-                div().w(theme::MENU_WIDTH).map(leave_files).children(list.as_ref().map(|list| List::new(list).max_h(theme::FINDER_HEIGHT).search_placeholder("Go to a file")))
+            .content(move |_, _, cx| {
+                let list = list.as_ref().map(|list| List::new(list).max_h(theme::FINDER_HEIGHT).p(theme::TIGHT).search_placeholder("Go to a file"));
+                floating(div().map(leave_files).children(list), cx).w(theme::MENU_WIDTH)
             });
         let list_button = wide.then(|| {
             let name = if self.file_list { "Hide the list of files" } else { "Show the list of files" };

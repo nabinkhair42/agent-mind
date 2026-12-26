@@ -44,6 +44,8 @@ pub struct Agents {
     said: Mutex<HashMap<&'static str, Said>>,
     /// By the agent's name, what `messaging::goes_on` said last.
     goes_on: Mutex<HashMap<&'static str, Result<bool, messaging::Blocked>>>,
+    /// By the agent's name, whether a new task can start with it here.
+    starts: Mutex<HashMap<&'static str, bool>>,
     /// VS Code ran when its sessions were last asked for.
     vscode: AtomicBool,
     /// Every transcript was read once since the start.
@@ -115,6 +117,8 @@ impl Agents {
         while threads.iter().any(|t| !t.is_finished()) && begun.elapsed() < LONGEST_STOP {
             sleep(Duration::from_millis(10));
         }
+        // After the last follow-up went, which can start one.
+        messaging::end_ours();
         threads.iter().all(JoinHandle::is_finished)
     }
 
@@ -230,6 +234,17 @@ impl Agents {
     /// nobody has asked it.
     pub fn goes_on(&self, agent: Agent) -> Result<bool, messaging::Blocked> {
         held(&self.goes_on).get(agent.name()).copied().unwrap_or(Ok(false))
+    }
+
+    /// The agents that a new task can start with here, as far as they were asked.
+    pub fn starts(&self) -> Vec<Agent> {
+        let known = held(&self.starts);
+        messaging::ASKED.into_iter().filter(|agent| known.get(agent.name()) == Some(&true)).collect()
+    }
+
+    /// Says whether that is new.
+    pub fn note_start(&self, agent: Agent, starts: bool) -> bool {
+        held(&self.starts).insert(agent.name(), starts) != Some(starts)
     }
 
     /// Follow-ups still to be delivered, and those that failed and were not sent again since.
@@ -553,7 +568,7 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
         let asked = Instant::now();
         let answer = safely(|| messaging::live_sessions(&store, &folders.homes(), agent));
         if agent == Agent::Copilot {
-            let runs = answer.as_ref().map_or(true, |open| !open.is_empty()) || messaging::vscode_runs(&folders.homes());
+            let runs = messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
                 changed();
             }
@@ -568,6 +583,10 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
         // Afterwards, because an agent that does not answer takes ten seconds.
         let now = messaging::goes_on(agent);
         if held(&agents.goes_on).insert(agent.name(), now) != Some(now) {
+            changed();
+        }
+        // These two answer slowly each time, and no other computer asks for them.
+        if !matches!(agent, Agent::Claude | Agent::Codex) && agents.note_start(agent, messaging::can_start(&folders.homes(), agent)) {
             changed();
         }
         if !wait(woken, rest.clamp(PAUSE, 10 * PAUSE)) {

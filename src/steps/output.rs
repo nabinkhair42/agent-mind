@@ -1,6 +1,7 @@
 //! What came back from one step, looked up in the agent's transcript, and how much of it is shown.
 
 use super::{Kind, Res, codex_item, copilot_end, file, returns, texts, tool, transcript};
+use crate::cursor;
 use crate::ingest::{Agent, open};
 use crate::opencode;
 use crate::secrets::clean;
@@ -105,6 +106,13 @@ impl Record {
                         Some("tool.execution_start") if d["toolCallId"] == id => asked = Some(tool(d["toolName"].as_str().unwrap_or_default(), &d["arguments"])),
                         Some("tool.execution_complete") if d["toolCallId"] == id => (back, over) = (Some(copilot_end(d).1.into()), true),
                         _ => {}
+                    }
+                }
+                Agent::Cursor => {
+                    if let Some((_, name, input)) = cursor::tools(&row).find(|(tool, ..)| *tool == id) {
+                        asked = Some(tool(name, input));
+                    } else if let Some((_, output)) = cursor::ended(&row).filter(|_| row["id"] == id) {
+                        (back, over) = (Some(output.into()), true);
                     }
                 }
                 _ => return Ok(None),

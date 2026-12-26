@@ -158,10 +158,15 @@ impl Found {
                     self.begin(&Value::Null, at, Some(name), input);
                 }
             }
-            // Its rows never say what came back.
+            // Only the rows that AgentMind wrote for it have ids, and say what came back.
             Agent::Cursor => {
-                for (_, name, input) in cursor::tools(row) {
-                    self.begin(&Value::Null, at, Some(name), input);
+                for (id, name, input) in cursor::tools(row) {
+                    self.begin(&Value::from(Some(id).filter(|id| !id.is_empty())), at, Some(name), input);
+                }
+                if let Some((failed, output)) = cursor::ended(row)
+                    && let Some((range, _)) = row["id"].as_str().and_then(|id| self.known.get(id)).cloned()
+                {
+                    self.finish(range, failed, output.into(), None);
                 }
             }
             Agent::OpenCode if row["type"] == "tool" => {

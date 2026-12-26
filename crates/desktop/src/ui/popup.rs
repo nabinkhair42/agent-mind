@@ -2,7 +2,7 @@
 //! row. The kit's own menu cannot look like that. It can also neither choose nor mark a row that opens another menu, and
 //! closes that menu when the pointer crosses the next row on its way to it.
 
-use super::panel;
+use super::{icons, panel};
 use crate::theme;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
@@ -37,6 +37,8 @@ pub enum Row {
     Item(Item),
     /// Words that cannot be chosen.
     Line(SharedString),
+    /// Such words while something is looked for.
+    Soon(SharedString),
     Rule,
 }
 
@@ -56,6 +58,8 @@ pub struct Item {
     pub off: bool,
     /// It takes something away for good, so it is red.
     pub loses: bool,
+    /// The menu goes on after it, because it changes the rows below.
+    pub stays: bool,
     pub take: Option<Take>,
     /// The menu beside it.
     pub beside: Vec<Row>,
@@ -100,6 +104,8 @@ pub struct Menu {
     /// Where each of them stands, and how far it is scrolled.
     panels: Vec<Bounds<Pixels>>,
     scrolls: Vec<ScrollHandle>,
+    /// The least height of the first one. While something is looked for it does not shrink, so no row moves away from the pointer.
+    high: Pixels,
     focus: FocusHandle,
     /// The last places of the pointer.
     trail: VecDeque<Point<Pixels>>,
@@ -120,7 +126,7 @@ impl Menu {
                 let all = rows(&owner, cx);
                 this.set(all, cx);
             });
-            Self { name, rows: all, wide, lit: vec![first], panels: Vec::new(), scrolls: Vec::new(), focus: cx.focus_handle(), trail: VecDeque::new(), later: Task::ready(()), _watch: watch }
+            Self { name, rows: all, wide, lit: vec![first], panels: Vec::new(), scrolls: Vec::new(), high: px(0.), focus: cx.focus_handle(), trail: VecDeque::new(), later: Task::ready(()), _watch: watch }
         });
         menu.read(cx).focus.clone().focus(window, cx);
         menu
@@ -139,6 +145,8 @@ impl Menu {
     fn set(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
         let names = |menu: &Self| (0..menu.lit.len()).map(|level| menu.item(level).map(|item| (item.name.clone(), item.off))).collect::<Vec<_>>();
         let before = names(self);
+        let soon = rows.iter().any(|row| matches!(row, Row::Soon(_)));
+        self.high = if soon { self.scrolls.first().map_or(self.high, |list| self.high.max(list.bounds().size.height)) } else { px(0.) };
         self.rows = rows;
         if names(self) != before {
             self.lit = vec![None];
@@ -225,6 +233,7 @@ impl Menu {
     fn take(&mut self, item: Option<Item>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = item.filter(|item| !item.off) else { return };
         match item.take {
+            Some(take) if item.stays => window.defer(cx, move |window, cx| take(window, cx)),
             Some(take) => {
                 // Closing gives the keyboard back first, so what this opens can have it. And whoever is told reads this menu.
                 cx.emit(DismissEvent);
@@ -263,6 +272,10 @@ impl Menu {
         let item = match row {
             Row::Item(item) => item,
             Row::Rule => return div().h(px(1.)).my(theme::TIGHT).flex_none().bg(theme.border).into_any_element(),
+            Row::Soon(words) => {
+                let words = div().text_size(theme::SMALL).text_color(quiet).child(words.clone());
+                return h_flex().id("soon").px(theme::CLOSE).py(theme::ROW_SIDE).gap(theme::CLOSE).role(Role::Status).child(icons::runs(cx)).child(words).into_any_element();
+            }
             Row::Line(words) => {
                 return div().max_w(theme::MENU).px(theme::CLOSE).py(theme::ROW_SIDE).whitespace_normal().text_size(theme::SMALL).text_color(quiet).child(words.clone()).into_any_element();
             }
@@ -348,7 +361,7 @@ impl Menu {
         let drawn: Vec<AnyElement> = rows.iter().enumerate().map(|(ix, row)| self.row(level, ix, row, chevrons, known, window, cx)).collect();
         let [least, most] = if level == 0 { self.wide } else { [theme::STRENGTHS_MENU, theme::MENU] };
         let this = cx.entity();
-        let list = v_flex().id(("choices", level)).p(theme::TIGHT).max_h(high).overflow_y_scroll().track_scroll(&scroll).child(lamp).children(drawn);
+        let list = v_flex().id(("choices", level)).p(theme::TIGHT).max_h(high).when(level == 0, |d| d.min_h(self.high)).overflow_y_scroll().track_scroll(&scroll).child(lamp).children(drawn);
         floating(div().relative().child(list).vertical_scrollbar(&scroll), cx)
             .text_size(theme::BODY)
             .min_w(least)
@@ -630,5 +643,37 @@ mod tests {
         show(cx);
         cx.simulate_keystrokes("escape");
         assert_eq!(lit(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_stays_open_after_the_agent_and_goes_on_with_its_models(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let rows = |owner: &Entity<Vec<&'static str>>, cx: &mut App| {
+            let (chosen, item) = (owner.read(cx).clone(), |name: &'static str| {
+                let owner = owner.clone();
+                Item::new(name, IconName::Check, move |_, cx| owner.update(cx, |all, cx| {
+                    all.push(name);
+                    cx.notify();
+                }))
+            });
+            let agents = ["Claude Code", "Codex"].map(|name| Row::Item(Item { stays: true, now: chosen.last() == Some(&name), ..item(name) }));
+            let below = if chosen.is_empty() { Row::Soon("Looking for models".into()) } else { Row::Item(item("GPT")) };
+            agents.into_iter().chain([Row::Rule, below]).collect()
+        };
+        let (at, cx) = cx.add_window_view(|_, _| At::default());
+        let owner = cx.update(|window, cx| {
+            let owner = cx.new(|_| Vec::new());
+            At::show(&at, point(px(20.), px(20.)), "Agent", &owner, rows, window, cx);
+            owner
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down enter");
+        assert_eq!(at.read_with(cx, |at, cx| at.0.as_ref().map(|open| open.menu.read(cx).lit.clone())), Some(vec![Some(1)]), "open, and where it was");
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(owner.read_with(cx, |all, _| all.clone()), ["Codex", "GPT"]);
+        assert!(at.read_with(cx, |at, _| at.0.is_none()), "the model closes it");
     }
 }

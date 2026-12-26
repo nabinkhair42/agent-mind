@@ -83,6 +83,39 @@ impl Kept {
         }
     }
 
+    /// What was kept for an earlier session of a chat goes over to the one that stands for it now. Says whether there was any.
+    pub fn follow(&mut self, sessions: &[Arc<Session>]) -> bool {
+        let mut some = false;
+        for session in sessions {
+            for old in &session.earlier {
+                let (new, pinned) = (&session.id, self.pinned.contains(&session.id));
+                if let Some(at) = self.pinned.iter().position(|id| id == old) {
+                    if pinned { drop(self.pinned.remove(at)) } else { self.pinned[at].clone_from(new) }
+                    some = true;
+                }
+                if let Some(name) = self.names.remove(old) {
+                    self.names.entry(new.clone()).or_insert(name);
+                    some = true;
+                }
+                if self.unread.remove(old) {
+                    self.unread.insert(new.clone());
+                    some = true;
+                }
+                // Work goes on, so the chat is out of the archive.
+                some |= self.archived.remove(old).is_some();
+            }
+        }
+        some
+    }
+
+    /// Nothing is kept of what the person deleted.
+    pub fn forget(&mut self, ids: &[String]) {
+        self.pinned.retain(|id| !ids.contains(id));
+        self.names.retain(|id, _| !ids.contains(id));
+        self.archived.retain(|id, _| !ids.contains(id));
+        self.unread.retain(|id| !ids.contains(id));
+    }
+
     /// Pins a session or a project, or takes the pin away.
     pub fn pin(&mut self, id: &str) {
         if self.pinned.iter().any(|pinned| pinned == id) {
@@ -207,6 +240,8 @@ pub(crate) mod tests {
             joinable: false,
             paused: None,
             rights: None,
+            earlier: Vec::new(),
+            speaks: None,
         }
     }
 
@@ -310,5 +345,18 @@ pub(crate) mod tests {
         assert_eq!(read::<Kept>(&path), Kept::default());
         assert!(!path.exists() && folder.join("sessions.damaged").exists());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_was_kept_stays_with_the_chat() {
+        let mut kept = Kept { pinned: ["x", "a", "y"].map(String::from).into(), ..Kept::default() };
+        kept.names.insert("a".into(), "Coupons".into());
+        kept.unread.insert("a".into());
+        kept.archived.insert("a".into(), 5);
+        let chat = [Arc::new(Session { earlier: vec!["b".into(), "a".into()], ..session("c", 9, State::Ready) })];
+        assert!(kept.follow(&chat) && !kept.follow(&chat));
+        assert_eq!((kept.pinned.join(" "), kept.names["c"].as_str(), kept.unread.contains("c"), kept.archived.len()), ("x c y".into(), "Coupons", true, 0));
+        kept.forget(&["c".into(), "b".into()]);
+        assert_eq!(kept, Kept { pinned: ["x", "y"].map(String::from).into(), ..Kept::default() });
     }
 }

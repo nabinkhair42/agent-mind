@@ -39,6 +39,15 @@ impl AgentMenu {
         self.agent
     }
 
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.opener.read(cx).is_open()
+    }
+
+    /// Those that can start there, and the one that is chosen.
+    fn agents(&self) -> Vec<Agent> {
+        STARTS.into_iter().filter(|agent| *agent == self.agent || self.shared.backend.can_start(&self.computer, *agent)).collect()
+    }
+
     /// Reads the models again, also when it is the same computer: a program can have been updated.
     pub fn aim(&mut self, computer: String, cx: &mut Context<Self>) {
         self.computer = computer;
@@ -152,17 +161,18 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
 }
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
-    let (agent, picked, list) = (this.read(cx).agent, this.read(cx).picked(), this.read(cx).list().cloned());
+    let menu = this.read(cx);
+    let (agent, picked, list) = (menu.agent, menu.picked(), menu.list().cloned());
     let speaker = words::speaker(Some(agent));
-    let agents = STARTS.into_iter().map(|each| {
+    let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
-        Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), ..Item::default() })
+        Row::Item(Item { name: words::agent(Some(each)).unwrap_or_default().into(), icon: Some(Box::new(icons::agent(Some(each)))), now: each == agent, take: Some(Rc::new(take)), stays: true, ..Item::default() })
     });
     let view = this.clone();
     let pick: Pick = Rc::new(move |picked, cx| view.update(cx, |this, cx| this.pick(picked, cx)));
     let below = match list {
-        None => vec![Row::Line("Looking for models".into())],
+        None => vec![Row::Soon("Looking for models".into())],
         Some(Err(why)) => vec![Row::Line(format!("The models cannot be listed. {why}").into())],
         Some(Ok(all)) if all.is_empty() => vec![Row::Line(format!("{speaker} decides which model it uses").into())],
         Some(Ok(all)) => {

@@ -39,6 +39,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         }
         "task" | "agent" | "subagent" | "spawnagent" => (Kind::Asked, field(&["description", "task", "message", "prompt"])),
         "skill" => (Kind::Used, Some(field(&["skill", "name"])).filter(|skill| !skill.is_empty()).map(|skill| format!("the skill {skill}")).unwrap_or_default()),
+        // Our own, by whatever name an agent knows our server. It reads like the command that does the same.
+        name if name.contains("agentmind") && name.ends_with("findsession") => (Kind::Used, format!("agentmind sessions \"{}\"", field(&["words"]).replace('"', "'"))),
         _ => (Kind::Used, String::new()),
     };
     // It reads a page and not a file, which only its input says.
@@ -65,7 +67,8 @@ pub(crate) fn codex_item(item: &Value) -> Option<(Kind, String, &str)> {
         Some("WebSearch") => (Kind::Searched, item["query"].as_str().unwrap_or_default().into(), ""),
         Some("McpToolCall") => {
             let name = [&item["server"], &item["tool"]].map(|name| name.as_str().unwrap_or_default()).join(" ");
-            (Kind::Used, name, item["error"]["message"].as_str().unwrap_or_default())
+            let (kind, text) = tool(&name, &item["arguments"]);
+            (kind, text, item["error"]["message"].as_str().unwrap_or_default())
         }
         Some("CollabAgentToolCall") if item["tool"] == "spawn_agent" => (Kind::Asked, tool("spawn_agent", item).1, ""),
         Some("FileChange") => {

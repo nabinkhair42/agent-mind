@@ -135,7 +135,13 @@ impl NewTask {
             }),
             cx.subscribe_in(&place, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
-            cx.subscribe_in(&agent, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
+            cx.subscribe_in(&agent, window, |this, menu, _: &Chosen, window, cx| {
+                this.keep(cx);
+                // It goes on with the models.
+                if !menu.read(cx).is_open(cx) {
+                    this.later(window, cx);
+                }
+            }),
             cx.observe(&agent, |_, _, cx| cx.notify()),
         ];
         let reading = Task::ready(());
@@ -201,6 +207,11 @@ impl NewTask {
 
     /// A menu was used: the choice is kept for the next task, and the cursor goes back to the text.
     fn chose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx);
+        self.later(window, cx);
+    }
+
+    fn keep(&mut self, cx: &mut Context<Self>) {
         self.told = None;
         let mut last = self.shared.last.borrow_mut();
         if let Some(computer) = self.computer.read(cx).chosen(cx) {
@@ -213,9 +224,12 @@ impl NewTask {
         drop(last);
         self.read_branches(cx);
         cx.background_spawn(async move { keep.save() }).detach();
-        // Later, because the menu takes the cursor first when it closes.
-        cx.defer_in(window, |this, window, cx| this.focus(window, cx));
         cx.notify();
+    }
+
+    /// Gives the cursor back later, because the menu takes it first when it closes.
+    fn later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| this.focus(window, cx));
     }
 
     /// Looks again at which computers and projects there are.
@@ -423,7 +437,7 @@ impl NewTask {
         shared.save_drafts(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (backend, task) = (shared.backend.clone(), text.clone());
-            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id) } else { backend.mention(id, here) })?) }).await;
+            let started = cx.background_spawn(async move { begin(&backend, &whole(&task, &named, |id| if handed.as_deref() == Some(id) { backend.hand_over(id, task.len()) } else { backend.mention(id, here) })?) }).await;
             let runs = started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true);
             if runs {
                 shared.drafts().handed = None;

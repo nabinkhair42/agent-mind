@@ -7,7 +7,7 @@ use agentmind::live::Live as Picture;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::usage::Breakdown;
+use agentmind::usage::{Breakdown, Limit};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,13 @@ pub struct Live {
     /// Finished sessions of these agents that only the person there can go on with.
     #[serde(default)]
     pub refuses: Vec<String>,
+    /// Finished sessions of the other agents that a computer of the same person can go on with.
+    #[serde(default)]
+    pub again: Vec<String>,
+    /// The agents with which a computer of the same person can start a task there, beside Claude Code and Codex. An older
+    /// AgentMind starts only these two.
+    #[serde(default)]
+    pub starts: Vec<String>,
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.
     #[serde(default)]
     pub chooses: bool,
@@ -61,6 +68,9 @@ pub struct Live {
     /// Its sessions answer questions. An older AgentMind would only hang up.
     #[serde(default)]
     pub answers: bool,
+    /// How much of its subscriptions is used. Only the person's own computers hear it.
+    #[serde(default)]
+    pub limits: Vec<Limit>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,

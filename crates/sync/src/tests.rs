@@ -11,6 +11,7 @@ use agentmind::models::{Choice, Model};
 use agentmind::modes::{Modes, known, offered};
 use agentmind::store::{put_edge, put_node};
 use agentmind::team::{Batch, Row};
+use agentmind::usage::Limit;
 use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
@@ -54,7 +55,7 @@ impl Handler for App {
     }
     fn live(&self) -> Live {
         let session = LiveSession { session: "s".into(), busy: Some(true), can_send: true, ..LiveSession::default() };
-        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, modes: true, tells_steps: true, tells_context: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], version: "0.1.0".into() }
+        Live { sessions: vec![session], folders: vec!["/work/shop".into()], projects: vec!["acme/shop".into()], agents: vec!["claude".into()], lists_and_moves: true, answers: true, chooses: true, switches: true, modes: true, tells_steps: true, tells_context: true, takes_files: true, goes_on: vec!["codex".into()], refuses: vec!["old".into()], again: vec!["done".into()], starts: vec!["kiro".into()], limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }], version: "0.1.0".into() }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {
         Ok(vec![format!("{folder}/a.rs")])
@@ -956,7 +957,7 @@ async fn requests_reach_one_computer_once() {
     }
     assert_eq!(*app.0.lock().unwrap(), ["cat to s: slow"]);
 
-    assert_eq!(cat.live(&id).await.unwrap(), Live { modes: false, ..app.live() }, "a teammate chooses no mode");
+    assert_eq!(cat.live(&id).await.unwrap(), Live { modes: false, limits: Vec::new(), ..app.live() }, "a teammate chooses no mode, and hears nothing about the subscription");
     for _ in 0..2 {
         let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
         assert_eq!(started.unwrap(), "new");
@@ -1373,6 +1374,7 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
 
     cat.permit(&ana.id(), "s", "p1", true).await.unwrap();
+    assert_eq!((cat.live(&ana.id()).await.unwrap().limits.len(), dan.live(&ana.id()).await.unwrap().limits.len()), (1, 0));
 
     // A teammate is told of none, and nothing leaves with one. Nor may one allow what an agent asks.
     assert!(dan.permit(&ana.id(), "s", "p1", true).await.is_err());

@@ -28,3 +28,7 @@ harness = false
 [[test]]
 name = "cut"
 harness = false
+
+[[test]]
+name = "acp"
+harness = false
