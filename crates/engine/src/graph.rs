@@ -1,5 +1,6 @@
 //! What the window shows, read from the graph.
 
+mod chats;
 mod messages;
 mod search;
 mod sessions;
@@ -13,16 +14,25 @@ pub use agentmind::turns::Rights;
 pub use agentmind::worktree::Worktree;
 pub use agentmind_messaging::Agent;
 pub(crate) use messages::PAGE;
+pub(crate) use messages::chain;
 pub use messages::{before, Ended, Message, Page, Place, Question, Thought, messages, node_id, owner, questions, today};
 use rusqlite::{InterruptHandle, Result};
 pub use search::{Found, Hit};
-pub use sessions::{Folder, Latest, LiveMap, Paused, Session, State, folder, folders, projects, refusal, sources};
+pub use sessions::{Folder, Latest, LiveMap, Paused, Session, Speaks, State, folder, folders, projects, refusal, sources};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 pub use sub_agents::{SubAgent, SubAgentState, agents_working, sub_agents};
 pub(crate) use sub_agents::{SILENT, agent_state};
 pub use work::{Commit, changed, commits, files};
+
+/// What was read of a session, and the time of its last activity then.
+struct Known {
+    at: String,
+    latest: Latest,
+    /// The session that its first message goes on with, and since when. That one may not be read yet.
+    before: Option<(String, String)>,
+}
 
 /// Four connections, so that neither a slow search, nor a list that looks at the folders of all sessions, nor the sums of 90
 /// days hold up opening a session.
@@ -33,8 +43,10 @@ pub struct Graph {
     adder: Mutex<Store>,
     stop_search: InterruptHandle,
     latest_search: Mutex<u64>,
-    /// What was read of each session, with the time of its last activity then, because reading it means sorting it.
-    latest: Mutex<HashMap<String, (String, Latest)>>,
+    /// Kept, because reading it means sorting the session.
+    latest: Mutex<HashMap<String, Known>>,
+    /// The earlier sessions of every chat, and the one that stands for it, see `chats`.
+    chats: Mutex<HashMap<String, String>>,
 }
 
 impl Graph {
@@ -48,6 +60,7 @@ impl Graph {
             adder: Mutex::new(adder),
             latest_search: Mutex::default(),
             latest: Mutex::default(),
+            chats: Mutex::default(),
         })
     }
 

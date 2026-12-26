@@ -4,6 +4,7 @@ use super::*;
 use agentmind::store::{put_edge, put_node};
 use agentmind_sync::LiveSession;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 fn graph(name: &str) -> Graph {
     let path = std::env::temp_dir().join(format!("agentmind-graph-{name}-{}.db", std::process::id()));
@@ -72,6 +73,44 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     }
     assert_eq!(count, 150);
     assert!(!read("session:@7/x", Place::Latest).older, "another computer's session is another one");
+    // Downwards from a place in the first one, as after a search.
+    let (mut page, mut all) = (read("session:c", Place::Around(key)), Vec::new());
+    loop {
+        all.extend(page.messages.iter().map(|message| (message.key, message.goes_on)));
+        if !page.newer {
+            break;
+        }
+        page = read("session:c", Place::After(all[all.len() - 1].0));
+    }
+    assert_eq!((all.len(), all.iter().filter(|(_, goes_on)| *goes_on).count()), (153, 2));
+    assert_eq!(questions(&store.conn, "session:c", None).unwrap().iter().rev().take(2).map(|q| q.ask.as_str()).collect::<Vec<_>>(), ["Go", "Go"]);
+    drop(store);
+
+    // One chat in every list, with the name of the first session.
+    let chats = || {
+        let mut sessions = graph.sessions(&LiveMap::new()).unwrap();
+        sessions.iter_mut().filter(|s| s.id == "session:b").for_each(|s| s.queued = 1);
+        graph.chats(&graph.store().conn, sessions).unwrap()
+    };
+    let shown = || chats().into_iter().map(|s| (s.id, s.title, s.earlier)).collect::<Vec<_>>();
+    let one = ("session:c".to_string(), "Title a".to_string(), vec!["session:b".to_string(), "session:a".into()]);
+    assert_eq!(shown(), [one]);
+    let chat = Arc::new(chats().remove(0));
+    assert_eq!((chat.queued, chat.itself().queued, chat.speaks.as_ref().map(|s| s.earlier.id.as_str())), (1, 0, Some("session:b")), "an earlier one has a follow-up that waits");
+    let found = graph.search("coupons", &HashSet::new()).unwrap();
+    assert_eq!(found.iter().map(|f| f.session.as_str()).collect::<Vec<_>>(), ["session:c"]);
+    // The answer to what was asked before still belongs to the chat, and a new question does not.
+    for (n, who, left) in [(1, "assistant", 1), (2, "user", 2)] {
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        let (id, at) = (format!("message:b:late{n}"), format!("2026-04-0{n}T00:00"));
+        put_node(&tx, &id, "message", who, "Late", &at).unwrap();
+        put_edge(&tx, &id, "said_in", "session:b", &at).unwrap();
+        put_node(&tx, "session:b", "session", "Title b", "", &at).unwrap();
+        tx.commit().unwrap();
+        drop(store);
+        assert_eq!(chats().len(), left);
+    }
 }
 
 #[test]

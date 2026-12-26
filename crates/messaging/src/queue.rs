@@ -212,6 +212,13 @@ pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
     if removed { Ok(()) } else { Err(TOO_LATE.into()) }
 }
 
+/// Takes everything of a session out of the queue, for one that the person deletes. Returns the texts.
+pub fn forget(store: &Store, session: &str) -> Res<Vec<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare("DELETE FROM follow_up WHERE session = ?1 AND computer IS NULL RETURNING text")?;
+    Ok(stmt.query_map([session], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
 /// `send_again` leaves the failed row behind the new one, so it has to go with it. `?1` is the one that was sent again.
 const EARLIER_TRIES: &str = "WITH RECURSIVE tries(id) AS (SELECT ?1 UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
   DELETE FROM follow_up WHERE id IN tries AND status LIKE 'failed%'";
