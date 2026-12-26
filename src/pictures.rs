@@ -6,6 +6,7 @@
 //! names the copy on a line of its own, see [`with`]. The path never leaves this computer: [`noted`] makes such a line a
 //! sign. How a copy gets to another computer is in [`crate::attached`].
 
+use crate::error::Res;
 use crate::ingest::{Agent, open};
 use crate::attached::{self, THEIRS};
 use crate::{opencode, steps};
@@ -18,8 +19,6 @@ use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Stands before the words of a message, on a line of its own for each picture.
 const SIGN: &str = "[Picture]";
@@ -380,7 +379,7 @@ impl Place {
 
 /// Copilot writes the bytes once, before the first message that has them.
 fn asset(transcript: &Path, id: &str, before: u64) -> Res<Option<Value>> {
-    let asset = Regex::new(r#""type":"session\.binary_asset""#)?;
+    let asset = Regex::new(r#""type":"session\.binary_asset""#).expect("a valid pattern");
     let (mut rows, mut line) = (open(transcript, 0)?.take(before), Vec::new());
     while rows.read_until(b'\n', &mut line)? > 0 {
         if asset.is_match(&line) {

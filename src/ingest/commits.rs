@@ -4,6 +4,7 @@ use super::project::{join, main_folder, tidy};
 use super::rows::calls;
 use super::{Ingester, Pass, Res};
 use crate::cursor;
+use crate::error::Error;
 use crate::store::put_node;
 use regex::Regex;
 use rusqlite::Transaction;
@@ -127,7 +128,7 @@ impl Ingester {
             }
             self.stuck.insert(root.into(), Instant::now());
         }
-        Err("git did not answer in time in this session's project".into())
+        Err(Error::GitSilent)
     }
 }
 

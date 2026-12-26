@@ -3,6 +3,7 @@
 
 mod messages;
 
+use crate::error::Res;
 use crate::ingest::{Agent, Ingester, Pass, iso};
 use crate::live;
 use crate::secrets::clean;
@@ -18,8 +19,6 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Duration;
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Where one version of OpenCode keeps things, as queries with the same columns. Version 2 copies what version 1
 /// wrote into its own tables when it first starts, so only one of the two is ever read. A message from after the year

@@ -1,6 +1,7 @@
 //! What a session wrote into its files, taken from its transcript: for a session whose folder is gone, or whose changes git
 //! no longer tells apart. It knows only what went through the agent's own tools, not what a command changed.
 
+use crate::error::Res;
 use crate::ingest::{Agent, open, unescape_patch};
 use crate::steps::{copilot_end, exits_badly, file, texts, transcripts};
 use regex::bytes::Regex;
@@ -9,8 +10,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::sync::LazyLock;
-
-type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// The most text that is kept of all files together.
 const MOST: usize = 32 << 20;

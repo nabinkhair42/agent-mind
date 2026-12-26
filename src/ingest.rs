@@ -21,6 +21,7 @@ pub(crate) use project::Project;
 use read::Transcript;
 pub(crate) use rows::{Event, calls, claude_running, last_used, patched, returned, said, texts, unescape_patch};
 
+use crate::error::Res;
 use crate::kiro;
 use crate::live::{self, Doing, LONGEST_TOOL};
 use crate::rollout;
@@ -28,8 +29,6 @@ use crate::store::Store;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
-
-type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Default)]
 pub struct Ingester {

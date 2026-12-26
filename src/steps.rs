@@ -8,6 +8,7 @@ mod stretch;
 mod thoughts;
 mod tools;
 
+use crate::error::Res;
 use crate::ingest::{Agent, can_commit};
 use crate::secrets::clean;
 use crate::store::{clean_body, clip};
@@ -23,8 +24,6 @@ pub(crate) use thoughts::thought_id;
 pub use thoughts::{thought, titled};
 pub use tools::tool;
 pub(crate) use tools::{codex_item, copilot_end, exits_badly, texts};
-
-type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Kind {

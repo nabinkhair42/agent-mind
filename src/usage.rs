@@ -7,6 +7,7 @@ mod limits;
 mod meter;
 mod price;
 
+use crate::error::Res;
 use crate::ingest::{Agent, last_used, open, parent_session, session_id};
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
@@ -27,8 +28,6 @@ use std::ops::AddAssign;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-
-type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// One row for each answer of a model, under a key that the answer also has in a copy of it. So what is read again,
 /// resumed or forked counts once.

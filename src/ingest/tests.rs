@@ -7,6 +7,7 @@ use super::commits::folders;
 use super::files::{UNPACKED, Unpacked};
 use super::rows::codex_events;
 use super::project::{ASK_AGAIN, from_git_bash, join, normalize_remote, parse_ssh_hosts, tidy};
+use crate::error::Error;
 use crate::secrets::clean;
 use crate::store::{Source, clip, put_edge, put_node};
 use crate::team::{BELOW, NOT_TYPED, SIGNED};
