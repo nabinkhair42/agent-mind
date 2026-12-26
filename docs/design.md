@@ -220,7 +220,7 @@ Each column shows something else, because each needs something else from the per
 
 | Column | On the surface | In the footer |
 |---|---|---|
-| Needs you | What the agent asks | The kind of request, in blue |
+| Needs you | What the agent asks | What it wants to do, "Wants to run cargo test", or else the kind of request, in blue |
 | Working | What it is doing now, and how many of its agents work | The next follow-up |
 | Ready | Its last message | Files and lines changed |
 | Finished | One panel for all of them, with a row for each session and a thin line between two rows. A row shows its commits, or how many follow-ups wait | "Older sessions" while some are older than the 7 days that it shows. It lists them below the others in the same column, and "Only the last 7 days" puts them away |

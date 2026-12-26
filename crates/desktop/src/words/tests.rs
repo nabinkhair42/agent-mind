@@ -188,6 +188,12 @@ fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
 }
 
 #[test]
+fn a_card_says_what_an_agent_wants_and_the_badge_stays_short() {
+    let session = Session { needs_you: Some("Wants to run cargo test".into()), ..crate::kept::tests::session("a", 0, State::Working) };
+    assert_eq!((asks(&session), state(&session)), (Some("Wants to run cargo test"), "Needs your permission"));
+}
+
+#[test]
 fn a_card_says_what_is_asked_before_the_last_message_and_nothing_when_there_is_neither() {
     let mut session = crate::kept::tests::session("a", 0, State::Ready);
     session.latest.line = " \n".into();

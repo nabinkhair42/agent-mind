@@ -8,6 +8,7 @@ pub use folders::Folders;
 use crate::app::{Followup, Way};
 use crate::graph::{Agent, LiveMap};
 use crate::import::{self, Failed, RETRY, Reading};
+use crate::live::wants;
 use crate::team::Others;
 use agentmind::live::Doing;
 use agentmind::models::Choice;
@@ -574,7 +575,16 @@ fn watch(agent: Agent, folders: &Folders, agents: &Agents, changed: &impl Fn(), 
             }
         }
         let rest = asked.elapsed() * if answer.is_ok() { 100 } else { 1 };
-        let answer = answer.map(|sessions| sessions.into_iter().map(|s| (format!("session:{}", s.session), shared(s))).collect());
+        let answer = answer.map(|sessions| {
+            let named = |s: messaging::LiveSession| (format!("session:{}", s.session), shared(s));
+            let mut live: LiveMap = sessions.into_iter().map(named).collect();
+            for (id, open) in &mut live {
+                if open.needs_you.as_deref() == Some("It needs your permission to continue.") {
+                    open.needs_you = wants(&store.conn, id).or(open.needs_you.take());
+                }
+            }
+            live
+        });
         if agents.hear(agent, answer.ok()) {
             changed();
             // One of its sessions may be free now.

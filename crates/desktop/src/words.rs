@@ -329,7 +329,8 @@ pub fn commit_of(commits: &[Commit], name: &str) -> Option<usize> {
 /// What a person sees of it at once, beside its title.
 pub fn state(session: &Session) -> &str {
     match Column::of(session) {
-        Column::NeedsYou => asks(session).unwrap_or(Column::NeedsYou.name()),
+        // What it wants to do can be long, and has its place on the card and above the prompt box.
+        Column::NeedsYou => asks(session).map_or(Column::NeedsYou.name(), |asks| if asks.starts_with("Wants to ") { "Needs your permission" } else { asks }),
         _ if broke(session) => BROKE,
         // Nobody knows whether it is still open there.
         Column::Finished if session.state == State::Elsewhere && session.blocked.is_none() => "Offline",
