@@ -251,7 +251,10 @@ impl Repo {
     pub(super) fn range(&self, scope: &Scope) -> Res<(String, Option<String>)> {
         match scope {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(|| self.empty(), Ok)?, None)),
-            Scope::Session | Scope::Branch => Ok((self.branch_start()?.0, None)),
+            Scope::Branch => Ok((self.branch_start()?.0, None)),
+            // Where no branch says where it began, what is not committed yet is still its own.
+            Scope::Session => self.branch_start().map(|(start, _)| (start, None)).or_else(|_| self.range(&Scope::Uncommitted)),
+            Scope::Known(_) => Err("Git does not know these changes.".into()),
             Scope::Between { from, to } => Ok((from.clone(), to.clone())),
             Scope::Commit(name) if !is_id(name) => Err(format!("\"{}\" is not a commit id.", visible(name)).into()),
             Scope::Commit(name) => {

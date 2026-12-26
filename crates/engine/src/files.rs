@@ -65,30 +65,35 @@ fn plain(real: PathBuf) -> PathBuf {
     }
 }
 
-/// Whether a file outside of the folder is none that holds keys. What else is in it goes through the filter for secrets.
-fn is_open(folder: &Path, real: &Path) -> bool {
-    let name = real.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+/// Whether a file is one for keys, by its name.
+pub(crate) fn has_keys(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let keys = matches!(end, "pem" | "key" | "p8" | "p12" | "pfx" | "ppk" | "kdb" | "kdbx" | "jks" | "keystore" | "asc" | "gpg" | "age" | "ovpn" | "keychain" | "keychain-db")
+    matches!(end, "pem" | "key" | "p8" | "p12" | "pfx" | "ppk" | "kdb" | "kdbx" | "jks" | "keystore" | "asc" | "gpg" | "age" | "ovpn" | "keychain" | "keychain-db")
         || name.starts_with(".env")
         || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].iter().any(|key| name.starts_with(key))
-        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "env" | "xml") && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word));
-    if keys {
+        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "env" | "xml") && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word))
+}
+
+/// Whether a file outside of the folder is none that holds keys. What else is in it goes through the filter for secrets.
+fn is_open(folder: &Path, real: &Path) -> bool {
+    if has_keys(&real.to_string_lossy()) {
         return false;
     }
+    let end = real.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     let home = std::env::home_dir().and_then(|home| home.canonicalize().ok()).map(plain);
     if top(folder).is_some_and(|top| Some(&top) != home.as_ref() && real.starts_with(top)) {
         return true;
     }
     // Programs keep what they sign in with in hidden folders and in these. A text or a picture there is a plan or a screenshot.
-    let harmless = matches!(end, "md" | "png" | "jpg" | "jpeg" | "gif" | "webp");
+    let harmless = matches!(end.as_str(), "md" | "png" | "jpg" | "jpeg" | "gif" | "webp");
     let within = |parts: &[&str]| home.as_ref().is_some_and(|home| real.starts_with(parts.iter().fold(home.clone(), |at, part| at.join(part))));
     let kept = within(&["Library"]) || within(&["AppData"]) && !within(&["AppData", "Local", "Temp"]);
     harmless || !kept && !real.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
 }
 
 /// The top of the repository that a folder is in.
-fn top(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn top(folder: &Path) -> Option<PathBuf> {
     let real = plain(folder.canonicalize().ok()?);
     real.ancestors().find(|at| at.join(".git").exists()).map(Path::to_path_buf)
 }

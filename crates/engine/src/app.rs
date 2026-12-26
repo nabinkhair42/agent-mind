@@ -6,6 +6,7 @@ mod devices;
 mod queue;
 mod talk;
 mod work;
+mod wrote;
 
 use devices::too_old;
 pub(crate) use talk::{no_steps, note_old_work};
@@ -59,6 +60,8 @@ pub struct App {
     work: Mutex<HashMap<i64, (sync::Work, bool)>>,
     /// The pictures of teammates' messages that were looked at last, by the key here. Also in memory only.
     shown: Mutex<Vec<(i64, Vec<Picture>)>>,
+    /// The changes that its transcript told of the session that was last looked at.
+    known: Mutex<Option<(String, Compare)>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -216,7 +219,7 @@ impl App {
     }
 
     fn with(folders: Folders, network: Network, lock: File) -> Self {
-        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), _lock: lock }
+        Self { folders, graph: OnceLock::new(), agents: Arc::default(), team: Arc::new(Others::new(network)), work: Mutex::default(), shown: Mutex::default(), known: Mutex::default(), _lock: lock }
     }
 
     /// Starts the background work. `changed` is called from its threads whenever a new `overview` is worth reading.
@@ -398,7 +401,12 @@ impl App {
 
     /// How much a session changed. None when its folder has nothing to compare.
     pub fn size(&self, session: &str) -> Option<Size> {
-        let files = self.changed_files(session, &Compare::Session).ok().filter(|f| !f.is_empty())?;
+        let files = match self.elsewhere(session).ok()? {
+            Some(_) => self.changed_files(session, &Compare::Session).ok(),
+            // Not from its transcript: a board asks this for many sessions.
+            None => work::in_git(&self.graph().ok()?.main, session, &Compare::Session).ok().map(|found| found.files),
+        };
+        let files = files.filter(|files| !files.is_empty())?;
         let sum = |count: fn(&FileChange) -> u32| files.iter().map(|f| count(f) as usize).sum();
         Some(Size { files: files.len(), added: sum(|f| f.added), removed: sum(|f| f.removed) })
     }

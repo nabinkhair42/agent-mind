@@ -210,7 +210,7 @@ pub fn no_files(compare: &Compare, edited: bool, committed: bool) -> (&'static s
             return ("No changes found", "AgentMind found no changes in the files this session edited. Its commits show what it did.");
         }
         Compare::Session if edited => return ("No changes found", "This session edited files, but AgentMind found no changes in them."),
-        Compare::Session | Compare::Between { .. } => "This session has not changed any files.",
+        Compare::Session | Compare::Between { .. } | Compare::Known(_) => "This session has not changed any files.",
         Compare::Uncommitted => "Everything is committed.",
         Compare::Branch => "This branch has not changed any files.",
         Compare::Commit(_) => "This commit did not change any files.",

@@ -1,0 +1,110 @@
+//! The changes of a session as its transcript has them, for when git cannot tell them.
+
+use super::{Reply, folder, text};
+use crate::files;
+use agentmind::edits::{self, What};
+use agentmind::steps::inside;
+use agentmind::store::{Store, held};
+use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, is_inside, visible};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+const NOTE: &str = "Taken from the conversation, so the numbers of the lines are not those of the file. What a command changed is not here.";
+/// The most lines of one file. The rest is cut.
+const LINES: usize = 20_000;
+
+/// The files with their diffs by path, as the agent left them. Empty when the transcript tells of none.
+pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChange>, HashMap<String, Diff>)> {
+    // The graph is free for others while the transcript is read.
+    let wrote = edits::wrote(&held(store).conn, session).map_err(text)?;
+    let folder = folder(store, session).unwrap_or_default();
+    // An agent may name the folder with its links or without.
+    let tops = [files::top(&folder), Some(folder)].map(|top| top.map(|top| slashed(&top.to_string_lossy())).unwrap_or_default());
+    let (mut found, mut diffs) = (Vec::new(), HashMap::new());
+    for edited in wrote.read().map_err(text)? {
+        let path = slashed(&edited.path);
+        let path = tops.iter().fold(path.as_str(), |path, top| inside(path, top)).trim_start_matches("./").to_string();
+        // Teammates see them too, and git would not list these either.
+        if !is_inside(&path) || path.contains(':') || path.starts_with('~') || files::has_keys(&path) {
+            continue;
+        }
+        let kind = match edited.what {
+            What::Whole(_) => Kind::Added,
+            What::Parts(_) => Kind::Modified,
+            What::Deleted => Kind::Deleted,
+        };
+        let diff = diff(&edited.what);
+        let count = |kind| diff.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.kind == kind).count() as u32;
+        found.push(FileChange { path: path.clone(), old_path: None, kind, added: count(LineKind::Added), removed: count(LineKind::Removed), binary: false });
+        diffs.insert(path, diff);
+    }
+    found.sort_by(|a: &FileChange, b| a.path.cmp(&b.path));
+    // The same file can be named in two ways.
+    found.dedup_by(|a, b| a.path == b.path);
+    Ok((found, diffs))
+}
+
+fn slashed(path: &str) -> String {
+    // Only Windows paths have them as separators.
+    if path.as_bytes().get(1) == Some(&b':') { path.replace('\\', "/") } else { path.into() }
+}
+
+fn diff(what: &What) -> Diff {
+    let (mut hunks, mut cut) = (vec![Hunk { heading: NOTE.into(), lines: Vec::new() }], false);
+    let (mut old_at, mut new_at, mut room) = (1, 1, LINES);
+    let parts = match what {
+        What::Whole(text) => &[(String::new(), text.clone())][..],
+        What::Parts(parts) => parts,
+        What::Deleted => &[],
+    };
+    for (old, new) in parts {
+        let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+        let least = old.len().min(new.len());
+        let above = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let below = old.iter().rev().zip(new.iter().rev()).take(least - above).take_while(|(a, b)| a == b).count();
+        let (from_old, from_new) = (old_at, new_at);
+        let same = |lines: &[&str]| lines.iter().map(|line| (LineKind::Same, line.to_string())).collect::<Vec<_>>();
+        let lines = same(&old[..above]).into_iter()
+            .chain(old[above..old.len() - below].iter().map(|line| (LineKind::Removed, line.to_string())))
+            .chain(new[above..new.len() - below].iter().map(|line| (LineKind::Added, line.to_string())))
+            .chain(same(&old[old.len() - below..]));
+        let lines: Vec<Line> = lines.take(room).map(|(kind, text)| {
+            let numbers = ((kind != LineKind::Added).then_some(old_at), (kind != LineKind::Removed).then_some(new_at));
+            old_at += numbers.0.is_some() as u32;
+            new_at += numbers.1.is_some() as u32;
+            Line { kind, old: numbers.0, new: numbers.1, text: visible(&text) }
+        }).collect();
+        cut |= room - lines.len() == 0;
+        room -= lines.len();
+        if lines.is_empty() {
+            continue;
+        }
+        let side = |from: u32, to: u32| if to == from { format!("{},0", from - 1) } else { format!("{from},{}", to - from) };
+        hunks.push(Hunk { heading: format!("@@ -{} +{} @@", side(from_old, old_at), side(from_new, new_at)), lines });
+    }
+    Diff { hunks, cut }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_become_a_diff_with_what_stayed_around_them() {
+        let two = |old: &str, new: &str| (old.to_string(), new.to_string());
+        let shown = |what| {
+            let diff = diff(&what);
+            diff.hunks[1..].iter().flat_map(|hunk| std::iter::once(hunk.heading.clone()).chain(hunk.lines.iter().map(|line| {
+                let sign = match line.kind {
+                    LineKind::Same => ' ',
+                    LineKind::Added => '+',
+                    LineKind::Removed => '-',
+                };
+                format!("{sign}{}", line.text)
+            }))).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(What::Parts(vec![two("a\nb\nc", "a\nB\nB2\nc"), two("x", "")])), ["@@ -1,3 +1,4 @@", " a", "-b", "+B", "+B2", " c", "@@ -4,1 +4,0 @@", "-x"]);
+        assert_eq!(shown(What::Whole("new\n".into())), ["@@ -0,0 +1,1 @@", "+new"]);
+        assert!(shown(What::Deleted).is_empty());
+    }
+}
