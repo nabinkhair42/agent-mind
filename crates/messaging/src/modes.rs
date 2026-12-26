@@ -1,6 +1,6 @@
 //! Which mode a session of this computer is in, and which ones a follow-up can choose for it.
 
-use crate::{Agent, Homes, Res, claude, codex, opencode, source, vscode};
+use crate::{Agent, Homes, Res, acp, claude, codex, opencode, source, vscode};
 use agentmind::ingest;
 use agentmind::modes::{self, Modes};
 use agentmind::store::Store;
@@ -24,8 +24,12 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
         Agent::Codex => Ok(modes(codex::present(path), codex::can_choose(&homes.codex, session).is_ok())),
         Agent::OpenCode => opencode::modes(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(path) => vscode::modes(&homes.vscode, session),
-        // In a terminal it changes only there.
-        Agent::Copilot => Ok(modes(last(path, "session.mode_changed").as_ref().and_then(|row| row["data"]["newMode"].as_str()), false)),
+        Agent::Copilot => {
+            let last = last(path, "session.mode_changed").and_then(|row| modes::known(agent, row["data"]["newMode"].as_str()?));
+            let all = acp::session_modes(agent, session);
+            Ok(Modes { now: all.now.or(last), ..all })
+        }
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor if acp::takes(&path.to_string_lossy()) => Ok(acp::session_modes(agent, session)),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor => Ok(Modes::default()),
     }
 }

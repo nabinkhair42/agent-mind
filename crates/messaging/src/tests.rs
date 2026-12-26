@@ -587,8 +587,8 @@ fn finished_sessions_go_on_where_their_agent_can() {
         let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
         store.conn.execute(sql, params![path.to_str(), session]).unwrap();
     }
-    let got = ["editor", "terminal", "old", "codex", "never read"].map(|session| starts_again(&store, session).unwrap());
-    assert_eq!(got, [true, false, false, false, false]);
+    let got = ["editor", "terminal", "old", "codex", "never read"].map(|session| (starts_again(&store, session).unwrap(), runs_itself(&store, session).unwrap()));
+    assert_eq!(got, [(true, false), (true, true), (true, true), (false, false), (false, false)], "VS Code needs no program of ours");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

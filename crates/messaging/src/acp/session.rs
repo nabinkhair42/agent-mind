@@ -1,0 +1,303 @@
+//! One session that a program of AgentMind runs over the Agent Client Protocol: how it opens, what it is asked, and how it
+//! ends. What it tells meanwhile is in `now.rs`.
+
+use super::link::{Failed, Link, answer};
+use super::log::Log;
+use super::now::{Note, Now, Prompt, What};
+use super::provider::{Provider, Steers};
+use crate::agents::{QUICK, SLOW};
+use crate::delivery::{Claimed, Sent, UNSURE};
+use crate::queue::offered;
+use crate::{Command, LiveSession, Res, is_id};
+use agentmind::live::{Did, now};
+use agentmind::models::{Choice, Model};
+use agentmind::modes::Modes;
+use agentmind::store::held;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// How long a program is kept after its last turn, for the next follow-up.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long a stop waits for the end of the turn. After that the program is ended.
+const STOPS: Duration = Duration::from_secs(6);
+/// How long the commands may take to come after a session began.
+const LISTS: Duration = Duration::from_secs(2);
+
+pub struct Session {
+    pub provider: &'static Provider,
+    link: Link,
+    cwd: String,
+    started_at: i64,
+    now: Mutex<Now>,
+    /// Wakes those who wait for something in `now`.
+    news: Condvar,
+}
+
+impl Session {
+    /// Starts the program, and in it a new session in `folder`, or the one with the id `old`. Can take a minute.
+    pub fn open(provider: &'static Provider, folder: &Path, old: Option<&str>) -> Res<Arc<Self>> {
+        let (link, output) = Link::open(provider, folder)?;
+        let (cwd, news) = (folder.to_string_lossy().into_owned(), Condvar::new());
+        let session = Arc::new(Self { provider, link, cwd, started_at: now(), now: Mutex::new(Now::new(provider)), news });
+        let reader = session.clone();
+        std::thread::spawn(move || {
+            reader.link.read(output, |message| reader.hear(message));
+            let mut now = held(&reader.now);
+            now.end(true);
+            reader.news.notify_all();
+        });
+        session.begin(old).inspect_err(|_| session.link.close())?;
+        Ok(session)
+    }
+
+    fn begin(&self, old: Option<&str>) -> Res<()> {
+        let what = if old.is_some() { "open this session" } else { "start" };
+        let why = |failed| self.provider.why(failed, what);
+        let hello = self.link.call("initialize", self.provider.hello(), SLOW).map_err(why)?;
+        let can = &hello["agentCapabilities"];
+        {
+            let mut now = held(&self.now);
+            now.images = can["promptCapabilities"]["image"] == true;
+            now.steers = self.provider.steers(hello["agentInfo"]["version"].as_str().unwrap_or_default());
+            // `session/load` tells the whole conversation once more, and that is no news.
+            (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
+        }
+        let method = match old {
+            None => "session/new",
+            Some(_) if can["sessionCapabilities"]["resume"].is_object() => "session/resume",
+            Some(_) if can["loadSession"] == true => "session/load",
+            Some(_) => return Err(format!("This {} cannot go on with a session. Update it, then try again.", self.provider.name).into()),
+        };
+        let mut params = json!({"cwd": self.cwd, "mcpServers": []});
+        if let Some(old) = old {
+            params["sessionId"] = old.into();
+        }
+        let opened = self.link.call(method, params, SLOW).map_err(why)?;
+        let mut now = held(&self.now);
+        now.replays = false;
+        if old.is_none() {
+            now.id = opened["sessionId"].as_str().filter(|id| is_id(id)).ok_or_else(|| format!("{} did not name its new session.", self.provider.name))?.into();
+        }
+        now.named(&opened);
+        now.last = Instant::now();
+        Ok(())
+    }
+
+    /// Cursor writes no transcript for such a session, so AgentMind does.
+    pub fn write_down(&self, data: &Path) -> Res<()> {
+        let mut now = held(&self.now);
+        now.log = Some(Log::open(data, &now.id, &self.cwd)?);
+        now.note_model();
+        Ok(())
+    }
+
+    fn hear(&self, message: &Value) {
+        let (id, params) = (&message["id"], &message["params"]);
+        let mut now = held(&self.now);
+        match message["method"].as_str() {
+            None => now.answered(id.as_u64().unwrap_or_default(), answer(message)).into_iter().for_each(|asked| self.link.answer(&asked, cancelled())),
+            Some("session/update") if now.id.is_empty() || params["sessionId"] == *now.id => now.update(&params["update"]),
+            Some("session/request_permission") if now.turn.is_some() => now.asked(id, params),
+            // Nobody is asked, because no page shows a session that rests.
+            Some("session/request_permission") => self.link.answer(id, cancelled()),
+            Some(_) if !id.is_null() => self.link.unknown(id),
+            Some(_) => {}
+        }
+        self.news.notify_all();
+    }
+
+    /// Waits until `done` says so, or the time is over.
+    fn wait(&self, limit: Duration, mut done: impl FnMut(&mut Now) -> bool) -> MutexGuard<'_, Now> {
+        self.news.wait_timeout_while(held(&self.now), limit, |now| !done(now)).unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    /// Takes over a model, a strength and a mode, and holds back a session that would do everything unasked.
+    pub fn choose(&self, choice: &Choice) -> Res<()> {
+        for (what, value) in [(What::Model, &choice.model), (What::Effort, &choice.effort), (What::Mode, &choice.mode)] {
+            if let Some(value) = value {
+                let change = held(&self.now).change(what, value)?;
+                self.set(change)?;
+            }
+        }
+        let safer = held(&self.now).safer()?;
+        safer.into_iter().try_for_each(|change| self.set(Some(change)))?;
+        held(&self.now).note_model();
+        Ok(())
+    }
+
+    fn set(&self, change: Option<(&'static str, Value)>) -> Res<()> {
+        let Some((method, params)) = change else { return Ok(()) };
+        let done = self.link.call(method, params.clone(), QUICK).map_err(|failed| format!("{} Nothing was sent.", self.provider.why(failed, "change that")))?;
+        held(&self.now).changed(&params, &done);
+        Ok(())
+    }
+
+    /// Gives the agent words of a person, as a turn of its own. An error says that the agent does not have them, or that
+    /// nobody knows.
+    pub fn say(&self, text: &str, pictures: &[Sent], key: &str) -> Res<()> {
+        offered(text, || self.wait(LISTS, |now| !now.commands.is_empty()).commands.clone())?;
+        let number = {
+            let mut now = held(&self.now);
+            now.begin();
+            self.prompt(&mut now, text, pictures, key, false)?
+        };
+        // Its first sign, or that it refuses.
+        let mut now = self.wait(QUICK, |now| now.gone || !now.waits(number));
+        match now.failed.take() {
+            _ if now.gone && now.waits(number) => Err(UNSURE.into()),
+            Some((failed, failure)) if failed == number => Err(self.provider.why(failure, "take this").into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn prompt(&self, now: &mut Now, text: &str, pictures: &[Sent], key: &str, steers: bool) -> Res<u64> {
+        let mut prompt = vec![json!({"type": "text", "text": text})];
+        prompt.extend(pictures.iter().map(|(kind, data)| json!({"type": "image", "mimeType": kind, "data": data})));
+        let (params, mut number) = (json!({"sessionId": now.id, "prompt": prompt}), 0);
+        let sent = self.link.ask("session/prompt", params, |id| {
+            number = id;
+            now.prompts.insert(id, Prompt { waits: Some((key.into(), text.into())), steers });
+        });
+        if let Err(failed) = sent {
+            now.prompts.remove(&number);
+            now.end(false);
+            return Err(format!("Nothing was sent: {}", self.provider.why(failed, "take this")).into());
+        }
+        Ok(number)
+    }
+
+    /// The same for the turn that runs. False when it is over, so the words need a turn of their own.
+    pub fn steer(&self, text: &str, pictures: &[Sent], key: &str) -> Res<bool> {
+        let mut now = held(&self.now);
+        if now.turn.is_none() {
+            return Ok(false);
+        }
+        offered(text, || now.commands.clone())?;
+        match now.steers {
+            Steers::No => Err(format!("{} takes nothing into a running turn.", self.provider.name).into()),
+            Steers::Prompts => self.prompt(&mut now, text, pictures, key, true).map(|_| true),
+            Steers::Asks if !pictures.is_empty() => Err("Kiro takes no pictures into a running turn. Send this without them, or after the turn.".into()),
+            Steers::Asks => {
+                let params = json!({"sessionId": now.id, "message": text});
+                drop(now);
+                let taken = self.link.call("_session/steer", params, QUICK);
+                let taken = taken.map_err(|failed| if failed == Failed::Gone || failed == Failed::Silent { UNSURE.into() } else { self.provider.why(failed, "take this") })?;
+                if taken["queued"] != true {
+                    return Err("Kiro did not take this into the running turn, so nothing was sent.".into());
+                }
+                held(&self.now).steered(taken["messageId"].as_str().unwrap_or_default(), key);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Ends the turn with this name. False when it was over before. Can take ten seconds.
+    pub fn stop(&self, turn: &str) -> bool {
+        let runs = |now: &Now| now.turn.as_deref() == Some(turn);
+        {
+            let mut now = held(&self.now);
+            if !runs(&now) {
+                return false;
+            }
+            self.link.tell("session/cancel", json!({"sessionId": now.id}));
+            now.withdraw().iter().for_each(|asked| self.link.answer(asked, cancelled()));
+        }
+        if runs(&self.wait(STOPS, |now| !runs(now))) {
+            self.link.close(); // The session goes on from what the agent wrote down.
+        }
+        true
+    }
+
+    /// Answers what the agent asks. An answer counts once.
+    pub fn permit(&self, id: &str, yes: bool) -> Res<()> {
+        let (asked, option) = held(&self.now).permitted(id, yes).ok_or("This was answered already, or it is no longer asked.")?;
+        self.link.answer(&asked, json!({"outcome": {"outcome": "selected", "optionId": option}}));
+        Ok(())
+    }
+
+    /// What the turn did so far, and then each new thing.
+    pub fn join(&self) -> (Vec<(Did, i64)>, Receiver<(Did, i64)>) {
+        let (tell, told) = channel();
+        let mut now = held(&self.now);
+        now.pages.push(tell);
+        (now.told.clone(), told)
+    }
+
+    pub fn id(&self) -> String {
+        held(&self.now).id.clone()
+    }
+
+    pub fn takes_pictures(&self) -> bool {
+        held(&self.now).images
+    }
+
+    pub fn commands(&self) -> Vec<Command> {
+        held(&self.now).commands.clone()
+    }
+
+    pub fn models(&self) -> Vec<Model> {
+        held(&self.now).models()
+    }
+
+    pub fn modes(&self) -> Modes {
+        held(&self.now).modes()
+    }
+
+    pub fn gone(&self) -> bool {
+        held(&self.now).gone
+    }
+
+    pub fn notes(&self) -> Vec<Note> {
+        std::mem::take(&mut held(&self.now).notes)
+    }
+
+    pub fn live(&self) -> LiveSession {
+        let now = held(&self.now);
+        let (busy, joins, asks) = (now.turn.is_some(), now.steers != Steers::No, now.asks());
+        LiveSession {
+            agent: self.provider.agent,
+            session: now.id.clone(),
+            cwd: self.cwd.clone(),
+            busy: Some(busy),
+            started_at: Some(self.started_at),
+            needs_you: asks.map(|question| if question { "It needs you before it can continue.".into() } else { "It needs your permission to continue.".into() }),
+            can_send: true,
+            blocked: None,
+            joins,
+        }
+    }
+
+    /// Whether nobody needs its program any more.
+    pub fn rests(&self) -> bool {
+        let now = held(&self.now);
+        now.turn.is_none() && now.last.elapsed() > IDLE
+    }
+
+    /// Ends the program. A turn that runs ends with it.
+    pub fn close(&self) {
+        self.link.close();
+    }
+
+    /// Removes a session that was only there to ask, where the program can do that, and ends the program.
+    pub fn forget(&self) {
+        let _ = self.link.call("session/delete", json!({"sessionId": self.id()}), Duration::from_secs(2));
+        self.link.close();
+    }
+}
+
+/// The answer to a question when its turn ends.
+fn cancelled() -> Value {
+    json!({"outcome": {"outcome": "cancelled"}})
+}
+
+/// Hands over one follow-up.
+pub fn hand_over(session: &Session, text: &str, pictures: &[Sent], followup: &Claimed) -> Res<()> {
+    if followup.now && session.steer(text, pictures, &followup.key)? {
+        return Ok(());
+    }
+    session.choose(&followup.choice)?;
+    session.say(text, pictures, &followup.key)
+}

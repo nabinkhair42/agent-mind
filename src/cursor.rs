@@ -59,7 +59,8 @@ pub(crate) fn beside(tx: &Transaction, path: &Path, modified: i64, editor: &Path
     Ok((beside, Choice::new(about["model"].as_str().filter(|model| *model != "default"), None)))
 }
 
-/// The command line has a folder for each session, `chats/<hash>/<id>`. Older ones have no `meta.json` in it.
+/// The command line has a folder for each session, `chats/<hash>/<id>`. Older ones have no `meta.json` in it. Only in what
+/// AgentMind writes itself does that name the model, see `acp/log.rs` of the messaging.
 fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     let home = path.ancestors().find(|folder| folder.ends_with(LOGS))?.ancestors().nth(3)?;
     let mut folders = std::fs::read_dir(home.join("chats")).ok()?.flatten().map(|hash| hash.path().join(id));
@@ -69,7 +70,7 @@ fn in_terminal(path: &Path, id: &str) -> Option<Value> {
     let row = "SELECT json_extract(CAST(unhex(value) AS TEXT), '$.name', '$.lastUsedModel') FROM meta WHERE key = ?1";
     let row = look_up(&folder.join("store.db"), row, "0").unwrap_or_default();
     let name = row[0].as_str().filter(|name| *name != "New Agent");
-    Some(json!({"title": about["title"].as_str().or(name), "cwd": about["cwd"], "created_at": about["createdAtMs"], "updated_at": about["updatedAtMs"], "model": row[1]}))
+    Some(json!({"title": about["title"].as_str().or(name), "cwd": about["cwd"], "created_at": about["createdAtMs"], "updated_at": about["updatedAtMs"], "model": about["model"].as_str().or(row[1].as_str())}))
 }
 
 /// The database of the editor can have many GB, so only the one row of the session is looked up, by its key.
@@ -153,6 +154,11 @@ pub(crate) fn events(row: &Value, waiting: &[(String, u64)]) -> Vec<Event> {
 pub(crate) fn tools(row: &Value) -> impl Iterator<Item = (&str, &str, &Value)> {
     let parts = row["message"]["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "tool_use");
     parts.filter_map(|part| Some((part["id"].as_str().unwrap_or_default(), part["name"].as_str()?, &part["input"])))
+}
+
+/// How a tool ended, and what it printed, in a row that AgentMind wrote for a session it runs. Cursor has none.
+pub(crate) fn ended(row: &Value) -> Option<(bool, &str)> {
+    (row["type"] == "tool_ended").then(|| (row["failed"] == true, row["output"].as_str().unwrap_or_default()))
 }
 
 /// The folder that one command ran in, when it names one.

@@ -1,0 +1,334 @@
+//! Runs tasks, follow-ups, a stop and a permission over the Agent Client Protocol against stand-ins for `cursor-agent`,
+//! `agy`, `kiro-cli` and `copilot`: copies of this program.
+
+use agentmind::ingest::{Ingester, transcripts};
+use agentmind::live::{Did, Permission};
+use agentmind::models::Choice;
+use agentmind::{steps, usage};
+use agentmind::store::Store;
+use agentmind::team::Peer;
+use agentmind_messaging::{Agent, Homes, commands, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, go_on, listen, live_sessions, models, permit, queued, send_now, session_modes, start, start_from, stop};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+fn main() {
+    let me = env::current_exe().unwrap();
+    let args: Vec<String> = env::args().skip(1).collect();
+    match me.file_stem().unwrap().to_str().unwrap() {
+        "shell" => print!("{}", root().join("bin").display()),
+        name @ ("cursor-agent" | "agy" | "kiro-cli" | "copilot") => agent(name, &args),
+        _ if args.iter().any(|a| a == "--list") => println!("sessions_run_over_the_protocol: test"),
+        _ => sessions_run_over_the_protocol(),
+    }
+}
+
+fn root() -> PathBuf {
+    env::var("FAKE").unwrap().into()
+}
+
+fn note(name: &str, what: &str) {
+    fs::File::options().append(true).create(true).open(root().join(name)).unwrap().write_all(format!("{what}\n").as_bytes()).unwrap();
+}
+
+fn say(message: Value) {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{message}").unwrap();
+    out.flush().unwrap();
+}
+
+fn agent(name: &str, args: &[String]) {
+    let args = args.join(" ");
+    match (name, args.as_str()) {
+        ("copilot", "--version") => return println!("GitHub Copilot CLI 1.0.130."),
+        (_, "--version") => return println!("{name} 3.1.0"),
+        ("agy", "conversations list --limit 0") => return print!("{}", fs::read_to_string(root().join("listed")).unwrap()),
+        ("cursor-agent" | "agy", "acp") | ("kiro-cli", "acp --agent-engine=v3") | ("copilot", "--acp --stdio") => note(name, "runs"),
+        other => panic!("{other:?}"),
+    }
+    let (session, modes) = match name {
+        "cursor-agent" => ("made-cursor", ["agent", "plan"]),
+        "agy" => ("made-agy", ["default", "plan"]),
+        "kiro-cli" => ("sess_kiro", ["vibe", "autonomous"]),
+        _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
+    };
+    // Antigravity has the older form here.
+    let options = |mode: &str, model: &str| {
+        let all = |values: [&str; 2]| values.map(|value| json!({ "value": value, "name": value }));
+        json!({ "configOptions": [
+            { "id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": all(modes) },
+            { "id": "model", "category": "model", "type": "select", "currentValue": model, "options": all(["small", "big"]) },
+        ] })
+    };
+    let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
+        "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } });
+    let opened = |old: bool| if name == "agy" { older.clone() } else { options(modes[old as usize], "small") };
+    let update = |update: Value| say(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": update } }));
+    let says = |text: &str| update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }));
+    let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let got: Value = serde_json::from_str(&line).unwrap();
+        let (id, params) = (&got["id"], &got["params"]);
+        let answer = |result: Value| say(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        let refuse = |code: i64, why: &str| say(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": why } }));
+        match got["method"].as_str().unwrap_or_default() {
+            "initialize" => {
+                println!("not JSON");
+                answer(json!({ "protocolVersion": 1, "agentInfo": { "version": "1.0.130" }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true } } }));
+            }
+            _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
+            "session/new" => {
+                let mut result = opened(false);
+                result["sessionId"] = session.into();
+                answer(result);
+                update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }] }));
+            }
+            "session/load" => {
+                note(name, &format!("load {}", params["sessionId"].as_str().unwrap()));
+                now.0 = modes[1].into();
+                says("Said long ago");
+                answer(opened(true));
+            }
+            "session/set_config_option" => {
+                note(name, &format!("set {} {}", params["configId"].as_str().unwrap(), params["value"].as_str().unwrap()));
+                let part = if params["configId"] == "mode" { &mut now.0 } else { &mut now.1 };
+                *part = params["value"].as_str().unwrap().into();
+                answer(options(&now.0, &now.1));
+            }
+            method @ ("session/set_mode" | "session/set_model") => {
+                note(name, &format!("{method} {}", params["modeId"].as_str().or(params["modelId"].as_str()).unwrap()));
+                answer(json!({}));
+            }
+            "session/prompt" => {
+                let text = params["prompt"][0]["text"].as_str().unwrap();
+                note(name, &format!("prompt {text}"));
+                match text {
+                    "refuse" => refuse(-32602, "made up"),
+                    "die" => std::process::exit(1),
+                    "wait" => {
+                        turn = id.clone();
+                        update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } }));
+                    }
+                    "ask" => {
+                        turn = id.clone();
+                        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "List", "kind": "execute", "status": "pending", "rawInput": { "command": "ls -la" } }));
+                        let options = json!([{ "optionId": "all", "name": "Always", "kind": "allow_always" }, { "optionId": "yes", "name": "Yes", "kind": "allow_once" }, { "optionId": "no", "name": "No", "kind": "reject_once" }]);
+                        say(json!({ "jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": { "sessionId": session, "toolCall": { "toolCallId": "t1" }, "options": options } }));
+                    }
+                    _ => {
+                        update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }));
+                        says("Do");
+                        says("ne");
+                        answer(json!({ "stopReason": "end_turn" }));
+                    }
+                }
+            }
+            "session/cancel" => say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "cancelled" } })),
+            "_session/steer" => {
+                note(name, &format!("steer {}", params["message"].as_str().unwrap()));
+                update(json!({ "sessionUpdate": "session_info_update", "_meta": { "kiro": { "kind": "steering_injected", "messageId": "m1" } } }));
+                answer(json!({ "queued": true, "messageId": "m1" }));
+            }
+            // The answer to a permission.
+            "" => {
+                note(name, &format!("chosen {}", got["result"]["outcome"]["optionId"].as_str().unwrap_or("nothing")));
+                update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "cart.rs" } }] }));
+                says("Listed");
+                say(json!({ "jsonrpc": "2.0", "id": turn.take(), "result": { "stopReason": "end_turn" } }));
+            }
+            other => refuse(-32601, other),
+        }
+    }
+}
+
+/// What a page of the session hears.
+fn hear(homes: &Homes, agent: Agent, session: &str) -> Receiver<Did> {
+    let ((tell, told), homes, session) = (channel(), homes.clone(), session.to_string());
+    std::thread::spawn(move || drop(listen(&homes, agent, &session, &mut |did| did.is_none_or(|(did, _)| tell.send(did).is_ok()))));
+    told
+}
+
+fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let begun = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(20), "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// One test in a program of its own, because it changes this process's environment.
+fn sessions_run_over_the_protocol() {
+    let root = env::temp_dir().join(format!("agentmind-acp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (bin, project) = (root.join("bin"), root.join("project"));
+    for dir in [&bin, &project] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for name in ["shell", "cursor-agent", "agy", "kiro-cli", "copilot"] {
+        fs::copy(env::current_exe().unwrap(), bin.join(format!("{name}{}", env::consts::EXE_SUFFIX))).unwrap();
+    }
+    // SAFETY: this is the only test in this program and no thread is running yet.
+    unsafe {
+        env::set_var("FAKE", &root);
+        // So a missing program can never lead to a real agent.
+        env::set_var("SHELL", bin.join("shell"));
+        env::set_var("PATH", &bin);
+        env::set_var("LOCALAPPDATA", &root);
+    }
+    let got = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    let homes = Homes { data: root.clone(), codex: root.join("codex"), opencode: root.join("opencode"), vscode: root.join("vscode") };
+    let mut store = Store::open(&root.join("graph.db")).unwrap();
+    store.update_team(&["sam".into()], &[]).unwrap();
+    let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
+    let cwd = project.to_str().unwrap().to_string();
+    let source = |path: &str, session: &str| {
+        store.conn.execute("INSERT OR IGNORE INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, ?3, '', 0)", [path, session, &cwd]).unwrap();
+    };
+    source("t", "s");
+    let none = Choice::default();
+    let choose = |mode: &str| Choice { model: Some("big".into()), mode: Some(mode.into()), ..Choice::default() };
+
+    let all = [
+        (Agent::Cursor, "cursor-agent", "made-cursor", "plan", "/d/cursor/projects/agentmind-acp/agent-transcripts/made-cursor/made-cursor.jsonl"),
+        (Agent::Antigravity, "agy", "made-agy", "plan", "/h/.gemini/antigravity-cli/brain/made-agy/.system_generated/logs/transcript.jsonl"),
+        (Agent::Kiro, "kiro-cli", "sess_kiro", "vibe", "/h/.kiro/sessions/0a/sess_kiro/messages.jsonl"),
+        (Agent::Copilot, "copilot", "made-copilot", "interactive", "/h/.copilot/session-state/made-copilot/events.jsonl"),
+    ];
+    let status = |session: &str| queued(&store, session).unwrap().last().map(|q| q.status.clone()).unwrap_or_default();
+    let runs = |name: &str| got(name).iter().filter(|row| *row == "runs").count();
+    let has = |name: &str, row: &str| got(name).iter().filter(|other| *other == row).count();
+
+    fs::write(root.join("signed-out"), "").unwrap();
+    let why = start(&store, &root, Agent::Cursor, &cwd, "Add coupons", &none).unwrap_err().to_string();
+    assert_eq!(why, "Cursor is not signed in on this device. Run cursor-agent login in a terminal, then try again.");
+    assert!(live_sessions(&store, &homes, Agent::Cursor).unwrap().is_empty());
+    fs::remove_file(root.join("signed-out")).unwrap();
+    fs::remove_file(root.join("cursor-agent")).unwrap();
+
+    for (agent, name, session, mode, path) in all {
+        let said = start_from(&store, &root, agent, &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
+        assert!(said.contains("Only the person at that computer") && got(name).is_empty(), "{said}");
+        // A task, with a model and a mode.
+        assert_eq!(start(&store, &root, agent, &cwd, "Add coupons", &choose(mode)).unwrap(), session);
+        assert_eq!(has(name, "prompt Add coupons"), 1);
+        assert!(got(name).iter().any(|row| row.ends_with(" big")), "{:?}", got(name));
+        assert_eq!(got(name).iter().any(|row| row.ends_with(" plan")), mode == "plan", "{:?}", got(name));
+        assert_eq!(models(&homes, agent).unwrap().iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["small", "big"]);
+        assert_eq!(runs(name), 1, "the models are known from the session");
+        source(path, session);
+
+        // The next words go to the same program, a command too.
+        let next = || wait_for("it is free", || live_sessions(&store, &homes, agent).unwrap().into_iter().find(|s| s.busy == Some(false) && s.session == session));
+        next();
+        assert_eq!(commands(&homes, agent, session).iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["review"], "not one that frees it");
+        enqueue_command(&store, session, "/review", &none).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!((status(session).as_str(), has(name, "prompt /review"), runs(name)), ("sent", 1, 1));
+        next();
+        enqueue(&store, session, "refuse").unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert!(status(session).starts_with("failed: ") && status(session).ends_with("made up"), "{}", status(session));
+
+        let window = usage::of(&store.conn, &format!("session:{session}")).unwrap().and_then(|usage| usage.window).map(|window| window.used);
+        assert_eq!(window, Some(1200));
+
+        // It asks before it runs something, and only the person says yes, once.
+        next();
+        enqueue(&store, session, "ask").unwrap();
+        go_on(&store, session).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!(status(session), "sent", "it started on it");
+        let page = hear(&homes, agent, session);
+        let asked: Permission = wait_for("it asks", || page.try_iter().find_map(|did| if let Did::Wants(asked) = did { Some(asked) } else { None }));
+        assert_eq!((asked.open, asked.text.as_str()), (true, "ls -la"));
+        assert!(live_sessions(&store, &homes, agent).unwrap()[0].needs_you.is_some());
+        permit(&store, &homes, session, &asked.id, true).unwrap();
+        assert!(permit(&store, &homes, session, &asked.id, true).is_err());
+        next();
+        let rest: Vec<Did> = page.try_iter().collect();
+        assert!(rest.contains(&Did::Over) && rest.iter().any(|did| matches!(did, Did::Says { text, .. } if text == "Listed")), "{rest:?}");
+        assert_eq!((has(name, "chosen yes"), has(name, "chosen all")), (1, 0));
+
+        // A stop ends the turn, and what waits stays.
+        enqueue(&store, session, "wait").unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        let page = hear(&homes, agent, session);
+        let turn = wait_for("it names its turn", || page.try_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None }));
+        let later = enqueue(&store, session, "later").unwrap();
+        if agent == Agent::Kiro {
+            assert!(live_sessions(&store, &homes, agent).unwrap()[0].joins);
+            send_now(&store, session, later).unwrap();
+            deliver(&store, &homes, agent).unwrap();
+            assert_eq!((status(session).as_str(), has(name, "steer later")), ("sent", 1));
+            enqueue(&store, session, "later").unwrap();
+        }
+        stop(&store, &homes, session, "acp-0").unwrap();
+        assert!(live_sessions(&store, &homes, agent).unwrap()[0].busy == Some(true), "only the turn that was named");
+        stop(&store, &homes, session, &turn).unwrap();
+        next();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!((status(session).as_str(), has(name, "prompt later")), ("waiting", 0));
+
+        // AgentMind ends. The session goes on later, never without checks, and not for a teammate.
+        end_ours();
+        assert!(live_sessions(&store, &homes, agent).unwrap().is_empty());
+        fs::write(root.join("listed"), format!("ID STATUS TITLE\n{session} active Add coupons\n")).unwrap();
+        go_on(&store, session).unwrap();
+        if agent == Agent::Antigravity {
+            deliver(&store, &homes, agent).unwrap();
+            assert!(status(session).contains("open somewhere else") && runs(name) == 1, "{}", status(session));
+            enqueue(&store, session, "later").unwrap();
+            go_on(&store, session).unwrap();
+        }
+        fs::write(root.join("listed"), format!("ID STATUS TITLE\n{session} idle Add coupons\n")).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!((status(session).as_str(), has(name, "prompt later"), runs(name)), ("sent", 1, 2), "{:?}", got(name));
+        assert_eq!(has(name, &format!("load {session}")), 1);
+        if matches!(agent, Agent::Kiro | Agent::Copilot) {
+            let row = got(name).into_iter().rfind(|row| row.starts_with("set mode ")).unwrap();
+            assert!(row.ends_with(if agent == Agent::Kiro { "vibe" } else { "#agent" }), "{row}");
+        }
+        next();
+        assert!(!session_modes(&store, &homes, session).unwrap().all.iter().any(|mode| mode.id == "autopilot"));
+        enqueue_with(&store, session, "more", &Choice { mode: Some(mode.into()), ..none.clone() }).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!(status(session), "sent");
+        next();
+
+        // Its program ends before it said anything: nobody knows, so it never goes twice.
+        enqueue(&store, session, "die").unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert!(status(session).contains("may have arrived"), "{}", status(session));
+        go_on(&store, session).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert_eq!((has(name, "prompt die"), runs(name)), (1, 2));
+        enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
+        deliver(&store, &homes, agent).unwrap();
+        assert!(status(session).contains("Only the person at that computer") && runs(name) == 2, "{}", status(session));
+    }
+
+    // Cursor writes nothing down, so AgentMind does, and reads it like the others.
+    let written = transcripts(&[(Agent::Cursor, &root.join("cursor"))]);
+    let [(agent, path)] = &written[..] else { panic!("{written:?}") };
+    let mut read = Store::open(Path::new(":memory:")).unwrap();
+    assert!(Ingester::new().file(&mut read, *agent, path).unwrap());
+    let said = |sql: &str| read.conn.prepare(sql).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    let words = said("SELECT n.label || ' ' || n.body FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' ORDER BY e.at, n.rowid");
+    assert_eq!(words[..2], ["user Add coupons", "assistant Done"], "{words:?}");
+    let listed = said("SELECT n.rowid || '' FROM node n JOIN edge e ON e.src = n.id AND e.rel = 'said_in' WHERE n.body = 'Listed'");
+    let steps = steps::stretch(&read.conn, listed[0].parse().unwrap()).unwrap().unwrap().steps().unwrap().unwrap();
+    assert_eq!(steps.iter().map(|step| step.text.as_str()).collect::<Vec<_>>(), ["ls -la"]);
+    let output = steps::record(&read.conn, "session:made-cursor").unwrap().unwrap().output(&steps[0].id).unwrap().unwrap();
+    assert_eq!(output.text.as_deref(), Some("cart.rs"));
+
+    end_ours();
+    drop(store);
+    // Windows does not remove a program that has only just ended.
+    let _ = fs::remove_dir_all(root);
+}
