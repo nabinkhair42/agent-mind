@@ -1,4 +1,5 @@
 use super::*;
+use crate::pictures;
 use serde_json::json;
 
 fn made_up(dir: &Path) -> std::path::PathBuf {

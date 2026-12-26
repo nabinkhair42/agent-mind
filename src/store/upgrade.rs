@@ -12,10 +12,7 @@ use std::path::Path;
 /// Also takes out times that are too far ahead, from before they were refused or from a clock that was corrected.
 pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let lacks = |table: &str, column: &str| {
-        tx.query_row("SELECT count(*) = 0 FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get::<_, bool>(0))
-    };
-    if lacks("edge", "at")? {
+    if lacks(&tx, "edge", "at")? {
         // No later than the last activity at either end.
         tx.execute_batch(
             "ALTER TABLE edge ADD COLUMN at TEXT NOT NULL DEFAULT '';
@@ -27,7 +24,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'search_ai' AND instr(sql, 'indexed_to'))", [], |r| r.get(0))? {
         tx.execute_batch(&triggers())?;
     }
-    if lacks("source", "hash")? {
+    if lacks(&tx, "source", "hash")? {
         tx.execute_batch(
             "ALTER TABLE source ADD COLUMN size INTEGER NOT NULL DEFAULT -1;
              ALTER TABLE source ADD COLUMN modified INTEGER NOT NULL DEFAULT 0;
@@ -35,24 +32,24 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
              ALTER TABLE source ADD COLUMN calls TEXT NOT NULL DEFAULT '';",
         )?;
     }
-    if lacks("source", "used")? {
+    if lacks(&tx, "source", "used")? {
         // Empty, so the reader looks for the model once in the end of each transcript, without reading all of it again.
         tx.execute_batch("ALTER TABLE source ADD COLUMN used TEXT")?;
     }
-    if lacks("source", "noted")? {
+    if lacks(&tx, "source", "noted")? {
         tx.execute_batch("ALTER TABLE source ADD COLUMN noted INTEGER NOT NULL DEFAULT 0")?;
     }
-    if lacks("source", "worktree")? {
+    if lacks(&tx, "source", "worktree")? {
         // Only Claude Code moves, and without `used` the end of its transcripts is read once more.
         tx.execute_batch(
             "ALTER TABLE source ADD COLUMN worktree TEXT NOT NULL DEFAULT '';
              UPDATE source SET used = NULL WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%';",
         )?;
     }
-    if lacks("source", "counted")? {
+    if lacks(&tx, "source", "counted")? {
         tx.execute_batch("ALTER TABLE source ADD COLUMN counted INTEGER NOT NULL DEFAULT 0")?;
     }
-    if lacks("usage", "hour")? {
+    if lacks(&tx, "usage", "hour")? {
         // Every transcript is counted once more, because the price of an answer depends on more than was kept of it.
         tx.execute_batch(usage::PRICED)?;
         tx.execute_batch("UPDATE source SET counted = 0")?;
@@ -80,41 +77,7 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         reread_moved(&tx)?;
     }
     tx.execute_batch("DROP INDEX IF EXISTS node_session_scan")?; // It lacked the model.
-    // The messaging crate makes this table with the first follow-up.
-    if !lacks("follow_up", "id")? && lacks("follow_up", "sender")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "key")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "request")? {
-        tx.execute_batch(
-            "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;
-             ALTER TABLE follow_up ADD COLUMN at INTEGER;",
-        )?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "place")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN place INTEGER")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "arrived")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "again")? {
-        // Which one was sent again was known by its words.
-        tx.execute_batch(
-            "ALTER TABLE follow_up ADD COLUMN held INTEGER; ALTER TABLE follow_up ADD COLUMN now INTEGER; ALTER TABLE follow_up ADD COLUMN again INTEGER;
-             UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
-        )?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "choice")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN choice TEXT")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "told")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN told TEXT")?;
-    }
-    if !lacks("follow_up", "id")? && lacks("follow_up", "ended")? {
-        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN ended TEXT")?;
-    }
+    upgrade_follow_ups(&tx)?;
     let ahead = format!("kind IN ('session', 'message', 'commit', 'project', 'file') AND at >= {LATEST_TIME}");
     if tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM node WHERE {ahead})"), [], |r| r.get(0))? {
         tx.execute_batch(&format!(
@@ -124,6 +87,53 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
         ))?;
     }
     tx.commit()
+}
+
+/// The messaging crate makes this table with the first follow-up.
+fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
+    if lacks(tx, "follow_up", "id")? {
+        return Ok(());
+    }
+    let lacks = |column| lacks(tx, "follow_up", column);
+    if lacks("sender")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN sender TEXT")?;
+    }
+    if lacks("key")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN key TEXT")?;
+    }
+    if lacks("request")? {
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;
+             ALTER TABLE follow_up ADD COLUMN at INTEGER;",
+        )?;
+    }
+    if lacks("place")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN place INTEGER")?;
+    }
+    if lacks("arrived")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN arrived TEXT")?;
+    }
+    if lacks("again")? {
+        // Which one was sent again was known by its words.
+        tx.execute_batch(
+            "ALTER TABLE follow_up ADD COLUMN held INTEGER; ALTER TABLE follow_up ADD COLUMN now INTEGER; ALTER TABLE follow_up ADD COLUMN again INTEGER;
+             UPDATE follow_up AS f SET again = (SELECT max(id) FROM follow_up e WHERE e.session = f.session AND e.text = f.text AND e.id < f.id AND e.status LIKE 'failed%');",
+        )?;
+    }
+    if lacks("choice")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN choice TEXT")?;
+    }
+    if lacks("told")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN told TEXT")?;
+    }
+    if lacks("ended")? {
+        tx.execute_batch("ALTER TABLE follow_up ADD COLUMN ended TEXT")?;
+    }
+    Ok(())
+}
+
+fn lacks(tx: &Transaction, table: &str, column: &str) -> Result<bool> {
+    tx.query_row("SELECT count(*) = 0 FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get(0))
 }
 
 /// Cleans a graph that an older set of rules cleaned, and wipes the old text from the file.
