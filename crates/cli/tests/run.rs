@@ -84,6 +84,9 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
     let (done, told) = says(&["ask", "theirs", "What", "was", "wrong?"]);
     assert!(done && told.contains("The session itself did not answer. It is on another computer, and AgentMind does not run here") && told.contains("Fix the coupon"), "{told}");
     assert!(!says(&["tell", "theirs", "Look", "again"]).0, "that computer left the team");
+    assert!(says(&["ask", "Fix the coupon", "Why?"]).0, "a name does");
+    let (done, told) = says(&["ask", "coupons", "Why?"]);
+    assert!(!done && told.contains("No session has exactly that name. This one comes closest. Nothing was sent.") && told.contains("## session:@1/theirs\n> title: Fix the coupon\n"), "{told}");
     for (look, messages) in [(&["read", "theirs"][..], false), (&["read", "the", "coupon", "session"], false), (&["read", "coupon", "5"], true)] {
         let (done, told) = says(look);
         assert!(done && told.contains("> title: Fix the coupon\n> project: unknown\n") && told.contains("The last messages") == messages, "{told}");

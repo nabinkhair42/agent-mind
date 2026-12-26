@@ -508,6 +508,14 @@ fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_lis
         assert_eq!(got, ids, "{words}: {answer}");
         assert!(answer.contains(says), "{words}: {answer}");
     }
+    // To ask or tell one it has to be named, and otherwise nothing is sent.
+    for (name, id) in [("Turbo", "b"), ("session:a", "a"), ("r", "@1/r"), ("sign-in page", "@1/r"), ("the cart total session", "a"), ("export the invoices", "c2")] {
+        assert_eq!(store.meant(name, "me").unwrap(), Ok(format!("session:{id}")), "{name}");
+    }
+    for (name, ids, why) in [("tidy the tests", 2, "Several sessions fit."), ("crat total", 1, "exactly that name"), ("search the archive", 1, "These come closest"), ("dark mode", 0, "No such session"), ("", 0, "No such session"), ("me", 0, "the session itself")] {
+        let refused = store.meant(name, "me").unwrap().unwrap_err();
+        assert!(refused.contains(why) && refused.contains("Nothing was sent.") && refused.matches("## session:").count() == ids, "{name}: {refused}");
+    }
     std::fs::write(folder.join("sessions.json"), "half a f").unwrap();
     assert_eq!(found("turbo").0, "", "a broken file has no names, and breaks nothing");
     drop(store); // Windows does not delete an open file.
@@ -579,7 +587,7 @@ fn a_look_at_a_session_says_what_it_does_and_what_was_said_last() {
     assert_eq!(store.read("gone", None, "me", "agentmind").unwrap(), NOTHING);
 
     // What waits for it, and why.
-    store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place); INSERT INTO follow_up VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
+    store.conn.execute_batch("CREATE TABLE follow_up(id INTEGER PRIMARY KEY, session, text, status, place, told, sender, again); INSERT INTO follow_up(id, session, text, status, place) VALUES (1, 'a', '', 'sent', NULL), (2, 'a', 'Then the docs', 'waiting', NULL), (3, 'a', 'x', 'waiting', 1)").unwrap();
     turns::stops(&store.conn, "a", turns::Why::Stopped).unwrap();
     let look = store.read("a", None, "me", "agentmind").unwrap();
     assert!(look.contains("> follow-ups that wait for it: 2, the next one: x\n") && look.contains("> its person stopped it, so"), "{look}");

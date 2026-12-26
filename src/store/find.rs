@@ -12,6 +12,8 @@ const MOST: usize = 10;
 const FEW: usize = 4;
 /// The last way to fit, see `fit`, in which every word was found.
 const CLEAR: usize = 3;
+/// The last way in which words are the name of a session: all of its title or the beginning of a part of it.
+const NAMED: usize = 1;
 /// For how many seconds a note of the engine counts, which writes one at least each minute.
 const FRESH: i64 = 150;
 
@@ -36,6 +38,15 @@ fn words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect()
 }
 
+/// Without those that say nothing, unless there are no others: people say "the cart session".
+fn telling(mut words: Vec<String>) -> Vec<String> {
+    let filler = |word: &String| ["the", "a", "an", "session", "sessions", "chat"].contains(&word.as_str());
+    if !words.iter().all(filler) {
+        words.retain(|word| !filler(word));
+    }
+    words
+}
+
 /// Whether there is at most one mistake between two words: a letter too much, missing or wrong, or two that changed places.
 fn alike(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -54,7 +65,7 @@ fn alike(a: &str, b: &str) -> bool {
 /// How well a session fits, the lower the better: its title first, then what else is known about it, then a part of its title.
 /// `wanted` is not empty.
 fn fit(title: &str, about: &str, wanted: &[String]) -> Option<usize> {
-    let (title, about, whole) = (words(title), words(about), wanted.concat());
+    let (title, about, whole) = (telling(words(title)), words(about), wanted.concat());
     if title.concat() == whole {
         return Some(0);
     }
@@ -131,7 +142,7 @@ impl Store {
     /// the agent's own id of the session that looks, which is left out. `program` is how that agent runs the `agentmind`
     /// command in its shell.
     pub fn find(&self, text: &str, me: &str, program: &str) -> Result<String> {
-        let (says, mut found) = match self.look(text, me)? {
+        let (says, found) = match self.look(text, me)? {
             Found::One(one) => return self.look_at(&one.id, one.name.as_deref(), None, program),
             Found::Several(all) => ("Several sessions fit. Ask the person which one is meant.\n\n", all),
             Found::Close(all) if all.is_empty() => return Ok(NOTHING.into()),
@@ -139,10 +150,14 @@ impl Store {
             Found::Newest(all) => ("The newest sessions.\n\n", all),
         };
         let most = if text.trim().is_empty() { MOST } else { FEW };
+        Ok(format!("{says}{}\nTo learn more from one, {}", self.list(found, most)?, how("<session>", program)))
+    }
+
+    fn list(&self, mut found: Vec<One>, most: usize) -> Result<String> {
         let more = found.len().saturating_sub(most);
         found.truncate(most);
         let states = self.states()?;
-        let mut out = String::from(says);
+        let mut out = String::new();
         for one in found {
             let state = states.as_ref().map_or("not known, AgentMind does not run".into(), |states| states.of(&one.id, one.agent));
             let mut about = one.name.map_or(String::new(), |name| format!("also called: {}\n", line(&name, 120)));
@@ -155,7 +170,27 @@ impl Store {
         if more > 0 {
             out += &format!("{more} more fit. One more word, such as the project, leaves fewer.\n");
         }
-        Ok(format!("{out}\nTo learn more from one, {}", how("<session>", program)))
+        Ok(out)
+    }
+
+    /// The session that an agent means to ask or to give work: by its id, or by a name that only this one has. Otherwise
+    /// why not, with those that it can mean, because nothing may reach another session than the one that is meant.
+    pub fn meant(&self, session: &str, me: &str) -> Result<std::result::Result<String, String>> {
+        let id = match self.about(&format!("session:{}", session.trim().trim_start_matches("session:")))? {
+            Some((id, ..)) => Ok(id),
+            None => match self.look(session, me)? {
+                Found::One(one) if one.fits.is_some_and(|fits| fits <= NAMED) => Ok(one.id),
+                Found::One(one) => Err(("No session has exactly that name. This one comes closest.", vec![one])),
+                Found::Several(all) => Err(("Several sessions fit.", all)),
+                Found::Close(all) if !all.is_empty() => Err(("No such session. These come closest.", all)),
+                Found::Close(_) | Found::Newest(_) => return Ok(Err("No such session. Nothing was sent. Look for it by its name or by words from it with: sessions \"<words>\"".into())),
+            },
+        };
+        Ok(match id {
+            Ok(id) if id == format!("session:{me}") => Err("This is the session itself. Nothing was sent.".into()),
+            Ok(id) => Ok(id),
+            Err((why, all)) => Err(format!("{why} Nothing was sent. Name the one that is meant by its id, and ask your person when that is not clear. {}\n\n{}", crate::mcp::QUOTES, self.list(all, FEW)?)),
+        })
     }
 
     /// The one session that these words mean, if that is clear.
@@ -169,12 +204,7 @@ impl Store {
     /// Which sessions of the whole team these words mean, by all the names they ever had. A chat that went on in another
     /// session counts as its newest one.
     fn look(&self, text: &str, me: &str) -> Result<Found> {
-        let mut wanted = words(text);
-        // People say "the cart session".
-        let filler = |word: &String| ["the", "a", "an", "session", "sessions", "chat"].contains(&word.as_str());
-        if !wanted.iter().all(filler) {
-            wanted.retain(|word| !filler(word));
-        }
+        let wanted = telling(words(text));
         let computers = self.computers()?;
         let mut apart = HashSet::new();
         for (n, (id, _)) in &computers {

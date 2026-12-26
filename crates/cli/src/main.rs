@@ -134,8 +134,7 @@ fn run() -> Res<()> {
         }
         "ask" => {
             let question = args.get(2..).unwrap_or_default().join(" ");
-            let id = format!("session:{}", arg(1).trim_start_matches("session:"));
-            let (node, ..) = store.about(&id)?.ok_or(messaging::UNKNOWN)?;
+            let node = store.meant(arg(1), &mcp::asker().unwrap_or_default())??;
             let answer = match store.owner(&node)? {
                 Some((computer, _, there)) => messaging::answer_there(&store, &computer, &there, &question),
                 None => messaging::answer(&store, &folders.homes(), node.trim_start_matches("session:"), &question, messaging::ANSWER_TIME),

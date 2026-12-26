@@ -10,21 +10,18 @@ use crate::Agent;
 /// In an hour, from one session. Two agents that answer each other would go on for ever.
 const MOST: i64 = 10;
 
-/// Queues `text` for the session `to`, here or on another computer of the team, and returns the title of that session. The
+/// Queues `text` for the session `to`, an id or a name, here or on another computer of the team, and returns the title of that session. The
 /// same rules hold as for what a person writes: it waits until the session is free. `teller` is the id of the session that
 /// gives it, when its agent tells that to the commands it runs. The others count as one, and are named by their `folder`.
 // shortcut: two of them at the same moment can both be the last one, count in the step that saves once that matters.
 pub fn tell(store: &Store, teller: Option<&str>, folder: &str, to: &str, text: &str) -> Res<String> {
-    let to = format!("session:{}", to.trim_start_matches("session:"));
-    let (node, title, _) = store.about(&to)?.ok_or(UNKNOWN)?;
+    let node = store.meant(to, teller.unwrap_or_default())??;
+    let title = store.about(&node)?.unwrap_or_default().1;
     let teller = teller.map(|id| store.about(&format!("session:{id}"))).transpose()?.flatten().filter(|(id, ..)| !id.starts_with("session:@"));
     let (id, name) = match teller {
         Some((id, title, _)) => (id.clone(), format!("{} ({id})", clip(&title, 100))),
         None => (String::new(), format!("an agent session in {folder}")),
     };
-    if id == node {
-        return Err("This is the session itself.".into());
-    }
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT count(*) FROM follow_up WHERE told = ?1 AND again IS NULL AND at > unixepoch() - 3600";
     if store.conn.query_row(sql, [&id], |r| r.get::<_, i64>(0))? >= MOST {
@@ -45,9 +42,6 @@ pub fn tell(store: &Store, teller: Option<&str>, folder: &str, to: &str, text: &
     }
     Ok(title)
 }
-
-/// What an agent that names a wrong session gets to read.
-pub const UNKNOWN: &str = "AgentMind does not know this session. Name it by its id, such as session:1b2c…";
 
 #[cfg(test)]
 mod tests {
@@ -89,12 +83,12 @@ mod tests {
         assert!(queued(&store, "b").unwrap().iter().any(|q| q.id == again && q.theirs));
         remove(&store, "b", again).unwrap();
 
-        // For another computer it goes the way of all follow-ups.
-        tell("t", "Look at this").unwrap();
+        // For another computer it goes the way of all follow-ups. A name does where only one session has it.
+        assert_eq!(tell("theirs", "Look at this").unwrap(), "Theirs");
         assert_eq!(awaited(&store).unwrap(), ["ben"]);
         assert!(queued(&store, "@1/t").unwrap()[0].theirs);
 
-        for (to, text, why) in [("a", "x", "itself"), ("gone", "x", "does not know"), ("k", "x", "takes no messages"), ("b", " ", "Write something")] {
+        for (to, text, why) in [("a", "x", "itself"), ("gone", "x", "No such session"), ("k", "x", "takes no messages"), ("b", " ", "Write something")] {
             assert!(tell(to, text).unwrap_err().to_string().contains(why), "{to}");
         }
         while queued(&store, "b").unwrap().len() < 9 {
