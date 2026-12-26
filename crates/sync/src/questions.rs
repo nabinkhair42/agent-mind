@@ -8,7 +8,7 @@ pub use handler::{Changed, Fate, Handler, Live, LiveSession, Paused, Work};
 
 use crate::contact::{cut, receive, send, why_closed};
 use crate::exchange::last_change;
-use crate::{ANSWER_WAIT, ASK, Link, MESSAGE_WAIT, REFUSED, Res, Team};
+use crate::{ANSWER_WAIT, ASK, Error, Link, MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Live as Picture, Now};
 use agentmind::models::Choice;
@@ -35,8 +35,6 @@ pub(crate) const MAX_TEXT: usize = 30_000;
 /// The most characters that are kept of a reason from another computer.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
-/// Ends the error of a request that may have arrived.
-pub const RETRY: &str = "It is safe to try again.";
 pub const ONLY_MINE: &str = "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
 /// Follow-ups and tasks from one teammate in a week.
@@ -411,7 +409,7 @@ pub(crate) async fn question<T: DeserializeOwned>(conn: &Connection, peer: &Peer
     let name = &peer.name;
     match (reply, why_closed(conn, peer)) {
         (Ok(reply), _) => reply.map_err(|e| said(name, &e).into()),
-        (Err(_), Link::Offline) => Err(format!("The connection to {name} dropped before it answered. {RETRY}").into()),
+        (Err(_), Link::Offline) => Err(Error::Unsure(format!("The connection to {name} dropped before it answered."))),
         (Err(_), link) => Err(cut(link, name)),
     }
 }

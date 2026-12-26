@@ -239,7 +239,7 @@ async fn an_older_and_a_newer_version_both_say_to_update() {
     }
     let error = b.live(&a.id()).await.unwrap_err();
     assert_eq!(error.to_string(), format!("ana {OTHER_VERSION}"));
-    assert!(matches!(error.downcast::<Cut>().unwrap().0, Link::Stopped(_)));
+    assert!(matches!(error, Error::Cut { link: Link::Stopped(_), .. }));
     assert!(b.join(&invite(&a)).await.unwrap_err().to_string().contains("another version"));
 }
 

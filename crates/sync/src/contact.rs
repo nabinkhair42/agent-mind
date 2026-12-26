@@ -31,18 +31,6 @@ const SELDOM: Duration = Duration::from_secs(10 * 60);
 /// The connection ended without a reason.
 pub(crate) struct Unclear;
 
-/// Why another computer cannot be asked. Its text is the sentence for the user.
-#[derive(Debug)]
-pub(crate) struct Cut(pub(crate) Link, String);
-
-impl std::error::Error for Cut {}
-
-impl std::fmt::Display for Cut {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
-
 impl Team {
     /// Accepts teammates and keeps every known peer in sync until `close` is called.
     /// Without a team it only waits. Problems are logged and tried again.
@@ -327,7 +315,7 @@ impl Team {
     }
 
     /// Who is on the other end, or None if it is not in the team. Everything but joining starts here.
-    async fn admitted(&self, conn: &Connection) -> Res<Option<Peer>> {
+    pub(crate) async fn admitted(&self, conn: &Connection) -> Res<Option<Peer>> {
         let id = conn.remote_id().to_string();
         {
             // Listed before the check, so a removal at this very moment is either seen below or closes it.
@@ -374,7 +362,7 @@ impl Team {
             let peer = match self.admitted(&conn).await {
                 Ok(Some(peer)) => peer,
                 Ok(None) => return conn.close(REFUSED, b""),
-                Err(e) if e.is::<Cut>() => return, // It calls again and again.
+                Err(Error::Cut { .. }) => return, // It calls again and again.
                 Err(e) => return eprintln!("agentmind: {e}"),
             };
             drop(place);
@@ -413,12 +401,15 @@ pub(crate) fn closed_with(conn: &Connection, code: VarInt) -> bool {
 
 pub(crate) fn cut(link: Link, name: &str) -> Error {
     let why = link.problem(name).unwrap_or_default();
-    Box::new(Cut(link, why))
+    Error::Cut { link, why }
 }
 
 /// Why a teammate was not reached.
 pub(crate) fn why_not(e: Error) -> Link {
-    e.downcast::<Cut>().map_or_else(|e| Link::Stopped(e.to_string()), |cut| cut.0)
+    match e {
+        Error::Cut { link, .. } => link,
+        e => Link::Stopped(e.to_string()),
+    }
 }
 
 /// Why a connection to a teammate ended.

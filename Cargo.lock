@@ -311,11 +311,13 @@ dependencies = [
  "data-encoding",
  "iroh",
  "netdev",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "spake2",
  "swarm-discovery",
+ "thiserror 2.0.24",
  "tokio",
  "windows-registry 0.6.1",
 ]

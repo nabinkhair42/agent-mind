@@ -5,6 +5,7 @@
 //! also proves whose rows they are.
 
 mod contact;
+mod error;
 mod exchange;
 mod files;
 mod hello;
@@ -14,10 +15,11 @@ mod name;
 mod nearby;
 mod questions;
 
+pub use error::{Error, Res};
 pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
-pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, RETRY, Work};
+pub use questions::{Changed, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
 
 use key::machine_key;
 pub use key::{lock, random_id};
@@ -35,9 +37,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, watch};
-
-pub type Error = Box<dyn std::error::Error + Send + Sync>;
-pub type Res<T> = Result<T, Error>;
 
 // A higher number whenever the messages change, so that an older AgentMind is recognized instead of misread.
 const JOIN: &[u8] = b"agentmind/join/6";

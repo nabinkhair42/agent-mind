@@ -35,25 +35,13 @@ pub(crate) struct Knock {
     pub(crate) team: usize,
 }
 
-/// Why `join` failed, when the text says all that a person needs.
-#[derive(Debug)]
-pub(crate) struct Whole(String);
-
-impl std::error::Error for Whole {}
-
-impl std::fmt::Display for Whole {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// One team cannot become part of another one, because nobody could take that back.
 fn way_out(why: &str) -> Error {
-    Box::new(Whole(format!(
+    Error::Whole(format!(
         "{why} To join the other team, first remove the devices in this list that are not in it. Compare with the team list on \
          the other device. If one is in both, turn it on, open AgentMind there and wait up to ten minutes. If it still shows as \
          offline here, or no longer exists, remove it here too. At worst it then needs a new invite."
-    )))
+    ))
 }
 
 /// What became of an invite.
@@ -260,7 +248,7 @@ impl Team {
             conn.close(VarInt::from_u32(0), b"");
             // Two that lost each other, because both moved while they were closed, find each other again this way.
             if together && known && nearby {
-                return Err(Box::new(Whole("Both devices are already in one team.".into())));
+                return Err(Error::Whole("Both devices are already in one team.".into()));
             }
             if together && known {
                 return Err(format!("{name} is already in your team. The invite can still be used for another device.").into());

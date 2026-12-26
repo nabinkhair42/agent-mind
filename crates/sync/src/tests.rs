@@ -5,7 +5,7 @@ mod finding;
 mod joining;
 
 use super::*;
-use crate::contact::{ADDRESS, Cut, LIVE, address_at, keep_address, possible, receive, send};
+use crate::contact::{ADDRESS, LIVE, address_at, keep_address, possible, receive, send};
 use crate::exchange::{Hello, MAX_BATCH, MAX_HELLO, Member, fitting};
 use crate::invites::{INVITE_PREFIX, read_invite, write_invite};
 use crate::questions::{Ask, MAX_ANSWER, MAX_ASK, MAX_REQUESTS, MAX_TEXT, MAX_WHY, News, shorten};
@@ -350,7 +350,7 @@ async fn a_cut_connection_resumes_after_a_restart() {
     let (rows, cursor, left): (_, i64, u32) = receive(&mut rx, MAX_BATCH, MESSAGE_WAIT).await.unwrap();
     assert!(left > 0, "the graph must not arrive in one batch");
     let (batch, from) = (Batch { rows, cursor, more: true }, id.clone());
-    b.db(move |s| s.apply(&from, &batch)).await.unwrap();
+    b.db(move |s| Ok(s.apply(&from, &batch).map_err(|e| e.to_string())?)).await.unwrap();
     conn.close(VarInt::from_u32(0), b"");
     let got = messages(&b, "big").await;
     assert!(got > 0 && got < 5000, "{got}");
