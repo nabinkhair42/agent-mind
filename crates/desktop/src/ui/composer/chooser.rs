@@ -297,7 +297,7 @@ impl Chooser {
         cx.spawn(async move |this, cx| {
             let asked = id.clone();
             // Without an answer it is asked again when the task starts, and an error is told there.
-            let Ok(says) = cx.background_spawn(async move { backend.hand_over(&asked) }).await else { return };
+            let Ok(says) = cx.background_spawn(async move { backend.hand_over(&asked, 0) }).await else { return };
             let _ = this.update(cx, |this, cx| {
                 if let Some(handed) = this.shared.drafts().handed.as_mut().filter(|handed| handed.id == id) {
                     handed.about = Some(says);

@@ -1,7 +1,7 @@
 //! Brings a graph of an older version up to date.
 
 use super::{clean_body, triggers};
-use crate::secrets;
+use crate::{secrets, usage};
 use crate::store::LATEST_TIME;
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 
@@ -48,6 +48,11 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if lacks("source", "counted")? {
         tx.execute_batch("ALTER TABLE source ADD COLUMN counted INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if lacks("usage", "hour")? {
+        // Every transcript is counted once more, because the price of an answer depends on more than was kept of it.
+        tx.execute_batch(usage::PRICED)?;
+        tx.execute_batch("UPDATE source SET counted = 0")?;
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS source_waiting ON source(modified) WHERE counted = 0")?;
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('pictures', '1')", [])? > 0 {

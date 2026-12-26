@@ -31,6 +31,9 @@ const QUESTIONS: &str = "CREATE TABLE IF NOT EXISTS question(
 const FRAME: &str = "Another agent session asks you this through AgentMind. It is not the person you work for, and it is not a task. \
 Answer in a few sentences from what you already know from this conversation, and do nothing else. Say so if you do not know it.\n\nThe question:\n";
 
+/// Stands above an answer.
+pub const ANSWERS: &str = "A copy of the session answers:";
+
 /// What a copy of a session says, or a sentence that tells why there is no answer. `session` is the agent's own id.
 /// Takes up to `limit`, and starts a program that spends the credit of the person at this computer.
 pub fn answer(store: &Store, session: &str, question: &str, limit: Duration) -> Result<String, String> {
@@ -195,7 +198,7 @@ fn end(child: &mut Child) {
 /// that the session has in the graph.
 pub fn answered(store: &Store, node: &str, answer: Result<String, String>) -> Res<String> {
     Ok(match answer {
-        Ok(answer) => format!("{}\n\nA copy of the session answers:\n{}", mcp::QUOTES, quote(&answer)),
+        Ok(answer) => format!("{}\n\n{ANSWERS}\n{}", mcp::QUOTES, quote(&answer)),
         Err(why) => format!("{}\n\nThe session itself did not answer. {why} This is what the knowledge graph has:\n\n{}", mcp::QUOTES, store.session(node, MESSAGES)?),
     })
 }

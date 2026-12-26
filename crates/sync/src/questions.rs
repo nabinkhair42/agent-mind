@@ -252,7 +252,8 @@ fn look_up(handler: &dyn Handler, store: &Mutex<Store>, peer: &Peer, ask: Ask, l
             let live = handler.live();
             let mine = handler.trusts(peer);
             let refuses = if mine { Vec::new() } else { live.refuses };
-            let news: News = (Live { lists_and_moves: true, tells_steps: true, tells_context: true, answers: true, refuses, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
+            let limits = if mine { live.limits } else { Vec::new() };
+            let news: News = (Live { lists_and_moves: true, tells_steps: true, tells_context: true, answers: true, refuses, limits, modes: mine && live.modes, ..live }, last.map_err(|e| e.to_string())?, fates.collect());
             serde_json::to_value(news)
         }
         Ask::Models { agent } if !handler.live().agents.contains(&agent) => return Err("that agent is not available there".into()),

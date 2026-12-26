@@ -137,13 +137,14 @@ impl App {
     /// The pictures that a person sent with a message, read from the agent's transcript now, on the computer where the agent
     /// ran. None when that is gone.
     pub fn pictures(&self, message: i64) -> Reply<Option<Vec<Picture>>> {
-        let (place, origin) = {
+        let (id, place, origin) = {
             let store = self.graph()?.store();
             let id = graph::node_id(&store.conn, message).map_err(text)?;
-            (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?)
+            let (place, origin) = (pictures::place(&store.conn, message).map_err(text)?, store.origin(&id).map_err(text)?);
+            (id, place, origin)
         };
         let Some((computer, there)) = origin else { return place.map(|place| place.read()).transpose().map_err(text) };
-        if let Some((_, known)) = held(&self.shown).iter().find(|(key, _)| *key == message) {
+        if let Some((_, known)) = held(&self.shown).iter().find(|(known, _)| *known == id) {
             return Ok(Some(known.clone()));
         }
         self.takes_files(&computer)?;
@@ -153,8 +154,8 @@ impl App {
             return Ok(Some(found));
         }
         let mut shown = held(&self.shown);
-        shown.push((message, found.clone()));
-        let size = |shown: &[(i64, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
+        shown.push((id, found.clone()));
+        let size = |shown: &[(String, Vec<Picture>)]| shown.iter().flat_map(|(_, all)| all).map(|one| if let Picture::Bytes(bytes) = one { bytes.len() as u64 } else { 0 }).sum::<u64>();
         while shown.len() > 1 && size(&shown) > attached::LARGEST_ALL {
             shown.remove(0);
         }

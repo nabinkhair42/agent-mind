@@ -120,6 +120,7 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
     assert_eq!(known("apply_patch", json!(patch)), "Changed a.rs, b.rs");
     assert_eq!(known("Task", json!({"description":"Check the invoices","prompt":"long"})), "Asked Check the invoices");
     assert_eq!(known("mcp__shop__find_order", json!({"id":7})), "Used shop find_order");
+    assert_eq!(known("mcp__agentmind__find_session", json!({"words":"it's slow"})), r#"Used agentmind sessions "it's slow""#);
     // Its input is not written yet.
     assert_eq!((known("Bash", Value::Null), known("Read", json!({}))), ("Ran ".into(), "Read ".into()));
     assert_eq!((known("WebFetch", json!({})), known("TaskStop", json!({"task_id":"b"}))), ("Used WebFetch".into(), "Used TaskStop".into()));

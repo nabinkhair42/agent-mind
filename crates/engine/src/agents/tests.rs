@@ -165,7 +165,7 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
 fn an_agent_that_does_not_answer_twice_leaves_its_sessions_unknown() {
     let agents = Agents::default();
     let open = LiveMap::from([("session:a".to_string(), LiveSession::default())]);
-    assert_eq!(agents.silent().len(), 4);
+    assert_eq!(agents.silent().len(), messaging::ASKED.len());
     assert!(agents.silent()["codex"].is_none(), "not asked yet");
     assert!(agents.hear(Agent::Codex, Some(open.clone())) && !agents.hear(Agent::Codex, Some(open.clone())));
     assert!(!agents.silent().contains_key("codex"));

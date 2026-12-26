@@ -186,6 +186,27 @@ test('AgentMind learns how large the context window is, once for each size', asy
   expect(world.runs.filter(([, name]) => name === 'claude-window')).toEqual([['agentmind', 'claude-window', 's1', '200000'], ['agentmind', 'claude-window', 's1', '1000000']])
 })
 
+test('AgentMind learns what is left of the subscription after an answer, and only when it changed', async ($, on) => {
+  const world = fakes(on)
+  let percentUsed = 61.2
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'five_hour', percentUsed, resetsAt: '2026-01-02T14:05:00.000Z' }, { kind: 'seven_day', percentUsed: 31 }] } }))
+  const told = () => world.runs.filter(([, name]) => name === 'claude-limits').map((argv) => argv.slice(2).join(' '))
+  const turn = async () => {
+    await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+    await world.clock.advance(20000)
+  }
+  await $.session.start(start)
+  await world.clock.advance(20000)
+  expect(told()).toEqual([]) // What a session knows before its first answer can be old.
+  await turn()
+  percentUsed = 61.9
+  await turn()
+  percentUsed = 62
+  await turn()
+  const rest = '2026-01-02T14:05:00.000Z seven_day 31 -'
+  expect(told()).toEqual([`five_hour 61 ${rest}`, `five_hour 62 ${rest}`])
+})
+
 test('a command is run as one, and a refused one says why', async ($, on) => {
   const world = fakes(on)
   world.queue.push({ id: 1, text: '/compact keep names', asUser: true, command: 'compact', args: 'keep names' })

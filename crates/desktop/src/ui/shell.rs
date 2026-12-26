@@ -226,6 +226,7 @@ impl Shell {
                     return;
                 }
                 starters.borrow_mut().push(agent);
+                starters.borrow_mut().sort_by_key(|agent| STARTS.iter().position(|each| each == agent));
                 let _ = this.update(cx, |this, cx| this.board.update(cx, |_, cx| cx.notify()));
             })
             .detach();
@@ -262,7 +263,10 @@ impl Shell {
             return cx.notify();
         }
         if let Ok(overview) = &overview {
-            self.shared.busy.borrow_mut().see(&overview.sessions, now());
+            self.shared.busy.borrow_mut().see(&overview.sessions.iter().map(Session::itself).collect::<Vec<_>>(), now());
+            if self.shared.kept().follow(&overview.sessions) {
+                self.shared.save_kept(cx);
+            }
         }
         if let (Some(Ok(before)), Ok(now)) = (&self.overview, &overview)
             && self.shared.kept().notice(&before.sessions, &now.sessions, self.on_screen(cx).as_deref(), window.is_window_active())
@@ -298,14 +302,22 @@ impl Shell {
         }
         self.sessions = self.shared.kept().named(&overview.sessions);
         // The page can still show a session that left the lists with its computer.
-        let all = [&self.sessions[..], &self.shared.kept().named(&overview.apart)].concat();
-        self.shared.sessions.replace(self.sessions.clone());
+        let mut all: Vec<_> = self.sessions.iter().map(Session::itself).collect();
+        self.shared.sessions.replace(all.clone());
+        all.extend(self.shared.kept().named(&overview.apart));
+        all.extend(self.sessions.iter().filter_map(|session| session.earlier_one()));
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
         self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));
         self.arrange(cx);
         if let Some(session) = &self.session {
+            let id = |cx: &App| session.read(cx).session().id.clone();
+            let before = id(cx);
             session.update(cx, |session, cx| session.update(&all, window, cx));
+            if id(cx) != before && self.on_screen(cx).is_some() {
+                let page = Go::Session(id(cx));
+                self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
+            }
         }
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.show(self.sessions.clone(), cx));

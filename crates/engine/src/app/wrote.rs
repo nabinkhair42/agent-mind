@@ -1,7 +1,7 @@
 //! The changes of a session as its transcript has them, for when git cannot tell them.
 
 use super::{Reply, folder, text};
-use crate::files;
+use crate::{files, graph};
 use agentmind::edits::{self, What};
 use agentmind::steps::inside;
 use agentmind::store::{Store, held};
@@ -16,7 +16,12 @@ const LINES: usize = 20_000;
 /// The files with their diffs by path, as the agent left them. Empty when the transcript tells of none.
 pub(super) fn wrote(store: &Mutex<Store>, session: &str) -> Reply<(Vec<FileChange>, HashMap<String, Diff>)> {
     // The graph is free for others while the transcript is read.
-    let wrote = edits::wrote(&held(store).conn, session).map_err(text)?;
+    let wrote = {
+        let store = held(store);
+        let mut chat = graph::chain(&store.conn, session).map_err(text)?;
+        chat.reverse();
+        edits::wrote(&store.conn, &chat).map_err(text)?
+    };
     let folder = folder(store, session).unwrap_or_default();
     // An agent may name the folder with its links or without.
     let tops = [files::top(&folder), Some(folder)].map(|top| top.map(|top| slashed(&top.to_string_lossy())).unwrap_or_default());

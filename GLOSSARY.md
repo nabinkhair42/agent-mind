@@ -12,7 +12,11 @@ _Avoid_: Bot, assistant, model
 
 **Session**:
 One conversation between a person and an agent, in one folder on one computer.
-_Avoid_: Chat, thread, run
+_Avoid_: Thread, run
+
+**Chat**:
+A session together with the earlier ones that it goes on with, each of its own agent. The person sees them as one conversation, and the newest one goes on. A session that no other agent took over is a chat by itself.
+_Avoid_: Thread, merged session
 
 **Project**:
 The code that sessions work on. Copies of the same repository on different computers are one project.
@@ -131,6 +135,10 @@ _Avoid_: Favorite, starred
 Taken out of the sidebar and the board by a person, on this computer. Nothing is deleted, and it comes back when something happens in it. A finished session is not archived by itself.
 _Avoid_: Deleted, hidden, closed
 
+**Delete**:
+To take a chat out of AgentMind for good, here and for the team. The agent keeps its own transcript.
+_Avoid_: Remove, erase, clear
+
 **Unread**:
 Finished its work while it was not on screen or another app was in front, or marked so by a person, on this computer. Opening the session ends it.
 _Avoid_: New, unseen, notification
@@ -156,7 +164,7 @@ What an agent does to give another session work, when its person wants that. It 
 _Avoid_: Delegate, hand off
 
 **Continue in another agent**:
-To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. The session stays as it is.
+To start a new task in which another agent goes on with the work of a session, told by the knowledge graph what happened there. Both are one chat from then on.
 _Avoid_: Hand-over, migrate, transfer, switch
 
 ### Screens
@@ -229,7 +237,15 @@ _Avoid_: Memory, limit
 
 **Usage**:
 The tokens that sessions used in a time, by hour or day, by type, by agent and by model.
-_Avoid_: Cost, spending, consumption
+_Avoid_: Spending, consumption
+
+**Cost**:
+What the tokens of a usage would cost at the public prices of the provider's API. It is no bill: a subscription is not billed by token.
+_Avoid_: Spending, bill, credits
+
+**Allowance**:
+How much of a subscription is used in each of its windows, such as five hours or a week, and when each begins anew. The window calls it what is left.
+_Avoid_: Quota, credits, rate limit
 
 **Knowledge graph**:
 What the team's sessions said, changed and committed, and how those things connect.

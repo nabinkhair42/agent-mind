@@ -164,6 +164,21 @@ pub fn clean_up(data: &Path) {
     }
 }
 
+/// The copies of the pictures that a person sent in a session of this computer, read from its transcript.
+pub fn copies_of(conn: &Connection, session: &str) -> Res<Vec<PathBuf>> {
+    let sql = "SELECT n.rowid FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND n.body LIKE ?2";
+    let sent = conn.prepare(sql)?.query_map([session, &format!("{SIGN}%")], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    let mut all = Vec::new();
+    for message in sent {
+        let Some(place) = place(conn, message)? else { continue };
+        // A transcript that is gone names none.
+        let read = place.read().unwrap_or_default().into_iter();
+        // Never a file of the person's own.
+        all.extend(read.filter_map(|one| if let Picture::File(path) = one { copy(&place.data, path.to_str()?) } else { None }));
+    }
+    Ok(all)
+}
+
 /// The text for the agent: the words, and below them the path of each copy. A text that begins with `/` is a command.
 pub fn with(words: &str, copies: &[String]) -> String {
     let lines: Vec<String> = copies.iter().map(|path| format!("{LINE}{path}")).collect();

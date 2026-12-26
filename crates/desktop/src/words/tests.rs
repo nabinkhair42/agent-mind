@@ -1,7 +1,26 @@
 use super::queue::held_back;
 use super::*;
-use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Blocked, Followup, REFUSED, Way};
+use crate::app::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_STARTING, Allowance, Blocked, Followup, REFUSED, Span, Way};
 use crate::graph::{Ended, Rights};
+
+#[test]
+fn money_and_what_is_left_read_naturally() {
+    assert_eq!([0, 1, 5000, 12_400_000, 1_204_499_999].map(money), ["$0.00", "<$0.01", "$0.01", "$12.40", "$1,204.50"]);
+    assert_eq!([0, 25_000, 2_500_000, 250_000_000, 2_500_000_000].map(money_short), ["$0", "$0.025", "$2.50", "$250", "$2.5k"]);
+    assert_eq!([0, 300, 10_080, 43_200, 60, 45].map(span), ["Spending limit", "5 hours", "Week", "30 days", "1 hour", "45 min"]);
+    let now = 1_800_000_000;
+    let window = |minutes, used, after: i64, at: &str| Span { minutes, used, until: Some((now + after, at.into())) };
+    let five = window(300, Some(62), 3600, "2027-01-15 14:05");
+    let week = window(10_080, Some(31), 3 * 86_400, "2027-01-22 09:00");
+    assert_eq!([&five, &week].map(|w| used(w, now)), ["62% used, new at 14:05", "31% used, new on Friday"]);
+    assert_eq!(used(&window(43_200, Some(5), 20 * 86_400, "2027-02-04 09:00"), now), "5% used, new on 4 Feb");
+    let mut both = Allowance { agent: Agent::Claude, at: now - 60, windows: vec![five, week] };
+    assert_eq!(left(&both, now).unwrap(), "5 hours 62%, week 31% used");
+    (both.at, both.windows[0].used) = (now - 3 * 3600, None);
+    assert_eq!((left(&both, now).unwrap().as_str(), used(&both.windows[0], now).as_str()), ("Week 31% used · 3 h ago", "Began anew, not known yet"));
+    both.windows.truncate(1);
+    assert_eq!(left(&both, now), None, "nobody knows");
+}
 
 #[test]
 fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
@@ -82,7 +101,7 @@ fn waiting() -> Followup {
 fn a_reason_is_a_few_words_long() {
     let short = |why: Blocked| brief(&why.to_string());
     assert_eq!([short(Blocked::UpdateClaude), short(Blocked::FolderGone)], ["Update Claude Code first", "Its folder is gone"]);
-    assert_eq!([brief(KIRO_ONLY_READ), brief("Ben is offline."), brief(REFUSED)], ["Kiro takes no follow-ups yet", "Ben is offline", "Only possible at that device"]);
+    assert_eq!([brief("Ben is offline."), brief(REFUSED)], ["Ben is offline", "Only possible at that device"]);
 }
 
 #[test]
@@ -124,7 +143,8 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
     let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Finished) };
-    assert!(sending(&copilot).unwrap_err().contains("only while the session is open in VS Code"));
+    assert!(sending(&copilot).unwrap_err().contains("copilot command is not on this device"));
+    assert!(sending(&Session { computer: Some("Ben".into()), ..copilot }).unwrap_err().contains("only while the session is open in VS Code"));
     assert_eq!(sending(&session(State::Finished)).unwrap_err(), "This session is closed. Open it in Claude Code to send a follow-up.");
 
     let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit { hash: hash.into(), message: "Add the coupon".into(), at: String::new() });
@@ -162,10 +182,6 @@ fn an_offline_session_takes_follow_ups_unless_the_reason_is_known() {
     assert_eq!([notice(&offline).unwrap().short.as_str(), state(&offline)], ["Waits until it is online", "Offline"]);
     let closed = Session { blocked: Some("It was finished.".into()), ..offline.clone() };
     assert_eq!((sending(&closed), state(&closed)), (Err("It was finished.".into()), "Finished"));
-    for (agent, why) in [(Agent::Kiro, KIRO_ONLY_READ), (Agent::Cursor, CURSOR_ONLY_READ)] {
-        let takes = |state| sending(&Session { agent: Some(agent), ..crate::kept::tests::session("a", 0, state) });
-        assert_eq!([takes(State::Finished), takes(State::Elsewhere)], [Err(why.into()), Err(why.into())]);
-    }
     let failed = |why: &str| Session { failed: Some(why.into()), ..offline.clone() };
     assert_eq!([asks(&failed("no")), asks(&failed("It may have arrived."))], [Some("Follow-up not delivered"), Some("Follow-up may not have arrived")]);
 }

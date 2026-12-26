@@ -35,18 +35,20 @@ pub enum What {
 /// The rows about tools, so that no others are parsed.
 static TOOLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:tool_use|tool_result|(?:custom_tool|function)_call(?:_output)?|tool\.execution_(?:start|complete))""#).unwrap());
 
-/// The transcripts of a session and of the agents that it started.
+/// The transcripts of some sessions and of the agents that they started.
 pub struct Wrote(Vec<String>);
 
-pub fn wrote(conn: &Connection, session: &str) -> Result<Wrote> {
-    let mut paths = transcripts(conn, session)?.0;
-    // The oldest first, because a later edit goes on from an earlier one.
-    paths.reverse();
-    let id = session.strip_prefix("session:").unwrap_or(session);
-    let mut agents = conn.prepare_cached("SELECT id FROM node WHERE kind = 'subagent' AND substr(id, 1, length(?1)) = ?1 ORDER BY at")?;
-    let agents = agents.query_map(params![format!("subagent:{id}/")], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()?;
-    for agent in agents {
-        paths.extend(transcripts(conn, &agent)?.0.into_iter().next());
+/// `sessions` with the oldest first, because a later edit goes on from an earlier one.
+pub fn wrote(conn: &Connection, sessions: &[String]) -> Result<Wrote> {
+    let mut paths = Vec::new();
+    for session in sessions {
+        paths.extend(transcripts(conn, session)?.0.into_iter().rev());
+        let id = session.strip_prefix("session:").unwrap_or(session);
+        let mut agents = conn.prepare_cached("SELECT id FROM node WHERE kind = 'subagent' AND substr(id, 1, length(?1)) = ?1 ORDER BY at")?;
+        let agents = agents.query_map(params![format!("subagent:{id}/")], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()?;
+        for agent in agents {
+            paths.extend(transcripts(conn, &agent)?.0.into_iter().next());
+        }
     }
     Ok(Wrote(paths))
 }
@@ -239,7 +241,7 @@ mod tests {
         std::fs::write(&path, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
         let mut store = Store::open(&dir.join("graph.db")).unwrap();
         Ingester::new().file(&mut store, agent, &path).unwrap();
-        let found = wrote(&store.conn, &format!("session:{ID}")).unwrap().read().unwrap();
+        let found = wrote(&store.conn, &[format!("session:{ID}")]).unwrap().read().unwrap();
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
         found

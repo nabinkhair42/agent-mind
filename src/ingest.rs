@@ -24,7 +24,7 @@ use crate::pictures;
 use crate::rollout;
 use crate::secrets::clean;
 use crate::steps::{self, end_turn, put_thought, put_worked};
-use crate::store::{GOES_ON, Source, Store, clip, index_later, index_now, load_source, put_edge, put_node, save_source};
+use crate::store::{GOES_ON, Source, Store, clip, index_later, index_now, is_deleted, load_source, put_edge, put_node, save_source};
 use crate::subagents::Subagent;
 use crate::team::sent_by;
 use crate::turns::Turn;
@@ -157,16 +157,26 @@ impl Ingester {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
-        let changed = self.read(store, agent, path, &plain, state);
+        let changed = self.read(store, agent, path, &plain, state, found);
         if changed.is_err() {
             self.projects.clear(); // It can hold ids that were rolled back.
         }
         changed
     }
 
-    fn read(&mut self, store: &mut Store, agent: Agent, path: &Path, plain: &Path, state: (u64, i64)) -> Res<bool> {
+    fn read(&mut self, store: &mut Store, agent: Agent, path: &Path, plain: &Path, state: (u64, i64), found: (u64, i64)) -> Res<bool> {
         let key = plain.to_string_lossy();
         let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let parent = match agent {
+            Agent::Claude => parent_session(path),
+            Agent::Kiro => kiro::parent(path),
+            Agent::Cursor => cursor::parent(path),
+            _ => None,
+        };
+        if is_deleted(&tx, &parent.clone().unwrap_or_else(|| session_id(agent, plain)))? {
+            self.seen.insert(path.into(), found);
+            return Ok(false);
+        }
         let mut src = load_source(&tx, &key)?;
         // The end of the part already read tells whether that part is still the same.
         let mut tail = std::mem::take(&mut self.tail);
@@ -174,12 +184,6 @@ impl Ingester {
         let from = src.offset.saturating_sub(TAIL as u64);
         let mut reader = open(path, from)?;
         reader.by_ref().take(src.offset - from).read_to_end(&mut tail)?;
-        let parent = match agent {
-            Agent::Claude => parent_session(path),
-            Agent::Kiro => kiro::parent(path),
-            Agent::Cursor => cursor::parent(path),
-            _ => None,
-        };
         let mut subagent = parent.as_ref().filter(|_| agent == Agent::Claude).and_then(|session| Subagent::claude(plain, session));
         let unknown = match &mut subagent {
             Some(agent) => !agent.load(&tx)?,

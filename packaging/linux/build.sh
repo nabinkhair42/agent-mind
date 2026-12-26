@@ -20,7 +20,7 @@ install -Dm644 LICENSE "$root/usr/share/doc/agentmind/copyright"
 install -Dm644 -t "$root/usr/share/doc/agentmind" packaging/THIRD-PARTY-LICENSES.html crates/desktop/fonts/*-OFL.txt \
     "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
 mkdir -p "$root/usr/share/agentmind/claude-mod" "$root/DEBIAN" "$out/debian"
-cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks "$root/usr/share/agentmind/claude-mod/"
+cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hooks crates/messaging/claude-mod/skills "$root/usr/share/agentmind/claude-mod/"
 
 # dpkg-shlibdeps reads which system libraries the programs link to. It insists on a debian/control file.
 touch "$out/debian/control"

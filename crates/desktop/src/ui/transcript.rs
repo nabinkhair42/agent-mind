@@ -149,6 +149,8 @@ pub struct Transcript {
     lives: bool,
     /// By the id of the row, and of the live words.
     texts: HashMap<(i64, usize), Ready>,
+    /// The keys of the messages of other agents that are open.
+    unfolded: HashSet<i64>,
     /// New messages were announced while a page was being read.
     again: bool,
     /// This session as it is now. None for a sub-agent.
@@ -196,6 +198,7 @@ impl Transcript {
             live: None,
             lives: false,
             texts: HashMap::new(),
+            unfolded: HashSet::new(),
             again: false,
             now: None,
             fixed: None,
@@ -212,6 +215,7 @@ impl Transcript {
         (self.older, self.newer) = (false, false);
         (self.fixed, self.editing, self.menu) = (None, None, None);
         self.texts.clear();
+        self.unfolded.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
         *self.drawn.borrow_mut() = Drawn::default();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
@@ -584,6 +588,16 @@ impl Transcript {
             }
         }
         self.replace(ix, ix + 1..end, inner, cx);
+    }
+
+    /// Opens or closes a message of another agent.
+    fn unfold_message(&mut self, key: i64, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(&key) {
+            self.unfolded.insert(key);
+        }
+        if let Some(ix) = self.rows.iter().rposition(|row| row.key == key) {
+            self.replace(ix, ix + 1..ix + 1, Vec::new(), cx);
+        }
     }
 
     /// Reads what stands below a row that was just opened: what the agent did before a message, or what came back from a step.

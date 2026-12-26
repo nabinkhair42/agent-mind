@@ -64,14 +64,19 @@ impl Folders {
 
     /// Every transcript file the agents keep here.
     pub fn transcripts(&self) -> Vec<(Agent, PathBuf)> {
-        transcripts(&[
+        let mut all = transcripts(&[
             (Agent::Claude, &self.claude),
             (Agent::Codex, &self.codex),
             (Agent::Copilot, &self.copilot),
             (Agent::Antigravity, &self.gemini),
             (Agent::Kiro, &self.kiro),
             (Agent::Cursor, &self.cursor),
-        ])
+        ]);
+        // AgentMind writes one down only because Cursor does not. If it ever does, that one counts.
+        let mut ours = transcripts(&[(Agent::Cursor, &self.data.join("cursor"))]);
+        ours.retain(|(_, file)| !all.iter().any(|(agent, own)| *agent == Agent::Cursor && own.file_name() == file.file_name()));
+        all.append(&mut ours);
+        all
     }
 
     pub fn reader(&self) -> Ingester {

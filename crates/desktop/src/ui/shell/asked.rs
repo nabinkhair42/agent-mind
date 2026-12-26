@@ -25,11 +25,14 @@ impl Shell {
             return self.sort(true, window, cx);
         }
         let Some(Ok(overview)) = &self.overview else { return };
-        let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.id == *id).cloned() else { return };
+        let Some(session) = overview.sessions.iter().chain(&overview.apart).find(|s| s.is(id)).cloned() else { return };
+        // The page can show an earlier session of the chat.
+        let id = &session.id;
         match what {
             What::Rename => return self.rename(session, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),
             What::Remove => return self.remove_worktree(session, window, cx),
+            What::Delete => return self.delete(session, window, cx),
             What::Fork => {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 self.task.update(cx, |task, _| task.go_on_from(Some(Source { session: named, at: at.clone() })));
@@ -104,6 +107,45 @@ impl Shell {
                 true
             })
         });
+    }
+
+    fn delete(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let about = words::deleting(&session, self.shared.backend.computers().len() > 1);
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (this, session) = (this.clone(), session.clone());
+            parts::asking_to_lose(alert, "Delete session?", about.clone(), "Delete", cx).on_ok(move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.delete_now(&session, window, cx));
+                true
+            })
+        });
+    }
+
+    fn delete_now(&mut self, session: &Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = std::iter::once(&session.id).chain(&session.earlier).cloned().collect();
+        let (backend, all) = (self.shared.backend.clone(), ids.clone());
+        let deleting = cx.background_spawn(async move { backend.delete(&all) });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = deleting.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(why) = done {
+                    return Toast::new("deleted", Tone::Bad, "The session was not deleted").about(words::plainly(&why)).show(window, cx);
+                }
+                this.shared.kept().forget(&ids);
+                this.shared.drafts().drop_all(&ids);
+                this.shared.save_kept(cx);
+                this.shared.save_drafts(cx);
+                if this.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
+                    match this.writing || this.settings.is_some() {
+                        true => this.session = None,
+                        false => this.show_board(this.project.clone(), window, cx),
+                    }
+                }
+                Toast::new("deleted", Tone::Good, "Session deleted").show(window, cx);
+                this.refresh();
+            });
+        })
+        .detach();
     }
 
     fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,8 +1,8 @@
 //! What each agent's own command line offers for listing sessions, handing them a message and starting one.
 
 use crate::claude::{self, MODE};
-use crate::{codex, delivery};
-use crate::{Agent, AgentState, Blocked, FollowUps, LiveSession, Res};
+use crate::{Agent, AgentState, Blocked, FollowUps, Homes, LiveSession, Res};
+use crate::{acp, codex, delivery};
 use agentmind::models::{self, Choice, Model, is_id};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -98,12 +98,10 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
 }
 
 fn ask_agent(agent: Agent) -> Res<AgentState> {
-    if matches!(agent, Agent::Antigravity | Agent::Kiro | Agent::Cursor) {
-        // Nothing says how to ask Antigravity for its version, `kiro` and `cursor` open an editor, and their sessions are only read.
-        return Ok(AgentState::NotFound);
-    }
-    let printed = run(agent.name(), &["--version"], None, QUICK)?.checked()?;
-    let version = printed.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default().to_string();
+    // The programs of some have another name: `kiro` and `cursor` open an editor.
+    let printed = acp::version(agent).unwrap_or_else(|| run(agent.name(), &["--version"], None, QUICK)?.checked())?;
+    let version = printed.split_whitespace().map(|word| word.trim_start_matches('v')).find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    let version = version.unwrap_or_default().trim_end_matches(['.', ',']).to_string();
     let follow_ups = match agent {
         // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
         Agent::Claude if older(&version, CLAUDE_NEEDED) => FollowUps::UpdateNeeded,
@@ -237,13 +235,14 @@ fn no_plugin() -> Blocked {
 }
 
 /// The models an agent offers for a new task, in its own order. Empty when it cannot start tasks from here, or offers none.
-/// Starts the agent's program without a session or a request to a model, which takes one to three seconds.
-pub fn models(agent: Agent) -> Res<Vec<Model>> {
+/// Starts the agent's program without a request to a model, which takes one to three seconds, and longer for one of ADR 0022.
+pub fn models(homes: &Homes, agent: Agent) -> Res<Vec<Model>> {
     type Last = Mutex<Option<(Instant, Vec<Model>)>>;
     static LAST: [Last; 2] = [Mutex::new(None), Mutex::new(None)];
     let last = match agent {
         Agent::Claude => &LAST[0],
         Agent::Codex => &LAST[1],
+        _ if acp::speaks(agent) => return acp::models(&homes.data, agent),
         _ => return Ok(Vec::new()),
     };
     // Held while the program answers, so that nobody starts a second one.

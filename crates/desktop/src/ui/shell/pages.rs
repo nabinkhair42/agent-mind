@@ -7,6 +7,7 @@ use crate::ui::session_view::SessionView;
 use crate::ui::settings::Settings;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, folded};
+use agentmind_desktop::graph::Session;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
@@ -46,7 +47,9 @@ impl Shell {
     }
 
     pub(super) fn open(&mut self, open: OpenSession, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.iter().find(|s| s.id == open.id).cloned() else { return };
+        let sessions = || self.sessions.iter();
+        let Some(session) = sessions().find(|s| s.id == open.id).or_else(|| sessions().find(|s| s.is(&open.id))).map(Session::itself) else { return };
+        let id = session.id.clone();
         let view = match &self.session {
             Some(view) => view.clone(),
             None => {
@@ -57,8 +60,8 @@ impl Shell {
             }
         };
         view.update(cx, |view, cx| view.open(session, open.hit, window, cx));
-        self.seen(&open.id, cx);
-        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(open.id), cx));
+        self.seen(&id, cx);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(id), cx));
         self.close_settings();
         (self.session, self.writing) = (Some(view), false);
         self.watch(window, cx);

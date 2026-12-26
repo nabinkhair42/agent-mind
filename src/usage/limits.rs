@@ -1,0 +1,126 @@
+//! How much of a subscription is used. Claude Code tells its add-on, and Codex writes it into its transcripts.
+//! AgentMind asks no provider and reads no login.
+
+use super::Res;
+use crate::ingest::Agent;
+use crate::live;
+use rusqlite::{Connection, Result, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The windows of each agent, as it told them last.
+pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS allowance(
+  agent TEXT NOT NULL, minutes INTEGER NOT NULL, used REAL NOT NULL, until INTEGER, at INTEGER NOT NULL, PRIMARY KEY(agent, minutes)) WITHOUT ROWID;
+";
+
+/// One window of a subscription, such as five hours or a week.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Limit {
+    /// `Agent::name`.
+    pub agent: String,
+    /// How long the window is. 0 for a limit of money.
+    pub minutes: i64,
+    /// In percent. A limit of money can be passed.
+    pub used: f64,
+    /// When it begins anew, in seconds since 1970, if the agent said it.
+    pub until: Option<i64>,
+    /// When the agent told this.
+    pub at: i64,
+}
+
+impl Limit {
+    /// It began anew since, so nobody knows how much of it is used.
+    pub fn is_over(&self, now: i64) -> bool {
+        self.until.or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60))).is_some_and(|until| until <= now)
+    }
+
+    fn new(agent: Agent, minutes: i64, used: f64, until: Option<i64>, at: i64) -> Self {
+        Self { agent: agent.name().into(), minutes, used, until, at }.checked()
+    }
+
+    /// One that a program or another computer told, as far as it is believed here.
+    pub fn checked(self) -> Self {
+        Self { minutes: self.minutes.clamp(0, 527_040), used: self.used.clamp(0., 999.), until: self.until.filter(|until| (1..1 << 40).contains(until)), ..self }
+    }
+}
+
+/// `limits` in place of what the agent told before, unless that is newer.
+pub(super) fn keep(tx: &Transaction, limits: &[Limit]) -> Result<()> {
+    let Some(first) = limits.first() else { return Ok(()) };
+    let newer = "SELECT EXISTS (SELECT 1 FROM allowance WHERE agent = ?1 AND at > ?2)";
+    if tx.prepare_cached(newer)?.query_row(params![first.agent, first.at], |r| r.get(0))? {
+        return Ok(());
+    }
+    tx.prepare_cached("DELETE FROM allowance WHERE agent = ?1")?.execute([&first.agent])?;
+    let mut put = tx.prepare_cached("INSERT OR REPLACE INTO allowance VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    limits.iter().try_for_each(|l| put.execute(params![l.agent, l.minutes, l.used, l.until, l.at]).map(drop))
+}
+
+/// By agent, the shortest window first and a limit of money last.
+pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
+    conn.prepare_cached("SELECT agent, minutes, used, until, at FROM allowance ORDER BY agent, minutes = 0, minutes")?
+        .query_map([], |r| Ok(Limit { agent: r.get(0)?, minutes: r.get(1)?, used: r.get(2)?, until: r.get(3)?, at: r.get(4)? }))?
+        .collect()
+}
+
+/// What the add-on of Claude Code says: for each window its name, the percent, and when it begins anew, or `-`.
+pub fn claude(conn: &mut Connection, told: &[String]) -> Res<()> {
+    let now = live::now();
+    let mut limits = Vec::new();
+    for [kind, used, until] in told.as_chunks::<3>().0 {
+        let minutes = match kind.as_str() {
+            "five_hour" => 300,
+            "seven_day" => 10_080,
+            "spend_limit" => 0,
+            _ => continue,
+        };
+        let used = used.parse::<f64>().ok().filter(|used| used.is_finite()).ok_or("the percent must be a number")?;
+        limits.push(Limit::new(Agent::Claude, minutes, used, live::seconds(until), now));
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    keep(&tx, &limits)?;
+    Ok(tx.commit()?)
+}
+
+/// `rate_limits` in a `token_count` of Codex. Some models have limits of their own beside those of the subscription.
+pub(super) fn codex(told: &Value, at: i64) -> Vec<Limit> {
+    if at == 0 || told["limit_id"].as_str().is_some_and(|id| id != "codex") {
+        return Vec::new();
+    }
+    let window = |name| {
+        let window = &told[name];
+        Some(Limit::new(Agent::Codex, window["window_minutes"].as_i64().filter(|minutes| *minutes > 0)?, window["used_percent"].as_f64()?, window["resets_at"].as_i64(), at))
+    };
+    ["primary", "secondary"].into_iter().filter_map(window).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use std::path::Path;
+
+    #[test]
+    fn claude_code_tells_its_windows_and_the_last_word_counts() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut tell = |words: &str| {
+            claude(&mut store.conn, &words.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
+            limits(&store.conn).unwrap().into_iter().map(|l| (l.minutes, l.used, l.until)).collect::<Vec<_>>()
+        };
+        let both = [(300, 62.5, Some(1_767_355_200)), (10_080, 31., None)];
+        assert_eq!(tell("seven_day 31 - five_hour 62.5 2026-01-02T12:00:00.000Z another 5 -"), both);
+        assert_eq!(tell("another 5 -"), both, "a window that nobody here knows says nothing about the others");
+        assert_eq!(tell("five_hour 1 -"), [(300, 1., None)], "the week is gone");
+        assert!(claude(&mut store.conn, &["five_hour", "NaN", "-"].map(String::from)).is_err());
+    }
+
+    #[test]
+    fn a_window_that_ended_is_not_known() {
+        let limit = |minutes, until| Limit { minutes, until, at: 1000, ..Limit::default() };
+        assert_eq!([4600, 4601].map(|now| limit(300, Some(4601)).is_over(now)), [false, true]);
+        assert_eq!([1000 + 299 * 60, 1000 + 300 * 60].map(|now| limit(300, None).is_over(now)), [false, true]);
+        assert!(!limit(0, None).is_over(1 << 40));
+    }
+}
