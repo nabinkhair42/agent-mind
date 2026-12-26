@@ -5,8 +5,8 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-agentmind = { path = "../.." }
-data-encoding = "2"
+agentmind.workspace = true
+data-encoding.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 

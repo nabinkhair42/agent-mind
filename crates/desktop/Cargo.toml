@@ -12,15 +12,15 @@ driver = ["gpui-kit/driver-in-release"]
 frame-times = ["gpui-kit/profiler"]
 
 [dependencies]
-agentmind-engine = { path = "../engine" }
+agentmind-engine.workspace = true
 async-channel = "2.3.1"
 # Checks who signed a new version. Team sync brings it anyway.
 ed25519-dalek = "3"
-gpui-kit = { version = "1.1.0", features = ["tree-sitter-languages"] }
+gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 # Already here through gpui-kit. Read directly, because the kit has no limit on what a small file unpacks to.
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 serde_json.workspace = true
 
 # Both come with the window library anyway: they show the message about the app.
@@ -36,6 +36,6 @@ tray-icon = { version = "0.21", default-features = false }
 embed-resource = "3.0"
 
 [dev-dependencies]
-agentmind = { path = "../.." }
+agentmind.workspace = true
 # Draws a conversation in a window that nobody sees.
-gpui-kit = { version = "1.1.0", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

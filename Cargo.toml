@@ -6,9 +6,19 @@ members = [".", "crates/messaging", "crates/sync", "crates/engine", "crates/desk
 version = "0.5.2"
 
 [workspace.dependencies]
+agentmind = { path = "." }
+agentmind-changes = { path = "crates/changes" }
+agentmind-engine = { path = "crates/engine" }
+agentmind-messaging = { path = "crates/messaging" }
+agentmind-sync = { path = "crates/sync" }
+data-encoding = "2"
+gpui-kit = "1.1.0"
+iroh = "1.7.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+tokio = "1"
 
 [package]
 name = "agentmind"
@@ -18,9 +28,9 @@ license = "MIT"
 description = "A shared knowledge graph for your coding agents"
 
 [dependencies]
-data-encoding = "2"
+data-encoding.workspace = true
 regex = "1.13"
 rusqlite.workspace = true
 ruzstd.workspace = true
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 serde_json.workspace = true

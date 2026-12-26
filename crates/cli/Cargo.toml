@@ -9,7 +9,7 @@ name = "agentmind"
 path = "src/main.rs"
 
 [dependencies]
-agentmind = { path = "../.." }
-agentmind-engine = { path = "../engine" }
-agentmind-messaging = { path = "../messaging" }
+agentmind.workspace = true
+agentmind-engine.workspace = true
+agentmind-messaging.workspace = true
 ctrlc = { version = "3.5", features = ["termination"] }
