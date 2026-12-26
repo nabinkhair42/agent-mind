@@ -8,7 +8,7 @@ version = "0.4.1"
 [workspace.dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [package]
 name = "agentmind"
