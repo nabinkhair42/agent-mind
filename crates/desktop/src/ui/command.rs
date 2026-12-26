@@ -1,13 +1,12 @@
 //! What Search and the list above the box have in common, after Tallwatch's command list: rows of one height on a raised card,
 //! one of them lit, their details at the right end, and below the card the keys that work.
 
-use super::{icons, now, secret};
+use super::{icons, now, parts, secret};
 use crate::theme;
 use agentmind_desktop::graph::{Hit, Session};
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::words;
-use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
@@ -94,12 +93,7 @@ pub fn found(text: &str, cx: &App) -> AnyElement {
 
 /// The line with the keys that work here, and between them what goes on now.
 pub fn keys(goes_on: Option<&'static str>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let key = |face: AnyElement| {
-        let key = h_flex().flex_none().h(theme::KEY).min_w(theme::KEY).px(theme::TIGHT).justify_center().rounded(theme::SMALL_RADIUS);
-        key.border_1().border_color(theme.sidebar_accent).bg(theme.popover).font_weight(FontWeight::MEDIUM).when(!theme.is_dark(), |d| d.shadow_xs()).child(face)
-    };
-    let arrow = |icon: Icon| key(icon.with_size(theme::MARK).into_any_element());
+    let key = |name: &str| parts::caps(&Keystroke { key: name.into(), ..Keystroke::default() }, cx);
     let hint = |keys: Vec<Div>, does: &'static str| h_flex().flex_none().gap(theme::TIGHT).children(keys).child(does);
     h_flex()
         .flex_none()
@@ -107,9 +101,9 @@ pub fn keys(goes_on: Option<&'static str>, cx: &App) -> Div {
         .px(theme::PALETTE_ICON_GAP)
         .gap(theme::APART)
         .text_size(theme::SMALL)
-        .text_color(theme.muted_foreground)
-        .child(hint(vec![key("Esc".into_any_element())], "Close"))
+        .text_color(cx.theme().muted_foreground)
+        .child(hint(vec![key("escape")], "Close"))
         .child(div().id("searching").role(Role::Status).flex_1().min_w_0().truncate().text_center().children(goes_on))
-        .child(hint(vec![arrow(Icon::new(IconName::ArrowUp)), arrow(Icon::new(IconName::ArrowDown))], "Navigate"))
-        .child(hint(vec![arrow(Icon::new(Lucide::CornerDownLeft))], "Select"))
+        .child(hint(vec![key("up"), key("down")], "Navigate"))
+        .child(hint(vec![key("enter")], "Select"))
 }

@@ -32,6 +32,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
+// `parts` names its key.
+actions!(changes, [Back]);
+
 fn main() {
     let case = std::env::args().nth(1).unwrap_or("project".into());
     let root = std::env::temp_dir().join(format!("agentmind-changes-{}", std::process::id()));

@@ -2,7 +2,7 @@
 //! row. The kit's own menu cannot look like that. It can also neither choose nor mark a row that opens another menu, and
 //! closes that menu when the pointer crosses the next row on its way to it.
 
-use super::{icons, panel};
+use super::{icons, panel, parts};
 use crate::theme;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
@@ -48,9 +48,11 @@ pub struct Item {
     pub icon: Option<Box<Icon>>,
     /// Quiet words at its end.
     pub note: Option<SharedString>,
+    /// The shortcut that does the same, at its end.
+    pub keys: Option<Keystroke>,
     /// What it means, in one quiet line below its name.
     pub about: Option<SharedString>,
-    /// The key that takes it while the menu is open. It stands at the end when there is no note.
+    /// The key that takes it while the menu is open. It stands at the end when there is nothing else.
     pub letter: Option<&'static str>,
     /// It is what holds now.
     pub now: bool,
@@ -72,11 +74,7 @@ impl Item {
 
     /// Does what this action does, and shows its keys.
     pub fn of(name: &'static str, icon: impl Into<Icon>, action: impl Action + Clone, cx: &App) -> Self {
-        let keys = cx.key_bindings().borrow().bindings_for_action(&action).last().and_then(|binding| {
-            let key = binding.keystrokes().first()?;
-            Some(Kbd::format(&Keystroke { modifiers: *key.modifiers(), key: key.key().into(), key_char: None }).into())
-        });
-        Self { note: keys, ..Self::new(name, icon, move |window, cx| window.dispatch_action(Box::new(action.clone()), cx)) }
+        Self { keys: parts::keys(&action, cx), ..Self::new(name, icon, move |window, cx| window.dispatch_action(Box::new(action.clone()), cx)) }
     }
 }
 
@@ -274,7 +272,7 @@ impl Menu {
             Row::Rule => return div().h(px(1.)).my(theme::TIGHT).flex_none().bg(theme.border).into_any_element(),
             Row::Soon(words) => {
                 let words = div().text_size(theme::SMALL).text_color(quiet).child(words.clone());
-                return h_flex().id("soon").px(theme::CLOSE).py(theme::ROW_SIDE).gap(theme::CLOSE).role(Role::Status).child(icons::runs(cx)).child(words).into_any_element();
+                return h_flex().id("soon").px(theme::CLOSE).py(theme::ROW_SIDE).gap(theme::CLOSE).role(Role::Status).child(icons::works(theme::SMALL_ICON, quiet)).child(words).into_any_element();
             }
             Row::Line(words) => {
                 return div().max_w(theme::MENU).px(theme::CLOSE).py(theme::ROW_SIDE).whitespace_normal().text_size(theme::SMALL).text_color(quiet).child(words.clone()).into_any_element();
@@ -289,14 +287,18 @@ impl Menu {
         };
         let icon = |icon| Icon::new(icon).with_size(theme::SMALL_ICON).flex_none();
         let sign = item.icon.clone().map(|icon| (*icon).with_size(theme::ICON).flex_none().text_color(if lit || item.loses { color } else { quiet }));
-        let note = item.note.clone().or(item.letter.map(Into::into));
-        let label = [item.note.as_ref(), item.about.as_ref()].into_iter().flatten().map(SharedString::as_ref).collect::<Vec<_>>().join(", ");
+        let keys = item.keys.as_ref().map(|keys| SharedString::from(Kbd::format(keys)));
+        let label = [item.note.as_ref(), keys.as_ref(), item.about.as_ref()].into_iter().flatten().map(SharedString::as_ref).collect::<Vec<_>>().join(", ");
         let label = match (item.off, label.is_empty()) {
             (_, true) => item.name.to_string(),
             (true, false) => format!("{}, not possible: {label}", item.name),
             (false, false) => format!("{}, {label}", item.name),
         };
-        let note = note.map(|note| div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note));
+        let note = match (&item.note, &item.keys, item.letter) {
+            (Some(note), ..) => Some(div().flex_none().text_size(theme::SMALL).text_color(quiet).child(note.clone())),
+            (None, Some(keys), _) => Some(parts::caps(keys, cx)),
+            (None, None, letter) => letter.map(|letter| parts::cap(letter, cx)),
+        };
         let end = match item.beside.is_empty() {
             false => Some(icon(IconName::ChevronRight).text_color(quiet).into_any_element()),
             true => chevrons.then(|| div().flex_none().w(theme::SMALL_ICON).into_any_element()),

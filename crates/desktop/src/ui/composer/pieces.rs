@@ -3,19 +3,20 @@
 use super::chooser::Chooser;
 use super::{chooser, looks};
 use crate::theme;
+use crate::ui::in_context::InContext;
 use crate::ui::{folder, parts};
 use agentmind_desktop::app::{Allowance, Usage, VSCODE_OFF};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::*;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use std::cell::Cell;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The tray behind the top edge of the box.
 pub fn shelf(cx: &App) -> Div {
@@ -106,39 +107,47 @@ pub(super) fn hint(words: SharedString) -> impl Fn(&mut Window, &mut App) -> Any
     move |window, cx| Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx)
 }
 
-/// The same for a part of the box. It stands right above that part, in the middle: at the pointer it would lie over the text.
+/// The same for a part of the box, right above it.
 pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div> {
-    above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
+    parts::above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
 }
 
-fn above(part: Stateful<Div>, tip: impl Fn() -> Tooltip + 'static) -> Stateful<Div> {
-    let place = Rc::new(Cell::new(Bounds::default()));
-    let now = place.clone();
-    part.on_prepaint(move |bounds, _, _| now.set(bounds)).tooltip(move |window, cx| {
-        let (tip, at) = (tip().m(px(0.)).build(window, cx), place.get().top_center() - point(px(0.), theme::TIGHT));
-        cx.new(|_| Outside { tip, at }).into()
-    })
-}
-
-/// A ring that fills with the context window of a session, and all else in its card. It is dashed while nobody knows the
-/// size of the window, because an empty ring would say that there is room. A click opens the page about it.
-pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &Usage, left: Option<&Allowance>, open: F, cx: &App) -> impl IntoElement + use<F> {
+/// A ring that fills with the context window of a session, and all else in its card: the parts that fill it, and what the
+/// session used in all. While nobody knows the size of the window it is the icon of the page about it, because an empty ring
+/// would say that there is room. A click opens that page. `inside` knows the parts, and is asked when the pointer comes.
+pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &Usage, session: &Arc<Session>, inside: Option<&Entity<InContext>>, left: Option<&Allowance>, open: F, cx: &App) -> impl IntoElement + use<F> {
     let (theme, full) = (cx.theme(), usage.window.as_ref().and_then(words::full));
-    let color = if full.is_some_and(|full| full >= theme::ALMOST_FULL) { theme::danger(theme) } else { theme.muted_foreground };
+    let color = full.map_or(theme.muted_foreground, |full| theme::fullness(full, theme));
     let ring = match full {
-        Some(full) => ProgressCircle::new("context").with_size(theme::RING).color(color).value(full as f32).into_any_element(),
-        None => Icon::new(assets::IconName::CircleDashed).with_size(theme::RING).text_color(color).into_any_element(),
+        // The kit draws three quarters of a size.
+        Some(full) => ProgressCircle::new("context").with_size(theme::RING / 0.75).color(color).value(full as f32).into_any_element(),
+        None => Icon::new(assets::IconName::Gauge).with_size(theme::ICON).text_color(color).into_any_element(),
     };
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
     let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
     let left = left.and_then(|left| words::left(left, crate::ui::now()));
     let label = says.iter().map(|says| says.to_string()).chain(used).chain(left.clone()).collect::<Vec<_>>().join(". ");
-    let button = Button::new("context-window").ghost().size(theme::CHIP).rounded(theme::MENU_ROW_RADIUS).accessibility_label(label).child(ring).on_click(open);
-    above(div().id("usage").flex_none().child(button), move || {
-        let (says, left) = (says.clone(), left.clone());
+    let button = Button::new("context-window").ghost().size(theme::CHIP).p_0().rounded(theme::MENU_ROW_RADIUS).accessibility_label(label).child(ring).on_click(open);
+    let (asks, reads, session) = (inside.cloned(), inside.cloned(), session.clone());
+    let ring = div().id("usage").flex_none().child(button).on_hover(move |on, _, cx| {
+        if let Some(inside) = asks.as_ref().filter(|_| *on) {
+            inside.update(cx, |inside, cx| inside.show(&session, cx));
+        }
+    });
+    parts::above(ring, move || {
+        let (says, reads, left) = (says.clone(), reads.clone(), left.clone());
         Tooltip::element(move |_, cx| {
+            let quiet = cx.theme().muted_foreground;
+            let parts = reads.as_ref().and_then(|inside| inside.read(cx).largest(cx));
             let track = |full: i64| div().h(theme::TIGHT).rounded_full().bg(cx.theme().muted).child(div().h_full().rounded_full().bg(color).w(relative(full as f32 / 100.)));
-            let window = says.clone().map(|says| v_flex().gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says)).children(full.map(track)));
+            let window = says.clone().map(|says| {
+                let window = v_flex().w(theme::TOKENS_CARD).gap(theme::CLOSE).child(div().font_weight(FontWeight::MEDIUM).child(says));
+                let window = window.children(full.is_none().then(|| div().text_color(quiet).child("Its size is not known yet.")));
+                match parts {
+                    Some(parts) => window.child(parts),
+                    None => window.children(full.map(track)),
+                }
+            });
             let used = (total.total() > 0).then(|| parts::tokens("This session", &total, cx));
             v_flex().py(theme::TIGHT).gap(theme::NEAR).font_features(theme::numbers()).children(window).children(used).children(left.clone().map(|left| subscription(left, cx)))
         })
@@ -149,17 +158,6 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(usage: &
 /// The last line of the card: how much of the subscription is used.
 fn subscription(left: String, cx: &App) -> Div {
     div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).child(left)
-}
-
-struct Outside {
-    tip: AnyView,
-    at: Point<Pixels>,
-}
-
-impl Render for Outside {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(anchored().anchor(Anchor::BottomCenter).position(self.at).snap_to_window_with_margin(theme::CLOSE).child(self.tip.clone()))
-    }
 }
 
 /// A button of the box that is only an icon, with its words above it.

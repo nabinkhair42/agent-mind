@@ -18,6 +18,7 @@ pub use pieces::{field, known, problem, refused, send_button, shelf, tipped, wri
 use pieces::{hint, outline, outside, ring, small_button};
 use queue::Lift;
 
+use super::in_context::InContext;
 use super::model_menu;
 use super::popup::{Opener, Opens};
 use super::parts::{self, Tone};
@@ -64,6 +65,8 @@ pub struct Composer {
     queue: Vec<Followup>,
     /// What the session used so far, for the ring beside the send button.
     pub usage: Option<Usage>,
+    /// What stands in its context window, for the card of that ring.
+    pub inside: Option<Entity<InContext>>,
     /// What is left of the subscription that the session uses.
     pub left: Option<Allowance>,
     /// The local date, to leave it out of today's times.
@@ -145,6 +148,7 @@ impl Composer {
             known: 0,
             queue: Vec::new(),
             usage: None,
+            inside: None,
             left: None,
             today: String::new(),
             unfolded: Vec::new(),
@@ -429,9 +433,9 @@ impl Render for Composer {
             div().id(id).min_w_0().truncate().child(whole.clone()).when(whole.chars().count() > long, |d| outside(d, whole))
         };
         let computer = words::computer(&session).map(|name| {
-            // The line after it matters more than the end of a long name.
             let name = named("computer", name.to_string().into(), 20).max_w(theme::COMPUTER);
-            chip().child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
+            // Where there is no room for all, this name gives way first, then that of the model, and the line after them last.
+            chip().flex_shrink(1000.).child(icons::computer(false).with_size(theme::SMALL_ICON).flex_none()).child(name)
         });
         let picked = self.picked();
         let some = matches!(&self.models, Some(Ok(models)) if open && !models.is_empty()) || !self.others().is_empty();
@@ -446,7 +450,7 @@ impl Render for Composer {
                 let label = format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
                 let words = model_menu::label(name, effort, cx);
                 let button = picker::button("Model", icons::agent(agent.or(session.agent)), words, false, true, self.opener.read(cx).is_open(), false, cx).accessibility_label(label);
-                Some(div().min_w_0().ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
+                Some(div().min_w_0().flex_shrink(30.).ml(-theme::CLOSE).child(Opens::new("model", "Model", &cx.entity(), rows, button).opener(&self.opener).anchor(Anchor::BottomLeft).aside()).into_any_element())
             }
             models => {
                 let shown = picked.map_or_else(|| session.clone(), |picked| Arc::new(Session { model: picked.model.map(|model| model.name), effort: picked.effort, ..(*session).clone() }));
@@ -458,7 +462,7 @@ impl Render for Composer {
                     let whole = [cut.then(|| doer.clone()), why.map(|why| words::plainly(why))].into_iter().flatten().collect::<Vec<_>>().join(". ");
                     let more = !whole.is_empty();
                     let doer = div().id("doer").min_w_0().truncate().child(doer).when(more, |d| outside(d, whole.into()));
-                    chip().child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element()
+                    chip().flex_shrink(30.).child(icons::agent(session.agent).with_size(theme::MARK).flex_none()).child(doer).into_any_element()
                 })
             }
         };
@@ -530,7 +534,7 @@ impl Render for Composer {
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
             .child(text)
-            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, self.left.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
+            .child(h_flex().w_full().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(add).child(receiver).children(self.usage.as_ref().map(|usage| ring(usage, &session, self.inside.as_ref(), self.left.as_ref(), cx.listener(|_, _, _, cx| cx.emit(Did::Asked)), cx))).children(cancel).children(mode).child(tipped(sends, send)));
         let (joins, this) = (session.joinable && !editing, cx.entity());
         let field = field.on_prepaint(move |bounds, _, cx| {
             let narrow = bounds.size.width < theme::NARROW_BOX;
