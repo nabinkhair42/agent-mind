@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "data-encoding",
  "regex",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-changes"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agentmind",
  "agentmind-engine",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agentmind",
  "agentmind-engine",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-engine"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agentmind",
  "agentmind-changes",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-messaging"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agentmind",
  "data-encoding",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "agentmind-sync"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agentmind",
  "agentmind-changes",
